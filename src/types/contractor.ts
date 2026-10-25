@@ -492,6 +492,51 @@ export interface Timesheet {
   approver?: { id: string; name: string } | null;
 }
 
+// ── Timesheet monthly summary (server aggregate) ────────────────────────────
+// Feeds the "Daily Hours" and "Financial" tabs of the timesheet page. All
+// money math happens in `/api/timesheets/monthly-summary`, never in the UI.
+
+export interface TimesheetDailySummaryRow {
+  day: number;
+  date: string;
+  dateLabel: string;
+  totalHours: number;
+  overtimeHours: number;
+  entries: number;
+  contractors: string;
+}
+
+export interface TimesheetContractorRevenue {
+  name: string;
+  hours: number;
+  revenue: number;
+}
+
+export interface TimesheetMachineryRevenue {
+  name: string;
+  plateNumber: string;
+  contractor: string;
+  hours: number;
+  hourlyRate: number;
+  revenue: number;
+}
+
+export interface TimesheetMonthlySummary {
+  month: string;
+  machineryId: string | null;
+  dailyRows: TimesheetDailySummaryRow[];
+  totals: {
+    totalHours: number;
+    overtimeHours: number;
+    workingDays: number;
+    entries: number;
+  };
+  byContractor: TimesheetContractorRevenue[];
+  byMachinery: TimesheetMachineryRevenue[];
+  totalRevenue: number;
+  avgHourlyRate: number;
+}
+
 export interface DailyEntry {
   day: number;
   dateStr: string;

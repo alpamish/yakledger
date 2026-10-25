@@ -7,6 +7,7 @@ import type {
   Timesheet,
   TimesheetFormData,
   TimesheetFilters,
+  TimesheetMonthlySummary,
   FuelUsage,
   FuelUsageFormData,
   FuelUsageFilters,
@@ -185,7 +186,8 @@ export const timesheetsApi = {
       pageSize?: number;
       sortBy?: string;
       sortOrder?: string;
-    }
+    },
+    options?: { signal?: AbortSignal }
   ): Promise<ApiResponse<PaginatedResponse<Timesheet>>> => {
     const searchParams = new URLSearchParams();
 
@@ -205,7 +207,26 @@ export const timesheetsApi = {
     const qs = searchParams.toString();
     const endpoint = `/timesheets${qs ? `?${qs}` : ""}`;
 
-    return request<ApiResponse<PaginatedResponse<Timesheet>>>(endpoint);
+    return request<ApiResponse<PaginatedResponse<Timesheet>>>(endpoint, {
+      signal: options?.signal,
+    });
+  },
+
+  /**
+   * Month aggregates for the Daily Hours / Financial tabs. Aggregated on the
+   * server so the browser never pages through raw rows or does money math.
+   */
+  getMonthlySummary: async (
+    params: { month: string; machineryId?: string },
+    options?: { signal?: AbortSignal }
+  ): Promise<ApiResponse<TimesheetMonthlySummary>> => {
+    const searchParams = new URLSearchParams({ month: params.month });
+    if (params.machineryId) searchParams.set("machineryId", params.machineryId);
+
+    return request<ApiResponse<TimesheetMonthlySummary>>(
+      `/timesheets/monthly-summary?${searchParams.toString()}`,
+      { signal: options?.signal }
+    );
   },
 
   getById: async (id: string): Promise<ApiResponse<Timesheet>> => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -33,8 +33,7 @@ import { TimesheetForm } from './timesheet-form';
 import { BatchTimesheetForm } from './batch-timesheet-form';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { timesheetsApi, machineryApi } from '@/services/contractor-api';
-import type { Timesheet, Machinery } from '@/types/contractor';
-import { resolveTimesheetHourlyRate } from '@/lib/contractor-rate';
+import type { Timesheet, TimesheetMonthlySummary, TimesheetDailySummaryRow } from '@/types/contractor';
 import { APPROVAL_STATUS_LABELS } from '@/types/expense';
 import type { ApprovalStatus } from '@/types/expense';
 import {
@@ -53,41 +52,29 @@ import {
   DollarSign,
   TrendingUp,
 } from 'lucide-react';
-import { format, getDaysInMonth } from 'date-fns';
+import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useExpenseStore } from '@/hooks/use-expense-store';
 import { useLiveRefresh } from '@/hooks/use-live-refresh';
+import { useDebounce } from '@/hooks/use-debounce';
 import { ApprovalStatusBadge } from '@/components/common/approval-status-badge';
 import { RecordAccessDialog } from '@/components/common/record-access-dialog';
 
-interface DailyRow {
-  day: number;
-  date: string;
-  dateLabel: string;
-  totalHours: number;
-  overtimeHours: number;
-  entries: number;
-  contractors: string;
+type ChartRow = TimesheetDailySummaryRow & { label: string };
+
+interface MachineryOption {
+  id: string;
+  machineryName: string;
+  plateNumber?: string | null;
 }
 
-interface ChartRow extends DailyRow {
-  label: string;
-}
-
-interface ContractorRevenue {
-  name: string;
-  hours: number;
-  revenue: number;
-}
-
-interface MachineryRevenue {
-  name: string;
-  plateNumber: string;
-  contractor: string;
-  hours: number;
-  hourlyRate: number;
-  revenue: number;
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: string }).name === 'AbortError'
+  );
 }
 
 function formatCurrency(amount: number): string {
@@ -97,15 +84,6 @@ function formatCurrency(amount: number): string {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   }).format(amount);
-}
-
-function getHourlyRate(ts: Timesheet, machineryList: Machinery[]): number {
-  if (!ts.machineryId) return 0;
-  const machine = machineryList.find((m) => m.id === ts.machineryId);
-  if (!machine) return 0;
-  // Shared contract-aware resolver: linked rate tier → default tier →
-  // machinery rates (derived via configured workHoursPerDay, never a hard 9).
-  return resolveTimesheetHourlyRate(ts, machine.machineryRates ?? [], machine);
 }
 
 function ChartTooltip({ active, payload }: { active?: boolean; payload?: Array<{ payload: ChartRow }> }) {
@@ -139,43 +117,45 @@ function buildMonthOptions() {
   return options;
 }
 
-function getMonthRange(monthKey: string): { dateFrom: string; dateTo: string } {
-  const [yearStr, monthStr] = monthKey.split('-');
-  const year = parseInt(yearStr, 10);
-  const month = parseInt(monthStr, 10);
-  const daysInMonth = getDaysInMonth(new Date(year, month - 1));
-  return {
-    dateFrom: `${year}-${String(month).padStart(2, '0')}-01`,
-    dateTo: `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`,
-  };
-}
+const PAGE_SIZE = 20;
 
 export function TimesheetPage() {
   const { canView, canCreate, canEdit, canDelete, canApprove } = usePermissions();
   const isAdmin = useExpenseStore((s) => s.user)?.role === "ADMIN";
+  const canViewTimesheets = canView('timesheets');
 
-  if (!canView('timesheets')) return null;
-
+  // ── List state ──
   const [timesheets, setTimesheets] = useState<Timesheet[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const debouncedSearch = useDebounce(searchInput, 350);
   const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus | ''>('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
 
-  const [dailyTimesheets, setDailyTimesheets] = useState<Timesheet[]>([]);
-  const [isDailyLoading, setIsDailyLoading] = useState(true);
-
-  const [machineryList, setMachineryList] = useState<Machinery[]>([]);
-
+  // ── Monthly aggregates (server-side, one request per month/filter) ──
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
   const [machineryFilter, setMachineryFilter] = useState('');
+  const [activeTab, setActiveTab] = useState('timesheets');
+  const [monthlyState, setMonthlyState] = useState<{
+    key: string;
+    data: TimesheetMonthlySummary;
+  } | null>(null);
+  const [isMonthlyLoading, setIsMonthlyLoading] = useState(false);
+  const monthlyRequestRef = useRef<AbortController | null>(null);
+  const loadedMonthlyKeyRef = useRef<string | null>(null);
+
+  const [machineryItems, setMachineryItems] = useState<MachineryOption[]>([]);
 
   const monthOptions = useMemo(() => buildMonthOptions(), []);
+  const monthlyKey = `${selectedMonth}|${machineryFilter}`;
+  // Never show another month's/filter's numbers while a new summary loads.
+  const monthlyData = monthlyState?.key === monthlyKey ? monthlyState.data : null;
 
   const [formOpen, setFormOpen] = useState(false);
   const [batchFormOpen, setBatchFormOpen] = useState(false);
@@ -185,73 +165,147 @@ export function TimesheetPage() {
     timesheet: null,
   });
 
-  const pageSize = 20;
+  // ── Loaders ──
+  // Each new request aborts the previous one so a slow, stale response can
+  // never overwrite fresher data (e.g. while typing or changing pages).
+  const listRequestRef = useRef<AbortController | null>(null);
 
-  const fetchData = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await timesheetsApi.getAll({
-        search: search || undefined,
-        approvalStatus: approvalStatus || undefined,
-        page,
-        pageSize,
-      });
-      const d = res.data!;
-      setTimesheets(d.data);
-      setTotalPages(d.totalPages);
-      setTotal(d.total);
-    } catch {
-      toast.error('Failed to load timesheets');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [search, approvalStatus, page, pageSize]);
-
-  const fetchDailyData = useCallback(async () => {
-    setIsDailyLoading(true);
-    try {
-      const { dateFrom, dateTo } = getMonthRange(selectedMonth);
-      const allResults: Timesheet[] = [];
-      let p = 1;
-      // eslint-disable-next-line no-constant-condition
-      while (true) {
-        const res = await timesheetsApi.getAll({
-          dateFrom,
-          dateTo,
-          machineryId: machineryFilter || undefined,
-          search: search || undefined,
-          approvalStatus: approvalStatus || undefined,
-          page: p,
-          pageSize: 100,
-        });
-        const d = res.data!;
-        allResults.push(...d.data);
-        if (p >= d.totalPages) break;
-        p++;
+  const fetchData = useCallback(
+    async (options?: { silent?: boolean }) => {
+      // Nothing to load (and no point firing a request) without view access.
+      if (!canViewTimesheets) {
+        setIsInitialLoading(false);
+        return;
       }
-      setDailyTimesheets(allResults);
-    } catch {
-      toast.error('Failed to load daily data');
-    } finally {
-      setIsDailyLoading(false);
-    }
-  }, [selectedMonth, machineryFilter, search, approvalStatus]);
+
+      listRequestRef.current?.abort();
+      const controller = new AbortController();
+      listRequestRef.current = controller;
+
+      // Background polls stay invisible; only user-driven loads show the
+      // inline spinner, so the page never looks like it is "refreshing".
+      if (!options?.silent) setIsRefreshing(true);
+      try {
+        const res = await timesheetsApi.getAll(
+          {
+            search: debouncedSearch || undefined,
+            approvalStatus: approvalStatus || undefined,
+            page,
+            pageSize: PAGE_SIZE,
+          },
+          { signal: controller.signal }
+        );
+        if (listRequestRef.current !== controller) return;
+        const d = res.data;
+        if (d) {
+          setTimesheets(d.data);
+          setTotalPages(d.totalPages);
+          setTotal(d.total);
+        }
+      } catch (error) {
+        if (isAbortError(error)) return;
+        if (!options?.silent) toast.error('Failed to load timesheets');
+      } finally {
+        if (listRequestRef.current === controller) {
+          setIsRefreshing(false);
+          setIsInitialLoading(false);
+        }
+      }
+    },
+    [canViewTimesheets, debouncedSearch, approvalStatus, page]
+  );
+
+  const silentFetchData = useCallback(() => {
+    void fetchData({ silent: true });
+  }, [fetchData]);
+
+  const fetchMonthly = useCallback(
+    async (key: string) => {
+      if (!canViewTimesheets) return;
+
+      monthlyRequestRef.current?.abort();
+      const controller = new AbortController();
+      monthlyRequestRef.current = controller;
+
+      setIsMonthlyLoading(true);
+      try {
+        const res = await timesheetsApi.getMonthlySummary(
+          { month: selectedMonth, machineryId: machineryFilter || undefined },
+          { signal: controller.signal }
+        );
+        if (monthlyRequestRef.current !== controller) return;
+        if (res.data) {
+          setMonthlyState({ key, data: res.data });
+          loadedMonthlyKeyRef.current = key;
+        }
+      } catch (error) {
+        if (isAbortError(error)) return;
+        loadedMonthlyKeyRef.current = null;
+        toast.error('Failed to load monthly data');
+      } finally {
+        if (monthlyRequestRef.current === controller) setIsMonthlyLoading(false);
+      }
+    },
+    [canViewTimesheets, selectedMonth, machineryFilter]
+  );
+
+  // Refresh everything a mutation can affect (list + open monthly tab).
+  const refreshAll = useCallback(() => {
+    void fetchData();
+    loadedMonthlyKeyRef.current = null;
+    if (activeTab !== 'timesheets') void fetchMonthly(monthlyKey);
+  }, [fetchData, activeTab, fetchMonthly, monthlyKey]);
 
   useEffect(() => {
-    machineryApi.getAll({ pageSize: 500 }).then((res) => {
-      if (res.data) setMachineryList(res.data.data);
+    machineryApi.getList().then((res) => {
+      if (!res.data) return;
+      setMachineryItems(
+        res.data.map((m) => ({
+          id: m.id,
+          machineryName: m.machineryName,
+          plateNumber: m.plateNumber,
+        }))
+      );
     }).catch(() => {});
   }, []);
 
-  useLiveRefresh(fetchData, 15_000);
+  // One initial load; `fetchOnMount: false` stops the live-refresh hook from
+  // firing the same request a second time on mount.
+  useLiveRefresh(silentFetchData, 15_000, { fetchOnMount: false });
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
+  // A new search term / status filter restarts pagination.
   useEffect(() => {
-    fetchDailyData();
-  }, [fetchDailyData]);
+    setPage(1);
+  }, [debouncedSearch, approvalStatus]);
+
+  // Monthly aggregates load lazily: on first activation of either tab, and
+  // again whenever the month/machinery filter changes.
+  useEffect(() => {
+    if (activeTab === 'timesheets') return;
+    if (loadedMonthlyKeyRef.current === monthlyKey) return;
+    void fetchMonthly(monthlyKey);
+  }, [activeTab, monthlyKey, fetchMonthly]);
+
+  // Keep an open Daily Hours / Financial tab fresh without the 15s churn.
+  useLiveRefresh(
+    () => {
+      if (activeTab !== 'timesheets') void fetchMonthly(monthlyKey);
+    },
+    60_000,
+    { fetchOnMount: false }
+  );
+
+  useEffect(
+    () => () => {
+      listRequestRef.current?.abort();
+      monthlyRequestRef.current?.abort();
+    },
+    []
+  );
 
   const handleAdd = useCallback(() => {
     setEditingTimesheet(null);
@@ -272,151 +326,49 @@ export function TimesheetPage() {
       try {
         await timesheetsApi.delete(deleteConfirm.timesheet.id);
         toast.success('Timesheet deleted successfully');
-        fetchData();
+        refreshAll();
       } catch {
         toast.error('Failed to delete timesheet');
       }
     }
     setDeleteConfirm({ open: false, timesheet: null });
-  }, [deleteConfirm.timesheet, fetchData]);
+  }, [deleteConfirm.timesheet, refreshAll]);
 
   const handleFormSuccess = useCallback(() => {
-    fetchData();
-    fetchDailyData();
-  }, [fetchData, fetchDailyData]);
+    refreshAll();
+  }, [refreshAll]);
 
   const handleApprove = useCallback(async (id: string) => {
     try {
       await timesheetsApi.approve(id);
       toast.success('Timesheet approved successfully');
-      fetchData();
+      refreshAll();
     } catch {
       toast.error('Failed to approve timesheet');
     }
-  }, [fetchData]);
+  }, [refreshAll]);
 
-  // ── Daily rows (from unpaginated dailyTimesheets) ──
-  const { dailyRows, chartData, grandTotalHours, grandTotalOT, workingDays, avgHoursPerDay } = useMemo(() => {
-    const [yearStr, monthStr] = selectedMonth.split('-');
-    const year = parseInt(yearStr, 10);
-    const month = parseInt(monthStr, 10);
-    const daysInMonth = getDaysInMonth(new Date(year, month - 1));
+  // ── Monthly tabs: everything below comes pre-aggregated from the server ──
+  const dailyRows = monthlyData?.dailyRows ?? [];
+  const chartData = useMemo<ChartRow[]>(
+    () => dailyRows.map((r) => ({ ...r, label: String(r.day).padStart(2, '0') })),
+    [dailyRows]
+  );
+  const grandTotalHours = monthlyData?.totals.totalHours ?? 0;
+  const grandTotalOT = monthlyData?.totals.overtimeHours ?? 0;
+  const workingDays = monthlyData?.totals.workingDays ?? 0;
+  const totalEntries = monthlyData?.totals.entries ?? 0;
+  const avgHoursPerDay = workingDays > 0 ? grandTotalHours / workingDays : 0;
 
-    const dayMap = new Map<number, { totalHours: number; overtimeHours: number; entries: number; contractors: Set<string> }>();
+  const totalRevenue = monthlyData?.totalRevenue ?? 0;
+  const finTotalHours = monthlyData?.totals.totalHours ?? 0;
+  const avgHourlyRate = monthlyData?.avgHourlyRate ?? 0;
+  const byContractor = monthlyData?.byContractor ?? [];
+  const byMachinery = monthlyData?.byMachinery ?? [];
 
-    for (const ts of dailyTimesheets) {
-      const d = new Date(ts.date);
-      if (d.getFullYear() === year && d.getMonth() + 1 === month) {
-        const day = d.getDate();
-        const existing = dayMap.get(day);
-        if (existing) {
-          existing.totalHours += ts.totalHours;
-          existing.overtimeHours += ts.overtimeHours;
-          existing.entries += 1;
-          if (ts.contractor?.contractorName) existing.contractors.add(ts.contractor.contractorName);
-        } else {
-          dayMap.set(day, {
-            totalHours: ts.totalHours,
-            overtimeHours: ts.overtimeHours,
-            entries: 1,
-            contractors: ts.contractor?.contractorName ? new Set([ts.contractor.contractorName]) : new Set(),
-          });
-        }
-      }
-    }
-
-    const rows: DailyRow[] = [];
-    for (let day = 1; day <= daysInMonth; day++) {
-      const entry = dayMap.get(day);
-      if (entry) {
-        const dateObj = new Date(year, month - 1, day);
-        rows.push({
-          day,
-          date: format(dateObj, 'yyyy-MM-dd'),
-          dateLabel: format(dateObj, 'MMM dd, yyyy'),
-          totalHours: entry.totalHours,
-          overtimeHours: entry.overtimeHours,
-          entries: entry.entries,
-          contractors: Array.from(entry.contractors).join(', ') || '\u2014',
-        });
-      }
-    }
-
-    const chart: ChartRow[] = rows.map((r) => ({ ...r, label: format(new Date(year, month - 1, r.day), 'dd') }));
-
-    const gTotalH = rows.reduce((s, r) => s + r.totalHours, 0);
-    const gTotalO = rows.reduce((s, r) => s + r.overtimeHours, 0);
-    const wDays = rows.length;
-    const avg = wDays > 0 ? gTotalH / wDays : 0;
-
-    return {
-      dailyRows: rows,
-      chartData: chart,
-      grandTotalHours: gTotalH,
-      grandTotalOT: gTotalO,
-      workingDays: wDays,
-      avgHoursPerDay: avg,
-    };
-  }, [dailyTimesheets, selectedMonth]);
-
-  // ── Financial data (from unpaginated dailyTimesheets + machineryList rates) ──
-  const { totalRevenue, finTotalHours, avgHourlyRate, byContractor, byMachinery } = useMemo(() => {
-    const contractorMap = new Map<string, { hours: number; revenue: number }>();
-    const machineryMap = new Map<string, { name: string; plateNumber: string; contractor: string; hours: number; hourlyRate: number; revenue: number }>();
-    let totalH = 0;
-    let totalR = 0;
-
-    for (const ts of dailyTimesheets) {
-      const rate = getHourlyRate(ts, machineryList);
-      const revenue = ts.totalHours * rate;
-      totalH += ts.totalHours;
-      totalR += revenue;
-
-      const contractorName = ts.contractor?.contractorName ?? 'Unknown';
-      const existing = contractorMap.get(contractorName);
-      if (existing) {
-        existing.hours += ts.totalHours;
-        existing.revenue += revenue;
-      } else {
-        contractorMap.set(contractorName, { hours: ts.totalHours, revenue });
-      }
-
-      if (ts.machineryId) {
-        const machine = machineryList.find((m) => m.id === ts.machineryId);
-        const machName = machine?.machineryName ?? ts.machinery?.machineryType ?? 'Unknown';
-        const plate = machine?.plateNumber ?? ts.machinery?.plateNumber ?? '';
-        const machEntry = machineryMap.get(ts.machineryId);
-        if (machEntry) {
-          machEntry.hours += ts.totalHours;
-          machEntry.revenue += revenue;
-        } else {
-          machineryMap.set(ts.machineryId, {
-            name: machName,
-            plateNumber: plate,
-            contractor: contractorName,
-            hours: ts.totalHours,
-            hourlyRate: rate,
-            revenue,
-          });
-        }
-      }
-    }
-
-    const byCtr: ContractorRevenue[] = Array.from(contractorMap.entries())
-      .map(([name, d]) => ({ name, ...d }))
-      .sort((a, b) => b.revenue - a.revenue);
-
-    const byMach: MachineryRevenue[] = Array.from(machineryMap.values())
-      .sort((a, b) => b.revenue - a.revenue);
-
-    return {
-      totalRevenue: totalR,
-      finTotalHours: totalH,
-      avgHourlyRate: totalH > 0 ? totalR / totalH : 0,
-      byContractor: byCtr,
-      byMachinery: byMach,
-    };
-  }, [dailyTimesheets, machineryList]);
+  // First visit to a monthly tab (or a filter change) shows the loader; a
+  // background refresh keeps the current numbers on screen.
+  const showMonthlySkeleton = isMonthlyLoading && !monthlyData;
 
   // ── Shared filter bar for Daily Hours & Financial tabs ──
   const tabFilterBar = (
@@ -438,7 +390,7 @@ export function TimesheetPage() {
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="_all">All Machinery</SelectItem>
-          {machineryList.map((m) => (
+          {machineryItems.map((m) => (
             <SelectItem key={m.id} value={m.id}>
               {m.machineryName}{m.plateNumber ? ` (${m.plateNumber})` : ''}
             </SelectItem>
@@ -447,6 +399,9 @@ export function TimesheetPage() {
       </Select>
     </div>
   );
+
+  // Permission guard lives after every hook so the hook order never changes.
+  if (!canViewTimesheets) return null;
 
   return (
     <div className="space-y-6">
@@ -481,14 +436,17 @@ export function TimesheetPage() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             placeholder="Search by name, site, or plate number..."
-            value={search}
-            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             className="pl-9"
           />
+          {isRefreshing && !isInitialLoading && (
+            <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 animate-spin text-muted-foreground" />
+          )}
         </div>
         <Select
           value={approvalStatus || '_all'}
-          onValueChange={(v) => { setApprovalStatus(v === '_all' ? '' : (v as ApprovalStatus)); setPage(1); }}
+          onValueChange={(v) => setApprovalStatus(v === '_all' ? '' : (v as ApprovalStatus))}
         >
           <SelectTrigger className="w-[140px] h-10 text-xs">
             <SelectValue placeholder="All status" />
@@ -503,7 +461,7 @@ export function TimesheetPage() {
       </div>
 
       {/* Tabs */}
-      <Tabs defaultValue="timesheets" className="space-y-4">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList>
           <TabsTrigger value="timesheets" className="gap-1.5">
             <Clock className="h-4 w-4" /> Timesheets
@@ -520,7 +478,7 @@ export function TimesheetPage() {
         <TabsContent value="timesheets">
           <Card>
             <CardContent className="p-0">
-              {isLoading ? (
+              {isInitialLoading ? (
                 <div className="flex items-center justify-center py-12">
                   <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                 </div>
@@ -603,7 +561,7 @@ export function TimesheetPage() {
                 <div className="py-12 text-center">
                   <Clock className="h-10 w-10 text-muted-foreground/40 mx-auto mb-3" />
                   <p className="text-sm text-muted-foreground">
-                    {search ? 'No timesheets match your search' : 'No timesheets added yet'}
+                    {searchInput ? 'No timesheets match your search' : 'No timesheets added yet'}
                   </p>
                 </div>
               )}
@@ -633,7 +591,7 @@ export function TimesheetPage() {
         <TabsContent value="daily-hours">
           <div className="space-y-6">
             {tabFilterBar}
-            {isDailyLoading ? (
+            {showMonthlySkeleton ? (
               <div className="flex items-center justify-center py-16">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
@@ -753,7 +711,7 @@ export function TimesheetPage() {
                               <TableCell colSpan={2} className="font-bold text-sm">TOTAL</TableCell>
                               <TableCell className="text-right font-mono tabular-nums font-bold text-sm">{grandTotalHours.toFixed(1)}</TableCell>
                               <TableCell className="text-right font-mono tabular-nums font-bold text-sm">{grandTotalOT.toFixed(1)}</TableCell>
-                              <TableCell className="text-right font-mono tabular-nums font-bold text-sm">{dailyRows.reduce((s, r) => s + r.entries, 0)}</TableCell>
+                              <TableCell className="text-right font-mono tabular-nums font-bold text-sm">{totalEntries}</TableCell>
                               <TableCell />
                             </TableRow>
                           </TableBody>
@@ -776,7 +734,7 @@ export function TimesheetPage() {
         <TabsContent value="financial">
           <div className="space-y-6">
             {tabFilterBar}
-            {isDailyLoading ? (
+            {showMonthlySkeleton ? (
               <div className="flex items-center justify-center py-16">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
