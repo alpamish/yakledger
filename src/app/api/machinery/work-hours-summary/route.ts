@@ -3,6 +3,13 @@ import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
+import {
+  computeTimesheetRevenue,
+  findRateTier,
+  resolveHourlyRate,
+  resolveTimesheetHourlyRate,
+} from "@/lib/contractor-rate";
+import { round2 } from "@/lib/money";
 
 export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "machinery:view");
@@ -79,44 +86,83 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    // Batch-load all rates referenced by these timesheets
-    const rateIds = [...new Set(timesheets.map((t) => t.machineryRateId).filter(Boolean))] as string[];
-    const rates = rateIds.length > 0
+    // Batch-load ALL rate tiers for these machinery so cost resolution can
+    // fall back from a timesheet's linked tier to the machine's default tier
+    // and then to the machine's own rates (the canonical resolution in
+    // src/lib/contractor-rate.ts). Loading only linked tiers previously left
+    // unlinked timesheets priced at 0.
+    const rates = machineryIds.length > 0
       ? await db.machineryRate.findMany({
-          where: { id: { in: rateIds } },
-          select: { id: true, hourlyRate: true, rateName: true },
+          where: { machineryId: { in: machineryIds } },
+          select: {
+            id: true,
+            machineryId: true,
+            isDefault: true,
+            rateName: true,
+            hourlyRate: true,
+            dailyRate: true,
+            monthlyRate: true,
+            workHoursPerDay: true,
+            contractDaysPerMonth: true,
+          },
         })
       : [];
-    const rateMap = new Map<string, { hourlyRate: number; rateName: string | null }>(rates.map((r) => [r.id, { hourlyRate: r.hourlyRate, rateName: r.rateName }]));
+    const ratesByMachinery = new Map<string, (typeof rates)[]>();
+    for (const r of rates) {
+      const list = ratesByMachinery.get(r.machineryId) ?? [];
+      list.push(r);
+      ratesByMachinery.set(r.machineryId, list);
+    }
 
-    // Build per-machinery aggregates: totalHours, totalCost, rateName
+    const machineryById = new Map<string, (typeof machinery)[number]>(
+      machinery.map((m) => [m.id, m])
+    );
+
+    // Build per-machinery aggregates: totalHours, totalCost, rateName.
+    // Each timesheet bills at its linked rate tier (snapshot), else the
+    // machine's default tier, else the machine's own rates — never 0 just
+    // because no tier is linked. Rounding is per-timesheet (round2) so this
+    // total matches the financial report's totalMoney for the same work.
     const costMap = new Map<string, { totalHours: number; totalCost: number; rateNames: Set<string> }>();
     for (const ts of timesheets) {
       if (!ts.machineryId) continue;
       const entry = costMap.get(ts.machineryId) ?? { totalHours: 0, totalCost: 0, rateNames: new Set<string>() };
+      const machineRates = ratesByMachinery.get(ts.machineryId) ?? [];
+      const machine = machineryById.get(ts.machineryId);
+
       entry.totalHours += ts.totalHours;
-      const rate = ts.machineryRateId ? rateMap.get(ts.machineryRateId) : undefined;
-      const hr = rate?.hourlyRate ?? 0;
-      entry.totalCost += ts.totalHours * hr;
-      if (rate?.rateName) entry.rateNames.add(rate.rateName);
+      entry.totalCost += computeTimesheetRevenue(
+        ts.totalHours,
+        resolveTimesheetHourlyRate(ts, machineRates, machine)
+      );
+      const usedTier = findRateTier(ts, machineRates);
+      if (usedTier?.rateName) entry.rateNames.add(usedTier.rateName);
       costMap.set(ts.machineryId, entry);
     }
 
     const data = machinery.map((m) => {
       const agg = costMap.get(m.id) ?? { totalHours: 0, totalCost: 0, rateNames: new Set<string>() };
+      const totalHours = round2(agg.totalHours);
+      const totalCost = round2(agg.totalCost);
+      const defaultTier = (ratesByMachinery.get(m.id) ?? []).find((r) => r.isDefault) ?? null;
+      // The rate actually used for cost, so Total Hours × Hourly Rate = Total Cost.
+      const effectiveHourlyRate = totalHours > 0
+        ? round2(totalCost / totalHours)
+        : resolveHourlyRate({ rateTier: defaultTier, machinery: m });
       return {
         machineryId: m.id,
         machineryName: m.machineryName,
         driverName: m.driverName ?? null,
         contractorName: m.assignedContractor?.contractorName ?? null,
-        totalHours: agg.totalHours,
+        totalHours,
         hourlyRate: m.hourlyRate,
+        effectiveHourlyRate,
         dailyRate: m.dailyRate,
         monthlyRate: m.monthlyRate,
         workHoursPerDay: m.workHoursPerDay,
         contractDaysPerMonth: m.contractDaysPerMonth,
-        efficiency: m.workHoursPerDay > 0 ? agg.totalHours / m.workHoursPerDay : 0,
-        totalCost: agg.totalCost,
+        efficiency: m.workHoursPerDay > 0 ? totalHours / m.workHoursPerDay : 0,
+        totalCost,
         rateName: agg.rateNames.size > 0 ? [...agg.rateNames].join(", ") : undefined,
       };
     });

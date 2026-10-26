@@ -253,6 +253,11 @@ function generateId() {
   return `batch_${Date.now()}_${idCounter}`;
 }
 
+/** Default tier of a machine's rates: the one flagged isDefault, else the first. */
+function defaultRateIdOf(rates: MachineryRate[]): string | undefined {
+  return rates.find((r) => r.isDefault)?.id ?? rates[0]?.id;
+}
+
 function createEmptyRow(
   date: string,
   overrides?: Partial<BatchTimesheetRow>
@@ -298,6 +303,8 @@ export function BatchTimesheetForm({ open, onOpenChange, onSuccess }: BatchTimes
   const [machineryRatesMap, setMachineryRatesMap] = useState<Map<string, MachineryRate[]>>(new Map());
   const machineryRatesRef = useRef(machineryRatesMap);
   machineryRatesRef.current = machineryRatesMap;
+  const globalMachineryIdRef = useRef(globalMachineryId);
+  globalMachineryIdRef.current = globalMachineryId;
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const cellRefs = useRef<Map<string, HTMLTableCellElement>>(new Map());
   const focusAfterRender = useRef<{ row: number; col: string } | null>(null);
@@ -334,8 +341,9 @@ export function BatchTimesheetForm({ open, onOpenChange, onSuccess }: BatchTimes
     setRows((prev) => prev.map((r) => ({ ...r, date: value })));
   }, []);
 
-  const fetchRatesForMachinery = useCallback(async (machineryId: string) => {
-    if (machineryRatesRef.current.has(machineryId)) return;
+  const fetchRatesForMachinery = useCallback(async (machineryId: string): Promise<MachineryRate[]> => {
+    const cached = machineryRatesRef.current.get(machineryId);
+    if (cached) return cached;
     try {
       const res = await machineryApi.getRates(machineryId);
       if (res.data) {
@@ -344,31 +352,51 @@ export function BatchTimesheetForm({ open, onOpenChange, onSuccess }: BatchTimes
           next.set(machineryId, res.data!);
           return next;
         });
+        return res.data;
       }
     } catch {
       // ignore
     }
+    return [];
   }, []);
 
   const getDefaultRateId = useCallback((machineryId: string): string | undefined => {
     const rates = machineryRatesRef.current.get(machineryId);
-    return rates?.find((r) => r.isDefault)?.id ?? rates?.[0]?.id;
+    return rates ? defaultRateIdOf(rates) : undefined;
   }, []);
 
   const handleGlobalMachineryChange = useCallback((value: string) => {
     setGlobalMachineryId(value);
     const selected = machineryList.find((m) => m.id === value);
-    fetchRatesForMachinery(value);
-    const defaultRateId = getDefaultRateId(value);
-    setGlobalMachineryRateId(defaultRateId ?? '');
+    const contractorId = selected?.assignedContractorId ?? '';
+    // Resolve the default tier from the cache; when the cache is still cold,
+    // patch the global rate and any rows without a tier once rates arrive —
+    // rows must never be saved with no rate tier because of this async gap
+    // (unlinked sheets used to price at 0 in the work-hours report).
+    const cachedDefault = value ? getDefaultRateId(value) : undefined;
+    setGlobalMachineryRateId(cachedDefault ?? '');
     setRows((prev) =>
       prev.map((r) => ({
         ...r,
         machineryId: value,
-        machineryRateId: defaultRateId,
-        contractorId: selected?.assignedContractorId ?? '',
+        machineryRateId: cachedDefault,
+        contractorId,
       }))
     );
+    if (!value || cachedDefault) return;
+    void fetchRatesForMachinery(value).then((rates) => {
+      const defaultRateId = defaultRateIdOf(rates);
+      if (globalMachineryIdRef.current === value) {
+        setGlobalMachineryRateId((current) => current || defaultRateId || '');
+      }
+      setRows((prev) =>
+        prev.map((r) =>
+          r.machineryId === value && !r.machineryRateId
+            ? { ...r, machineryRateId: defaultRateId }
+            : r
+        )
+      );
+    });
   }, [machineryList, fetchRatesForMachinery, getDefaultRateId]);
 
   const handleGlobalTimeChange = useCallback(
@@ -418,17 +446,33 @@ export function BatchTimesheetForm({ open, onOpenChange, onSuccess }: BatchTimes
       if (field === 'machineryId') {
         const selectedMachinery = machineryList.find((m) => m.id === value);
         const machId = String(value);
-        fetchRatesForMachinery(machId);
-        const defaultRateId = getDefaultRateId(machId);
+        // Apply the machine immediately; the rate-tier cache may be cold on
+        // first selection, so resolve the default tier after the fetch
+        // instead of reading a cache that is not loaded yet.
+        const cachedDefault = getDefaultRateId(machId);
         setRows((prev) => {
           const updated = prev.map((r) => ({ ...r }));
           const target = updated[index];
           if (!target) return prev;
           target.machineryId = machId;
-          target.machineryRateId = defaultRateId;
+          target.machineryRateId = cachedDefault;
           target.contractorId = selectedMachinery?.assignedContractorId ?? '';
           return updated;
         });
+        if (!cachedDefault) {
+          void fetchRatesForMachinery(machId).then((rates) => {
+            const defaultRateId = defaultRateIdOf(rates);
+            setRows((prev) => {
+              const target = prev[index];
+              // Only patch if the row still points at this machine and no
+              // tier was chosen while the fetch was in flight.
+              if (!target || target.machineryId !== machId || target.machineryRateId) return prev;
+              const updated = prev.map((r) => ({ ...r }));
+              updated[index].machineryRateId = defaultRateId;
+              return updated;
+            });
+          });
+        }
       } else if (field === 'startTime' || field === 'lunchStart' || field === 'lunchEnd' || field === 'endTime') {
         setRows((prev) => {
           const updated = prev.map((r) => ({ ...r }));

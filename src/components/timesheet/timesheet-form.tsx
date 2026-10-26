@@ -179,14 +179,18 @@ export function TimesheetForm({ open, onOpenChange, editingTimesheet, onSuccess 
   useEffect(() => {
     if (selectedMachineryId) {
       machineryApi.getRates(selectedMachineryId).then((res) => {
+        // Ignore a stale response if the machine changed while fetching.
+        if (form.getValues('machineryId') !== selectedMachineryId) return;
         const rates = res.data ?? [];
         setMachineryRates(rates);
         const currentRateId = form.getValues('machineryRateId');
-        if (!currentRateId) {
+        // Keep the current tier only if it belongs to this machine; after a
+        // machine switch the old tier must never remain linked (cross-machine
+        // links price the work at the wrong machine's rate).
+        const stillValid = Boolean(currentRateId) && rates.some((r) => r.id === currentRateId);
+        if (!stillValid) {
           const defaultRate = rates.find((r) => r.isDefault);
-          if (defaultRate) {
-            form.setValue('machineryRateId', defaultRate.id);
-          }
+          form.setValue('machineryRateId', defaultRate?.id ?? '');
         }
       }).catch(() => {
         setMachineryRates([]);

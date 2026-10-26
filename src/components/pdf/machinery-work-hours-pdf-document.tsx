@@ -241,7 +241,7 @@ function MachineryWorkHoursPDFDocument({
                   <Text style={[styles.tableDataCellLeft, { width: COL.contractor }]}>{d.contractorName || "-"}</Text>
                   <Text style={[styles.tableDataCellLeft, { width: COL.rateName }]}>{d.rateName || "-"}</Text>
                   <Text style={[styles.tableDataCellRight, { width: COL.hours }]}>{formatNumber(Number(d.totalHours) || 0)}</Text>
-                  <Text style={[styles.tableDataCellRight, { width: COL.hourlyRate }]}>{formatCurrency(Number(d.hourlyRate) || 0)}</Text>
+                  <Text style={[styles.tableDataCellRight, { width: COL.hourlyRate }]}>{formatCurrency(Number(d.effectiveHourlyRate ?? d.hourlyRate) || 0)}</Text>
                   <Text style={[styles.tableDataCellRight, { width: COL.dailyRate }]}>{formatCurrency(Number(d.dailyRate) || 0)}</Text>
                   <Text style={[styles.tableDataCellRight, { width: COL.monthlyRate }]}>{formatCurrency(Number(d.monthlyRate) || 0)}</Text>
                   <Text style={[styles.tableDataCellRight, { width: COL.efficiency }]}>{formatNumber(Number(d.efficiency) || 0, 1)} days</Text>

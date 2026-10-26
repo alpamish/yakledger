@@ -3,7 +3,11 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, buildListScope, withScope } from "@/lib/access-control";
 import { format } from "date-fns";
-import { resolveHourlyRate } from "@/lib/contractor-rate";
+import {
+  computeTimesheetRevenue,
+  resolveHourlyRate,
+  resolveTimesheetHourlyRate,
+} from "@/lib/contractor-rate";
 import { round2 } from "@/lib/money";
 
 export async function POST(request: NextRequest) {
@@ -66,6 +70,7 @@ export async function POST(request: NextRequest) {
       select: {
         id: true,
         machineryId: true,
+        machineryRateId: true,
         date: true,
         totalHours: true,
       },
@@ -93,11 +98,15 @@ export async function POST(request: NextRequest) {
       orderBy: { expenseDate: "desc" },
     });
 
-    // Fetch all default MachineryRates for the machinery list
-    const defaultRates = await db.machineryRate.findMany({
-      where: withScope({ machineryId: { in: machineryIds }, isDefault: true }, machineryRateScope),
+    // Fetch ALL MachineryRate tiers for the machinery list (not just the
+    // default): each timesheet bills at its linked tier, falling back to the
+    // machine's default tier.
+    const allRates = await db.machineryRate.findMany({
+      where: withScope({ machineryId: { in: machineryIds } }, machineryRateScope),
       select: {
+        id: true,
         machineryId: true,
+        isDefault: true,
         rateName: true,
         hourlyRate: true,
         dailyRate: true,
@@ -106,9 +115,12 @@ export async function POST(request: NextRequest) {
         workHoursPerDay: true,
       },
     });
-    const rateByMachinery = new Map<string, (typeof defaultRates)[number]>(
-      defaultRates.map((r) => [r.machineryId, r])
-    );
+    const ratesByMachinery = new Map<string, (typeof allRates)[number][]>();
+    for (const r of allRates) {
+      const list = ratesByMachinery.get(r.machineryId) ?? [];
+      list.push(r);
+      ratesByMachinery.set(r.machineryId, list);
+    }
 
     // Map machineryId -> its timesheets
     const timesheetsByMachinery = new Map<string, typeof timesheets>();
@@ -118,45 +130,55 @@ export async function POST(request: NextRequest) {
       timesheetsByMachinery.set(ts.machineryId, existing);
     }
 
-    // Pre-compute monthlyWork and totalMoney per machinery (first pass)
-    const machineryMoneyMap = new Map<string, { monthlyWork: { monthLabel: string; totalHours: number; totalWorkDays: number | null; pricePerHour: number; totalPrice: number }[]; totalHours: number; totalMoney: number; computedHourlyRate: number }>();
+    // Pre-compute monthlyWork and totalMoney per machinery (first pass).
+    // Every timesheet is priced individually at its linked rate tier with the
+    // canonical resolution (linked tier -> default tier -> machinery rates),
+    // so this report, the contractor profile, and the work-hours summary all
+    // report the same cost for the same work. Rounding is per-timesheet
+    // (round2) to match the work-hours summary's totalCost exactly.
+    const machineryMoneyMap = new Map<string, { monthlyWork: { monthLabel: string; totalHours: number; totalWorkDays: number | null; pricePerHour: number; totalPrice: number }[]; totalHours: number; totalMoney: number; effectiveHourlyRate: number }>();
     for (const m of machineryList) {
       const machineryTimesheets = timesheetsByMachinery.get(m.id) ?? [];
-      const defaultRate = rateByMachinery.get(m.id);
-      // Contract-aware rate resolution: the default rate tier wins, derived
-      // rates divide by the configured workHoursPerDay — never a hard-coded 9.
-      const computedHourlyRate = resolveHourlyRate({
-        rateTier: defaultRate,
-        machinery: m,
-      });
+      const machineRates = ratesByMachinery.get(m.id) ?? [];
+      const defaultTier = machineRates.find((r) => r.isDefault) ?? null;
 
-      const monthMap = new Map<string, number>();
+      const monthMap = new Map<string, { hours: number; money: number }>();
       for (const ts of machineryTimesheets) {
         const key = format(ts.date, "yyyy-MM");
-        const existing = monthMap.get(key) ?? 0;
-        monthMap.set(key, existing + ts.totalHours);
+        const entry = monthMap.get(key) ?? { hours: 0, money: 0 };
+        entry.hours += ts.totalHours;
+        entry.money += computeTimesheetRevenue(
+          ts.totalHours,
+          resolveTimesheetHourlyRate(ts, machineRates, m)
+        );
+        monthMap.set(key, entry);
       }
 
       const monthlyWork = Array.from(monthMap.entries())
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, totalHours]) => {
+        .map(([key, agg]) => {
           const [year, monthIdx] = key.split("-").map(Number);
           const date = new Date(year, monthIdx - 1, 1);
           const monthLabel = format(date, "MMMM yyyy");
-          const pricePerHour = computedHourlyRate;
-          const totalPrice = totalHours * pricePerHour;
+          // Weighted rate for the month — equals a single tier's rate unless
+          // the machine's rate changed mid-month.
+          const pricePerHour = agg.hours > 0 ? agg.money / agg.hours : 0;
           return {
             monthLabel,
-            totalHours: round2(totalHours),
+            totalHours: round2(agg.hours),
             totalWorkDays: m.contractDaysPerMonth,
             pricePerHour: round2(pricePerHour),
-            totalPrice: round2(totalPrice),
+            totalPrice: round2(agg.money),
           };
         });
 
       const totalHours = monthlyWork.reduce((s, r) => s + r.totalHours, 0);
       const totalMoney = monthlyWork.reduce((s, r) => s + r.totalPrice, 0);
-      machineryMoneyMap.set(m.id, { monthlyWork, totalHours, totalMoney, computedHourlyRate });
+      // Rate actually used: totalMoney ÷ totalHours (rows verify by hand).
+      const effectiveHourlyRate = totalHours > 0
+        ? round2(totalMoney / totalHours)
+        : resolveHourlyRate({ rateTier: defaultTier, machinery: m });
+      machineryMoneyMap.set(m.id, { monthlyWork, totalHours, totalMoney, effectiveHourlyRate });
     }
 
     // Group expenses by contractor and distribute proportionally across machinery
@@ -200,7 +222,7 @@ export async function POST(request: NextRequest) {
 
     // Build report data
     const reportData = machineryList.map((m) => {
-      const agg = machineryMoneyMap.get(m.id) ?? { monthlyWork: [], totalHours: 0, totalMoney: 0, computedHourlyRate: 0 };
+      const agg = machineryMoneyMap.get(m.id) ?? { monthlyWork: [], totalHours: 0, totalMoney: 0, effectiveHourlyRate: 0 };
       const totalWithdrawals = machineryDistributedExpenses.get(m.id) ?? 0;
       const totalReceivable = agg.totalMoney - totalWithdrawals;
 
@@ -220,7 +242,7 @@ export async function POST(request: NextRequest) {
         machineryName: m.machineryName,
         plateNumber: m.plateNumber,
         driverName: m.driverName,
-        hourlyRate: round2(agg.computedHourlyRate),
+        hourlyRate: round2(agg.effectiveHourlyRate),
         dailyRate: m.dailyRate,
         contractorId: m.assignedContractorId,
         contractorName: m.assignedContractor?.contractorName ?? "",

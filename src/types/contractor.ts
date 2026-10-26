@@ -893,6 +893,8 @@ export interface MachineryWorkHours {
   contractorName: string | null;
   totalHours: number;
   hourlyRate: number;
+  /** Rate actually used to price the work (totalCost ÷ totalHours) so hours × rate = cost. */
+  effectiveHourlyRate?: number;
   dailyRate: number;
   monthlyRate: number;
   workHoursPerDay: number;
