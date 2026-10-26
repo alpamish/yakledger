@@ -6,6 +6,8 @@ import { contractorsApi, machineryApi } from '@/services/contractor-api';
 import type { Machinery, MachineryStatus, FuelType, ContractorType } from '@/types/contractor';
 import { MACHINERY_STATUS_LABELS, FUEL_TYPE_LABELS, CONTRACTOR_TYPE_LABELS } from '@/types/contractor';
 import { formatCurrency } from '@/lib/utils';
+import { round2 } from '@/lib/money';
+import { buildMachinerySummaryExcelData, type ReportItem } from '@/lib/machinery-summary-excel';
 import { fmtExportDate, fmtExportLabel } from '@/lib/format';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -49,6 +51,40 @@ interface MachineryReportsTabProps {
   companyName: string;
   hasPermission: (action: string) => boolean;
 }
+
+/** Column widths sized off the first rows of a sheet (matches the other exports). */
+function excelColWidths(rows: Array<Record<string, string | number>>): { wch: number }[] {
+  return Object.keys(rows[0] || {}).map((key) => ({
+    wch: Math.max(key.length, ...rows.map((row) => String(row[key]).length).slice(0, 20)) + 2,
+  }));
+}
+
+/** "Summary" sheet rows for the Machinery Summary workbook. */
+type MachinerySummarySheetRow = {
+  'Machinery Name': string;
+  'Driver': string;
+  'Plate Number': string;
+  'Hourly Rate': number | string;
+  'Contractor': string;
+  'Total Hours': number | string;
+  'Total Money (AFN)': number | string;
+  'Total Paid (AFN)': number | string;
+  'Total Receivable (AFN)': number | string;
+};
+
+/** One per-month sheet row: that month's work minus payments made in that month. */
+type MachineryMonthSheetRow = {
+  '#': number | string;
+  'Plate Number': string;
+  'Machinery Name': string;
+  'Contractor': string;
+  'Hours': number | string;
+  'Work Days': string;
+  'Price/Hour': number | string;
+  'Total Price (AFN)': number;
+  'Paid in Month (AFN)': number;
+  'Net Receivable (AFN)': number;
+};
 
 export default function MachineryReportsTab({
   companyName,
@@ -337,76 +373,79 @@ export default function MachineryReportsTab({
     setMachinerySummaryExcelLoading(true);
     try {
       const res = await contractorsApi.getFinancialReport({});
-      const reportData = res.data as Array<{
-        machineryName: string;
-        driverName: string | null;
-        plateNumber: string | null;
-        hourlyRate: number;
-        contractorName: string;
-        summary: { totalHours: number; totalMoney: number; totalWithdrawals: number; totalReceivable: number };
-        monthlyWork: Array<{ monthLabel: string; totalHours: number; totalWorkDays: number | null; pricePerHour: number; totalPrice: number }>;
-      }> | undefined;
+      const reportData = res.data as ReportItem[] | undefined;
       if (!reportData || !Array.isArray(reportData) || reportData.length === 0) {
         toast.error('No data available for machinery summary');
         return;
       }
 
+      const { months, monthlyRows, summaryRows } = buildMachinerySummaryExcelData(reportData);
       const wb = XLSX.utils.book_new();
 
-      const summaryRows = reportData.map((item) => ({
-        'Machinery Name': item.machineryName,
-        'Driver': item.driverName ?? '—',
-        'Plate Number': item.plateNumber ?? '—',
-        'Hourly Rate': item.hourlyRate,
-        'Contractor': item.contractorName ?? '—',
-        'Total Hours': item.summary.totalHours,
-        'Total Money (AFN)': item.summary.totalMoney,
-        'Total Withdrawals (AFN)': item.summary.totalWithdrawals,
-        'Total Receivable (AFN)': item.summary.totalReceivable,
+      // Summary sheet — per-machinery totals. Paid/Receivable are summed from
+      // the month sheets so the whole workbook reconciles.
+      const summarySheetRows: MachinerySummarySheetRow[] = summaryRows.map((r) => ({
+        'Machinery Name': r.machineryName,
+        'Driver': r.driverName,
+        'Plate Number': r.plateNumber,
+        'Hourly Rate': r.hourlyRate,
+        'Contractor': r.contractorName,
+        'Total Hours': r.totalHours,
+        'Total Money (AFN)': r.totalMoney,
+        'Total Paid (AFN)': r.totalPaid,
+        'Total Receivable (AFN)': r.totalReceivable,
       }));
-      const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
-      const summaryColWidths = Object.keys(summaryRows[0] || {}).map((key) => ({
-        wch: Math.max(key.length, ...summaryRows.map((row) => String(row[key as keyof typeof row]).length).slice(0, 20)) + 2,
-      }));
-      wsSummary['!cols'] = summaryColWidths;
+      summarySheetRows.push({
+        'Machinery Name': 'Grand Total',
+        'Driver': '—',
+        'Plate Number': '—',
+        'Hourly Rate': '—',
+        'Contractor': '—',
+        'Total Hours': round2(summaryRows.reduce((s, r) => s + r.totalHours, 0)),
+        'Total Money (AFN)': round2(summaryRows.reduce((s, r) => s + r.totalMoney, 0)),
+        'Total Paid (AFN)': round2(summaryRows.reduce((s, r) => s + r.totalPaid, 0)),
+        'Total Receivable (AFN)': round2(summaryRows.reduce((s, r) => s + r.totalReceivable, 0)),
+      });
+      const wsSummary = XLSX.utils.json_to_sheet(summarySheetRows);
+      wsSummary['!cols'] = excelColWidths(summarySheetRows);
       XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
 
-      const monthlyRows: Array<{
-        'Plate Number': string;
-        'Machinery Name': string;
-        Month: string;
-        Hours: number;
-        'Work Days': string;
-        'Price/Hour': number;
-        'Total Price (AFN)': number;
-        'Receivable (AFN)': number;
-      }> = [];
-      for (const item of reportData) {
-        const totalHours = item.summary.totalHours;
-        for (const m of item.monthlyWork) {
-          const monthReceivable = totalHours > 0
-            ? Math.round((m.totalHours / totalHours) * item.summary.totalReceivable * 100) / 100
-            : 0;
-          monthlyRows.push({
-            'Plate Number': item.plateNumber ?? '—',
-            'Machinery Name': item.machineryName,
-            Month: m.monthLabel,
-            Hours: m.totalHours,
-            'Work Days': m.totalWorkDays != null ? String(m.totalWorkDays) : '—',
-            'Price/Hour': m.pricePerHour,
-            'Total Price (AFN)': m.totalPrice,
-            'Receivable (AFN)': monthReceivable,
-          });
-        }
-      }
-      monthlyRows.sort((a, b) => a['Machinery Name'].localeCompare(b['Machinery Name']) || a['Month'].localeCompare(b['Month']));
-      if (monthlyRows.length > 0) {
-        const wsMonthly = XLSX.utils.json_to_sheet(monthlyRows);
-        const monthlyColWidths = Object.keys(monthlyRows[0] || {}).map((key) => ({
-          wch: Math.max(key.length, ...monthlyRows.map((row) => String(row[key as keyof typeof row]).length).slice(0, 20)) + 2,
+      // One sheet per month (chronological), replacing the old combined
+      // "Monthly Breakdown" sheet.
+      for (const month of months) {
+        const rows = monthlyRows
+          .filter((r) => r.monthKey === month.monthKey)
+          .sort((a, b) => a.machineryName.localeCompare(b.machineryName));
+        if (rows.length === 0) continue;
+
+        const monthSheetRows: MachineryMonthSheetRow[] = rows.map((r, i) => ({
+          '#': i + 1,
+          'Plate Number': r.plateNumber,
+          'Machinery Name': r.machineryName,
+          'Contractor': r.contractorName,
+          'Hours': r.hours,
+          'Work Days': r.workDays != null ? String(r.workDays) : '—',
+          'Price/Hour': r.pricePerHour,
+          'Total Price (AFN)': r.totalPrice,
+          'Paid in Month (AFN)': r.paid,
+          'Net Receivable (AFN)': r.net,
         }));
-        wsMonthly['!cols'] = monthlyColWidths;
-        XLSX.utils.book_append_sheet(wb, wsMonthly, 'Monthly Breakdown');
+        monthSheetRows.push({
+          '#': '',
+          'Plate Number': '',
+          'Machinery Name': 'Total',
+          'Contractor': '—',
+          'Hours': round2(rows.reduce((s, r) => s + r.hours, 0)),
+          'Work Days': '—',
+          'Price/Hour': '—',
+          'Total Price (AFN)': round2(rows.reduce((s, r) => s + r.totalPrice, 0)),
+          'Paid in Month (AFN)': round2(rows.reduce((s, r) => s + r.paid, 0)),
+          'Net Receivable (AFN)': round2(rows.reduce((s, r) => s + r.net, 0)),
+        });
+
+        const wsMonth = XLSX.utils.json_to_sheet(monthSheetRows);
+        wsMonth['!cols'] = excelColWidths(monthSheetRows);
+        XLSX.utils.book_append_sheet(wb, wsMonth, month.monthLabel);
       }
 
       XLSX.writeFile(wb, `machinery-summary-${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
