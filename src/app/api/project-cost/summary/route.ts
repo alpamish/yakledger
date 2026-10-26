@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope, approvedOnly } from "@/lib/access-control";
+import { computeTimesheetRevenue, resolveTimesheetHourlyRate } from "@/lib/contractor-rate";
+import { round2 } from "@/lib/money";
 
 export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "projectCost:view");
@@ -9,10 +11,14 @@ export async function GET(request: NextRequest) {
   const user = result.user;
 
   try {
-    const [expenseScope, fuelScope] = await Promise.all([
-      buildAccessScope(user, "expense"),
-      buildAccessScope(user, "fuelTransaction"),
-    ]);
+    const [expenseScope, fuelScope, machineryScope, machineryRateScope, timesheetScope] =
+      await Promise.all([
+        buildAccessScope(user, "expense"),
+        buildAccessScope(user, "fuelTransaction"),
+        buildAccessScope(user, "machinery"),
+        buildAccessScope(user, "machineryRate"),
+        buildAccessScope(user, "timesheet"),
+      ]);
 
     const scopedExpenses = (extra: Record<string, unknown> = {}) =>
       withScope({ ...approvedOnly(), ...extra }, expenseScope);
@@ -37,20 +43,69 @@ export async function GET(request: NextRequest) {
       total: f._sum.totalCost ?? 0,
     }));
 
-    // ── 2. Machinery Cost (timesheets only) ──────────────────────
+    // ── 2. Machinery Cost (approved timesheets only) ─────────────
+    // Same canonical model as the Work Hours / Machinery Summary reports:
+    // each timesheet bills at its linked rate tier, falling back to the
+    // machine's default tier and then the machine's own rates — cost is
+    // never 0 just because no tier is linked. Pending timesheets are not
+    // financially valid, so they are excluded here too (matching the
+    // Project Cost page), and every figure is access-scoped.
     const machineryList = await db.machinery.findMany({
-      select: { assignedContractorId: true },
+      where: withScope({}, machineryScope) as never,
+      select: {
+        id: true,
+        assignedContractorId: true,
+        hourlyRate: true,
+        dailyRate: true,
+        monthlyRate: true,
+        workHoursPerDay: true,
+        contractDaysPerMonth: true,
+      },
     });
     const machineryContractorIds = [
       ...new Set(machineryList.map((m) => m.assignedContractorId)),
     ];
+    const machineryById = new Map<string, (typeof machineryList)[number]>(
+      machineryList.map((m) => [m.id, m])
+    );
+
+    const machineryRates =
+      machineryList.length > 0
+        ? await db.machineryRate.findMany({
+            where: withScope(
+              { machineryId: { in: machineryList.map((m) => m.id) } },
+              machineryRateScope
+            ) as never,
+            select: {
+              id: true,
+              machineryId: true,
+              isDefault: true,
+              rateName: true,
+              hourlyRate: true,
+              dailyRate: true,
+              monthlyRate: true,
+              workHoursPerDay: true,
+              contractDaysPerMonth: true,
+            },
+          })
+        : [];
+    const ratesByMachinery = new Map<string, typeof machineryRates>();
+    for (const r of machineryRates) {
+      const list = ratesByMachinery.get(r.machineryId) ?? [];
+      list.push(r);
+      ratesByMachinery.set(r.machineryId, list);
+    }
 
     const machineryTimesheets = await db.timesheet.findMany({
-      where: { machineryId: { not: null } } as never,
+      where: withScope(
+        { ...approvedOnly(), machineryId: { not: null } },
+        timesheetScope
+      ) as never,
       select: {
         totalHours: true,
+        machineryId: true,
+        machineryRateId: true,
         contractorId: true,
-        machineryRate: { select: { hourlyRate: true } },
         contractor: { select: { contractorName: true } },
       },
     });
@@ -61,19 +116,28 @@ export async function GET(request: NextRequest) {
     > = {};
     for (const ts of machineryTimesheets) {
       const cId = ts.contractorId;
-      if (!cId) continue;
+      const mId = ts.machineryId;
+      if (!cId || !mId) continue;
       if (!machineryDetailMap[cId]) {
         machineryDetailMap[cId] = {
           name: ts.contractor?.contractorName ?? `Contractor ${cId.slice(0, 8)}`,
           totalHours: 0,
-          hourlyRate: ts.machineryRate?.hourlyRate ?? 0,
+          hourlyRate: 0,
           total: 0,
           paid: 0,
         };
       }
-      const hourlyRate = ts.machineryRate?.hourlyRate ?? 0;
+      const cost = computeTimesheetRevenue(
+        ts.totalHours,
+        resolveTimesheetHourlyRate(ts, ratesByMachinery.get(mId) ?? [], machineryById.get(mId) ?? null)
+      );
       machineryDetailMap[cId].totalHours += ts.totalHours;
-      machineryDetailMap[cId].total += ts.totalHours * hourlyRate;
+      machineryDetailMap[cId].total += cost;
+    }
+    // Effective rate (cost ÷ hours) so every row verifies by hand — a
+    // contractor's first timesheet's tier means nothing once tiers mix.
+    for (const d of Object.values(machineryDetailMap)) {
+      d.hourlyRate = d.totalHours > 0 ? round2(d.total / d.totalHours) : 0;
     }
 
     // Add paid amounts from expenses
@@ -94,13 +158,15 @@ export async function GET(request: NextRequest) {
     const machineryDetails = Object.values(machineryDetailMap)
       .map((d) => ({
         ...d,
-        unpaid: Math.max(0, d.total - d.paid),
+        totalHours: round2(d.totalHours),
+        total: round2(d.total),
+        unpaid: Math.max(0, round2(d.total - d.paid)),
       }))
       .filter((d) => d.total > 0);
 
-    const totalMachinery = machineryDetails.reduce((s, d) => s + d.total, 0);
-    const machineryPaid = machineryDetails.reduce((s, d) => s + d.paid, 0);
-    const machineryRemaining = Math.max(0, totalMachinery - machineryPaid);
+    const totalMachinery = round2(machineryDetails.reduce((s, d) => s + d.total, 0));
+    const machineryPaid = round2(machineryDetails.reduce((s, d) => s + d.paid, 0));
+    const machineryRemaining = Math.max(0, round2(totalMachinery - machineryPaid));
 
     // ── 3. Employee Salaries ─────────────────────────────────────
     const allEmployees = await db.employee.findMany({

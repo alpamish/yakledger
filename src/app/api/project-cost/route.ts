@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope, approvedOnly } from "@/lib/access-control";
+import { computeTimesheetRevenue, resolveTimesheetHourlyRate } from "@/lib/contractor-rate";
 import { CATEGORY_LABELS, CATEGORY_COLORS } from "@/types/expense";
 import { PROJECT_COST_COLORS, FUEL_TYPE_LABELS } from "@/types/project-cost";
 import type {
@@ -69,7 +70,7 @@ export async function GET(request: NextRequest) {
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
 
-    const [expenseScope, fuelScope, timesheetScope, cashScope, assetScope, employeeScope, attendanceScope, machineryScope] =
+    const [expenseScope, fuelScope, timesheetScope, cashScope, assetScope, employeeScope, attendanceScope, machineryScope, machineryRateScope] =
       await Promise.all([
         buildAccessScope(user, "expense"),
         buildAccessScope(user, "fuelTransaction"),
@@ -79,6 +80,7 @@ export async function GET(request: NextRequest) {
         buildAccessScope(user, "employee"),
         buildAccessScope(user, "attendance"),
         buildAccessScope(user, "machinery"),
+        buildAccessScope(user, "machineryRate"),
       ]);
 
     const dateFilter = buildDateFilter(dateFrom, dateTo, "expenseDate");
@@ -93,6 +95,28 @@ export async function GET(request: NextRequest) {
     const scopedCash = (extra: Record<string, unknown> = {}) =>
       withScope({ ...approvedOnly(), ...cashDateFilter, ...extra }, cashScope);
 
+    // Machinery first — its contractor ids and rate fields are needed to
+    // de-duplicate the contractor section and to price timesheets below.
+    const machineryList = await db.machinery.findMany({
+      where: withScope({}, machineryScope) as never,
+      select: {
+        id: true,
+        assignedContractorId: true,
+        hourlyRate: true,
+        dailyRate: true,
+        monthlyRate: true,
+        workHoursPerDay: true,
+        contractDaysPerMonth: true,
+      },
+    });
+    const machineryContractorIds = [
+      ...new Set(
+        machineryList
+          .map((m) => m.assignedContractorId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+
     const [
       totalExpAgg,
       salaryAgg,
@@ -106,7 +130,6 @@ export async function GET(request: NextRequest) {
       allTimesheets,
       activeEmps,
       attendanceRecs,
-      machineryList,
       rawExpenses,
       rawFuelPurchases,
     ] = await Promise.all([
@@ -117,8 +140,13 @@ export async function GET(request: NextRequest) {
         _sum: { amount: true },
       }),
 
+      // Non-machinery contractors only — machinery contractors are already
+      // counted in the Machinery Cost section (their payments used to be
+      // double-counted across both sections).
       db.expense.aggregate({
-        where: scopedExpenses({ paidToContractorId: { not: null } }) as never,
+        where: scopedExpenses({
+          paidToContractorId: { not: null, notIn: machineryContractorIds },
+        }) as never,
         _sum: { amount: true },
       }),
 
@@ -156,8 +184,8 @@ export async function GET(request: NextRequest) {
           totalHours: true,
           date: true,
           machineryId: true,
+          machineryRateId: true,
           contractorId: true,
-          machineryRate: { select: { hourlyRate: true } },
         },
       }),
 
@@ -177,11 +205,6 @@ export async function GET(request: NextRequest) {
           attendanceScope
         ) as never,
         select: { employeeId: true, status: true, date: true },
-      }),
-
-      db.machinery.findMany({
-        where: withScope({}, machineryScope) as never,
-        select: { assignedContractorId: true },
       }),
 
       db.expense.findMany({
@@ -207,9 +230,6 @@ export async function GET(request: NextRequest) {
     const totalExpensesAmount = totalExpAgg._sum.amount ?? 0;
 
     // ── 2. Machinery Cost ────────────────────────────────────────
-    const machineryContractorIds = [
-      ...new Set(machineryList.map((m) => m.assignedContractorId)),
-    ];
     let machineryPaid = 0;
     if (machineryContractorIds.length > 0) {
       const paidResult = await db.expense.aggregate({
@@ -219,11 +239,59 @@ export async function GET(request: NextRequest) {
       machineryPaid = paidResult._sum.amount ?? 0;
     }
 
-    const machineryTimesheets = allTimesheets.filter((ts) => ts.machineryId);
-    const machineryComputedCost = machineryTimesheets.reduce((sum, ts) => {
-      const hourlyRate = ts.machineryRate?.hourlyRate ?? 0;
-      return sum + ts.totalHours * hourlyRate;
-    }, 0);
+    // Canonical linked-tier pricing (same as Work Hours / Machinery Summary /
+    // Cost Summary): load ALL rate tiers for the machines involved and price
+    // every timesheet individually — linked tier, else the machine's default
+    // tier, else the machine's own rates. Per-sheet round2 so every report
+    // ties out to the afghani.
+    const allMachineryIds = [
+      ...new Set(
+        allTimesheets
+          .map((ts) => ts.machineryId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+    const allRates = allMachineryIds.length > 0
+      ? await db.machineryRate.findMany({
+          where: withScope({ machineryId: { in: allMachineryIds } }, machineryRateScope) as never,
+          select: {
+            id: true,
+            machineryId: true,
+            isDefault: true,
+            rateName: true,
+            hourlyRate: true,
+            dailyRate: true,
+            monthlyRate: true,
+            workHoursPerDay: true,
+            contractDaysPerMonth: true,
+          },
+        })
+      : [];
+    const ratesByMachinery = new Map<string, typeof allRates>();
+    for (const r of allRates) {
+      const list = ratesByMachinery.get(r.machineryId) ?? [];
+      list.push(r);
+      ratesByMachinery.set(r.machineryId, list);
+    }
+    const machineryById = new Map<string, (typeof machineryList)[number]>(
+      machineryList.map((m) => [m.id, m])
+    );
+    const pricedTimesheets = allTimesheets.map((ts) => ({
+      ...ts,
+      cost: ts.machineryId
+        ? computeTimesheetRevenue(
+            ts.totalHours,
+            resolveTimesheetHourlyRate(
+              ts,
+              ratesByMachinery.get(ts.machineryId) ?? [],
+              machineryById.get(ts.machineryId) ?? null
+            )
+          )
+        : 0,
+    }));
+    const machineryComputedCost = pricedTimesheets
+      .filter((ts) => ts.machineryId)
+      .reduce((sum, ts) => sum + ts.cost, 0);
     const machineryUnpaid = Math.max(0, machineryComputedCost - machineryPaid);
     const machineryTotal = machineryPaid + machineryUnpaid;
 
@@ -252,12 +320,13 @@ export async function GET(request: NextRequest) {
     const salaryUnpaid = Math.max(0, totalEarnedSalary - salaryPaid);
     const salaryTotal = salaryPaid + salaryUnpaid;
 
-    // ── 4. Contractor Payments ───────────────────────────────────
+    // ── 4. Contractor Payments (non-machinery only) ──────────────
+    // Machinery contractors' payments/earnings are counted in section 2 —
+    // including them here used to double-count them in the pie chart.
     const contractorPaid = contractorAgg._sum.amount ?? 0;
-    const contractorComputedCost = allTimesheets.reduce((sum, ts) => {
-      const hourlyRate = ts.machineryRate?.hourlyRate ?? 0;
-      return sum + ts.totalHours * hourlyRate;
-    }, 0);
+    const contractorComputedCost = pricedTimesheets
+      .filter((ts) => !ts.machineryId)
+      .reduce((sum, ts) => sum + ts.cost, 0);
     const contractorRemaining = Math.max(0, contractorComputedCost - contractorPaid);
     const contractorTotal = contractorPaid + contractorRemaining;
 
@@ -313,7 +382,8 @@ export async function GET(request: NextRequest) {
       .filter((d) => d.total > 0);
 
     const machineryDetailMap: Record<string, ProjectCostDetail> = {};
-    for (const ts of machineryTimesheets) {
+    for (const ts of pricedTimesheets) {
+      if (!ts.machineryId) continue;
       const cId = ts.contractorId;
       if (!cId) continue;
       if (!machineryDetailMap[cId]) {
@@ -326,8 +396,7 @@ export async function GET(request: NextRequest) {
           total: 0,
         };
       }
-      const hourlyRate = ts.machineryRate?.hourlyRate ?? 0;
-      machineryDetailMap[cId].total += ts.totalHours * hourlyRate;
+      machineryDetailMap[cId].total += ts.cost;
     }
     for (const exp of rawExpenses) {
       if (!exp.paidToContractorId) continue;
@@ -340,11 +409,15 @@ export async function GET(request: NextRequest) {
           total: 0,
         };
       }
+      // Payments reduce what is unpaid — they are NOT added to the total
+      // (they used to be, inflating total by paid for every contractor).
       machineryDetailMap[exp.paidToContractorId].paid += exp.amount;
-      machineryDetailMap[exp.paidToContractorId].total += exp.amount;
     }
     for (const key of Object.keys(machineryDetailMap)) {
       const d = machineryDetailMap[key];
+      // Floor the total at paid so detail rows still sum to the top-level
+      // paid + max(0, earned − paid) figure.
+      d.total = Math.max(d.total, d.paid);
       d.unpaid = Math.max(0, d.total - d.paid);
     }
     const machineryDetails = Object.values(machineryDetailMap).filter((d) => d.total > 0);
@@ -352,6 +425,7 @@ export async function GET(request: NextRequest) {
     const contractorDetailMap: Record<string, ProjectCostDetail> = {};
     for (const exp of rawExpenses) {
       if (!exp.paidToContractorId) continue;
+      if (machineryContractorIds.includes(exp.paidToContractorId)) continue;
       if (!contractorDetailMap[exp.paidToContractorId]) {
         contractorDetailMap[exp.paidToContractorId] = {
           name: exp.paidToContractor?.contractorName ?? `Contractor ${exp.paidToContractorId.slice(0, 8)}`,
@@ -362,7 +436,8 @@ export async function GET(request: NextRequest) {
       }
       contractorDetailMap[exp.paidToContractorId].paid += exp.amount;
     }
-    for (const ts of allTimesheets) {
+    for (const ts of pricedTimesheets) {
+      if (ts.machineryId) continue;
       const cId = ts.contractorId;
       if (!cId) continue;
       if (!contractorDetailMap[cId]) {
@@ -373,11 +448,11 @@ export async function GET(request: NextRequest) {
           total: 0,
         };
       }
-      const hourlyRate = ts.machineryRate?.hourlyRate ?? 0;
-      contractorDetailMap[cId].total += ts.totalHours * hourlyRate;
+      contractorDetailMap[cId].total += ts.cost;
     }
     for (const key of Object.keys(contractorDetailMap)) {
       const d = contractorDetailMap[key];
+      d.total = Math.max(d.total, d.paid);
       d.unpaid = Math.max(0, d.total - d.paid);
     }
     const contractorDetails = Object.values(contractorDetailMap).filter((d) => d.total > 0);
@@ -432,21 +507,15 @@ export async function GET(request: NextRequest) {
       (f) => new Date(f.date),
       (f) => f.totalCost!
     );
-    const machineryMonthMap = groupByMonth(
-      machineryTimesheets as { date: Date; totalHours: number; machineryRate?: { hourlyRate: number } | null }[],
+    const machineryMonthMap = groupByMonth<{ date: Date; cost: number }>(
+      pricedTimesheets.filter((ts) => ts.machineryId),
       (ts) => new Date(ts.date),
-      (ts) => {
-        const hourlyRate = ts.machineryRate?.hourlyRate ?? 0;
-        return ts.totalHours * hourlyRate;
-      }
+      (ts) => ts.cost
     );
-    const contractorMonthMap = groupByMonth(
-      allTimesheets as { date: Date; totalHours: number; machineryRate?: { hourlyRate: number } | null }[],
+    const contractorMonthMap = groupByMonth<{ date: Date; cost: number }>(
+      pricedTimesheets.filter((ts) => !ts.machineryId),
       (ts) => new Date(ts.date),
-      (ts) => {
-        const hourlyRate = ts.machineryRate?.hourlyRate ?? 0;
-        return ts.totalHours * hourlyRate;
-      }
+      (ts) => ts.cost
     );
 
     const months = getMonthRange(6);
