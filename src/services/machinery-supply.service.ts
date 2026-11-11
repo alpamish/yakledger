@@ -94,6 +94,25 @@ export interface SupplyIssueRow extends Record<string, unknown> {
  * cost; a deductible supply gets a PENDING settlement at that snapshot cost.
  */
 export async function issueMachinerySupply(input: SupplyIssueInput, userId: string) {
+  // Idempotent replay: the ISSUE transaction carries the key, so a retried
+  // submission returns the supply already created instead of issuing twice.
+  if (input.idempotencyKey) {
+    const replayed = await db.stockTransaction.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      select: { id: true },
+    });
+    if (replayed) {
+      const supply = await db.machinerySupply.findFirst({
+        where: { stockTransactionId: replayed.id },
+      });
+      if (supply) return supply;
+      throw new InventoryError(
+        "A stock transaction with this idempotency key already exists",
+        409
+      );
+    }
+  }
+
   return db.$transaction(async (tx) => {
     const machine = await tx.machinery.findUnique({
       where: { id: input.machineryId },
@@ -141,6 +160,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
       type: "ISSUE",
       direction: -1,
       createdBy: userId,
+      idempotencyKey: input.idempotencyKey ?? null,
     });
 
     // 2. The supply record freezes the value at the issue-time average.

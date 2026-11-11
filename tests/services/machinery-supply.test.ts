@@ -565,3 +565,34 @@ describe("machinery supply installation", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("machinery supply idempotency", () => {
+  it("replays the same idempotency key instead of double-issuing", async () => {
+    const key = "p3-idem-supply-0001";
+    const before = await db.inventoryBalance.findUnique({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+
+    const first = await issue(2, { idempotencyKey: key });
+    const second = await issue(2, { idempotencyKey: key });
+
+    // The retried request returns the original supply, it does not post again.
+    expect(second.id).toBe(first.id);
+    expect(second.supplyNumber).toBe(first.supplyNumber);
+
+    expect(await db.stockTransaction.count({ where: { idempotencyKey: key } })).toBe(1);
+
+    const after = await db.inventoryBalance.findUnique({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(after?.quantity).toBe(round2((before?.quantity ?? 0) - 2));
+  });
+
+  it("creates exactly one settlement even when the issue is replayed", async () => {
+    const key = "p3-idem-supply-0002";
+    const first = await issue(1, { idempotencyKey: key });
+    await issue(1, { idempotencyKey: key });
+
+    expect(await db.supplySettlement.count({ where: { machinerySupplyId: first.id } })).toBe(1);
+  });
+});
