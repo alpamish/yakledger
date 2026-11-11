@@ -18,6 +18,7 @@ import {
   BadgeCheck,
   Wallet,
   Droplets,
+  Boxes,
 } from 'lucide-react';
 
 import {
@@ -38,7 +39,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { usePermissions } from '@/hooks/use-permissions';
 import Image from 'next/image';
 
-export type NavSection = 'dashboard' | 'projectCost' | 'expenses' | 'employees' | 'payroll' | 'wallets' | 'contractors' | 'timesheets' | 'fuelUsage' | 'fuelStock' | 'machinery' | 'reports' | 'cashAdvance' | 'approvals' | 'settings' | 'assets' | 'users';
+export type NavSection = 'dashboard' | 'projectCost' | 'expenses' | 'employees' | 'payroll' | 'wallets' | 'contractors' | 'timesheets' | 'fuelUsage' | 'fuelStock' | 'machinery' | 'reports' | 'cashAdvance' | 'approvals' | 'settings' | 'assets' | 'inventory' | 'users';
 
 interface NavItem {
   id: NavSection;
@@ -66,6 +67,7 @@ const allNavItems: NavItem[] = [
   { id: 'fuelStock', label: 'Fuel Stock', icon: Droplets, permission: 'fuelUsage:view', group: 'operations' },
   { id: 'machinery', label: 'Machinery', icon: Truck, permission: 'machinery:view', group: 'operations' },
   { id: 'assets', label: 'Assets', icon: Package, permission: 'assets:view', group: 'operations' },
+  { id: 'inventory', label: 'Inventory', icon: Boxes, permission: 'inventory:view', group: 'operations' },
 
   { id: 'approvals', label: 'Approvals', icon: BadgeCheck, permission: 'expenses:approve', group: 'system' },
   { id: 'settings', label: 'Settings', icon: Settings, permission: 'settings:view', group: 'system' },

@@ -41,6 +41,7 @@ const sectionTitles: Record<NavSection, string> = {
   fuelStock: 'Fuel Stock',
   machinery: 'Machinery',
   assets: 'Assets',
+  inventory: 'Inventory',
   cashAdvance: 'Cash & Advances',
   approvals: 'Approvals',
   reports: 'Reports',

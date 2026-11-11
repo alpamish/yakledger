@@ -46,7 +46,7 @@ export type { Role };
 
 export const MODULES = [
   "dashboard", "projectCost", "expenses", "employees", "contractors",
-  "timesheets", "fuelUsage", "machinery", "assets",
+  "timesheets", "fuelUsage", "machinery", "assets", "inventory",
   "cashAdvance", "wallets", "reports", "settings", "users",
 ] as const;
 export type Module = (typeof MODULES)[number];

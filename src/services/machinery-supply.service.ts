@@ -1,0 +1,685 @@
+/**
+ * Machinery supplies service (Phase 3).
+ *
+ * Supply issue workflow: an ISSUE StockTransaction (stock leaves the store)
+ * + a MachinerySupply record (machine, purpose, settlement treatment),
+ * atomically. A deductible supply creates exactly ONE SupplySettlement
+ * (machinerySupplyId unique); free supplies never reduce contractor payable
+ * but keep their company cost. Reversal restores stock, flips the supply,
+ * and reverses the settlement — blocked while a claim still depends on it.
+ *
+ * Money: InventoryBalance stores minor units; settlements stay minor
+ * (`amountMinor`); ContractorDeduction remains legacy Float — conversion
+ * happens exactly once at claim-application time, via fromMinor + round2.
+ */
+import { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+import { generateBusinessNumber } from "@/lib/business-number";
+import { SUPPLY_NUMBER, STOCK_NUMBER } from "@/lib/inventory-number";
+import { applyMovement } from "@/services/stock-transaction.service";
+import { InventoryError } from "@/services/inventory.service";
+import { fromMinor, round2 } from "@/lib/money";
+import z from "zod";
+
+export { InventoryError };
+
+type Tx = Prisma.TransactionClient;
+
+export const SUPPLY_TYPES = ["OIL", "FILTER", "SPARE_PART", "OTHER"] as const;
+export type SupplyType = (typeof SUPPLY_TYPES)[number];
+
+export const SUPPLY_PURPOSES = ["TOPUP", "SCHEDULED_REPLACEMENT", "REPAIR", "OTHER"] as const;
+export type SupplyPurpose = (typeof SUPPLY_PURPOSES)[number];
+
+export const SETTLEMENT_METHODS = ["DEDUCT_FROM_CONTRACTOR", "FREE_COMPANY_SUPPLIED"] as const;
+export type SettlementMethod = (typeof SETTLEMENT_METHODS)[number];
+
+export const METER_TYPES = ["HOURS", "KM"] as const;
+export const INTERVAL_UNITS = ["HOURS", "KM", "DAYS"] as const;
+
+function audit(
+  tx: Tx,
+  userId: string,
+  action: string,
+  entity: string,
+  entityId: string | null,
+  details: string
+) {
+  return tx.auditLog.create({ data: { action, entity, entityId, details, userId } });
+}
+
+// ── validation ───────────────────────────────────────────────────────────────
+
+export const supplyIssueSchema = z.object({
+  itemId: z.string().min(1, "Item is required"),
+  warehouseId: z.string().min(1, "Warehouse is required"),
+  machineryId: z.string().min(1, "Machinery is required"),
+  quantity: z.number().positive("Quantity must be greater than zero").max(1_000_000_000),
+  supplyType: z.enum(SUPPLY_TYPES),
+  purpose: z.enum(SUPPLY_PURPOSES).default("TOPUP"),
+  settlementMethod: z.enum(SETTLEMENT_METHODS),
+  idempotencyKey: z.string().min(8).max(120).nullish(),
+  issueDate: z.string().nullish(), // ISO date; defaults to now
+  projectId: z.string().max(120).nullish(),
+  workOrderRef: z.string().max(120).nullish(),
+  notes: z.string().max(1000).nullish(),
+});
+export type SupplyIssueInput = z.infer<typeof supplyIssueSchema>;
+
+export const installationSchema = z.object({
+  machinerySupplyId: z.string().min(1, "Supply is required"),
+  installDate: z.string(),
+  meterReading: z.number().min(0, "Meter reading cannot be negative"),
+  meterType: z.enum(METER_TYPES).default("HOURS"),
+  expectedIntervalValue: z.number().min(0).max(1_000_000).nullish(),
+  expectedIntervalUnit: z.enum(INTERVAL_UNITS).nullish(),
+  technician: z.string().max(120).nullish(),
+  workOrderRef: z.string().max(120).nullish(),
+  notes: z.string().max(1000).nullish(),
+});
+export type InstallationInput = z.infer<typeof installationSchema>;
+
+// ── supply issue ─────────────────────────────────────────────────────────────
+
+export interface SupplyIssueRow extends Record<string, unknown> {
+  supplyNumber: string;
+  machineryId: string;
+  itemId: string;
+  quantity: number;
+  settlementStatus: string;
+}
+
+/**
+ * Issue stock to a machine. Stock leaves the warehouse at the moving-average
+ * cost; a deductible supply gets a PENDING settlement at that snapshot cost.
+ */
+export async function issueMachinerySupply(input: SupplyIssueInput, userId: string) {
+  return db.$transaction(async (tx) => {
+    const machine = await tx.machinery.findUnique({
+      where: { id: input.machineryId },
+      select: { id: true, machineryName: true, ownershipType: true, assignedContractorId: true, status: true },
+    });
+    if (!machine) throw new InventoryError("Machinery not found", 404);
+    if (machine.status === "ARCHIVED") throw new InventoryError("Machinery is archived", 400);
+
+    // Company-owned machinery: no contractor settlement possible (plan §5.5).
+    const isCompanyMachine = machine.ownershipType === "COMPANY";
+    let settlementMethod = input.settlementMethod;
+    let contractorId: string | null = machine.assignedContractorId;
+    if (isCompanyMachine) {
+      if (input.settlementMethod === "DEDUCT_FROM_CONTRACTOR") {
+        throw new InventoryError(
+          "Deduct-from-contractor is not applicable to company-owned machinery — record it as free company supplied",
+          400
+        );
+      }
+      contractorId = null;
+    } else if (!machine.assignedContractorId) {
+      throw new InventoryError("Machinery has no assigned contractor", 400);
+    }
+
+    const item = await tx.inventoryItem.findUnique({
+      where: { id: input.itemId },
+      select: { itemCode: true, name: true },
+    });
+    if (!item) throw new InventoryError("Item not found", 404);
+
+    const balance = await tx.inventoryBalance.findUnique({
+      where: { itemId_warehouseId: { itemId: input.itemId, warehouseId: input.warehouseId } },
+      select: { avgUnitCostMinor: true },
+    });
+    const issueDate = input.issueDate ? new Date(input.issueDate) : new Date();
+
+    // 1. Stock leaves the store (no cost signal — moving average preserved).
+    const txnNumber = await generateBusinessNumber(tx, STOCK_NUMBER);
+    const stockTxn = await applyMovement(tx, {
+      itemId: input.itemId,
+      warehouseId: input.warehouseId,
+      quantity: input.quantity,
+      remarks: `Machinery supply for ${machine.machineryName}: ${input.notes ?? ""}`.trim(),
+      referenceDoc: input.workOrderRef ?? null,
+      type: "ISSUE",
+      direction: -1,
+      createdBy: userId,
+    });
+
+    // 2. The supply record freezes the value at the issue-time average.
+    const unitCostMinor = balance?.avgUnitCostMinor ?? 0;
+    const supplyNumber = await generateBusinessNumber(tx, SUPPLY_NUMBER);
+    const settlementStatus = isCompanyMachine ? "NOT_APPLICABLE" : "PENDING";
+
+    const supply = await tx.machinerySupply.create({
+      data: {
+        supplyNumber,
+        stockTransactionId: stockTxn.id,
+        machineryId: machine.id,
+        contractorId,
+        itemId: input.itemId,
+        warehouseId: input.warehouseId,
+        quantity: input.quantity,
+        unitCostMinor,
+        totalCostMinor: Math.round(input.quantity * unitCostMinor),
+        supplyType: input.supplyType,
+        purpose: input.purpose,
+        settlementMethod,
+        settlementStatus,
+        issueDate,
+        projectId: input.projectId ?? null,
+        workOrderRef: input.workOrderRef ?? null,
+        notes: input.notes ?? null,
+        createdBy: userId,
+      },
+    });
+
+    // 3. Deductable ⇒ exactly one pending settlement at the issue cost.
+    if (!isCompanyMachine && settlementMethod === "DEDUCT_FROM_CONTRACTOR") {
+      await tx.supplySettlement.create({
+        data: {
+          machinerySupplyId: supply.id,
+          machineryId: machine.id,
+          contractorId,
+          amountMinor: supply.totalCostMinor,
+          status: "PENDING",
+          createdBy: userId,
+        },
+      });
+    }
+
+    await audit(
+      tx,
+      userId,
+      "CREATE",
+      "MachinerySupply",
+      supply.id,
+      `Issued ${supply.supplyNumber}: ${input.quantity} × ${item.itemCode} → ${machine.machineryName}` +
+        ` (${settlementMethod}); stock ${txnNumber}`
+    );
+
+    return supply;
+  }).catch((e) => {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      throw new InventoryError("Duplicate supply submission (idempotency conflict)", 409);
+    }
+    throw e;
+  });
+}
+
+/**
+ * Reverse a machinery supply (orchestrator — see the phase comments):
+ *   1. Guards: ACTIVE supply, no locked deduction on a non-draft claim.
+ *   2. Ledger reversal (own transaction) restores the stock and flips the
+ *      source ISSUE StockTransaction to REVERSED.
+ *   3. finalize creates the reversing MachinerySupply row, flips the supply
+ *      and settlement statuses, and retires the draft-claim deduction.
+ * Deduction-integrity rule (plan §7.10-11): applied deductions on claims past
+ * DRAFT block the reversal; the claim must be corrected first.
+ */
+export async function reverseMachinerySupply(supplyId: string, reason: string, userId: string) {
+  if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
+
+  // Phase 1 — guards (read-only).
+  const supply = await db.machinerySupply.findUnique({
+    where: { id: supplyId },
+    include: { settlements: true },
+  });
+  if (!supply) throw new InventoryError("Supply not found", 404);
+  if (supply.status !== "ACTIVE") {
+    throw new InventoryError(`${supply.supplyNumber} is already reversed`, 409);
+  }
+  const settlement = supply.settlements[0];
+  if (settlement?.claimId && settlement.status === "APPLIED") {
+    const claim = await db.contractorClaim.findUnique({
+      where: { id: settlement.claimId },
+      select: { claimNumber: true, status: true },
+    });
+    if (claim && claim.status !== "DRAFT") {
+      throw new InventoryError(
+        `Cannot reverse: this supply is deducted on claim ${claim.claimNumber} (${claim.status}). ` +
+          "Remove the deduction from the draft claim first.",
+        409
+      );
+    }
+  }
+
+  // Phase 2 — stock returns to the store via the guarded ledger reversal.
+  const { reverseStockTransaction } = await import("@/services/stock-transaction.service");
+  const { original: reversedTxn, reversal: stockReversal } = await reverseStockTransaction(
+    supply.stockTransactionId,
+    `Machinery supply reversal: ${reason}`,
+    userId
+  );
+
+  // Phase 3 — bookkeeping.
+  const finalized = await finalizeMachinerySupplyReversal(supplyId, reason, userId, stockReversal.id);
+  return { ...finalized, stockTxnReversed: reversedTxn.txnNumber, stockReversal: stockReversal.txnNumber };
+}
+
+async function finalizeMachinerySupplyReversal(supplyId: string, reason: string, userId: string, stockReversalTxnId: string) {
+  return db.$transaction(async (tx) => {
+    const supply = await tx.machinerySupply.findUnique({
+      where: { id: supplyId },
+      include: { settlements: true },
+    });
+    if (!supply) throw new InventoryError("Supply not found", 404);
+    if (supply.status !== "ACTIVE") {
+      throw new InventoryError(`${supply.supplyNumber} was reversed concurrently`, 409);
+    }
+
+    const settlement = supply.settlements[0];
+    const reversalNumber = await generateBusinessNumber(tx, SUPPLY_NUMBER);
+    const reversed = await tx.machinerySupply.create({
+      data: {
+        supplyNumber: reversalNumber,
+        // Points at the stock REVERSAL transaction (unique-satisfied: the
+        // original owns the ISSUE txn). Informational linkage only.
+        stockTransactionId: stockReversalTxnId,
+        machineryId: supply.machineryId,
+        contractorId: supply.contractorId,
+        itemId: supply.itemId,
+        warehouseId: supply.warehouseId,
+        quantity: supply.quantity,
+        unitCostMinor: supply.unitCostMinor,
+        totalCostMinor: supply.totalCostMinor,
+        supplyType: supply.supplyType,
+        purpose: supply.purpose,
+        settlementMethod: supply.settlementMethod,
+        settlementStatus: supply.settlementStatus === "NOT_APPLICABLE" ? "NOT_APPLICABLE" : "REVERSED",
+        issueDate: new Date(),
+        projectId: supply.projectId,
+        workOrderRef: supply.workOrderRef,
+        notes: `Reversal of ${supply.supplyNumber}: ${reason}`,
+        status: "REVERSED",
+        reversalOfId: supply.id,
+        createdBy: userId,
+      },
+    });
+
+    await tx.machinerySupply.update({
+      where: { id: supply.id },
+      data: { status: "REVERSED", settlementStatus: supply.settlementStatus === "NOT_APPLICABLE" ? "NOT_APPLICABLE" : "REVERSED" },
+    });
+
+    if (settlement) {
+      await tx.supplySettlement.update({
+        where: { id: settlement.id },
+        data: { status: "REVERSED" },
+      });
+      // If the deduction was applied to a draft claim, retire it there too.
+      if (settlement.claimId) {
+        const deduction = await tx.contractorDeduction.findFirst({
+          where: { supplySettlementId: settlement.id, claimId: settlement.claimId },
+        });
+        if (deduction) {
+          const claim = await tx.contractorClaim.findUnique({ where: { id: settlement.claimId }, select: { status: true, claimNumber: true } });
+          if (claim?.status !== "DRAFT") {
+            throw new InventoryError(
+              `Cannot reverse: the deduction is locked on claim ${claim?.claimNumber} (${claim?.status})`,
+              409
+            );
+          }
+          await tx.contractorDeduction.delete({ where: { id: deduction.id } });
+          const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
+          await recomputeClaimTotals(settlement.claimId, tx);
+        }
+      }
+    }
+
+    await audit(
+      tx,
+      userId,
+      "REVERSE",
+      "MachinerySupply",
+      supply.id,
+      `Reversed ${supply.supplyNumber} with ${reversed.supplyNumber}: ${reason} (ledger reversal ${stockReversalTxnId})`
+    );
+
+    return { original: { ...supply, status: "REVERSED", settlementStatus: "REVERSED" }, reversal: reversed };
+  }).catch((e) => {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      throw new InventoryError("This supply has already been reversed", 409);
+    }
+    throw e;
+  });
+}
+
+// ── settlement lifecycle ─────────────────────────────────────────────────────
+
+/**
+ * Settlement flow per plan §13(5): the PENDING adjustment exists from the
+ * moment of issue; a single act — applying it to a DRAFT claim — is the
+ * approval/materialization step (PENDING → APPLIED). The claim's approval
+ * and posting flips applied settlements to POSTED (hooked in
+ * contractor-claim.service.approveAndPostClaim).
+ */
+
+/**
+ * Materialize a PENDING settlement as a deduction on a DRAFT claim.
+ * Duplicate-safe: machinerySupplyId is unique on the settlement and the
+ * settlement→claim link is set in the same transaction.
+ */
+export async function applySettlementToClaim(settlementId: string, claimId: string, userId: string) {
+  return db.$transaction(async (tx) => {
+    const settlement = await tx.supplySettlement.findUnique({
+      where: { id: settlementId },
+      include: { supply: { include: { machinery: { select: { machineryName: true } } } } },
+    });
+    if (!settlement) throw new InventoryError("Settlement not found", 404);
+    if (settlement.status !== "PENDING") {
+      throw new InventoryError(`Settlement is ${settlement.status}, not pending`, 409);
+    }
+
+    const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
+    if (!claim) throw new InventoryError("Claim not found", 404);
+    if (claim.status !== "DRAFT") {
+      throw new InventoryError("Supply deductions can only be added while the claim is a draft", 409);
+    }
+    if (claim.contractorId !== settlement.contractorId) {
+      throw new InventoryError(
+        "This supply belongs to a different contractor than the claim",
+        400
+      );
+    }
+
+    const amount = round2(fromMinor(settlement.amountMinor));
+    const supply = settlement.supply;
+    const description = `Machinery supply ${supply.supplyNumber}: ${supply.quantity} × ${supply.itemId}` +
+      ` (${supply.machinery.machineryName})`;
+
+    await tx.contractorDeduction.create({
+      data: {
+        claimId,
+        type: "MATERIALS",
+        description,
+        amount,
+        appliedBy: userId,
+        supplySettlementId: settlement.id,
+      },
+    });
+    await tx.supplySettlement.update({
+      where: { id: settlement.id },
+      data: { status: "APPLIED", claimId, appliedAt: new Date() },
+    });
+    await tx.machinerySupply.update({
+      where: { id: settlement.machinerySupplyId },
+      data: { settlementStatus: "APPLIED" },
+    });
+
+    const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
+    const updated = await recomputeClaimTotals(claimId, tx);
+
+    await audit(
+      tx,
+      userId,
+      "APPLY",
+      "SupplySettlement",
+      settlement.id,
+      `Applied machinery supply deduction ${description} (AFN ${amount}) to claim ${claim.claimNumber}`
+    );
+
+    return updated;
+  });
+}
+
+/** Detach an APPLIED settlement from its draft claim (both draft-only). */
+export async function removeSettlementFromClaim(settlementId: string, userId: string) {
+  return db.$transaction(async (tx) => {
+    const settlement = await tx.supplySettlement.findUnique({ where: { id: settlementId } });
+    if (!settlement) throw new InventoryError("Settlement not found", 404);
+    if (settlement.status !== "APPLIED" || !settlement.claimId) {
+      throw new InventoryError("Settlement is not applied to a claim", 409);
+    }
+    const claim = await tx.contractorClaim.findUnique({ where: { id: settlement.claimId } });
+    if (!claim || claim.status !== "DRAFT") {
+      throw new InventoryError("Supply deductions can only be changed while the claim is a draft", 409);
+    }
+    const deduction = await tx.contractorDeduction.findFirst({
+      where: { supplySettlementId: settlement.id },
+    });
+    if (deduction) await tx.contractorDeduction.delete({ where: { id: deduction.id } });
+    await tx.supplySettlement.update({
+      where: { id: settlement.id },
+      data: { status: "PENDING", claimId: null, appliedAt: null },
+    });
+    await tx.machinerySupply.update({
+      where: { id: settlement.machinerySupplyId },
+      data: { settlementStatus: "PENDING" },
+    });
+    const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
+    const updated = await recomputeClaimTotals(settlement.claimId, tx);
+
+    await audit(
+      tx,
+      userId,
+      "UNAPPLY",
+      "SupplySettlement",
+      settlement.id,
+      `Detached machinery supply deduction from claim ${claim.claimNumber}`
+    );
+    return updated;
+  });
+}
+
+// ── installation ─────────────────────────────────────────────────────────────
+
+const MILLISECONDS_PER_DAY = 86_400_000;
+
+/** Record the installation of an issued supply (1:1) with interval tracking. */
+export async function recordInstallation(input: InstallationInput, userId: string) {
+  return db.$transaction(async (tx) => {
+    const supply = await tx.machinerySupply.findUnique({ where: { id: input.machinerySupplyId } });
+    if (!supply) throw new InventoryError("Supply not found", 404);
+    if (supply.status !== "ACTIVE") {
+      throw new InventoryError(`${supply.supplyNumber} is reversed — installable supplies must be active`, 409);
+    }
+    const existing = await tx.installationRecord.findUnique({
+      where: { machinerySupplyId: supply.id },
+    });
+    if (existing) {
+      throw new InventoryError(`Supply ${supply.supplyNumber} already has an installation record (${existing.id})`, 409);
+    }
+
+    const expectedIntervalValue = input.expectedIntervalValue ?? null;
+    const expectedIntervalUnit = input.expectedIntervalUnit ?? null;
+    let nextDueMeter: number | null = null;
+    let nextDueDate: Date | null = null;
+    const installDate = new Date(input.installDate);
+    if (expectedIntervalValue != null && expectedIntervalUnit) {
+      if (expectedIntervalUnit === "DAYS") {
+        nextDueDate = new Date(installDate.getTime() + expectedIntervalValue * MILLISECONDS_PER_DAY);
+      } else {
+        nextDueMeter = input.meterReading + expectedIntervalValue;
+      }
+    }
+
+    const record = await tx.installationRecord.create({
+      data: {
+        machinerySupplyId: supply.id,
+        machineryId: supply.machineryId,
+        itemId: supply.itemId,
+        quantity: supply.quantity,
+        installDate,
+        meterReading: input.meterReading,
+        meterType: input.meterType,
+        expectedIntervalValue,
+        expectedIntervalUnit,
+        nextDueMeter,
+        nextDueDate,
+        technician: input.technician ?? null,
+        workOrderRef: input.workOrderRef ?? null,
+        notes: input.notes ?? null,
+        createdBy: userId,
+      },
+    });
+
+    await audit(
+      tx,
+      userId,
+      "CREATE",
+      "InstallationRecord",
+      record.id,
+      `Installed ${supply.supplyNumber} @ ${input.meterReading} ${input.meterType}` +
+        (nextDueMeter != null ? `, next due @ ${nextDueMeter} ${input.meterType}` : "") +
+        (nextDueDate ? `, next due ${nextDueDate.toDateString()}` : "")
+    );
+
+    return record;
+  });
+}
+
+export interface SupplyFilters {
+  machineryId?: string;
+  contractorId?: string;
+  supplyType?: string;
+  settlementStatus?: string;
+  status?: string;
+  search?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export async function listSupplies(filters: SupplyFilters) {
+  const where: Prisma.MachinerySupplyWhereInput = {};
+  if (filters.machineryId) where.machineryId = filters.machineryId;
+  if (filters.contractorId) where.contractorId = filters.contractorId;
+  if (filters.supplyType) where.supplyType = filters.supplyType;
+  if (filters.settlementStatus) where.settlementStatus = filters.settlementStatus;
+  if (filters.status) where.status = filters.status;
+  if (filters.from || filters.to) {
+    where.issueDate = {
+      ...(filters.from ? { gte: new Date(filters.from) } : {}),
+      ...(filters.to ? { lte: new Date(filters.to) } : {}),
+    };
+  }
+  if (filters.search) {
+    where.OR = [
+      { supplyNumber: { contains: filters.search } },
+      { notes: { contains: filters.search } },
+      { workOrderRef: { contains: filters.search } },
+    ];
+  }
+  const page = Math.max(1, filters.page ?? 1);
+  const pageSize = Math.min(200, Math.max(1, filters.pageSize ?? 25));
+
+  const [total, rows, aggregates] = await Promise.all([
+    db.machinerySupply.count({ where }),
+    db.machinerySupply.findMany({
+      where,
+      include: {
+        machinery: {
+          select: { machineryName: true, machineryType: true, ownershipType: true, assignedContractor: { select: { id: true, contractorName: true } } },
+        },
+      },
+      orderBy: { issueDate: "desc" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    db.machinerySupply.groupBy({
+      by: ["settlementMethod"],
+      _sum: { totalCostMinor: true },
+      _count: true,
+      where,
+    }),
+  ]);
+
+  return {
+    data: rows,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.ceil(total / pageSize),
+    aggregates,
+  };
+}
+
+export async function listInstallations(filters: { machineryId?: string; dueBefore?: string } = {}) {
+  const where: Prisma.InstallationRecordWhereInput = {};
+  if (filters.machineryId) where.machineryId = filters.machineryId;
+  if (filters.dueBefore) {
+    const due = new Date(filters.dueBefore);
+    where.OR = [{ nextDueDate: { lte: due } }, { nextDueMeter: { not: null } }];
+  }
+  return db.installationRecord.findMany({
+    where,
+    include: {
+      supply: { select: { supplyNumber: true, supplyType: true, unitCostMinor: true, settlementStatus: true } },
+      machinery: { select: { machineryName: true, machineryType: true } },
+    },
+    orderBy: { installDate: "desc" },
+    take: 500,
+  });
+}
+
+export async function listPendingSettlements(contractorsId?: string) {
+  return db.supplySettlement.findMany({
+    where: {
+      status: "PENDING",
+      ...(contractorsId ? { contractorId: contractorsId } : {}),
+    },
+    include: {
+      supply: {
+        select: {
+          supplyNumber: true, quantity: true, itemId: true, issueDate: true, machinery: { select: { machineryName: true, machineryType: true } },
+        },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 500,
+  });
+}
+
+export async function getSupply(supplyId: string) {
+  const supply = await db.machinerySupply.findUnique({
+    where: { id: supplyId },
+    include: {
+      machinery: {
+        select: {
+          machineryName: true, machineryType: true, ownershipType: true,
+          assignedContractor: { select: { id: true, contractorName: true } },
+        },
+      },
+      settlements: true,
+      installations: true,
+    },
+  });
+  if (!supply) throw new InventoryError("Supply not found", 404);
+  return supply;
+}
+
+/**
+ * Machinery-wise consumption & cost report (server-aggregated, minor units).
+ */
+export async function supplyConsumptionReport(filters: { machineryId?: string; from?: string; to?: string } = {}) {
+  const where: Prisma.MachinerySupplyWhereInput = {};
+  if (filters.machineryId) where.machineryId = filters.machineryId;
+  if (filters.from || filters.to) {
+    where.issueDate = {
+      ...(filters.from ? { gte: new Date(filters.from) } : {}),
+      ...(filters.to ? { lte: new Date(filters.to) } : {}),
+    };
+  }
+  const rows = await db.machinerySupply.groupBy({
+    by: ["machineryId"],
+    where,
+    _sum: { totalCostMinor: true, quantity: true },
+    _count: true,
+  });
+  const machines = await db.machinery.findMany({
+    where: { id: { in: rows.map((r) => r.machineryId) } },
+    select: { id: true, machineryName: true, machineryType: true },
+  });
+  const nameById = new Map<string, { machineryName: string; machineryType: string }>(
+    machines.map((m) => [m.id, { machineryName: m.machineryName, machineryType: m.machineryType }])
+  );
+  return rows
+    .map((r) => ({
+      machineryId: r.machineryId,
+      machineryName: nameById.get(r.machineryId)?.machineryName ?? r.machineryId,
+      machineryType: nameById.get(r.machineryId)?.machineryType ?? null,
+      totalCostMinor: r._sum.totalCostMinor ?? 0,
+      totalQuantity: r._sum.quantity ?? 0,
+      suppliesCount: r._count,
+    }))
+    .sort((a, b) => b.totalCostMinor - a.totalCostMinor);
+}

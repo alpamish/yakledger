@@ -36,9 +36,11 @@ import {
   type ClaimDeductionType,
   type ClaimStatus,
   type ContractorClaim,
+  type ClaimDeduction,
 } from "@/types/contractor-financials";
 import type { Timesheet as ClaimTimesheet } from "@/types/contractor";
 import type { ContractorContract } from "@/types/contract";
+import { machinerySuppliesApi, type SupplySettlement } from "@/services/inventory-api";
 import { format } from "date-fns";
 import { toast } from "sonner";
 
@@ -52,6 +54,7 @@ interface Props {
   canCreate: boolean;
   canEdit: boolean;
   canApprove: boolean;
+  canApplySettlement: boolean;
 }
 
 function StatusBadge({ status }: { status: string }) {
@@ -64,7 +67,7 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canApprove }: Props) {
+export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canApprove, canApplySettlement }: Props) {
   const [claims, setClaims] = useState<ContractorClaim[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -88,7 +91,12 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
   const [dedDescription, setDedDescription] = useState("");
   const [dedAmount, setDedAmount] = useState<string>("");
 
-  // Action dialog (reject/reverse/release-retention carry a note/reason/amount)
+  // Supply-deduction picker (Phase 3)
+  const [supplySettlements, setSupplySettlements] = useState<SupplySettlement[]>([]);
+  const [selectedSupply, setSelectedSupply] = useState<string>("");
+  const [applyingSupply, setApplyingSupply] = useState(false);
+
+  // ── Claim builder ─────────────────────────────────────────────────────────
   const [actionClaim, setActionClaim] = useState<ContractorClaim | null>(null);
   const [action, setAction] = useState<string>("");
   const [actionNote, setActionNote] = useState("");
@@ -116,6 +124,7 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
       setDetailLoading(true);
       const claim = await contractorFinancialsApi.getClaim(id);
       setDetail(claim);
+      loadSupplySettlements(claim);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to load claim");
     } finally {
@@ -128,13 +137,47 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
       try {
         const claim = await contractorFinancialsApi.getClaim(id);
         setDetail(claim);
+        loadSupplySettlements(claim);
       } catch {
         /* keep stale detail on refresh failure */
       }
       loadClaims();
     },
-    [loadClaims]
+    [loadClaims, detail?.contractorId]
   );
+
+  const loadSupplySettlements = useCallback(
+    async (claim: ContractorClaim) => {
+      if (claim.status !== "DRAFT" || !detail) return;
+      try {
+        const res = await machinerySuppliesApi.getPendingSettlements(claim.contractorId);
+        setSupplySettlements(res.data ?? []);
+      } catch {
+        setSupplySettlements([]);
+      }
+    },
+    [detail?.contractorId]
+  );
+
+  const applySupplyDeduction = async () => {
+    const settlementId = selectedSupply;
+    if (!detail || !settlementId) {
+      toast.error("Select a supply deduction to apply");
+      return;
+    }
+    setApplyingSupply(true);
+    try {
+      await machinerySuppliesApi.applyToClaim(detail.id, settlementId);
+      toast.success("Supply deduction applied to claim");
+      setSelectedSupply("");
+      loadSupplySettlements(detail);
+      refreshDetail(detail.id);
+    } catch {
+      toast.error("Failed to apply supply deduction");
+    } finally {
+      setApplyingSupply(false);
+    }
+  };
 
   // ── Claim builder ─────────────────────────────────────────────────────────
 
@@ -589,6 +632,9 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
                         </Badge>
                         <span className="flex-1">{d.description}</span>
                         <span className="font-medium">−{fmtMoney(d.amount)}</span>
+                        {d.supplySettlementId && (
+                          <Badge variant="secondary" className="text-xs">Supply</Badge>
+                        )}
                         {detail.status === "DRAFT" && canEdit && (
                           <Button
                             variant="ghost"
@@ -604,46 +650,84 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
                   </div>
                 )}
                 {detail.status === "DRAFT" && canEdit && (
-                  <div className="flex items-end gap-2">
-                    <div className="w-36">
-                      <Label className="text-xs">Type</Label>
-                      <Select value={dedType} onValueChange={(v) => setDedType(v as ClaimDeductionType)}>
-                        <SelectTrigger className="h-8">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {CLAIM_DEDUCTION_TYPES.map((t) => (
-                            <SelectItem key={t} value={t}>
-                              {CLAIM_DEDUCTION_TYPE_LABELS[t]}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="flex-1">
-                      <Label className="text-xs">Description</Label>
-                      <Input
-                        className="h-8"
-                        value={dedDescription}
-                        onChange={(e) => setDedDescription(e.target.value)}
-                        placeholder="e.g. Fuel recovered"
-                      />
-                    </div>
-                    <div className="w-28">
-                      <Label className="text-xs">Amount</Label>
-                      <Input
-                        className="h-8"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={dedAmount}
-                        onChange={(e) => setDedAmount(e.target.value)}
-                      />
-                    </div>
-                    <Button size="sm" className="h-8" onClick={addDeduction}>
-                      Add
-                    </Button>
-                  </div>
+                  <>
+                    {detail.approvalStatus === "PENDING" && (
+                      <>
+                        {canApplySettlement && supplySettlements.length > 0 && (
+                          <div className="flex items-end gap-2">
+                            <div className="w-64">
+                              <Label className="text-xs">Supply deduction</Label>
+                              <Select
+                                value={selectedSupply}
+                                onValueChange={setSelectedSupply}
+                                disabled={applyingSupply}
+                              >
+                                <SelectTrigger className="h-8">
+                                  <SelectValue placeholder="Add from pending supplies" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {supplySettlements.map((s) => (
+                                    <SelectItem key={s.id} value={s.id}>
+                                      {s.supply?.supplyNumber ?? "—"} · {s.supply?.machinery?.machineryName}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <Button
+                              size="sm"
+                              className="h-8"
+                              onClick={applySupplyDeduction}
+                              disabled={applyingSupply || !selectedSupply}
+                            >
+                              Apply
+                            </Button>
+                          </div>
+                        )}
+                        <div className="flex items-end gap-2">
+                          <div className="w-36">
+                            <Label className="text-xs">Type</Label>
+                            <Select value={dedType} onValueChange={(v) => setDedType(v as ClaimDeductionType)}>
+                            <SelectTrigger className="h-8">
+                              <SelectValue placeholder="Manual deduction" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {CLAIM_DEDUCTION_TYPES.map((t) => (
+                                <SelectItem key={t} value={t}>
+                                  {CLAIM_DEDUCTION_TYPE_LABELS[t]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="flex-1">
+                          <Label className="text-xs">Description</Label>
+                          <Input
+                            className="h-8"
+                            value={dedDescription}
+                            onChange={(e) => setDedDescription(e.target.value)}
+                            placeholder="e.g. Fuel recovered"
+                          />
+                        </div>
+                        <div className="w-28">
+                          <Label className="text-xs">Amount</Label>
+                          <Input
+                            className="h-8"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={dedAmount}
+                            onChange={(e) => setDedAmount(e.target.value)}
+                            placeholder="0.00"
+                          />
+                        </div>
+                        <Button size="sm" className="h-8" onClick={addDeduction}>
+                          Add
+                        </Button>
+                      </div>
+                      </>
+                    )}
+                  </>
                 )}
               </div>
 

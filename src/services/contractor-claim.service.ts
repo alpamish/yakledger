@@ -221,7 +221,7 @@ export async function createClaimFromTimesheets(input: {
 }
 
 /** Recompute the claim's money totals from its lines/deductions/recoveries. */
-async function recomputeClaimTotals(claimId: string, tx: Prisma.TransactionClient) {
+export async function recomputeClaimTotals(claimId: string, tx: Prisma.TransactionClient) {
   const claim = await tx.contractorClaim.findUniqueOrThrow({
     where: { id: claimId },
     include: { lines: true, deductions: true, advanceRecoveries: true },
@@ -351,6 +351,12 @@ export async function removeDeduction(input: {
       where: { id: deductionId, claimId },
     });
     if (!deduction) throw new ClaimError("Deduction not found", 404);
+    if (deduction.supplySettlementId) {
+      throw new ClaimError(
+        "This deduction originates from a machinery supply — detach it through the supply settlement flow",
+        409
+      );
+    }
 
     await tx.contractorDeduction.delete({ where: { id: deductionId } });
     return recomputeClaimTotals(claimId, tx);
@@ -599,6 +605,18 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
       },
     });
 
+    // 5. Applied machinery-supply settlements (Phase 3) become POSTED with
+    // the claim — the deduction reduced the payable exactly once at apply
+    // time; this only closes their lifecycle when the liability posts.
+    await tx.supplySettlement.updateMany({
+      where: { claimId, status: "APPLIED" },
+      data: { status: "POSTED", postedAt: now },
+    });
+    await tx.machinerySupply.updateMany({
+      where: { settlementStatus: "APPLIED", settlements: { some: { claimId } } },
+      data: { settlementStatus: "POSTED" },
+    });
+
     await tx.auditLog.create({
       data: {
         action: "APPROVE",
@@ -678,6 +696,34 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
       where: { id: claimId },
       data: { status: "VOID", voidedAt: now, advanceRecoveryTotal: 0 },
     });
+
+    // Machinery-supply settlements (Phase 3): the voided claim no longer
+    // reduces the contractor payable — settlements fall back to PENDING so
+    // they can be applied to a corrected claim later.
+    const voidedSettlements = await tx.supplySettlement.findMany({
+      where: { claimId, status: { in: ["APPLIED", "POSTED"] } },
+      select: { id: true, machinerySupplyId: true },
+    });
+    if (voidedSettlements.length > 0) {
+      // The voided claim keeps its deduction rows for history, but their
+      // unique settlement link is detached so the released settlement can be
+      // applied to a corrected claim without tripping the unique constraint.
+      await tx.contractorDeduction.updateMany({
+        where: {
+          claimId,
+          supplySettlementId: { in: voidedSettlements.map((s) => s.id) },
+        },
+        data: { supplySettlementId: null },
+      });
+      await tx.supplySettlement.updateMany({
+        where: { claimId, status: { in: ["APPLIED", "POSTED"] } },
+        data: { status: "PENDING", claimId: null, appliedAt: null, postedAt: null },
+      });
+      await tx.machinerySupply.updateMany({
+        where: { id: { in: voidedSettlements.map((s) => s.machinerySupplyId) } },
+        data: { settlementStatus: "PENDING" },
+      });
+    }
 
     await tx.auditLog.create({
       data: {

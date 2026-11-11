@@ -97,6 +97,8 @@ export interface ClaimDeduction {
   amount: number;
   appliedBy: string;
   createdAt: string;
+  // Machinery-supply settlement origin (Phase 3).
+  supplySettlementId?: string | null;
 }
 
 export interface RetentionRelease {

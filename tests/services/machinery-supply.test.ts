@@ -1,0 +1,567 @@
+import { describe, it, expect, beforeAll } from "vitest";
+import { db } from "@/lib/db";
+import { seedUsers } from "../helpers";
+import {
+  issueMachinerySupply,
+  reverseMachinerySupply,
+  listSupplies,
+  supplyConsumptionReport,
+  listPendingSettlements,
+  applySettlementToClaim,
+  removeSettlementFromClaim,
+  recordInstallation,
+  listInstallations,
+  getSupply,
+} from "@/services/machinery-supply.service";
+import { InventoryError } from "@/services/inventory.service";
+import { postReceipt } from "@/services/stock-transaction.service";
+import { approveAndPostClaim, reverseClaim } from "@/services/contractor-claim.service";
+import { toMinor, fromMinor, round2 } from "@/lib/money";
+
+// Moving-average cost of the seeded engine oil: 12.50 AFN per litre.
+const UNIT_COST_MINOR = toMinor(12.5);
+
+let adminId: string;
+let contractorId: string;
+let contractId: string;
+let itemId: string;
+let warehouseId: string;
+let companyMachineId: string;
+let contractorMachineId: string;
+let claimCounter = 0;
+
+/** Create a DRAFT claim with one line worth `gross` AFN. */
+async function makeClaim(gross: number, status = "DRAFT") {
+  claimCounter += 1;
+  const claim = await db.contractorClaim.create({
+    data: {
+      claimNumber: `CLM-P3-${String(claimCounter).padStart(4, "0")}`,
+      contractorId,
+      contractId,
+      title: `P3 claim ${claimCounter}`,
+      periodStart: new Date(),
+      periodEnd: new Date(),
+      grossAmount: gross,
+      netAmount: gross,
+      status,
+      createdBy: adminId,
+    },
+  });
+  await db.contractorClaimLine.create({
+    data: {
+      claimId: claim.id,
+      description: "P3 test line",
+      quantity: 1,
+      rateAmount: gross,
+      amount: gross,
+    },
+  });
+  return claim;
+}
+
+async function issue(quantity: number, overrides: Record<string, unknown> = {}) {
+  return issueMachinerySupply(
+    {
+      itemId,
+      warehouseId,
+      machineryId: contractorMachineId,
+      quantity,
+      supplyType: "OIL",
+      purpose: "TOPUP",
+      settlementMethod: "DEDUCT_FROM_CONTRACTOR",
+      ...overrides,
+    },
+    adminId
+  );
+}
+
+beforeAll(async () => {
+  const { admin } = await seedUsers();
+  adminId = admin.id;
+
+  const uom = await db.unitOfMeasure.create({
+    data: { code: "UOM-L", name: "Litre", precision: 2, createdBy: adminId },
+  });
+  const category = await db.inventoryCategory.create({
+    data: { code: "CAT-P3-OILS", name: "P3 Oils", sortOrder: 99, createdBy: adminId },
+  });
+  const item = await db.inventoryItem.create({
+    data: {
+      itemCode: "ITM-P3-OIL",
+      name: "Engine Oil 15W-40 (P3)",
+      categoryId: category.id,
+      nature: "CONSUMABLE",
+      trackingMethod: "QUANTITY",
+      accountingTreatment: "INVENTORY",
+      baseUomId: uom.id,
+      useArea: "MACHINERY",
+      createdBy: adminId,
+    },
+  });
+  const warehouse = await db.warehouse.create({
+    data: { code: "WH-P3", name: "P3 Machinery Store", warehouseType: "MAIN", createdBy: adminId },
+  });
+
+  const contractor = await db.contractor.create({
+    data: {
+      contractorName: "P3 Machinery Co",
+      fatherName: "Test",
+      phoneNumber: "0700000000",
+      contractorType: "MACHINERY_CONTRACTOR",
+      createdBy: adminId,
+    },
+  });
+  const contract = await db.contractorContract.create({
+    data: {
+      contractNumber: "CON-P3-001",
+      contractorId: contractor.id,
+      title: "P3 machinery hire",
+      startDate: new Date(),
+      createdBy: adminId,
+    },
+  });
+
+  const companyMachine = await db.machinery.create({
+    data: {
+      machineryName: "Excavator X200",
+      machineryType: "EXCAVATOR",
+      assignedContractorId: contractor.id,
+      ownershipType: "COMPANY",
+      createdBy: adminId,
+    },
+  });
+  const contractorMachine = await db.machinery.create({
+    data: {
+      machineryName: "Truck T300",
+      machineryType: "TRUCK",
+      assignedContractorId: contractor.id,
+      ownershipType: "CONTRACTOR_OWNED",
+      createdBy: adminId,
+    },
+  });
+
+  await postReceipt(
+    {
+      itemId: item.id,
+      warehouseId: warehouse.id,
+      quantity: 200,
+      unitCostMinor: UNIT_COST_MINOR,
+      remarks: "P3 opening stock",
+    },
+    adminId
+  );
+
+  contractorId = contractor.id;
+  contractId = contract.id;
+  itemId = item.id;
+  warehouseId = warehouse.id;
+  companyMachineId = companyMachine.id;
+  contractorMachineId = contractorMachine.id;
+});
+
+describe("machinery supply issue", () => {
+  it("issues a free company supply without creating a settlement", async () => {
+    const supply = await issueMachinerySupply(
+      {
+        itemId,
+        warehouseId,
+        machineryId: companyMachineId,
+        quantity: 4,
+        supplyType: "OIL",
+        purpose: "SCHEDULED_REPLACEMENT",
+        settlementMethod: "FREE_COMPANY_SUPPLIED",
+      },
+      adminId
+    );
+
+    expect(supply.supplyNumber).toMatch(/^SUP-\d{5}$/);
+    expect(supply.settlementStatus).toBe("NOT_APPLICABLE");
+    expect(supply.contractorId).toBeNull();
+    expect(supply.totalCostMinor).toBe(4 * UNIT_COST_MINOR);
+    expect(supply.unitCostMinor).toBe(UNIT_COST_MINOR);
+
+    // No settlement is ever created for company-supplied stock.
+    expect(await db.supplySettlement.count({ where: { machinerySupplyId: supply.id } })).toBe(0);
+
+    // Stock left the store at the moving-average cost.
+    const balance = await db.inventoryBalance.findUnique({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(balance?.quantity).toBe(196);
+    expect(balance?.avgUnitCostMinor).toBe(UNIT_COST_MINOR);
+
+    const txn = await db.stockTransaction.findUnique({ where: { id: supply.stockTransactionId } });
+    expect(txn?.type).toBe("ISSUE");
+    expect(txn?.status).toBe("POSTED");
+  });
+
+  it("issues a deductible supply with exactly one PENDING settlement", async () => {
+    const supply = await issue(10, { supplyType: "FILTER", purpose: "REPAIR" });
+
+    expect(supply.contractorId).toBe(contractorId);
+    expect(supply.settlementStatus).toBe("PENDING");
+    expect(supply.totalCostMinor).toBe(10 * UNIT_COST_MINOR);
+
+    const settlement = await db.supplySettlement.findUnique({
+      where: { machinerySupplyId: supply.id },
+    });
+    expect(settlement).not.toBeNull();
+    expect(settlement?.status).toBe("PENDING");
+    expect(settlement?.amountMinor).toBe(10 * UNIT_COST_MINOR);
+    expect(settlement?.contractorId).toBe(contractorId);
+    expect(settlement?.claimId).toBeNull();
+  });
+
+  it("rejects deduct-from-contractor on company-owned machinery", async () => {
+    await expect(
+      issueMachinerySupply(
+        {
+          itemId,
+          warehouseId,
+          machineryId: companyMachineId,
+          quantity: 2,
+          supplyType: "OIL",
+          purpose: "TOPUP",
+          settlementMethod: "DEDUCT_FROM_CONTRACTOR",
+        },
+        adminId
+      )
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("rejects an issue that would drive stock negative", async () => {
+    await expect(issue(10_000)).rejects.toThrow(InventoryError);
+  });
+});
+
+describe("machinery supply settlement → claim", () => {
+  it("applies a pending settlement as a MATERIALS deduction and recomputes the claim", async () => {
+    const supply = await issue(10);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+
+    const updated = await applySettlementToClaim(settlement.id, claim.id, adminId);
+    const expectedDeduction = round2(fromMinor(settlement.amountMinor));
+
+    expect(updated.deductionsTotal).toBe(expectedDeduction);
+    expect(updated.netAmount).toBe(round2(500 - expectedDeduction));
+
+    const deduction = await db.contractorDeduction.findFirst({
+      where: { supplySettlementId: settlement.id },
+    });
+    expect(deduction).not.toBeNull();
+    expect(deduction?.type).toBe("MATERIALS");
+    expect(deduction?.amount).toBe(expectedDeduction);
+    expect(deduction?.claimId).toBe(claim.id);
+
+    const settled = await db.supplySettlement.findUnique({ where: { id: settlement.id } });
+    expect(settled?.status).toBe("APPLIED");
+    expect(settled?.claimId).toBe(claim.id);
+    expect(settled?.appliedAt).not.toBeNull();
+  });
+
+  it("detaches an applied settlement and restores the claim totals", async () => {
+    const supply = await issue(5);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await applySettlementToClaim(settlement.id, claim.id, adminId);
+
+    const updated = await removeSettlementFromClaim(settlement.id, adminId);
+    expect(updated.deductionsTotal).toBe(0);
+    expect(updated.netAmount).toBe(500);
+
+    const settled = await db.supplySettlement.findUnique({ where: { id: settlement.id } });
+    expect(settled?.status).toBe("PENDING");
+    expect(settled?.claimId).toBeNull();
+    expect(settled?.appliedAt).toBeNull();
+
+    expect(
+      await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })
+    ).toBe(0);
+  });
+
+  it("refuses to apply a settlement to a claim that is no longer a draft", async () => {
+    const supply = await issue(3);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+
+    await applySettlementToClaim(settlement.id, claim.id, adminId);
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: "SUBMITTED" } });
+
+    await expect(applySettlementToClaim(settlement.id, claim.id, adminId)).rejects.toMatchObject({
+      status: 409,
+    });
+  });
+
+  it("refuses to apply the same settlement twice", async () => {
+    const supply = await issue(2);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await applySettlementToClaim(settlement.id, claim.id, adminId);
+
+    await expect(applySettlementToClaim(settlement.id, claim.id, adminId)).rejects.toMatchObject({
+      status: 409,
+    });
+  });
+
+  it("refuses to apply a settlement belonging to a different contractor", async () => {
+    const other = await db.contractor.create({
+      data: {
+        contractorName: "Other P3 Co",
+        fatherName: "Test",
+        phoneNumber: "0700000001",
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: adminId,
+      },
+    });
+    const supply = await issue(2);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { contractorId: other.id },
+    });
+
+    await expect(applySettlementToClaim(settlement.id, claim.id, adminId)).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+});
+
+describe("machinery supply reversal", () => {
+  it("reverses a supply: stock returns, settlement reverses, a twin row is written", async () => {
+    const before = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    const supply = await issue(6);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const after = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(after.quantity).toBe(before.quantity - 6);
+
+    const result = await reverseMachinerySupply(supply.id, "Wrong oil grade", adminId);
+    expect(result.original.status).toBe("REVERSED");
+    expect(result.original.settlementStatus).toBe("REVERSED");
+    expect(result.reversal.status).toBe("REVERSED");
+    expect(result.stockTxnReversed).toMatch(/^STK-\d{5}$/);
+    expect(result.stockReversal).toMatch(/^STK-\d{5}$/);
+
+    const original = await db.machinerySupply.findUnique({ where: { id: supply.id } });
+    expect(original?.status).toBe("REVERSED");
+    expect(original?.settlementStatus).toBe("REVERSED");
+
+    const twin = await db.machinerySupply.findFirst({ where: { reversalOfId: supply.id } });
+    expect(twin).not.toBeNull();
+    expect(twin?.status).toBe("REVERSED");
+    expect(twin?.supplyNumber).toMatch(/^SUP-\d{5}$/);
+    expect(twin?.supplyNumber).not.toBe(supply.supplyNumber);
+    expect(twin?.notes).toContain("Wrong oil grade");
+
+    const settled = await db.supplySettlement.findUnique({ where: { id: settlement.id } });
+    expect(settled?.status).toBe("REVERSED");
+
+    const restored = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(restored.quantity).toBe(after.quantity + 6);
+  });
+
+  it("retires a draft-claim deduction when the supply is reversed", async () => {
+    const supply = await issue(2);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await applySettlementToClaim(settlement.id, claim.id, adminId);
+
+    await reverseMachinerySupply(supply.id, "Draft claim correction", adminId);
+
+    expect(
+      await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })
+    ).toBe(0);
+    const updated = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(updated.deductionsTotal).toBe(0);
+    expect(updated.netAmount).toBe(500);
+  });
+
+  it("blocks reversal while the deduction sits on a non-draft claim", async () => {
+    const supply = await issue(3);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await applySettlementToClaim(settlement.id, claim.id, adminId);
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: "SUBMITTED" } });
+
+    await expect(reverseMachinerySupply(supply.id, "blocked", adminId)).rejects.toMatchObject({
+      status: 409,
+    });
+
+    // The supply is untouched after the refused reversal.
+    const untouched = await db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } });
+    expect(untouched.status).toBe("ACTIVE");
+  });
+
+  it("rejects a reversal without a reason", async () => {
+    const supply = await issue(1);
+    await expect(reverseMachinerySupply(supply.id, "   ", adminId)).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+});
+
+describe("machinery supply settlement lifecycle with claim workflow", () => {
+  it("marks applied settlements POSTED when the claim posts", async () => {
+    const supply = await issue(4);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await applySettlementToClaim(settlement.id, claim.id, adminId);
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: "SUBMITTED" } });
+
+    await approveAndPostClaim(claim.id, adminId, "Approved");
+
+    const settled = await db.supplySettlement.findUniqueOrThrow({ where: { id: settlement.id } });
+    expect(settled.status).toBe("POSTED");
+    expect(settled.postedAt).not.toBeNull();
+
+    const postedSupply = await db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } });
+    expect(postedSupply.settlementStatus).toBe("POSTED");
+  });
+
+  it("returns a posted settlement to PENDING when the claim is reversed, and it can be re-applied", async () => {
+    const supply = await issue(4);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await applySettlementToClaim(settlement.id, claim.id, adminId);
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: "SUBMITTED" } });
+    await approveAndPostClaim(claim.id, adminId, "Approved");
+
+    await reverseClaim(claim.id, adminId, "Correction needed");
+
+    const released = await db.supplySettlement.findUniqueOrThrow({ where: { id: settlement.id } });
+    expect(released.status).toBe("PENDING");
+    expect(released.claimId).toBeNull();
+    expect(released.postedAt).toBeNull();
+
+    const releasedSupply = await db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } });
+    expect(releasedSupply.settlementStatus).toBe("PENDING");
+
+    // The settlement must be reusable on a corrected claim (the old claim's
+    // deduction may not keep the unique settlement link).
+    const corrected = await makeClaim(500);
+    const updated = await applySettlementToClaim(settlement.id, corrected.id, adminId);
+    expect(updated.deductionsTotal).toBe(round2(fromMinor(settlement.amountMinor)));
+    expect(updated.netAmount).toBe(round2(500 - fromMinor(settlement.amountMinor)));
+  });
+});
+
+describe("machinery supply queries", () => {
+  it("lists supplies with per-settlement-method aggregates", async () => {
+    const { data, total, aggregates } = await listSupplies({ contractorId });
+    expect(total).toBeGreaterThan(0);
+    expect(data.length).toBe(total);
+    expect(aggregates.length).toBeGreaterThan(0);
+    for (const agg of aggregates) {
+      expect(agg.settlementMethod).toBe("DEDUCT_FROM_CONTRACTOR");
+    }
+  });
+
+  it("lists pending settlements for a contractor", async () => {
+    const pending = await listPendingSettlements(contractorId);
+    expect(pending.length).toBeGreaterThan(0);
+    expect(pending.every((p) => p.status === "PENDING")).toBe(true);
+    expect(pending.every((p) => p.contractorId === contractorId)).toBe(true);
+    for (const p of pending) {
+      expect(p.supply.machinery.machineryName).toBe("Truck T300");
+    }
+  });
+
+  it("aggregates consumption by machinery", async () => {
+    const rows = await supplyConsumptionReport();
+    const truck = rows.find((r) => r.machineryId === contractorMachineId);
+    expect(truck).toBeTruthy();
+    expect(truck!.totalCostMinor).toBeGreaterThan(0);
+    expect(truck!.totalQuantity).toBeGreaterThan(0);
+    expect(truck!.suppliesCount).toBeGreaterThan(0);
+    expect(truck!.machineryName).toBe("Truck T300");
+  });
+
+  it("returns supply detail with settlements and installations", async () => {
+    const supply = await issue(2);
+    const detail = await getSupply(supply.id);
+    expect(detail.settlements).toHaveLength(1);
+    expect(detail.installations).toHaveLength(0);
+    expect(detail.machinery.machineryName).toBe("Truck T300");
+  });
+});
+
+describe("machinery supply installation", () => {
+  it("records an installation with a computed next-due meter", async () => {
+    const supply = await issue(5, { purpose: "SCHEDULED_REPLACEMENT" });
+    const record = await recordInstallation(
+      {
+        machinerySupplyId: supply.id,
+        installDate: new Date().toISOString(),
+        meterReading: 1200,
+        meterType: "HOURS",
+        expectedIntervalValue: 250,
+        expectedIntervalUnit: "HOURS",
+        technician: "Rahim",
+      },
+      adminId
+    );
+
+    expect(record.machinerySupplyId).toBe(supply.id);
+    expect(record.meterReading).toBe(1200);
+    expect(record.nextDueMeter).toBe(1450);
+
+    const list = await listInstallations({ machineryId: contractorMachineId });
+    expect(list.some((r) => r.id === record.id)).toBe(true);
+    expect(list.find((r) => r.id === record.id)?.machinery.machineryName).toBe("Truck T300");
+
+    const detail = await getSupply(supply.id);
+    expect(detail.installations).toHaveLength(1);
+  });
+
+  it("is 1:1 per supply", async () => {
+    const supply = await issue(2, { purpose: "SCHEDULED_REPLACEMENT" });
+    await recordInstallation(
+      {
+        machinerySupplyId: supply.id,
+        installDate: new Date().toISOString(),
+        meterReading: 100,
+        meterType: "HOURS",
+      },
+      adminId
+    );
+
+    await expect(
+      recordInstallation(
+        {
+          machinerySupplyId: supply.id,
+          installDate: new Date().toISOString(),
+          meterReading: 200,
+          meterType: "HOURS",
+        },
+        adminId
+      )
+    ).rejects.toThrow();
+  });
+});

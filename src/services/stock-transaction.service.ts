@@ -1,0 +1,623 @@
+/**
+ * Stock ledger service (Phase 2) — append-only stock movements.
+ *
+ * Rules (Assets_Implementation_Plan.md §4):
+ * - StockTransaction rows are immutable once POSTED — corrections go through
+ *   REVERSAL (one per row, enforced by `reversalOfId` being unique).
+ * - InventoryBalance is DERIVED: updated in the same transaction that appends
+ *   the ledger row, recomputable from the ledger at any time.
+ * - Negative stock is prohibited: outbounds use a conditional decrement that
+   fails when the balance is insufficient.
+ * - Valuation = moving weighted average in integer minor units. Inbound rows
+ *   with a unit cost re-average; rows without a cost keep the current average.
+ * - ADJUSTMENTS are two-step: created DRAFT by `inventory:adjust`, applied by
+ *   `inventory:approve`. Transfers post a linked TRANSFER_OUT/TRANSFER_IN pair.
+ * - `idempotencyKey` replays return the original posting (never double-post).
+ * - Ledger append, balance write, and audit happen in ONE db transaction.
+ */
+import { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+import { generateBusinessNumber } from "@/lib/business-number";
+import { STOCK_NUMBER } from "@/lib/inventory-number";
+import {
+  movingAverageUnitCost,
+  type StockTransactionType,
+  type TransactionDirection,
+} from "@/lib/stock-math";
+import type {
+  AdjustmentInput,
+  ConsumptionInput,
+  IssueInput,
+  ReceiptInput,
+  ReturnInput,
+  TransferInput,
+} from "@/lib/validation/stock";
+import { InventoryError } from "@/services/inventory.service";
+
+type Tx = Prisma.TransactionClient;
+
+function audit(
+  tx: Tx,
+  userId: string,
+  action: string,
+  entity: string,
+  entityId: string | null,
+  details: string
+) {
+  return tx.auditLog.create({
+    data: { action, entity, entityId, details, userId },
+  });
+}
+
+export interface MovementCommon {
+  itemId: string;
+  warehouseId: string;
+  quantity: number;
+  remarks?: string | null;
+  referenceDoc?: string | null;
+  machineryId?: string | null;
+  projectId?: string | null;
+  idempotencyKey?: string | null;
+}
+
+interface ApplyOptions extends MovementCommon {
+  type: StockTransactionType;
+  direction: TransactionDirection;
+  /** Minor units; null = no cost signal (keep the current moving average). */
+  unitCostMinor?: number | null;
+  createdBy: string;
+  transferGroupId?: string | null;
+}
+
+/**
+ * Append one ledger row and update the derived balance atomically.
+ * Callers must already be inside a db transaction.
+ *
+ * Exported for Phase 3 (machinery supplies) which wraps an ISSUE movement
+ * together with settlement records in a single transaction.
+ */
+export async function applyMovement(tx: Tx, opts: ApplyOptions) {
+  const quantity = opts.quantity;
+  if (!(quantity > 0)) throw new InventoryError("Quantity must be greater than zero");
+
+  const item = await tx.inventoryItem.findUnique({
+    where: { id: opts.itemId },
+    select: { id: true, itemCode: true, name: true, isActive: true },
+  });
+  if (!item) throw new InventoryError("Item not found", 404);
+  if (!item.isActive) throw new InventoryError("Item is inactive — reactivate it first", 400);
+
+  const warehouse = await tx.warehouse.findUnique({
+    where: { id: opts.warehouseId },
+    select: { id: true, code: true, isActive: true },
+  });
+  if (!warehouse) throw new InventoryError("Warehouse not found", 404);
+  if (!warehouse.isActive) throw new InventoryError("Warehouse is inactive", 400);
+
+  const txnNumber = await generateBusinessNumber(tx, STOCK_NUMBER);
+
+  if (opts.direction === 1) {
+    // ── Inbound: create or update balance, re-average on costed receipts ──
+    const balance = await tx.inventoryBalance.findUnique({
+      where: { itemId_warehouseId: { itemId: opts.itemId, warehouseId: opts.warehouseId } },
+    });
+    if (balance) {
+      if (opts.unitCostMinor != null) {
+        await tx.inventoryBalance.update({
+          where: { id: balance.id },
+          data: {
+            quantity: { increment: quantity },
+            avgUnitCostMinor: movingAverageUnitCost(
+              balance.quantity,
+              balance.avgUnitCostMinor,
+              quantity,
+              opts.unitCostMinor
+            ),
+            lastMovementAt: new Date(),
+          },
+        });
+      } else {
+        await tx.inventoryBalance.update({
+          where: { id: balance.id },
+          data: { quantity: { increment: quantity }, lastMovementAt: new Date() },
+        });
+      }
+    } else {
+      await tx.inventoryBalance.create({
+        data: {
+          itemId: opts.itemId,
+          warehouseId: opts.warehouseId,
+          quantity,
+          avgUnitCostMinor: opts.unitCostMinor ?? 0,
+          lastMovementAt: new Date(),
+          createdBy: opts.createdBy,
+        },
+      });
+    }
+  } else {
+    // ── Outbound: conditional decrement — refuses to go negative ──
+    const applied = await tx.inventoryBalance.updateMany({
+      where: {
+        itemId: opts.itemId,
+        warehouseId: opts.warehouseId,
+        quantity: { gte: quantity },
+      },
+      data: { quantity: { decrement: quantity }, lastMovementAt: new Date() },
+    });
+    if (applied.count === 0) {
+      const existing = await tx.inventoryBalance.findUnique({
+        where: { itemId_warehouseId: { itemId: opts.itemId, warehouseId: opts.warehouseId } },
+        select: { quantity: true },
+      });
+      const available = existing?.quantity ?? 0;
+      throw new InventoryError(
+        `Insufficient stock for ${item.itemCode} — ${item.name} in ${warehouse.code}: ` +
+          `available ${available}, requested ${quantity}`,
+        400
+      );
+    }
+  }
+
+  const created = await tx.stockTransaction.create({
+    data: {
+      txnNumber,
+      type: opts.type,
+      status: "POSTED",
+      itemId: opts.itemId,
+      warehouseId: opts.warehouseId,
+      quantity,
+      direction: opts.direction,
+      unitCostMinor: opts.unitCostMinor ?? null,
+      totalCostMinor: opts.unitCostMinor != null ? Math.round(quantity * opts.unitCostMinor) : null,
+      remarks: opts.remarks ?? null,
+      referenceDoc: opts.referenceDoc ?? null,
+      machineryId: opts.machineryId ?? null,
+      projectId: opts.projectId ?? null,
+      idempotencyKey: opts.idempotencyKey ?? null,
+      transferGroupId: opts.transferGroupId ?? null,
+      createdBy: opts.createdBy,
+    },
+  });
+
+  await audit(
+    tx,
+    opts.createdBy,
+    "CREATE",
+    "StockTransaction",
+    created.id,
+    `Posted ${opts.type} ${txnNumber}: ${opts.direction === 1 ? "+" : "-"}${quantity} × ${item.itemCode} @ ${warehouse.code}`
+  );
+
+  return created;
+}
+
+async function ensureNotReplayed(idempotencyKey: string | null | undefined) {
+  if (!idempotencyKey) return false;
+  const existing = await db.stockTransaction.findUnique({ where: { idempotencyKey } });
+  if (existing) return true; // already posted — replay, do nothing
+  return false;
+}
+
+// ── singular movements ───────────────────────────────────────────────────────
+
+export async function postReceipt(input: ReceiptInput, userId: string) {
+  if (await ensureNotReplayed(input.idempotencyKey)) {
+    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  }
+  return db.$transaction((tx) =>
+    applyMovement(tx, {
+      ...input,
+      type: "RECEIPT",
+      direction: 1,
+      unitCostMinor: input.unitCostMinor ?? null,
+      createdBy: userId,
+    })
+  );
+}
+
+export async function postIssue(input: IssueInput, userId: string) {
+  if (await ensureNotReplayed(input.idempotencyKey)) {
+    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  }
+  return db.$transaction((tx) =>
+    applyMovement(tx, { ...input, type: "ISSUE", direction: -1, createdBy: userId })
+  );
+}
+
+export async function postReturn(input: ReturnInput, userId: string) {
+  if (await ensureNotReplayed(input.idempotencyKey)) {
+    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  }
+  return db.$transaction((tx) =>
+    applyMovement(tx, { ...input, type: "RETURN", direction: 1, createdBy: userId })
+  );
+}
+
+export async function postConsumption(input: ConsumptionInput, userId: string) {
+  if (await ensureNotReplayed(input.idempotencyKey)) {
+    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  }
+  return db.$transaction((tx) =>
+    applyMovement(tx, { ...input, type: "CONSUMPTION", direction: -1, createdBy: userId })
+  );
+}
+
+export async function postTransfer(input: TransferInput, userId: string) {
+  if (input.fromWarehouseId === input.toWarehouseId) {
+    throw new InventoryError("Source and destination warehouses must differ", 400);
+  }
+  if (await ensureNotReplayed(input.idempotencyKey)) {
+    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  }
+  const transferGroupId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  return db.$transaction(async (tx) => {
+    const out = await applyMovement(tx, {
+      itemId: input.itemId,
+      warehouseId: input.fromWarehouseId,
+      quantity: input.quantity,
+      remarks: input.remarks ?? null,
+      referenceDoc: input.referenceDoc ?? null,
+      idempotencyKey: null,
+      type: "TRANSFER_OUT",
+      direction: -1,
+      createdBy: userId,
+      transferGroupId,
+    });
+    const back = await applyMovement(tx, {
+      itemId: input.itemId,
+      warehouseId: input.toWarehouseId,
+      quantity: input.quantity,
+      remarks: input.remarks ?? null,
+      referenceDoc: input.referenceDoc ?? null,
+      idempotencyKey: null,
+      type: "TRANSFER_IN",
+      direction: 1,
+      createdBy: userId,
+      transferGroupId,
+    });
+    return { out, back };
+  });
+}
+
+// ── adjustments (DRAFT → approval → POSTED) ──────────────────────────────────
+
+/** Creates the DRAFT row only — nothing touches stock until approval. */
+export async function requestAdjustment(input: AdjustmentInput, userId: string) {
+  const item = await db.inventoryItem.findUnique({
+    where: { id: input.itemId },
+    select: { itemCode: true, name: true },
+  });
+  if (!item) throw new InventoryError("Item not found", 404);
+  const warehouse = await db.warehouse.findUnique({
+    where: { id: input.warehouseId },
+    select: { code: true },
+  });
+  if (!warehouse) throw new InventoryError("Warehouse not found", 404);
+
+  return db.$transaction(async (tx) => {
+    const txnNumber = await generateBusinessNumber(tx, STOCK_NUMBER);
+    const created = await tx.stockTransaction.create({
+      data: {
+        txnNumber,
+        type: "ADJUSTMENT",
+        status: "DRAFT",
+        itemId: input.itemId,
+        warehouseId: input.warehouseId,
+        quantity: input.quantity,
+        direction: input.direction,
+        remarks: input.remarks ?? null,
+        referenceDoc: input.referenceDoc ?? null,
+        machineryId: input.machineryId ?? null,
+        projectId: input.projectId ?? null,
+        createdBy: userId,
+      },
+    });
+    await audit(
+      tx,
+      userId,
+      "CREATE",
+      "StockTransaction",
+      created.id,
+      `Requested stock adjustment ${txnNumber}: ${input.direction === 1 ? "+" : "-"}${input.quantity} × ${item.itemCode} @ ${warehouse.code}`
+    );
+    return created;
+  });
+}
+
+/** Applies a DRAFT adjustment — requires inventory:approve (route-gated). */
+export async function approveAdjustment(txnId: string, userId: string) {
+  const draft = await db.stockTransaction.findUnique({ where: { id: txnId } });
+  if (!draft) throw new InventoryError("Adjustment not found", 404);
+  if (draft.type !== "ADJUSTMENT") throw new InventoryError("Only adjustments require approval", 400);
+  if (draft.status !== "DRAFT") throw new InventoryError(`${draft.txnNumber} is not pending approval`, 409);
+
+  return db.$transaction(async (tx) => {
+    const posted = await applyMovement(tx, {
+      itemId: draft.itemId,
+      warehouseId: draft.warehouseId,
+      quantity: draft.quantity,
+      remarks: draft.remarks,
+      referenceDoc: draft.referenceDoc,
+      machineryId: draft.machineryId,
+      projectId: draft.projectId,
+      type: "ADJUSTMENT",
+      direction: draft.direction === 1 ? 1 : -1,
+      createdBy: userId,
+    });
+    // The applyMovement call created its own row; retire the draft instead of
+    // duplicating number-sequenced rows.
+    await tx.stockTransaction.delete({ where: { id: draft.id } });
+    await audit(
+      tx,
+      userId,
+      "APPROVE",
+      "StockTransaction",
+      posted.id,
+      `Approved adjustment (was draft ${draft.txnNumber}, posted as ${posted.txnNumber})`
+    );
+    return posted;
+  });
+}
+
+// ── reversals ────────────────────────────────────────────────────────────────
+
+/**
+ * Reverses a POSTED movement (requires inventory:approve at the route).
+ * The reversal is the mirrored movement; the original flips to REVERSED and
+ * can never be reversed again (unique reversalOfId).
+ */
+export async function reverseStockTransaction(txnId: string, reason: string, userId: string) {
+  if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
+
+  return db.$transaction(async (tx) => {
+    const original = await tx.stockTransaction.findUnique({ where: { id: txnId } });
+    if (!original) throw new InventoryError("Transaction not found", 404);
+    if (original.status !== "POSTED") {
+      throw new InventoryError(`Only POSTED movements can be reversed (${original.txnNumber} is ${original.status})`, 409);
+    }
+    if (original.type === "REVERSAL") {
+      throw new InventoryError("Reversals cannot be reversed — post a corrective movement instead", 400);
+    }
+
+    const reversal = await applyMovement(tx, {
+      itemId: original.itemId,
+      warehouseId: original.warehouseId,
+      quantity: original.quantity,
+      remarks: `Reversal of ${original.txnNumber}: ${reason}`,
+      referenceDoc: original.txnNumber,
+      machineryId: original.machineryId,
+      idempotencyKey: null,
+      type: "REVERSAL",
+      direction: original.direction === 1 ? -1 : 1,
+      createdBy: userId,
+    });
+
+    const updated = await tx.stockTransaction.update({
+      where: { id: original.id },
+      data: { status: "REVERSED" },
+    });
+    // Point the pair at each other using the unique link and reflect it in
+    // the returned reversal (it was created before the link existed).
+    await tx.stockTransaction.update({
+      where: { id: reversal.id },
+      data: { reversalOfId: original.id },
+    });
+    const linkedReversal = { ...reversal, reversalOfId: original.id };
+
+    await audit(
+      tx,
+      userId,
+      "REVERSE",
+      "StockTransaction",
+      original.id,
+      `Reversed ${original.txnNumber} with ${reversal.txnNumber}: ${reason}`
+    );
+    return { original: updated, reversal: linkedReversal };
+  }).catch((e) => {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      throw new InventoryError("This transaction has already been reversed", 409);
+    }
+    if (e instanceof InventoryError && e.status === 400 && /Insufficient stock/.test(e.message)) {
+      throw new InventoryError(
+        `Cannot reverse: the stock has already been consumed further (${e.message})`,
+        409
+      );
+    }
+    throw e;
+  });
+}
+
+// ── reading balances / stock card ────────────────────────────────────────────
+
+export async function getBalances(params: { itemId?: string; warehouseId?: string } = {}) {
+  const where: Prisma.InventoryBalanceWhereInput = {};
+  if (params.itemId) where.itemId = params.itemId;
+  if (params.warehouseId) where.warehouseId = params.warehouseId;
+  return db.inventoryBalance.findMany({
+    where,
+    include: {
+      item: { select: { itemCode: true, name: true, nature: true, baseUom: { select: { code: true } } } },
+      warehouse: { select: { code: true, name: true, warehouseType: true } },
+    },
+    orderBy: [{ item: { itemCode: "asc" } }, { warehouse: { code: "asc" } }],
+  });
+}
+
+export interface StockCardRow {
+  txnNumber: string;
+  type: string;
+  status: string;
+  postedAt: Date;
+  warehouseCode: string;
+  warehouseName: string;
+  inQuantity: number;
+  outQuantity: number;
+  runningQuantity: number;
+  unitCostMinor: number | null;
+  totalCostMinor: number | null;
+  remarks: string | null;
+  referenceDoc: string | null;
+  transferGroupId: string | null;
+  reversalOfTxnNumber: string | null;
+}
+
+/**
+ * Stock card for one item: chronological movements with a running balance.
+ * When warehouseId is given the card is warehouse-scoped; otherwise the
+ * running balance aggregates across all warehouses (site-level card).
+ */
+export async function getStockCard(itemId: string, warehouseId?: string) {
+  const item = await db.inventoryItem.findUnique({
+    where: { id: itemId },
+    include: {
+      baseUom: { select: { code: true, name: true } },
+      category: { select: { name: true, code: true } },
+    },
+  });
+  if (!item) throw new InventoryError("Item not found", 404);
+
+  const rows = await db.stockTransaction.findMany({
+    where: {
+      itemId,
+      status: { in: ["POSTED", "REVERSED"] },
+      ...(warehouseId ? { warehouseId } : {}),
+    },
+    include: {
+      warehouse: { select: { code: true, name: true } },
+      reversalOf: { select: { txnNumber: true } },
+    },
+    orderBy: [{ postedAt: "asc" }, { txnNumber: "asc" }],
+  });
+
+  let running = 0;
+  const card: StockCardRow[] = rows.map((r) => {
+    const signed = r.quantity * r.direction;
+    // The running balance replays the exact physical history: every posted
+    // event counts, including REVERSED rows and their REVERSAL twins (the
+    // stock went down and back up in reality) — so the last row's running
+    // always matches InventoryBalance.
+    running += signed;
+    return {
+      txnNumber: r.txnNumber,
+      type: r.type,
+      status: r.status,
+      postedAt: r.postedAt,
+      warehouseCode: r.warehouse.code,
+      warehouseName: r.warehouse.name,
+      inQuantity: signed > 0 ? r.quantity : 0,
+      outQuantity: signed < 0 ? r.quantity : 0,
+      runningQuantity: running,
+      unitCostMinor: r.unitCostMinor,
+      totalCostMinor: r.totalCostMinor,
+      remarks: r.remarks,
+      referenceDoc: r.referenceDoc,
+      transferGroupId: r.transferGroupId,
+      reversalOfTxnNumber: r.reversalOf?.txnNumber ?? null,
+    };
+  });
+
+  return { item, warehouseId: warehouseId ?? null, card };
+}
+
+/**
+ * Recompute InventoryBalance rows from the ledger — the reconcile path.
+ * Pass no filters to rebuild everything. Returns per-balance snapshots.
+ */
+export async function recomputeBalances(
+  params: { itemId?: string; warehouseId?: string } = {},
+  sourceUserId?: string
+) {
+  const rows = await db.stockTransaction.findMany({
+    where: {
+      ...(params.itemId ? { itemId: params.itemId } : {}),
+      ...(params.warehouseId ? { warehouseId: params.warehouseId } : {}),
+    },
+    orderBy: { postedAt: "asc" },
+  });
+
+  // Aggregate item+warehouse buckets in posting order so the moving average
+  // replays the EXACT physical history — every row is processed, including
+  // REVERSED originals and their REVERSAL twins (the balance went up and back
+  // down in reality). Reversals are guarded at post time, so a valid ledger
+  // never replays to negative.
+  interface Bucket {
+    quantity: number;
+    avgUnitCostMinor: number;
+    lastMovementAt: Date | null;
+  }
+  const buckets = new Map<string, Bucket>();
+  for (const r of rows) {
+    const key = `${r.itemId}__${r.warehouseId}`;
+    const bucket = buckets.get(key) ?? { quantity: 0, avgUnitCostMinor: 0, lastMovementAt: null };
+    if (r.direction === 1) {
+      if (r.unitCostMinor != null) {
+        bucket.avgUnitCostMinor = movingAverageUnitCost(
+          bucket.quantity,
+          bucket.avgUnitCostMinor,
+          r.quantity,
+          r.unitCostMinor
+        );
+      }
+      bucket.quantity += r.quantity;
+    } else {
+      bucket.quantity -= r.quantity;
+    }
+    bucket.lastMovementAt = r.postedAt;
+    if (bucket.quantity < 0) {
+      throw new InventoryError(
+        `Reconcile failed for ${r.itemId}/${r.warehouseId}: ledger replays to a negative balance at ${r.txnNumber}`,
+        500
+      );
+    }
+    buckets.set(key, bucket);
+  }
+
+  const result = await db.$transaction(async (tx) => {
+    const existing = await tx.inventoryBalance.findMany({
+      where: {
+        ...(params.itemId ? { itemId: params.itemId } : {}),
+        ...(params.warehouseId ? { warehouseId: params.warehouseId } : {}),
+      },
+    });
+    const snapshots: Array<{ id: string; quantity: number; avgUnitCostMinor: number }> = [];
+
+    for (const e of existing) {
+      const key = `${e.itemId}__${e.warehouseId}`;
+      const bucket = buckets.get(key);
+      if (bucket) {
+        const updated = await tx.inventoryBalance.update({
+          where: { id: e.id },
+          data: {
+            quantity: bucket.quantity,
+            avgUnitCostMinor: bucket.avgUnitCostMinor,
+            lastMovementAt: bucket.lastMovementAt,
+          },
+        });
+        snapshots.push({ id: updated.id, quantity: updated.quantity, avgUnitCostMinor: updated.avgUnitCostMinor });
+        buckets.delete(key);
+      } else {
+        await tx.inventoryBalance.delete({ where: { id: e.id } });
+      }
+    }
+    for (const [key, bucket] of buckets) {
+      const [itemId, warehouseId] = key.split("__");
+      const created = await tx.inventoryBalance.create({
+        data: {
+          itemId,
+          warehouseId,
+          quantity: bucket.quantity,
+          avgUnitCostMinor: bucket.avgUnitCostMinor,
+          lastMovementAt: bucket.lastMovementAt,
+          createdBy: sourceUserId ?? "reconcile",
+        },
+      });
+      snapshots.push({ id: created.id, quantity: created.quantity, avgUnitCostMinor: created.avgUnitCostMinor });
+    }
+    if (sourceUserId) {
+      await audit(tx, sourceUserId, "RECONCILE", "InventoryBalance", null, `Recomputed ${snapshots.length} balance row(s) from ledger`);
+    }
+    return snapshots;
+  });
+
+  return result;
+}

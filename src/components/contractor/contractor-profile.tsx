@@ -1631,6 +1631,7 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
             canCreate={hasPermission('contractors:claims:create')}
             canEdit={hasPermission('contractors:claims:edit')}
             canApprove={hasPermission('contractors:claims:approve')}
+            canApplySettlement={hasPermission('machinerySupplies:settlement')}
           />
         </TabsContent>
 

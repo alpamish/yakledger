@@ -84,6 +84,24 @@ export const PERMISSIONS: PermissionDef[] = [
   { name: "assets:delete", label: "Delete Assets", module: "assets" },
   { name: "assets:approve", label: "Approve Asset Logs", module: "assets" },
 
+  // ── Assets & Resource Management: inventory (Phase 1+) ────────────────────
+  // Master data (items, categories, warehouses, units) uses create/edit;
+  // stock movements land in Phase 2 with receive/issue/transfer/adjust/approve.
+  { name: "inventory:view", label: "View Inventory", module: "inventory" },
+  { name: "inventory:create", label: "Create Inventory Master Data", module: "inventory" },
+  { name: "inventory:edit", label: "Edit Inventory Master Data", module: "inventory" },
+  { name: "inventory:receive", label: "Post Stock Receipts", module: "inventory" },
+  { name: "inventory:issue", label: "Post Stock Issues", module: "inventory" },
+  { name: "inventory:transfer", label: "Post Stock Transfers", module: "inventory" },
+  { name: "inventory:adjust", label: "Request Stock Adjustments", module: "inventory" },
+  { name: "inventory:approve", label: "Approve Stock Adjustments & Reversals", module: "inventory" },
+
+  // ── Machinery supplies settlement (Phase 3) ───────────────────────────────
+  { name: "machinerySupplies:view", label: "View Machinery Supplies", module: "inventory" },
+  { name: "machinerySupplies:create", label: "Issue Machinery Supplies", module: "inventory" },
+  { name: "machinerySupplies:approve", label: "Approve Supply Settlements", module: "inventory" },
+  { name: "machinerySupplies:settlement", label: "Apply Supply Deductions to Claims", module: "inventory" },
+
   { name: "cashAdvance:view", label: "View Cash & Advances", module: "cashAdvance" },
   { name: "cashAdvance:create", label: "Create Cash Transactions", module: "cashAdvance" },
   { name: "cashAdvance:edit", label: "Edit Cash Transactions", module: "cashAdvance" },
@@ -159,6 +177,9 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     "fuelUsage:view", "fuelUsage:create", "fuelUsage:edit", "fuelUsage:approve",
     "machinery:view", "machinery:create", "machinery:edit",
     "assets:view", "assets:create", "assets:edit", "assets:approve",
+    "inventory:view", "inventory:create", "inventory:edit",
+    "inventory:receive", "inventory:issue", "inventory:transfer", "inventory:adjust", "inventory:approve",
+    "machinerySupplies:view", "machinerySupplies:create", "machinerySupplies:approve", "machinerySupplies:settlement",
     "cashAdvance:view", "cashAdvance:create", "cashAdvance:edit", "cashAdvance:approve",
     "wallets:view", "wallets:manage",
     "reports:view", "reports:generatePdf",
@@ -181,6 +202,9 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     "fuelUsage:view", "fuelUsage:create", "fuelUsage:edit",
     "machinery:view", "machinery:create", "machinery:edit",
     "assets:view", "assets:create", "assets:edit",
+    "inventory:view", "inventory:create", "inventory:edit",
+    "inventory:receive", "inventory:issue",
+    "machinerySupplies:view",
     "cashAdvance:view", "cashAdvance:create",
     "reports:view",
     "settings:view",
@@ -200,6 +224,8 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     "fuelUsage:view",
     "machinery:view",
     "assets:view",
+    "inventory:view",
+    "machinerySupplies:view",
     "cashAdvance:view",
     "reports:view",
     "settings:view",
@@ -235,6 +261,9 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     "contracts:view",
     "machinery:view",
     "assets:view",
+    "inventory:view", "inventory:create", "inventory:edit",
+    "inventory:receive", "inventory:issue", "inventory:transfer", "inventory:adjust",
+    "machinerySupplies:view", "machinerySupplies:create",
     "cashAdvance:view", "cashAdvance:create",
     "wallets:view",
     "reports:view",
@@ -257,6 +286,21 @@ export const PERMISSION_DEPENDENCIES: Record<string, string[]> = {
   "cashAdvance:create": ["wallets:view"],
   "assets:create": ["assets:view"],
   "assets:edit": ["assets:view"],
+  // Inventory (Assets & Resource Management): master data creation implies
+  // viewing; every posting/approval permission implies viewing.
+  "inventory:create": ["inventory:view"],
+  "inventory:edit": ["inventory:view"],
+  "inventory:receive": ["inventory:view"],
+  "inventory:issue": ["inventory:view"],
+  "inventory:transfer": ["inventory:view", "inventory:issue"],
+  "inventory:adjust": ["inventory:view"],
+  "inventory:approve": ["inventory:view"],
+  // Machinery supplies (Phase 3): issuing a supply requires stock issuing and
+  // machinery visibility; settlement actions imply viewing supplies.
+  "machinerySupplies:view": ["machinery:view"],
+  "machinerySupplies:create": ["machinerySupplies:view", "inventory:issue"],
+  "machinerySupplies:approve": ["machinerySupplies:view"],
+  "machinerySupplies:settlement": ["machinerySupplies:view"],
   // Contractor financial subsystem: claims reference contracts, payments and
   // advances move money out of wallets against the contractor reference list.
   "contractors:claims:create": ["contracts:view", "content:contractors"],

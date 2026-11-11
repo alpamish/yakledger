@@ -8,62 +8,62 @@ datasource db {
 }
 
 model User {
-  id                         String              @id @default(cuid())
-  email                      String              @unique
+  id                         String                      @id @default(cuid())
+  email                      String                      @unique
   name                       String
   password                   String
-  role                       String              @default("USER")
+  role                       String                      @default("USER")
   avatar                     String?
-  createdAt                  DateTime            @default(now())
-  updatedAt                  DateTime            @updatedAt
+  createdAt                  DateTime                    @default(now())
+  updatedAt                  DateTime                    @updatedAt
   assets                     Asset[]
-  approvedAssetLogs          AssetLog[]          @relation("ApprovedByUser")
+  approvedAssetLogs          AssetLog[]                  @relation("ApprovedByUser")
   assetLogs                  AssetLog[]
-  attendanceApprovals        Attendance[]        @relation("AttendanceApprover")
+  attendanceApprovals        Attendance[]                @relation("AttendanceApprover")
   attendanceRecords          Attendance[]
   auditLogs                  AuditLog[]
-  cashTransactionApprovals   CashTransaction[]   @relation("CashTransactionApprover")
+  cashTransactionApprovals   CashTransaction[]           @relation("CashTransactionApprover")
   cashTransactions           CashTransaction[]
   contractors                Contractor[]
-  contractorContractsCreated ContractorContract[]       @relation("ContractorContractCreator")
-  contractRatesCreated       ContractRate[]             @relation("ContractRateCreator")
-  contractRateApprovals      ContractRate[]             @relation("ContractRateApprover")
-  contractVariationsCreated  ContractVariation[]        @relation("ContractVariationCreator")
-  contractVariationApprovals ContractVariation[]        @relation("ContractVariationApprover")
-  contractorClaimsCreated    ContractorClaim[]          @relation("ContractorClaimCreator")
-  contractorClaimApprovals   ContractorClaim[]          @relation("ContractorClaimApprover")
+  contractorContractsCreated ContractorContract[]        @relation("ContractorContractCreator")
+  contractRatesCreated       ContractRate[]              @relation("ContractRateCreator")
+  contractRateApprovals      ContractRate[]              @relation("ContractRateApprover")
+  contractVariationsCreated  ContractVariation[]         @relation("ContractVariationCreator")
+  contractVariationApprovals ContractVariation[]         @relation("ContractVariationApprover")
+  contractorClaimsCreated    ContractorClaim[]           @relation("ContractorClaimCreator")
+  contractorClaimApprovals   ContractorClaim[]           @relation("ContractorClaimApprover")
   employees                  Employee[]
-  expenseApprovals           Expense[]           @relation("ExpenseApprover")
+  expenseApprovals           Expense[]                   @relation("ExpenseApprover")
   expenses                   Expense[]
   fuelTransactions           FuelTransaction[]
-  fuelUsageApprovals         FuelUsage[]         @relation("FuelUsageApprover")
+  fuelUsageApprovals         FuelUsage[]                 @relation("FuelUsageApprover")
   fuelUsages                 FuelUsage[]
   machinery                  Machinery[]
   machineryRates             MachineryRate[]
   maintenanceRecords         MaintenanceRecord[]
   recordAccesses             RecordAccess[]
-  timesheetApprovalApprovals Timesheet[]         @relation("TimesheetApprovalApprover")
-  timesheetApprovals         Timesheet[]         @relation("TimesheetApprovedBy")
+  timesheetApprovalApprovals Timesheet[]                 @relation("TimesheetApprovalApprover")
+  timesheetApprovals         Timesheet[]                 @relation("TimesheetApprovedBy")
   timesheets                 Timesheet[]
-  transferApprovals          Transfer[]          @relation("TransferApprover")
+  transferApprovals          Transfer[]                  @relation("TransferApprover")
   transfers                  Transfer[]
   userPermissions            UserPermission[]
   salaryHistories            SalaryHistory[]
   employeeContracts          EmployeeContract[]
   positionHistories          EmployeePositionHistory[]
   uploadedDocuments          EmployeeDocument[]
-  employeeLeavesCreated      EmployeeLeave[]      @relation("EmployeeLeaveCreator")
-  employeeLeavesApproved     EmployeeLeave[]      @relation("EmployeeLeaveApprover")
+  employeeLeavesCreated      EmployeeLeave[]             @relation("EmployeeLeaveCreator")
+  employeeLeavesApproved     EmployeeLeave[]             @relation("EmployeeLeaveApprover")
   projectAssignmentsCreated  EmployeeProjectAssignment[]
-  payrollsCreated            Payroll[]            @relation("PayrollCreator")
-  payrollsApproved           Payroll[]            @relation("PayrollApprover")
+  payrollsCreated            Payroll[]                   @relation("PayrollCreator")
+  payrollsApproved           Payroll[]                   @relation("PayrollApprover")
   employeeAuditEvents        EmployeeAuditEvent[]
   walletUsers                WalletUser[]
-  payrollPaymentsCreated     PayrollPayment[]     @relation("PayrollPaymentCreator")
-  accountingEntriesPosted    AccountingEntry[]    @relation("AccountingEntryPoster")
-  payrollAdjustmentsCreated  PayrollAdjustment[]  @relation("PayrollAdjustmentCreator")
+  payrollPaymentsCreated     PayrollPayment[]            @relation("PayrollPaymentCreator")
+  accountingEntriesPosted    AccountingEntry[]           @relation("AccountingEntryPoster")
+  payrollAdjustmentsCreated  PayrollAdjustment[]         @relation("PayrollAdjustmentCreator")
   payrollAuditLogs           PayrollAuditLog[]
-  createdLoans               Loan[]               @relation("LoanCreator")
+  createdLoans               Loan[]                      @relation("LoanCreator")
 }
 
 model RecordAccess {
@@ -116,12 +116,12 @@ model UserPermission {
 }
 
 model Employee {
-  id                    String               @id @default(cuid())
-  employeeNumber        String?              @unique
+  id                    String                      @id @default(cuid())
+  employeeNumber        String?                     @unique
   fullName              String
   fatherName            String
   grandfatherName       String?
-  gender                String               @default("male")
+  gender                String                      @default("male")
   dateOfBirth           DateTime?
   nationality           String?
   phoneNumber           String
@@ -130,20 +130,20 @@ model Employee {
   nationalId            String?
   jobTitle              String
   department            String
-  employmentType        String               @default("FULL_TIME")
+  employmentType        String                      @default("FULL_TIME")
   // Legacy mutable salary kept for backward compatibility.
   // Canonical salary is now derived from SalaryHistory (amountMinor, currency).
-  salary                Float                @default(0)
+  salary                Float                       @default(0)
   // Canonical current salary in minor currency units (e.g. AFN * 100).
-  baseSalaryMinor       Int                  @default(0)
-  currency              String               @default("AFN")
-  workHoursPerDay       Int                  @default(9)
-  overtimeRate          Float                @default(1.25)
-  workStartTime         String               @default("07:00")
-  workEndTime           String               @default("18:00")
-  breakMinutes          Int                  @default(60)
+  baseSalaryMinor       Int                         @default(0)
+  currency              String                      @default("AFN")
+  workHoursPerDay       Int                         @default(9)
+  overtimeRate          Float                       @default(1.25)
+  workStartTime         String                      @default("07:00")
+  workEndTime           String                      @default("18:00")
+  breakMinutes          Int                         @default(60)
   hireDate              DateTime
-  status                String               @default("ACTIVE")
+  status                String                      @default("ACTIVE")
   employeeCategory      String?
   contractStartDate     DateTime?
   contractEndDate       DateTime?
@@ -153,8 +153,8 @@ model Employee {
   workLocation          String?
   // supervisor self-relation
   supervisorId          String?
-  supervisor            Employee?            @relation("EmployeeSupervisor", fields: [supervisorId], references: [id])
-  supervisees           Employee[]           @relation("EmployeeSupervisor")
+  supervisor            Employee?                   @relation("EmployeeSupervisor", fields: [supervisorId], references: [id])
+  supervisees           Employee[]                  @relation("EmployeeSupervisor")
   // Legacy field kept for compatibility; use terminationDate going forward.
   quitingDate           DateTime?
   idImageFront          String?
@@ -162,18 +162,18 @@ model Employee {
   emergencyContactName  String?
   emergencyContactPhone String?
   createdBy             String
-  createdAt             DateTime             @default(now())
-  updatedAt             DateTime             @updatedAt
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
   assignedAssets        Asset[]
   assetOperatorLogs     AssetLog[]
   attendanceRecords     Attendance[]
   cashTransactions      CashTransaction[]
-  creator               User                 @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+  creator               User                        @relation(fields: [createdBy], references: [id], onDelete: Cascade)
   cashAccount           EmployeeCashAccount?
-  expensesPaidBy        Expense[]            @relation("ExpensePaidBy")
-  expensesPaidTo        Expense[]            @relation("ExpensePaidTo")
-  transfersTo           Transfer[]           @relation("TransferTo")
-  transfersFrom         Transfer[]           @relation("TransferFrom")
+  expensesPaidBy        Expense[]                   @relation("ExpensePaidBy")
+  expensesPaidTo        Expense[]                   @relation("ExpensePaidTo")
+  transfersTo           Transfer[]                  @relation("TransferTo")
+  transfersFrom         Transfer[]                  @relation("TransferFrom")
   salaryHistory         SalaryHistory[]
   contracts             EmployeeContract[]
   positionHistory       EmployeePositionHistory[]
@@ -217,25 +217,25 @@ model SalaryHistory {
 
 // --- HR: Contracts (multiple per employee) ---
 model EmployeeContract {
-  id            String   @id @default(cuid())
-  employeeId    String
-  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  contractNumber String  @unique
-  contractType  String   @default("FIXED_TERM")
-  startDate     DateTime
-  endDate       DateTime?
-  salaryMinor   Int      @default(0)
-  currency      String   @default("AFN")
-  position      String?
-  department    String?
-  project       String?
-  status        String   @default("ACTIVE")
-  fileUrl       String?
-  notes         String?
-  createdById   String?
-  createdBy     User?    @relation(fields: [createdById], references: [id])
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id             String    @id @default(cuid())
+  employeeId     String
+  employee       Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  contractNumber String    @unique
+  contractType   String    @default("FIXED_TERM")
+  startDate      DateTime
+  endDate        DateTime?
+  salaryMinor    Int       @default(0)
+  currency       String    @default("AFN")
+  position       String?
+  department     String?
+  project        String?
+  status         String    @default("ACTIVE")
+  fileUrl        String?
+  notes          String?
+  createdById    String?
+  createdBy      User?     @relation(fields: [createdById], references: [id])
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   @@index([employeeId, startDate])
   @@index([contractNumber])
@@ -244,38 +244,38 @@ model EmployeeContract {
 
 // --- HR: Position / department history ---
 model EmployeePositionHistory {
-  id             String   @id @default(cuid())
-  employeeId     String
-  employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  position       String
-  department     String?
-  project        String?
-  supervisorId   String?
-  effectiveFrom  DateTime
-  effectiveTo    DateTime?
-  reason         String?
-  createdById    String?
-  createdBy      User?    @relation(fields: [createdById], references: [id])
-  createdAt      DateTime @default(now())
+  id            String    @id @default(cuid())
+  employeeId    String
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  position      String
+  department    String?
+  project       String?
+  supervisorId  String?
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  reason        String?
+  createdById   String?
+  createdBy     User?     @relation(fields: [createdById], references: [id])
+  createdAt     DateTime  @default(now())
 
   @@index([employeeId, effectiveFrom])
 }
 
 // --- HR: Documents ---
 model EmployeeDocument {
-  id            String   @id @default(cuid())
-  employeeId    String
-  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  documentType  String
+  id             String    @id @default(cuid())
+  employeeId     String
+  employee       Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  documentType   String
   documentNumber String?
-  issueDate     DateTime?
-  expiryDate    DateTime?
-  fileUrl       String?
-  notes         String?
-  uploadedById  String?
-  uploadedBy    User?    @relation(fields: [uploadedById], references: [id])
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  issueDate      DateTime?
+  expiryDate     DateTime?
+  fileUrl        String?
+  notes          String?
+  uploadedById   String?
+  uploadedBy     User?     @relation(fields: [uploadedById], references: [id])
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   @@index([employeeId])
   @@index([documentType])
@@ -284,39 +284,39 @@ model EmployeeDocument {
 
 // --- HR: Leave types (configurable) ---
 model EmployeeLeaveType {
-  id           String  @id @default(cuid())
-  name         String  @unique
-  description  String?
-  isPaid       Boolean @default(true)
-  defaultDays  Int?
-  isActive     Boolean @default(true)
-  createdById  String?
-  createdAt    DateTime @default(now())
-  leaves       EmployeeLeave[]
+  id          String          @id @default(cuid())
+  name        String          @unique
+  description String?
+  isPaid      Boolean         @default(true)
+  defaultDays Int?
+  isActive    Boolean         @default(true)
+  createdById String?
+  createdAt   DateTime        @default(now())
+  leaves      EmployeeLeave[]
 
   @@index([isActive])
 }
 
 // --- HR: Leave requests ---
 model EmployeeLeave {
-  id            String   @id @default(cuid())
-  employeeId    String
-  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  leaveTypeId   String?
-  leaveType     EmployeeLeaveType? @relation(fields: [leaveTypeId], references: [id])
-  startDate     DateTime
-  endDate       DateTime
-  days          Float    @default(0)
-  reason        String?
-  status        String   @default("PENDING")
-  approvedById  String?
-  approvedBy    User?    @relation("EmployeeLeaveApprover", fields: [approvedById], references: [id])
-  approvedAt    DateTime?
-  approvalNote  String?
-  createdById   String?
-  createdBy     User?    @relation("EmployeeLeaveCreator", fields: [createdById], references: [id])
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id           String             @id @default(cuid())
+  employeeId   String
+  employee     Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId  String?
+  leaveType    EmployeeLeaveType? @relation(fields: [leaveTypeId], references: [id])
+  startDate    DateTime
+  endDate      DateTime
+  days         Float              @default(0)
+  reason       String?
+  status       String             @default("PENDING")
+  approvedById String?
+  approvedBy   User?              @relation("EmployeeLeaveApprover", fields: [approvedById], references: [id])
+  approvedAt   DateTime?
+  approvalNote String?
+  createdById  String?
+  createdBy    User?              @relation("EmployeeLeaveCreator", fields: [createdById], references: [id])
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
 
   @@index([employeeId, startDate])
   @@index([status])
@@ -325,9 +325,9 @@ model EmployeeLeave {
 
 // --- HR: Project assignments (multi, historical) ---
 model EmployeeProjectAssignment {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   employeeId  String
-  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   project     String
   position    String?
   startDate   DateTime
@@ -335,7 +335,7 @@ model EmployeeProjectAssignment {
   notes       String?
   createdById String?
   createdBy   User?     @relation(fields: [createdById], references: [id])
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
 
   @@index([employeeId, startDate])
   @@index([project])
@@ -343,38 +343,38 @@ model EmployeeProjectAssignment {
 
 // --- HR: Payroll (immutable snapshot once approved) ---
 model Payroll {
-  id            String   @id @default(cuid())
-  employeeId    String
-  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  periodStart   DateTime
-  periodEnd     DateTime
-  currency      String   @default("AFN")
+  id                 String                         @id @default(cuid())
+  employeeId         String
+  employee           Employee                       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  periodStart        DateTime
+  periodEnd          DateTime
+  currency           String                         @default("AFN")
   // Lifecycle: DRAFT | APPROVED | PARTIALLY_PAID | PAID | NEEDS_RECALCULATION | CANCELLED
-  status        String   @default("DRAFT")
+  status             String                         @default("DRAFT")
   // STANDARD | FINAL_SETTLEMENT
-  type          String   @default("STANDARD")
+  type               String                         @default("STANDARD")
   // Sum of posted PayrollPayment.amountMinor (integer minor units).
-  totalPaidMinor Int     @default(0)
-  notes         String?
-  walletId      String?
-  wallet        Wallet?  @relation(fields: [walletId], references: [id])
-  approvedById  String?
-  approvedBy    User?    @relation("PayrollApprover", fields: [approvedById], references: [id])
-  approvedAt    DateTime?
-  revertedById  String?
-  revertedAt    DateTime?
-  reversalReason String?
-  createdById   String?
-  createdBy     User?    @relation("PayrollCreator", fields: [createdById], references: [id])
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  lines       PayrollLine[]
-  allocations PayrollAdvanceAllocation[]
-  loanAllocations PayrollLoanAllocation[]
-  expenses    Expense[]
-  payments    PayrollPayment[]
-  adjustments PayrollAdjustment[]
-  accountingEntries AccountingEntry[]
+  totalPaidMinor     Int                            @default(0)
+  notes              String?
+  walletId           String?
+  wallet             Wallet?                        @relation(fields: [walletId], references: [id])
+  approvedById       String?
+  approvedBy         User?                          @relation("PayrollApprover", fields: [approvedById], references: [id])
+  approvedAt         DateTime?
+  revertedById       String?
+  revertedAt         DateTime?
+  reversalReason     String?
+  createdById        String?
+  createdBy          User?                          @relation("PayrollCreator", fields: [createdById], references: [id])
+  createdAt          DateTime                       @default(now())
+  updatedAt          DateTime                       @updatedAt
+  lines              PayrollLine[]
+  allocations        PayrollAdvanceAllocation[]
+  loanAllocations    PayrollLoanAllocation[]
+  expenses           Expense[]
+  payments           PayrollPayment[]
+  adjustments        PayrollAdjustment[]
+  accountingEntries  AccountingEntry[]
   projectAllocations PayrollLineProjectAllocation[]
 
   @@unique([employeeId, periodStart, periodEnd])
@@ -391,7 +391,7 @@ model PayrollLineProjectAllocation {
   payrollId    String
   payroll      Payroll  @relation(fields: [payrollId], references: [id], onDelete: Cascade)
   project      String
-  mode         String   // PERCENT | AMOUNT
+  mode         String // PERCENT | AMOUNT
   enteredValue Float
   percentage   Float
   amountMinor  Int
@@ -403,22 +403,22 @@ model PayrollLineProjectAllocation {
 
 // One row per salary payment (partial payments are separate rows).
 model PayrollPayment {
-  id            String    @id @default(cuid())
+  id            String   @id @default(cuid())
   payrollId     String
-  payroll       Payroll   @relation(fields: [payrollId], references: [id], onDelete: Cascade)
+  payroll       Payroll  @relation(fields: [payrollId], references: [id], onDelete: Cascade)
   amountMinor   Int
-  currency      String    @default("AFN")
+  currency      String   @default("AFN")
   // CASH | BANK_TRANSFER | COMPANY_WALLET | ...
   paymentMethod String
   walletId      String?
-  wallet        Wallet?   @relation(fields: [walletId], references: [id], onDelete: SetNull)
+  wallet        Wallet?  @relation(fields: [walletId], references: [id], onDelete: SetNull)
   reference     String?
   evidenceUrl   String?
   note          String?
-  paidAt        DateTime  @default(now())
+  paidAt        DateTime @default(now())
   createdById   String?
-  createdBy     User?     @relation("PayrollPaymentCreator", fields: [createdById], references: [id])
-  createdAt     DateTime  @default(now())
+  createdBy     User?    @relation("PayrollPaymentCreator", fields: [createdById], references: [id])
+  createdAt     DateTime @default(now())
 
   @@index([payrollId])
   @@index([paidAt])
@@ -429,27 +429,27 @@ model PayrollPayment {
 // kind: PREVIOUS_OVERPAYMENT_DEDUCTION | PREVIOUS_UNDERPAYMENT_EARNING | OTHER
 // A reason is always required (enforced in the service layer).
 model PayrollAdjustment {
-  id          String    @id @default(cuid())
+  id          String   @id @default(cuid())
   employeeId  String
-  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   payrollId   String?
-  payroll     Payroll?  @relation(fields: [payrollId], references: [id], onDelete: SetNull)
+  payroll     Payroll? @relation(fields: [payrollId], references: [id], onDelete: SetNull)
   kind        String
   // DEDUCTION | EARNING — the adjustment's sign. Implied by kind for the
   // PREVIOUS_* kinds; chosen by HR for OTHER.
-  direction   String  @default("DEDUCTION")
+  direction   String   @default("DEDUCTION")
   // MANUAL = HR-created, applied additively to the payroll's gross.
   // ADVANCE_EDIT = auto-created when a paid advance's amount changed; it
   // itemises the already-embedded previousDebt delta instead of being
   // applied on top of it (which would double-count).
-  source      String  @default("MANUAL")
+  source      String   @default("MANUAL")
   amountMinor Int
-  currency    String    @default("AFN")
+  currency    String   @default("AFN")
   reason      String
   note        String?
   createdById String?
-  createdBy   User?     @relation("PayrollAdjustmentCreator", fields: [createdById], references: [id])
-  createdAt   DateTime  @default(now())
+  createdBy   User?    @relation("PayrollAdjustmentCreator", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
 
   @@index([employeeId, createdAt])
   @@index([payrollId])
@@ -459,27 +459,27 @@ model PayrollAdjustment {
 // Journal-style accounting entry. Corrections are posted as reversal +
 // corrected entry; posted entries are never silently overwritten or deleted.
 model AccountingEntry {
-  id          String    @id @default(cuid())
+  id                String            @id @default(cuid())
   // PAYROLL_APPROVAL | PAYROLL_PAYMENT | PAYROLL_REVERSAL | ADVANCE_PAYMENT | ...
-  type        String
-  amountMinor Int
-  currency    String    @default("AFN")
-  description String?
-  payrollId   String?
-  payroll     Payroll?  @relation(fields: [payrollId], references: [id], onDelete: SetNull)
+  type              String
+  amountMinor       Int
+  currency          String            @default("AFN")
+  description       String?
+  payrollId         String?
+  payroll           Payroll?          @relation(fields: [payrollId], references: [id], onDelete: SetNull)
   cashTransactionId String?
-  cashTransaction   CashTransaction? @relation(fields: [cashTransactionId], references: [id], onDelete: SetNull)
-  walletId    String?
-  wallet      Wallet?   @relation(fields: [walletId], references: [id], onDelete: SetNull)
-  expenseId   String?
-  expense     Expense?  @relation(fields: [expenseId], references: [id], onDelete: SetNull)
-  reversalOfId String?
-  reversalOf  AccountingEntry?  @relation("AccountingReversal", fields: [reversalOfId], references: [id], onDelete: SetNull)
-  reversals   AccountingEntry[] @relation("AccountingReversal")
-  postedById  String?
-  postedBy    User?     @relation("AccountingEntryPoster", fields: [postedById], references: [id])
-  postedAt    DateTime  @default(now())
-  createdAt   DateTime  @default(now())
+  cashTransaction   CashTransaction?  @relation(fields: [cashTransactionId], references: [id], onDelete: SetNull)
+  walletId          String?
+  wallet            Wallet?           @relation(fields: [walletId], references: [id], onDelete: SetNull)
+  expenseId         String?
+  expense           Expense?          @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  reversalOfId      String?
+  reversalOf        AccountingEntry?  @relation("AccountingReversal", fields: [reversalOfId], references: [id], onDelete: SetNull)
+  reversals         AccountingEntry[] @relation("AccountingReversal")
+  postedById        String?
+  postedBy          User?             @relation("AccountingEntryPoster", fields: [postedById], references: [id])
+  postedAt          DateTime          @default(now())
+  createdAt         DateTime          @default(now())
 
   @@index([type])
   @@index([payrollId])
@@ -488,50 +488,49 @@ model AccountingEntry {
   @@index([postedAt])
 }
 
-
 model PayrollLine {
-  id                  String   @id @default(cuid())
-  payrollId           String
-  payroll             Payroll  @relation(fields: [payrollId], references: [id], onDelete: Cascade)
-  employeeId          String
-  employee            Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  baseSalaryMinor     Int      @default(0)
-  currency            String   @default("AFN")
-  attendanceDays      Float    @default(0)
-  workDays            Int      @default(0)
-  overtimeHours       Float    @default(0)
-  overtimePayMinor    Int      @default(0)
-  allowancesMinor     Int      @default(0)
-  bonusesMinor        Int      @default(0)
-  deductionsMinor     Int      @default(0)
-  grossPayMinor       Int      @default(0)
-  expensesPaidMinor   Int      @default(0)
-  deductExpenses      Boolean  @default(true)
-  amountAlreadyReceivedMinor Int @default(0)
-  previousDebtMinor   Int      @default(0)
+  id                               String    @id @default(cuid())
+  payrollId                        String
+  payroll                          Payroll   @relation(fields: [payrollId], references: [id], onDelete: Cascade)
+  employeeId                       String
+  employee                         Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  baseSalaryMinor                  Int       @default(0)
+  currency                         String    @default("AFN")
+  attendanceDays                   Float     @default(0)
+  workDays                         Int       @default(0)
+  overtimeHours                    Float     @default(0)
+  overtimePayMinor                 Int       @default(0)
+  allowancesMinor                  Int       @default(0)
+  bonusesMinor                     Int       @default(0)
+  deductionsMinor                  Int       @default(0)
+  grossPayMinor                    Int       @default(0)
+  expensesPaidMinor                Int       @default(0)
+  deductExpenses                   Boolean   @default(true)
+  amountAlreadyReceivedMinor       Int       @default(0)
+  previousDebtMinor                Int       @default(0)
   // Manual payroll adjustments (Plan-payroll.pdf §1 "Payroll Adjustments"):
   // additive figures inside gross — a deduction lowers what the employee is
   // paid this period, an earning raises it. `previousAdjustments*` itemise
   // the part of previousDebt that comes from advance-edit corrections
   // (source ADVANCE_EDIT): the edited advance is already inside the received
   // total, so those rows explain the figure instead of adding to it.
-  adjustmentsDeductedMinor Int @default(0)
-  adjustmentsEarnedMinor   Int @default(0)
-  previousAdjustmentsDeductedMinor Int @default(0)
-  previousAdjustmentsEarnedMinor   Int @default(0)
-  advancesDeductedMinor Int     @default(0)
+  adjustmentsDeductedMinor         Int       @default(0)
+  adjustmentsEarnedMinor           Int       @default(0)
+  previousAdjustmentsDeductedMinor Int       @default(0)
+  previousAdjustmentsEarnedMinor   Int       @default(0)
+  advancesDeductedMinor            Int       @default(0)
   // Loan repayment auto-deducted from this payroll (Plan-payroll.pdf §1
   // "Loans"). `loanDeductionOverridden` marks an HR-entered value that must
   // survive a recomputation (otherwise the figure is re-proposed fresh).
-  loanDeductionMinor  Int      @default(0)
-  loanDeductionOverridden Boolean @default(false)
-  netPayableMinor     Int      @default(0)
-  remainingEmployeeDebtMinor Int @default(0)
-  paymentStatus       String   @default("UNPAID")
-  paymentMethod       String?
-  netPayMinor         Int      @default(0)
-  salarySnapshotDate  DateTime?
-  createdAt           DateTime @default(now())
+  loanDeductionMinor               Int       @default(0)
+  loanDeductionOverridden          Boolean   @default(false)
+  netPayableMinor                  Int       @default(0)
+  remainingEmployeeDebtMinor       Int       @default(0)
+  paymentStatus                    String    @default("UNPAID")
+  paymentMethod                    String?
+  netPayMinor                      Int       @default(0)
+  salarySnapshotDate               DateTime?
+  createdAt                        DateTime  @default(now())
 
   @@index([payrollId])
   @@index([employeeId])
@@ -540,13 +539,13 @@ model PayrollLine {
 // Allocation of an employee cash advance/transaction to a specific payroll,
 // so the same received amount is never deducted from earnings twice.
 model PayrollAdvanceAllocation {
-  id                 String    @id @default(cuid())
-  payrollId          String
-  payroll            Payroll   @relation(fields: [payrollId], references: [id], onDelete: Cascade)
-  cashTransactionId  String
-  cashTransaction    CashTransaction @relation(fields: [cashTransactionId], references: [id], onDelete: Cascade)
-  amountMinor        Int
-  createdAt          DateTime  @default(now())
+  id                String          @id @default(cuid())
+  payrollId         String
+  payroll           Payroll         @relation(fields: [payrollId], references: [id], onDelete: Cascade)
+  cashTransactionId String
+  cashTransaction   CashTransaction @relation(fields: [cashTransactionId], references: [id], onDelete: Cascade)
+  amountMinor       Int
+  createdAt         DateTime        @default(now())
 
   @@unique([payrollId, cashTransactionId])
   @@index([payrollId])
@@ -580,29 +579,29 @@ model PayrollLoanAllocation {
 // `monthlyInstallmentMinor` / `dueDate` are an optional repayment schedule;
 // `autoDeduct` (default on) lets payroll propose the deduction each period.
 model Loan {
-  id                    String   @id @default(cuid())
-  employeeId            String
-  employee              Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  principalMinor        Int
-  balanceMinor          Int
-  currency              String   @default("AFN")
-  issueDate             DateTime
-  dueDate               DateTime?
+  id                      String                  @id @default(cuid())
+  employeeId              String
+  employee                Employee                @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  principalMinor          Int
+  balanceMinor            Int
+  currency                String                  @default("AFN")
+  issueDate               DateTime
+  dueDate                 DateTime?
   monthlyInstallmentMinor Int?
-  autoDeduct            Boolean  @default(true)
+  autoDeduct              Boolean                 @default(true)
   // PENDING | ACTIVE | PAID | CANCELLED
-  status                String   @default("PENDING")
-  note                  String?
-  createdById           String?
-  createdBy             User?    @relation("LoanCreator", fields: [createdById], references: [id])
-  approvalStatus        String   @default("PENDING")
-  approvedById          String?
-  approvedAt            DateTime?
-  approvalNote          String?
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
-  allocations           PayrollLoanAllocation[]
-  repayments            CashTransaction[] @relation("LoanRepayment")
+  status                  String                  @default("PENDING")
+  note                    String?
+  createdById             String?
+  createdBy               User?                   @relation("LoanCreator", fields: [createdById], references: [id])
+  approvalStatus          String                  @default("PENDING")
+  approvedById            String?
+  approvedAt              DateTime?
+  approvalNote            String?
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+  allocations             PayrollLoanAllocation[]
+  repayments              CashTransaction[]       @relation("LoanRepayment")
 
   @@index([employeeId])
   @@index([status])
@@ -634,9 +633,9 @@ model PayrollAuditLog {
 
 // --- HR: Audit trail for important employee changes ---
 model EmployeeAuditEvent {
-  id            String   @id @default(cuid())
+  id            String    @id @default(cuid())
   employeeId    String
-  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   action        String
   field         String?
   previousValue String?
@@ -644,62 +643,62 @@ model EmployeeAuditEvent {
   effectiveDate DateTime?
   reason        String?
   performedById String?
-  performedBy   User?    @relation(fields: [performedById], references: [id])
-  createdAt     DateTime @default(now())
+  performedBy   User?     @relation(fields: [performedById], references: [id])
+  createdAt     DateTime  @default(now())
 
   @@index([employeeId, createdAt])
   @@index([action])
 }
 
 model Expense {
-  id                 String      @id @default(cuid())
-  title              String
-  description        String?
-  category           String
-  amount             Float
-  paymentMethod      String
-  paidTo             String
-  paidBy             String
-  expenseDate        DateTime
-  attachment         String?
-  tags               String?
-  notes              String?
-  currency           String      @default("AFN")
-  createdBy          String
-  createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
-  paidById           String?
-  paidToId           String?
-  paidToContractorId String?
-  paidByContractorId String?
-  payrollId          String?
-  walletId           String?
-  deductFromWallet   Boolean     @default(true)
-  assetId            String?
-  fuelTransactionId  String?
+  id                         String              @id @default(cuid())
+  title                      String
+  description                String?
+  category                   String
+  amount                     Float
+  paymentMethod              String
+  paidTo                     String
+  paidBy                     String
+  expenseDate                DateTime
+  attachment                 String?
+  tags                       String?
+  notes                      String?
+  currency                   String              @default("AFN")
+  createdBy                  String
+  createdAt                  DateTime            @default(now())
+  updatedAt                  DateTime            @updatedAt
+  paidById                   String?
+  paidToId                   String?
+  paidToContractorId         String?
+  paidByContractorId         String?
+  payrollId                  String?
+  walletId                   String?
+  deductFromWallet           Boolean             @default(true)
+  assetId                    String?
+  fuelTransactionId          String?
   // Reimbursement: paid back to the employee who fronted the cost.
-  reimbursedAt          DateTime?
-  reimbursedById        String?
-  reimbursementMethod   String?
+  reimbursedAt               DateTime?
+  reimbursedById             String?
+  reimbursementMethod        String?
   reimbursementTransactionId String?
-  approvalStatus     String      @default("PENDING")
-  approvedById       String?
-  approvedAt         DateTime?
-  approvalNote       String?
-  approver           User?       @relation("ExpenseApprover", fields: [approvedById], references: [id])
-  payroll            Payroll?    @relation(fields: [payrollId], references: [id])
-  wallet             Wallet?     @relation(fields: [walletId], references: [id])
-  reimbursementTransaction CashTransaction? @relation(fields: [reimbursementTransactionId], references: [id], onDelete: SetNull)
-  paidByContractor   Contractor? @relation("ExpensePaidByContractor", fields: [paidByContractorId], references: [id])
-  paidToContractor   Contractor? @relation("ExpensePaidToContractor", fields: [paidToContractorId], references: [id])
-  paidToEmployee     Employee?   @relation("ExpensePaidTo", fields: [paidToId], references: [id])
-  paidByEmployee     Employee?   @relation("ExpensePaidBy", fields: [paidById], references: [id])
-  creator            User        @relation(fields: [createdBy], references: [id], onDelete: Cascade)
-  asset              Asset?      @relation("ExpenseAsset", fields: [assetId], references: [id], onDelete: SetNull)
-  fuelTransaction    FuelTransaction? @relation("FuelTransactionExpense", fields: [fuelTransactionId], references: [id], onDelete: SetNull)
-  fuelUsage          FuelUsage[]
-  walletTransactions WalletTransaction[]
-  accountingEntries  AccountingEntry[]
+  approvalStatus             String              @default("PENDING")
+  approvedById               String?
+  approvedAt                 DateTime?
+  approvalNote               String?
+  approver                   User?               @relation("ExpenseApprover", fields: [approvedById], references: [id])
+  payroll                    Payroll?            @relation(fields: [payrollId], references: [id])
+  wallet                     Wallet?             @relation(fields: [walletId], references: [id])
+  reimbursementTransaction   CashTransaction?    @relation(fields: [reimbursementTransactionId], references: [id], onDelete: SetNull)
+  paidByContractor           Contractor?         @relation("ExpensePaidByContractor", fields: [paidByContractorId], references: [id])
+  paidToContractor           Contractor?         @relation("ExpensePaidToContractor", fields: [paidToContractorId], references: [id])
+  paidToEmployee             Employee?           @relation("ExpensePaidTo", fields: [paidToId], references: [id])
+  paidByEmployee             Employee?           @relation("ExpensePaidBy", fields: [paidById], references: [id])
+  creator                    User                @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+  asset                      Asset?              @relation("ExpenseAsset", fields: [assetId], references: [id], onDelete: SetNull)
+  fuelTransaction            FuelTransaction?    @relation("FuelTransactionExpense", fields: [fuelTransactionId], references: [id], onDelete: SetNull)
+  fuelUsage                  FuelUsage[]
+  walletTransactions         WalletTransaction[]
+  accountingEntries          AccountingEntry[]
 
   @@index([expenseDate])
   @@index([category])
@@ -729,46 +728,46 @@ model Expense {
 }
 
 model Contractor {
-  id               String            @id @default(cuid())
-  contractorNumber String?           @unique
-  contractorName   String
-  fatherName       String
-  companyName      String?
-  phoneNumber      String
-  alternativePhone String?
-  email            String?
-  address          String?
-  nationalId       String?
-  contractorType   String
-  status           String            @default("ACTIVE")
-  notes            String?
-  createdBy        String
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  idImageBack      String?
-  idImageFront     String?
+  id                    String                  @id @default(cuid())
+  contractorNumber      String?                 @unique
+  contractorName        String
+  fatherName            String
+  companyName           String?
+  phoneNumber           String
+  alternativePhone      String?
+  email                 String?
+  address               String?
+  nationalId            String?
+  contractorType        String
+  status                String                  @default("ACTIVE")
+  notes                 String?
+  createdBy             String
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+  idImageBack           String?
+  idImageFront          String?
   // Lifecycle / compliance (Phase 5): reasons recorded for accountability.
-  suspendedAt       DateTime?
-  suspendedReason   String?
-  blacklistedAt     DateTime?
-  blacklistedReason String?
-  statusChangedById String?
-  creator          User              @relation(fields: [createdBy], references: [id], onDelete: Cascade)
-  expensesPaidBy   Expense[]         @relation("ExpensePaidByContractor")
-  expensesPaidTo   Expense[]         @relation("ExpensePaidToContractor")
-  fuelTransactions FuelTransaction[]
-  fuelUsages       FuelUsage[]
-  machinery        Machinery[]
-  machineryAssignments MachineryAssignment[]
-  timesheets       Timesheet[]
-  contracts        ContractorContract[]
-  claims           ContractorClaim[]
-  advances         ContractorAdvance[]
-  payments         ContractorPayment[]
-  ledgerEntries    ContractorLedgerEntry[]
-  contacts         ContractorContact[]
-  bankAccounts     ContractorBankAccount[]
-  documents        ContractorDocument[]
+  suspendedAt           DateTime?
+  suspendedReason       String?
+  blacklistedAt         DateTime?
+  blacklistedReason     String?
+  statusChangedById     String?
+  creator               User                    @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+  expensesPaidBy        Expense[]               @relation("ExpensePaidByContractor")
+  expensesPaidTo        Expense[]               @relation("ExpensePaidToContractor")
+  fuelTransactions      FuelTransaction[]
+  fuelUsages            FuelUsage[]
+  machinery             Machinery[]
+  machineryAssignments  MachineryAssignment[]
+  timesheets            Timesheet[]
+  contracts             ContractorContract[]
+  claims                ContractorClaim[]
+  advances              ContractorAdvance[]
+  payments              ContractorPayment[]
+  ledgerEntries         ContractorLedgerEntry[]
+  contacts              ContractorContact[]
+  bankAccounts          ContractorBankAccount[]
+  documents             ContractorDocument[]
   paymentAuthorizations PaymentAuthorization[]
 
   @@index([phoneNumber])
@@ -778,42 +777,42 @@ model Contractor {
 }
 
 model ContractorContract {
-  id                    String    @id @default(cuid())
-  contractNumber        String    @unique
-  contractorId          String
-  title                 String
+  id                         String                @id @default(cuid())
+  contractNumber             String                @unique
+  contractorId               String
+  title                      String
   // Free-text project reference (no Project model exists yet; kept consistent
   // with EmployeeContract.project / Asset.project conventions).
-  projectName           String?
-  contractType          String    @default("MACHINERY_HIRE")
-  value                 Float     @default(0)
-  startDate             DateTime
-  endDate               DateTime?
-  paymentTerms          String?
-  retentionPercent      Float     @default(0)
-  advanceAllowed        Boolean   @default(true)
-  workHoursPerDay       Int       @default(9)
-  contractDaysPerMonth  Int       @default(28)
-  overtimeRatePercent   Float?
-  penaltyTerms          String?
+  projectName                String?
+  contractType               String                @default("MACHINERY_HIRE")
+  value                      Float                 @default(0)
+  startDate                  DateTime
+  endDate                    DateTime?
+  paymentTerms               String?
+  retentionPercent           Float                 @default(0)
+  advanceAllowed             Boolean               @default(true)
+  workHoursPerDay            Int                   @default(9)
+  contractDaysPerMonth       Int                   @default(28)
+  overtimeRatePercent        Float?
+  penaltyTerms               String?
   // Responsibility matrix
-  companyProvidesFuel     Boolean @default(false)
-  contractorProvidesOperator Boolean @default(true)
-  companyHandlesMaintenance Boolean @default(false)
-  downtimeChargeable     Boolean @default(true)
-  status                String    @default("DRAFT") // DRAFT | ACTIVE | SUSPENDED | COMPLETED | TERMINATED
-  notes                 String?
-  createdBy             String
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
-  creator               User      @relation("ContractorContractCreator", fields: [createdBy], references: [id], onDelete: Cascade)
-  contractor            Contractor @relation(fields: [contractorId], references: [id], onDelete: Restrict)
-  rates                 ContractRate[]
-  variations            ContractVariation[]
-  timesheets            Timesheet[]
-  claims                ContractorClaim[]
-  machineryAssignments  MachineryAssignment[]
-  machineryDailyLogs    MachineryDailyLog[]
+  companyProvidesFuel        Boolean               @default(false)
+  contractorProvidesOperator Boolean               @default(true)
+  companyHandlesMaintenance  Boolean               @default(false)
+  downtimeChargeable         Boolean               @default(true)
+  status                     String                @default("DRAFT") // DRAFT | ACTIVE | SUSPENDED | COMPLETED | TERMINATED
+  notes                      String?
+  createdBy                  String
+  createdAt                  DateTime              @default(now())
+  updatedAt                  DateTime              @updatedAt
+  creator                    User                  @relation("ContractorContractCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  contractor                 Contractor            @relation(fields: [contractorId], references: [id], onDelete: Restrict)
+  rates                      ContractRate[]
+  variations                 ContractVariation[]
+  timesheets                 Timesheet[]
+  claims                     ContractorClaim[]
+  machineryAssignments       MachineryAssignment[]
+  machineryDailyLogs         MachineryDailyLog[]
 
   @@index([contractorId])
   @@index([status])
@@ -821,51 +820,51 @@ model ContractorContract {
 }
 
 model ContractRate {
-  id                 String             @id @default(cuid())
-  contractId         String
+  id            String             @id @default(cuid())
+  contractId    String
   // Business label, e.g. EXCAVATOR_HOUR, TRIP_LOAD, LABOR_DAY
-  label              String
+  label         String
   // HOURLY | DAILY | MONTHLY | UNIT
-  rateType           String
-  unitLabel          String?
-  amount             Float
-  effectiveFrom      DateTime
-  effectiveTo        DateTime?
-  isDefault          Boolean            @default(false)
-  notes              String?
-  approvedById       String?
-  approvedAt         DateTime?
-  createdBy          String
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
-  contract           ContractorContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
-  approver           User?              @relation("ContractRateApprover", fields: [approvedById], references: [id])
-  creator            User               @relation("ContractRateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
-  timesheets         Timesheet[]
+  rateType      String
+  unitLabel     String?
+  amount        Float
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  isDefault     Boolean            @default(false)
+  notes         String?
+  approvedById  String?
+  approvedAt    DateTime?
+  createdBy     String
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  contract      ContractorContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  approver      User?              @relation("ContractRateApprover", fields: [approvedById], references: [id])
+  creator       User               @relation("ContractRateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  timesheets    Timesheet[]
 
   @@index([contractId, label])
   @@index([contractId, isDefault])
 }
 
 model ContractVariation {
-  id             String             @id @default(cuid())
-  contractId     String
+  id              String             @id @default(cuid())
+  contractId      String
   variationNumber String
-  description    String
-  valueChange    Float              @default(0)
+  description     String
+  valueChange     Float              @default(0)
   // Optional rate change embedded in the variation
-  rateLabel      String?
-  newAmount      Float?
-  effectiveFrom  DateTime
-  status         String             @default("PENDING") // PENDING | APPROVED | REJECTED
-  approvedById   String?
-  approvedAt     DateTime?
-  createdBy      String
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
-  contract       ContractorContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
-  approver       User?              @relation("ContractVariationApprover", fields: [approvedById], references: [id])
-  creator        User               @relation("ContractVariationCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  rateLabel       String?
+  newAmount       Float?
+  effectiveFrom   DateTime
+  status          String             @default("PENDING") // PENDING | APPROVED | REJECTED
+  approvedById    String?
+  approvedAt      DateTime?
+  createdBy       String
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  contract        ContractorContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  approver        User?              @relation("ContractVariationApprover", fields: [approvedById], references: [id])
+  creator         User               @relation("ContractVariationCreator", fields: [createdBy], references: [id], onDelete: Cascade)
 
   @@index([contractId, status])
 }
@@ -873,46 +872,46 @@ model ContractVariation {
 // ─── Phase 4: Claims, advances, payments, ledger ────────────────────────────
 
 model ContractorClaim {
-  id                  String    @id @default(cuid())
-  claimNumber         String    @unique
-  contractorId        String
-  contractId          String
-  title               String
-  periodStart         DateTime
-  periodEnd           DateTime
-  grossAmount         Float
+  id                   String                @id @default(cuid())
+  claimNumber          String                @unique
+  contractorId         String
+  contractId           String
+  title                String
+  periodStart          DateTime
+  periodEnd            DateTime
+  grossAmount          Float
   // Snapshot of the contract's retention terms at claim time.
-  retentionPercent    Float     @default(0)
-  retentionAmount     Float     @default(0)
-  deductionsTotal     Float     @default(0)
-  advanceRecoveryTotal Float    @default(0)
-  netAmount           Float
-  paidAmount          Float     @default(0)
-  status              String    @default("DRAFT")
+  retentionPercent     Float                 @default(0)
+  retentionAmount      Float                 @default(0)
+  deductionsTotal      Float                 @default(0)
+  advanceRecoveryTotal Float                 @default(0)
+  netAmount            Float
+  paidAmount           Float                 @default(0)
+  status               String                @default("DRAFT")
   // Approval framework fields (submitted claims appear on the approvals page)
-  approvalStatus      String    @default("PENDING")
-  approvedById        String?
-  approvedAt          DateTime?
-  approvalNote        String?
+  approvalStatus       String                @default("PENDING")
+  approvedById         String?
+  approvedAt           DateTime?
+  approvalNote         String?
   // Ledger posting marker: liability posted exactly once.
-  postedAt            DateTime?
-  submittedById       String?
-  verifiedById        String?
-  financeReviewedById String?
-  voidedAt            DateTime?
-  notes               String?
-  createdBy           String
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
-  contractor          Contractor @relation(fields: [contractorId], references: [id], onDelete: Restrict)
-  contract            ContractorContract @relation(fields: [contractId], references: [id], onDelete: Restrict)
-  approver            User?      @relation("ContractorClaimApprover", fields: [approvedById], references: [id])
-  creator             User       @relation("ContractorClaimCreator", fields: [createdBy], references: [id], onDelete: Cascade)
-  lines               ContractorClaimLine[]
-  deductions          ContractorDeduction[]
-  retentionReleases   RetentionRelease[]
-  advanceRecoveries   AdvanceRecovery[]
-  allocations         PaymentAllocation[]
+  postedAt             DateTime?
+  submittedById        String?
+  verifiedById         String?
+  financeReviewedById  String?
+  voidedAt             DateTime?
+  notes                String?
+  createdBy            String
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  contractor           Contractor            @relation(fields: [contractorId], references: [id], onDelete: Restrict)
+  contract             ContractorContract    @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  approver             User?                 @relation("ContractorClaimApprover", fields: [approvedById], references: [id])
+  creator              User                  @relation("ContractorClaimCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  lines                ContractorClaimLine[]
+  deductions           ContractorDeduction[]
+  retentionReleases    RetentionRelease[]
+  advanceRecoveries    AdvanceRecovery[]
+  allocations          PaymentAllocation[]
 
   @@index([contractorId])
   @@index([contractId])
@@ -939,51 +938,54 @@ model ContractorClaimLine {
 }
 
 model ContractorDeduction {
-  id          String          @id @default(cuid())
-  claimId     String
-  type        String          // FUEL | PENALTY | MATERIALS | ACCOMMODATION | FOOD | TRANSPORT | TAX | OTHER
-  description String
-  amount      Float
-  appliedBy   String
-  createdAt   DateTime        @default(now())
-  claim       ContractorClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  id                String  @id @default(cuid())
+  claimId           String
+  type              String // FUEL | PENALTY | MATERIALS | ACCOMMODATION | FOOD | TRANSPORT | TAX | OTHER
+  description       String
+  amount            Float
+  appliedBy         String
+  createdAt         DateTime @default(now())
+  claim             ContractorClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  // Machinery-supply settlement origin (Phase 3, exactly one per settlement).
+  supplySettlementId String? @unique
+  supplySettlement  SupplySettlement? @relation(fields: [supplySettlementId], references: [id], onDelete: Restrict)
 
   @@index([claimId])
 }
 
 model RetentionRelease {
-  id          String          @id @default(cuid())
-  claimId     String
-  amount      Float
-  date        DateTime
-  reason      String
-  releasedBy  String
-  createdAt   DateTime        @default(now())
-  claim       ContractorClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  id         String          @id @default(cuid())
+  claimId    String
+  amount     Float
+  date       DateTime
+  reason     String
+  releasedBy String
+  createdAt  DateTime        @default(now())
+  claim      ContractorClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
 
   @@index([claimId])
 }
 
 model ContractorAdvance {
-  id               String    @id @default(cuid())
-  advanceNumber    String    @unique
-  contractorId     String
-  contractId       String?
-  amount           Float
-  date             DateTime
-  recoveredAmount  Float     @default(0)
+  id              String            @id @default(cuid())
+  advanceNumber   String            @unique
+  contractorId    String
+  contractId      String?
+  amount          Float
+  date            DateTime
+  recoveredAmount Float             @default(0)
   // Fraction of each future claim's net payable auto-recovered (0-100).
-  recoveryPercent  Float?
-  status           String    @default("OUTSTANDING") // OUTSTANDING | PARTIALLY_RECOVERED | RECOVERED | WRITTEN_OFF
-  walletId         String?
-  expenseId        String?
-  writtenOffAt     DateTime?
-  notes            String?
-  createdBy        String
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  contractor       Contractor @relation(fields: [contractorId], references: [id], onDelete: Restrict)
-  recoveries       AdvanceRecovery[]
+  recoveryPercent Float?
+  status          String            @default("OUTSTANDING") // OUTSTANDING | PARTIALLY_RECOVERED | RECOVERED | WRITTEN_OFF
+  walletId        String?
+  expenseId       String?
+  writtenOffAt    DateTime?
+  notes           String?
+  createdBy       String
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  contractor      Contractor        @relation(fields: [contractorId], references: [id], onDelete: Restrict)
+  recoveries      AdvanceRecovery[]
 
   @@index([contractorId])
   @@index([status])
@@ -1003,31 +1005,31 @@ model AdvanceRecovery {
 }
 
 model ContractorPayment {
-  id               String    @id @default(cuid())
-  paymentNumber    String    @unique
-  contractorId     String
-  contractId       String?
-  amount           Float
-  paymentDate      DateTime
-  method           String    @default("CASH") // CASH | BANK_TRANSFER | CHEQUE
-  walletId         String?
-  authorizedById   String?
+  id                     String                @id @default(cuid())
+  paymentNumber          String                @unique
+  contractorId           String
+  contractId             String?
+  amount                 Float
+  paymentDate            DateTime
+  method                 String                @default("CASH") // CASH | BANK_TRANSFER | CHEQUE
+  walletId               String?
+  authorizedById         String?
   // Link to the Expense row created for the cash-out (D4).
-  expenseId        String?
+  expenseId              String?
   // Compliance (Phase 5): the authorization that covered this payment and an
   // immutable snapshot of its terms + the contractor's doc status at payment
   // time. SetNull keeps history when an authorization is later revoked.
   paymentAuthorizationId String?
   authorizationSnapshot  Json?
-  status           String    @default("COMPLETED") // PENDING | COMPLETED | BOUNCED | REVERSED
-  idempotencyKey   String?   @unique
-  notes            String?
-  createdBy        String
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  contractor       Contractor @relation(fields: [contractorId], references: [id], onDelete: Restrict)
-  authorization    PaymentAuthorization? @relation(fields: [paymentAuthorizationId], references: [id], onDelete: SetNull)
-  allocations      PaymentAllocation[]
+  status                 String                @default("COMPLETED") // PENDING | COMPLETED | BOUNCED | REVERSED
+  idempotencyKey         String?               @unique
+  notes                  String?
+  createdBy              String
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+  contractor             Contractor            @relation(fields: [contractorId], references: [id], onDelete: Restrict)
+  authorization          PaymentAuthorization? @relation(fields: [paymentAuthorizationId], references: [id], onDelete: SetNull)
+  allocations            PaymentAllocation[]
 
   @@index([contractorId])
   @@index([status])
@@ -1049,17 +1051,17 @@ model PaymentAllocation {
 // ── Authorization & compliance (Phase 5) ────────────────────────────────────
 
 model ContractorContact {
-  id           String    @id @default(cuid())
+  id           String     @id @default(cuid())
   contractorId String
   name         String
-  role         String?   // e.g. Site manager, Accountant, Owner
+  role         String? // e.g. Site manager, Accountant, Owner
   phone        String
   email        String?
-  isPrimary    Boolean   @default(false)
+  isPrimary    Boolean    @default(false)
   notes        String?
   createdBy    String
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
   contractor   Contractor @relation(fields: [contractorId], references: [id], onDelete: Cascade)
 
   @@index([contractorId])
@@ -1067,30 +1069,30 @@ model ContractorContact {
 }
 
 model ContractorBankAccount {
-  id             String    @id @default(cuid())
-  contractorId   String
-  accountName    String
-  accountNumber  String
-  bankName       String
-  branch         String?
-  isVerified     Boolean   @default(false)
-  verifiedById   String?
-  verifiedAt     DateTime?
-  isDefault      Boolean   @default(false)
-  notes          String?
-  createdBy      String
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
-  contractor     Contractor @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  id            String     @id @default(cuid())
+  contractorId  String
+  accountName   String
+  accountNumber String
+  bankName      String
+  branch        String?
+  isVerified    Boolean    @default(false)
+  verifiedById  String?
+  verifiedAt    DateTime?
+  isDefault     Boolean    @default(false)
+  notes         String?
+  createdBy     String
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  contractor    Contractor @relation(fields: [contractorId], references: [id], onDelete: Cascade)
 
   @@index([contractorId])
   @@index([accountNumber])
 }
 
 model ContractorDocument {
-  id             String    @id @default(cuid())
+  id             String     @id @default(cuid())
   contractorId   String
-  docType        String    // NATIONAL_ID | BUSINESS_LICENSE | TAX_CERTIFICATE | INSURANCE | OTHER
+  docType        String // NATIONAL_ID | BUSINESS_LICENSE | TAX_CERTIFICATE | INSURANCE | OTHER
   title          String
   documentNumber String?
   issueDate      DateTime?
@@ -1099,8 +1101,8 @@ model ContractorDocument {
   fileUrl        String?
   notes          String?
   createdBy      String
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
   contractor     Contractor @relation(fields: [contractorId], references: [id], onDelete: Cascade)
 
   @@index([contractorId])
@@ -1108,8 +1110,8 @@ model ContractorDocument {
 }
 
 model PaymentAuthorization {
-  id                  String    @id @default(cuid())
-  authorizationNumber String    @unique
+  id                  String              @id @default(cuid())
+  authorizationNumber String              @unique
   contractorId        String
   // Free-text receiver (matches how payments record authorizedById today).
   receiverName        String
@@ -1120,9 +1122,9 @@ model PaymentAuthorization {
   revokedById         String?
   notes               String?
   createdBy           String
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
-  contractor          Contractor @relation(fields: [contractorId], references: [id], onDelete: Restrict)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  contractor          Contractor          @relation(fields: [contractorId], references: [id], onDelete: Restrict)
   payments            ContractorPayment[]
 
   @@index([contractorId])
@@ -1130,23 +1132,23 @@ model PaymentAuthorization {
 }
 
 model ContractorLedgerEntry {
-  id                String    @id @default(cuid())
-  contractorId      String
-  contractId        String?
-  claimId           String?
-  paymentId         String?
-  advanceId         String?
+  id                 String     @id @default(cuid())
+  contractorId       String
+  contractId         String?
+  claimId            String?
+  paymentId          String?
+  advanceId          String?
   retentionReleaseId String?
   // Signed: positive increases what the company owes the contractor.
-  type              String    // CLAIM_POSTED | CLAIM_REVERSAL | RETENTION_HELD | RETENTION_RELEASED | ADVANCE_DISBURSED | ADVANCE_RECOVERY | PAYMENT | PAYMENT_REVERSAL | WRITE_OFF
-  amount            Float
+  type               String // CLAIM_POSTED | CLAIM_REVERSAL | RETENTION_HELD | RETENTION_RELEASED | ADVANCE_DISBURSED | ADVANCE_RECOVERY | PAYMENT | PAYMENT_REVERSAL | WRITE_OFF
+  amount             Float
   // Derived from the ledger sum inside the posting transaction (never trusted standalone).
-  balanceAfter      Float
-  reference         String?
-  occurredAt        DateTime
-  createdBy         String
-  createdAt         DateTime  @default(now())
-  contractor        Contractor @relation(fields: [contractorId], references: [id], onDelete: Restrict)
+  balanceAfter       Float
+  reference          String?
+  occurredAt         DateTime
+  createdBy          String
+  createdAt          DateTime   @default(now())
+  contractor         Contractor @relation(fields: [contractorId], references: [id], onDelete: Restrict)
 
   @@index([contractorId, occurredAt])
   @@index([claimId])
@@ -1160,7 +1162,7 @@ model Sequence {
 }
 
 model Timesheet {
-  id               String         @id @default(cuid())
+  id               String              @id @default(cuid())
   contractorId     String
   machineryId      String?
   machineryRateId  String?
@@ -1177,25 +1179,25 @@ model Timesheet {
   lunchStart       String?
   lunchEnd         String?
   endTime          String?
-  totalHours       Float          @default(0)
-  overtimeHours    Float          @default(0)
+  totalHours       Float               @default(0)
+  overtimeHours    Float               @default(0)
   approvedBy       String?
   approvedAt       DateTime?
-  approvalStatus   String         @default("PENDING")
+  approvalStatus   String              @default("PENDING")
   approvedById     String?
   approvalNote     String?
   notes            String?
   createdBy        String
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  approvalApprover User?          @relation("TimesheetApprovalApprover", fields: [approvedById], references: [id])
-  approver         User?          @relation("TimesheetApprovedBy", fields: [approvedBy], references: [id])
-  creator          User           @relation(fields: [createdBy], references: [id], onDelete: Cascade)
-  machineryRate    MachineryRate? @relation(fields: [machineryRateId], references: [id])
-  machinery        Machinery?     @relation(fields: [machineryId], references: [id])
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  approvalApprover User?               @relation("TimesheetApprovalApprover", fields: [approvedById], references: [id])
+  approver         User?               @relation("TimesheetApprovedBy", fields: [approvedBy], references: [id])
+  creator          User                @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+  machineryRate    MachineryRate?      @relation(fields: [machineryRateId], references: [id])
+  machinery        Machinery?          @relation(fields: [machineryId], references: [id])
   contract         ContractorContract? @relation(fields: [contractId], references: [id])
-  contractRate     ContractRate?  @relation(fields: [contractRateId], references: [id])
-  contractor       Contractor     @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  contractRate     ContractRate?       @relation(fields: [contractRateId], references: [id])
+  contractor       Contractor          @relation(fields: [contractorId], references: [id], onDelete: Cascade)
 
   @@index([contractorId, date])
   @@index([machineryId])
@@ -1223,7 +1225,7 @@ model FuelUsage {
   receiptAttachment String?
   linkedExpenseId   String?
   fuelTransactionId String?
-  billable          Boolean         @default(false)
+  billable          Boolean          @default(false)
   notes             String?
   createdBy         String
   createdAt         DateTime         @default(now())
@@ -1253,7 +1255,7 @@ model FuelUsage {
 }
 
 model Machinery {
-  id                    String            @id @default(cuid())
+  id                    String                   @id @default(cuid())
   machineryName         String
   machineryType         String
   plateNumber           String?
@@ -1264,38 +1266,41 @@ model Machinery {
   driverNationalId      String?
   driverIdImageFront    String?
   driverIdImageBack     String?
-  status                String            @default("OPERATIONAL")
+  status                String                   @default("OPERATIONAL")
   assignedContractorId  String
-  fuelType              String            @default("DIESEL")
-  hourlyConsumptionRate Float             @default(0)
-  hourlyRate            Float             @default(0)
-  dailyRate             Float             @default(0)
-  monthlyRate           Float             @default(0)
-  contractDaysPerMonth  Int               @default(28)
-  workHoursPerDay       Int               @default(9)
+  fuelType              String                   @default("DIESEL")
+  hourlyConsumptionRate Float                    @default(0)
+  hourlyRate            Float                    @default(0)
+  dailyRate             Float                    @default(0)
+  monthlyRate           Float                    @default(0)
+  contractDaysPerMonth  Int                      @default(28)
+  workHoursPerDay       Int                      @default(9)
   contractStartDate     DateTime?
   contractEndDate       DateTime?
   // Ownership & commercial terms (Phase 3)
-  ownershipType         String            @default("COMPANY") // COMPANY | CONTRACTOR_OWNED | RENTED | LEASED
+  ownershipType         String                   @default("COMPANY") // COMPANY | CONTRACTOR_OWNED | RENTED | LEASED
   rentalRate            Float?
-  rentalRateType        String?           // DAILY | MONTHLY
+  rentalRateType        String? // DAILY | MONTHLY
   rentalStartDate       DateTime?
   rentalEndDate         DateTime?
   // Daily-log meter jump (closing - opening) above this value flags the
   // record for review; null = never flag.
   meterJumpThreshold    Float?
   createdBy             String
-  createdAt             DateTime          @default(now())
-  updatedAt             DateTime          @updatedAt
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
   fuelTransactions      FuelTransaction[]
   fuelUsages            FuelUsage[]
-  creator               User              @relation(fields: [createdBy], references: [id], onDelete: Cascade)
-  assignedContractor    Contractor        @relation(fields: [assignedContractorId], references: [id], onDelete: Cascade)
+  creator               User                     @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+  assignedContractor    Contractor               @relation(fields: [assignedContractorId], references: [id], onDelete: Cascade)
   machineryRates        MachineryRate[]
   timesheets            Timesheet[]
   assignments           MachineryAssignment[]
   dailyLogs             MachineryDailyLog[]
   downtimes             DowntimeRecord[]
+  compatibilities       MachineryCompatibility[]
+  machinerySupplies     MachinerySupply[]
+  installations         InstallationRecord[] @relation("MachineryInstallations")
 
   @@index([assignedContractorId])
   @@index([plateNumber])
@@ -1328,7 +1333,7 @@ model MachineryRate {
 // assignment, maintained by machinery-assignment.service in the same
 // transaction as the assignment change.
 model MachineryAssignment {
-  id            String             @id @default(cuid())
+  id            String              @id @default(cuid())
   machineryId   String
   contractorId  String
   contractId    String?
@@ -1340,10 +1345,10 @@ model MachineryAssignment {
   transferredBy String
   notes         String?
   createdBy     String
-  createdAt     DateTime           @default(now())
-  updatedAt     DateTime           @updatedAt
-  machinery     Machinery          @relation(fields: [machineryId], references: [id], onDelete: Cascade)
-  contractor    Contractor         @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  machinery     Machinery           @relation(fields: [machineryId], references: [id], onDelete: Cascade)
+  contractor    Contractor          @relation(fields: [contractorId], references: [id], onDelete: Cascade)
   contract      ContractorContract? @relation(fields: [contractId], references: [id], onDelete: SetNull)
 
   @@index([machineryId, startDate])
@@ -1355,27 +1360,27 @@ model MachineryAssignment {
 // closingMeter must exceed openingMeter; a day's meter jump above
 // Machinery.meterJumpThreshold flags the row for review.
 model MachineryDailyLog {
-  id             String            @id @default(cuid())
+  id             String              @id @default(cuid())
   date           DateTime
   machineryId    String
   contractId     String?
   openingMeter   Float
   closingMeter   Float
-  normalHours    Float             @default(0)
-  overtimeHours  Float             @default(0)
-  idleHours      Float             @default(0)
-  breakdownHours Float             @default(0)
+  normalHours    Float               @default(0)
+  overtimeHours  Float               @default(0)
+  idleHours      Float               @default(0)
+  breakdownHours Float               @default(0)
   weather        String?
   delayReason    String?
   operator       String?
-  flagged        Boolean           @default(false)
+  flagged        Boolean             @default(false)
   flagReason     String?
   // Display name of the person who recorded the log (defaults to the acting user).
   loggedBy       String
   createdBy      String
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  machinery      Machinery         @relation(fields: [machineryId], references: [id], onDelete: Cascade)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  machinery      Machinery           @relation(fields: [machineryId], references: [id], onDelete: Cascade)
   contract       ContractorContract? @relation(fields: [contractId], references: [id], onDelete: SetNull)
 
   @@unique([machineryId, date])
@@ -1441,35 +1446,35 @@ model EmployeeCashAccount {
 }
 
 model CashTransaction {
-  id              String    @id @default(cuid())
-  employeeId      String
-  type            String
-  amount          Float
-  note            String?
-  referenceNumber String?
+  id                 String                     @id @default(cuid())
+  employeeId         String
+  type               String
+  amount             Float
+  note               String?
+  referenceNumber    String?
   // Optional due date for advances; overdue advances are only warned about.
-  dueDate         DateTime?
+  dueDate            DateTime?
   // CASH | BANK_TRANSFER | COMPANY_WALLET | ... (set when the advance is paid)
-  paymentMethod   String?
-  paidAt          DateTime?
-  editedById      String?
-  editedAt        DateTime?
-  createdBy       String
-  approvalStatus  String   @default("PENDING")
-  approvedById    String?
-  approvedAt      DateTime?
-  approvalNote    String?
-  payrollId       String?
-  walletId        String?
+  paymentMethod      String?
+  paidAt             DateTime?
+  editedById         String?
+  editedAt           DateTime?
+  createdBy          String
+  approvalStatus     String                     @default("PENDING")
+  approvedById       String?
+  approvedAt         DateTime?
+  approvalNote       String?
+  payrollId          String?
+  walletId           String?
   // Set on manual LOAN_REPAYMENT rows so the loan balance can be reduced
   // when the transaction is approved.
-  loanId          String?
-  createdAt       DateTime  @default(now())
-  approver        User?     @relation("CashTransactionApprover", fields: [approvedById], references: [id])
-  creator         User      @relation(fields: [createdBy], references: [id])
-  employee        Employee  @relation(fields: [employeeId], references: [id])
-  wallet          Wallet?   @relation(fields: [walletId], references: [id])
-  loan            Loan?     @relation("LoanRepayment", fields: [loanId], references: [id])
+  loanId             String?
+  createdAt          DateTime                   @default(now())
+  approver           User?                      @relation("CashTransactionApprover", fields: [approvedById], references: [id])
+  creator            User                       @relation(fields: [createdBy], references: [id])
+  employee           Employee                   @relation(fields: [employeeId], references: [id])
+  wallet             Wallet?                    @relation(fields: [walletId], references: [id])
+  loan               Loan?                      @relation("LoanRepayment", fields: [loanId], references: [id])
   payrollAllocations PayrollAdvanceAllocation[]
   accountingEntries  AccountingEntry[]
   reimbursements     Expense[]
@@ -1486,22 +1491,22 @@ model CashTransaction {
 }
 
 model Wallet {
-  id               String             @id @default(cuid())
-  name             String
-  type             String             @default("CASH")
-  currency         String             @default("AFN")
-  balance          Float              @default(0)
-  isActive         Boolean            @default(true)
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
-  transactions     WalletTransaction[]
-  cashTransactions CashTransaction[]
-  payrolls         Payroll[]
-  expenses         Expense[]
-  payrollPayments  PayrollPayment[]
+  id                String              @id @default(cuid())
+  name              String
+  type              String              @default("CASH")
+  currency          String              @default("AFN")
+  balance           Float               @default(0)
+  isActive          Boolean             @default(true)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  transactions      WalletTransaction[]
+  cashTransactions  CashTransaction[]
+  payrolls          Payroll[]
+  expenses          Expense[]
+  payrollPayments   PayrollPayment[]
   accountingEntries AccountingEntry[]
-  employees        WalletEmployee[]
-  users            WalletUser[]
+  employees         WalletEmployee[]
+  users             WalletUser[]
 
   @@index([isActive])
 }
@@ -1670,7 +1675,7 @@ model FuelTransaction {
   container              Asset?      @relation("FuelTransactionContainer", fields: [containerId], references: [id])
   asset                  Asset?      @relation("FuelIssuedToAsset", fields: [assetId], references: [id])
   fuelUsages             FuelUsage[]
-  expenses               Expense[]      @relation("FuelTransactionExpense")
+  expenses               Expense[]   @relation("FuelTransactionExpense")
 
   @@index([type])
   @@index([fuelType])
@@ -1743,4 +1748,324 @@ model AssetLog {
   @@index([createdBy])
   @@index([approvalStatus])
   @@index([approvalStatus, createdAt])
+}
+
+// ── Assets & Resource Management — inventory master data (Phase 1) ──────────
+//
+// Design rules:
+// - Item nature / tracking method / accounting treatment are three INDEPENDENT
+//   dimensions, never one mixed enum (plan §3).
+// - Money on this module is stored in integer minor units (1 AFN = 100) — see
+//   src/lib/money.ts. Never Float-math money.
+// - `createdBy` is a plain string WITHOUT a User FK: deleting a user must not
+//   cascade financial/stock history away, and user deletion must keep working.
+//   Audit reporting joins through AuditLog.
+
+model UnitOfMeasure {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  precision Int      @default(3)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String
+
+  items InventoryItem[]
+
+  @@index([isActive])
+}
+
+model InventoryCategory {
+  id       String              @id @default(cuid())
+  code     String              @unique
+  name     String
+  parentId String?
+  parent   InventoryCategory?  @relation("InventoryCategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children InventoryCategory[] @relation("InventoryCategoryTree")
+
+  // Defaults a newly categorised item inherits (item may override).
+  defaultNature              String?
+  defaultTrackingMethod      String?
+  defaultAccountingTreatment String?
+
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String
+
+  items InventoryItem[]
+
+  @@index([parentId])
+  @@index([isActive])
+}
+
+model Warehouse {
+  id            String   @id @default(cuid())
+  code          String   @unique
+  name          String
+  warehouseType String   @default("MAIN") // MAIN | SITE | KITCHEN | ACCOMMODATION | FUEL
+  location      String?
+  projectName   String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  createdBy     String
+
+  stockTransactions StockTransaction[]
+  balances          InventoryBalance[]
+
+  @@index([warehouseType])
+  @@index([isActive])
+}
+
+model InventoryItem {
+  id          String            @id @default(cuid())
+  itemCode    String            @unique
+  name        String
+  description String?
+  categoryId  String
+  category    InventoryCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  // The three independent classification dimensions (plan §3).
+  nature              String // CONSUMABLE | SPARE_PART | REUSABLE_TOOL | DURABLE_ASSET | ISSUED_ITEM
+  trackingMethod      String // QUANTITY | BATCH | SERIALIZED | INDIVIDUAL | METER_BASED
+  accountingTreatment String // INVENTORY | EXPENSE_ON_PURCHASE | FIXED_ASSET | POLICY_CONTROLLED
+
+  baseUomId String
+  baseUom   UnitOfMeasure @relation(fields: [baseUomId], references: [id], onDelete: Restrict)
+
+  // Which operational area this item is consumed in (drives filtering views
+  // such as the Kitchen tab without duplicating the item).
+  useArea      String? // MACHINERY | KITCHEN | CONSTRUCTION | OFFICE | SAFETY | FUEL | GENERAL
+  brand        String?
+  partNumber   String?
+  oilSpec      String? // engine/hydraulic/gear oil grade, e.g. 15W-40
+  filterType   String? // OIL | FUEL | AIR | HYDRAULIC | TRANSMISSION | WATER_SEPARATOR | OTHER
+  reorderLevel Float?
+
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String
+
+  compatibilities MachineryCompatibility[]
+  stockTransactions StockTransaction[]
+  balances         InventoryBalance[]
+
+  @@index([categoryId])
+  @@index([nature])
+  @@index([useArea])
+  @@index([isActive])
+  @@index([name])
+}
+
+model MachineryCompatibility {
+  id             String        @id @default(cuid())
+  itemId         String
+  item           InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  // Machine-specific OR model-specific compatibility (either may be null,
+  // but at least one must be set).
+  machineryId    String?
+  machinery      Machinery?    @relation(fields: [machineryId], references: [id], onDelete: Cascade)
+  machineryModel String?
+  notes          String?
+  effectiveFrom  DateTime?
+  effectiveTo    DateTime?
+  createdAt      DateTime      @default(now())
+  createdBy      String
+
+  @@index([itemId])
+  @@index([machineryId])
+}
+
+// ── Assets & Resource Management: stock ledger (Phase 2) ─────────────────────
+// Append-only ledger. A transaction stores a POSITIVE quantity plus a signed
+// direction (+1 stock in, -1 stock out); InventoryBalance is derived from these
+// rows by the stock service and re-derivable at any time (reconcile script).
+// Never delete posted rows — reverse them (REVERSAL references the original).
+
+model StockTransaction {
+  id            String   @id @default(cuid())
+  txnNumber     String   @unique // STK-#####
+  type          String // RECEIPT | ISSUE | TRANSFER_OUT | TRANSFER_IN | RETURN | ADJUSTMENT | CONSUMPTION | REVERSAL
+  status        String   @default("POSTED") // DRAFT | POSTED | REVERSED
+
+  itemId        String
+  item          InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  warehouseId   String
+  warehouse     Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  quantity      Float // always positive
+  // +1 increases stock, -1 decreases stock (explicitly stored so REVERSAL
+  // and ADJUSTMENT can express either direction).
+  direction     Int
+
+  unitCostMinor Int? // inbound cost in integer minor units (1 AFN = 100); null for pure quantity moves (moving average preserved)
+  totalCostMinor Int? // quantity * unitCostMinor at posting time (informative)
+  remarks       String?
+
+  // Sighting / references
+  referenceDoc  String? // e.g. PO number, GRN number, expense id
+  machineryId   String? // optional link when the movement is machinery-related
+  projectId     String? // free-form project reference (Phase 3 wires contractors)
+
+  // Idempotency: a client station may retry a posting (network flake);
+  // the same key must never double-post.
+  idempotencyKey String? @unique
+
+  // Transfers create a linked pair sharing one group id.
+  transferGroupId String?
+  // Reversals point at the row they undo (unique: a row can be reversed once).
+  reversalOfId  String?  @unique
+  reversalOf    StockTransaction? @relation("StockReversals", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy    StockTransaction[] @relation("StockReversals")
+
+  postedAt      DateTime @default(now())
+  createdBy     String
+
+  @@index([itemId, warehouseId])
+  @@index([itemId])
+  @@index([warehouseId])
+  @@index([type])
+  @@index([status])
+  @@index([postedAt])
+  @@index([transferGroupId])
+}
+
+// Derived per item+warehouse stock. Not authoritative: recomputable from
+// StockTransaction. avgUnitCostMinor is a moving weighted average in minor units.
+model InventoryBalance {
+  id              String   @id @default(cuid())
+  itemId          String
+  item            InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  warehouseId     String
+  warehouse       Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  quantity        Float    @default(0) // never negative — service enforces
+  avgUnitCostMinor Int     @default(0)
+  lastMovementAt  DateTime?
+
+  updatedAt       DateTime @updatedAt
+  createdBy       String
+
+  @@unique([itemId, warehouseId])
+  @@index([warehouseId])
+  @@index([itemId])
+}
+
+// ── Assets & Resource Management: machinery supplies (Phase 3) ───────────────
+// An issue from the store tagged to a machine. The stock leaves the store at
+// issue time (StockTransaction ISSUE); MATERIAL ABSENCE (installation) is a
+// separate event recorded in InstallationRecord.
+
+model MachinerySupply {
+  id             String   @id @default(cuid())
+  supplyNumber   String   @unique // SUP-#####
+  stockTransactionId String @unique // the ISSUE StockTransaction that took the items from the store
+  machineryId    String
+  machinery      Machinery @relation(fields: [machineryId], references: [id], onDelete: Restrict)
+  // Snapshot of machinery.assignedContractorId at issue time; null for
+  // company-owned machinery (settlement NOT_APPLICABLE).
+  contractorId   String?
+
+  itemId         String
+  warehouseId    String
+  quantity       Float
+  unitCostMinor  Int // moving-average snapshot at issue (1 AFN = 100)
+  totalCostMinor Int
+
+  supplyType     String // OIL | FILTER | SPARE_PART | OTHER
+  // TOPUP | SCHEDULED_REPLACEMENT | REPAIR | OTHER — a supply issue is not
+  // necessarily an oil change.
+  purpose        String   @default("TOPUP")
+
+  // Deduct-from-contractor supplies create one SupplySettlement (checked in
+  // the service); free supplies never reduce contractor payable but keep
+  // their company cost.
+  settlementMethod   String // DEDUCT_FROM_CONTRACTOR | FREE_COMPANY_SUPPLIED
+  settlementStatus   String   @default("NOT_APPLICABLE") // NOT_APPLICABLE | PENDING | APPLIED | POSTED | REVERSED
+
+  issueDate      DateTime @default(now())
+  projectId      String?
+  workOrderRef   String?
+  notes          String?
+
+  status         String   @default("ACTIVE") // ACTIVE | REVERSED
+  reversalOfId   String?  @unique
+  reversalOf     MachinerySupply?   @relation("SupplyReversals", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy     MachinerySupply[]  @relation("SupplyReversals")
+
+  createdAt      DateTime @default(now())
+  createdBy      String
+
+  settlements    SupplySettlement[]
+  installations  InstallationRecord[]
+
+  @@index([machineryId])
+  @@index([contractorId])
+  @@index([itemId])
+  @@index([supplyType])
+  @@index([issueDate])
+  @@index([settlementStatus])
+}
+
+// Settlement adjustment: one per deductible supply (machinerySupplyId unique).
+// PENDING at issue → APPLIED when materialized as a claim deduction → POSTED
+// when the claim posts to the ledger → REVERSED with the supply.
+model SupplySettlement {
+  id                String          @id @default(cuid())
+  machinerySupplyId String          @unique
+  supply            MachinerySupply @relation(fields: [machinerySupplyId], references: [id], onDelete: Restrict)
+  machineryId       String
+  contractorId      String
+  amountMinor       Int
+  claimId           String?
+  status            String          @default("PENDING") // PENDING | APPLIED | POSTED | REVERSED
+  appliedAt         DateTime?
+  postedAt          DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  createdBy         String
+
+  claimDeductions   ContractorDeduction[]
+
+  @@index([contractorId])
+  @@index([claimId])
+  @@index([status])
+}
+
+// Installation / replacement event (supply visibly labored into the machine).
+// Records the meter at installation and the next replacement due point.
+model InstallationRecord {
+  id                String   @id @default(cuid())
+  machinerySupplyId String   @unique
+  supply            MachinerySupply @relation(fields: [machinerySupplyId], references: [id], onDelete: Restrict)
+  machineryId       String
+  machinery         Machinery @relation("MachineryInstallations", fields: [machineryId], references: [id], onDelete: Restrict)
+  itemId            String
+  quantity          Float
+
+  installDate       DateTime
+  meterReading      Float
+  meterType         String   @default("HOURS") // HOURS | KM
+
+  // Replacement interval configured per installation (hours, km, or days).
+  expectedIntervalValue Float?
+  expectedIntervalUnit  String?
+  nextDueMeter      Float?
+  nextDueDate       DateTime?
+
+  technician        String?
+  workOrderRef      String?
+  notes             String?
+
+  createdAt         DateTime @default(now())
+  createdBy         String
+
+  @@index([machineryId])
+  @@index([itemId])
+  @@index([nextDueMeter])
+  @@index([nextDueDate])
 }

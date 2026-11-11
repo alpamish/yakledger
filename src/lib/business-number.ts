@@ -4,7 +4,7 @@
 // number is never reused.
 import type { Prisma } from "@prisma/client";
 
-interface NumberSpec {
+export interface NumberSpec {
   prefix: string;
   sequenceName: string;
   /** Model delegate key on the tx client, e.g. "contractorClaim". */

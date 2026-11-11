@@ -11,6 +11,7 @@ import { MachineryDetailModal } from '@/components/machinery/machinery-detail-mo
 import { MachinerySummary } from '@/components/machinery/machinery-summary';
 import { MachineryTimesheetTemplate } from '@/components/machinery/machinery-timesheet-template';
 import { TimesheetFormDialog } from '@/components/machinery/timesheet-form-dialog';
+import { MachinerySuppliesTab } from '@/components/machinery/machinery-supplies-tab';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { contractorsApi, machineryApi } from '@/services/contractor-api';
 import type { Machinery, Contractor } from '@/types/contractor';
@@ -19,13 +20,14 @@ import {
   Truck,
   BarChart3,
   FileSpreadsheet,
+  Wrench,
 } from 'lucide-react';
 import { usePermissions } from '@/hooks/use-permissions';
 
-type MachineryTab = 'list' | 'summary' | 'templates';
+type MachineryTab = 'list' | 'summary' | 'templates' | 'supplies';
 
 export function MachineryPage() {
-  const { canView, canCreate, canEdit, canDelete } = usePermissions();
+  const { canView, canCreate, canEdit, canDelete, hasPermission } = usePermissions();
 
   if (!canView('machinery')) return null;
   const openForm = useMachineryStore((s) => s.openForm);
@@ -173,6 +175,12 @@ export function MachineryPage() {
             <FileSpreadsheet className="h-4 w-4" />
             Timesheet Templates
           </TabsTrigger>
+          {hasPermission('machinerySupplies:view') && (
+            <TabsTrigger value="supplies" className="flex items-center gap-2">
+              <Wrench className="h-4 w-4" />
+              Supplies
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="list" className="mt-6">
@@ -191,6 +199,10 @@ export function MachineryPage() {
 
         <TabsContent value="summary" className="mt-6">
           <MachinerySummary />
+        </TabsContent>
+
+        <TabsContent value="supplies" className="mt-6">
+          <MachinerySuppliesTab />
         </TabsContent>
 
         <TabsContent value="templates" className="space-y-4 mt-6">

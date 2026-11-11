@@ -1,0 +1,251 @@
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/lib/db";
+import { seedUsers, TEST_ADMIN } from "../helpers";
+import { createUnit, createCategory, createItem } from "@/services/inventory.service";
+import {
+  postReceipt,
+  postIssue,
+  postTransfer,
+  postReturn,
+  requestAdjustment,
+  approveAdjustment,
+  reverseStockTransaction,
+  recomputeBalances,
+  getStockCard,
+} from "@/services/stock-transaction.service";
+import { toMinor } from "@/lib/money";
+
+// AuditLog has a real FK on userId — use a seeded user.
+const USER = TEST_ADMIN.id;
+
+let itemId = "";
+let whMainId = "";
+let whKitchenId = "";
+
+beforeAll(async () => {
+  await seedUsers();
+});
+
+beforeEach(async () => {
+  // Reversal rows reference their originals (Restrict) — clear them first.
+  await db.stockTransaction.deleteMany({ where: { type: "REVERSAL" } });
+  await db.stockTransaction.deleteMany({});
+  await db.inventoryBalance.deleteMany({});
+  await db.inventoryItem.deleteMany({});
+  await db.inventoryCategory.deleteMany({});
+  await db.warehouse.deleteMany({});
+  await db.unitOfMeasure.deleteMany({});
+
+  const uom = await createUnit({ name: "Piece", precision: 0, isActive: true }, "UOM-PCS", USER);
+  const category = await createCategory(
+    { name: "Test Category", defaultNature: "CONSUMABLE", sortOrder: 0, isActive: true },
+    undefined,
+    USER
+  );
+  const { createWarehouse } = await import("@/services/inventory.service");
+  const whMain = await createWarehouse({ name: "Main", warehouseType: "MAIN", isActive: true }, undefined, USER);
+  const whKitchen = await createWarehouse({ name: "Kitchen", warehouseType: "KITCHEN", isActive: true }, undefined, USER);
+  whMainId = whMain.id;
+  whKitchenId = whKitchen.id;
+
+  const item = await createItem(
+    {
+      name: "Test Oil 1L",
+      categoryId: category.id,
+      nature: "CONSUMABLE",
+      trackingMethod: "QUANTITY",
+      accountingTreatment: "INVENTORY",
+      baseUomId: uom.id,
+      isActive: true,
+    },
+    undefined,
+    USER
+  );
+  itemId = item.id;
+});
+
+describe("stock ledger (Phase 2)", () => {
+  it("receipts build stock and moving average; costless receipts keep the average", async () => {
+    const r1 = await postReceipt(
+      { itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: toMinor(100) + 50 }, // 10,050 minor
+      USER
+    );
+    expect(r1!.txnNumber).toMatch(/^STK-\d{5}$/);
+    let bal = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(bal.quantity).toBe(10);
+    expect(bal.avgUnitCostMinor).toBe(10050);
+
+    // 5 more @ 10,950: avg = (10*10050 + 5*10950) / 15 = 10,350
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 5, unitCostMinor: toMinor(109.5) }, USER);
+    bal = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(bal.quantity).toBe(15);
+    expect(bal.avgUnitCostMinor).toBe(10350);
+
+    // Costless receipt keeps the average.
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 5 }, USER);
+    bal = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(bal.quantity).toBe(20);
+    expect(bal.avgUnitCostMinor).toBe(10350);
+  });
+
+  it("refuses to issue more than available (negative stock prohibited)", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 5 }, USER);
+    await expect(
+      postIssue({ itemId, warehouseId: whMainId, quantity: 6 }, USER)
+    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("Insufficient stock") });
+    const bal = await db.inventoryBalance.findUnique({ where: { itemId_warehouseId: { itemId, warehouseId: whMainId } } });
+    expect(bal?.quantity).toBe(5);
+  });
+
+  it("issues decrease stock and transfers create a linked pair", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 12 }, USER);
+    const issue = await postIssue({ itemId, warehouseId: whMainId, quantity: 2 }, USER);
+    expect(issue!.direction).toBe(-1);
+
+    const { out, back } = (await postTransfer(
+      { itemId, fromWarehouseId: whMainId, toWarehouseId: whKitchenId, quantity: 4 },
+      USER
+    )) as { out: { transferGroupId: string | null; type: string }; back: { transferGroupId: string | null; type: string } };
+    expect(out.type).toBe("TRANSFER_OUT");
+    expect(back.type).toBe("TRANSFER_IN");
+    expect(out.transferGroupId).toBe(back.transferGroupId);
+    expect(out.transferGroupId).not.toBeNull();
+
+    const main = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    const kitchen = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whKitchenId } },
+    });
+    expect(main.quantity).toBe(6);
+    expect(kitchen.quantity).toBe(4);
+
+    await expect(
+      postTransfer({ itemId, fromWarehouseId: whMainId, toWarehouseId: whMainId, quantity: 1 }, USER)
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("reverses a posted movement once and rebuilds the balance; double reversal → 409", async () => {
+    const receipt = await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 5000 }, USER);
+    const { original, reversal } = await reverseStockTransaction(receipt!.id, "wrong delivery", USER);
+    expect(original.status).toBe("REVERSED");
+    expect(reversal.type).toBe("REVERSAL");
+    expect(reversal.direction).toBe(-1);
+    expect(reversal.reversalOfId).toBe(original.id);
+
+    const bal = await db.inventoryBalance.findUnique({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(bal?.quantity ?? 0).toBe(0);
+
+    await expect(
+      reverseStockTransaction(receipt!.id, "again", USER)
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      reverseStockTransaction(reversal.id, "reversal reversal", USER)
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("outbound reversal refuses when the stock was already consumed", async () => {
+    const receipt = await postReceipt({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
+    await postIssue({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
+    await expect(
+      reverseStockTransaction(receipt!.id, "mistake", USER)
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("adjustments are DRAFT until approved, then applied exactly once", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
+
+    const draft = await requestAdjustment(
+      { itemId, warehouseId: whMainId, quantity: 2, direction: -1, remarks: "cycle count" },
+      USER
+    );
+    expect(draft.status).toBe("DRAFT");
+
+    // DRAFT does not touch balances.
+    let bal = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(bal.quantity).toBe(10);
+
+    const posted = await approveAdjustment(draft.id, USER);
+    expect(posted.status).toBe("POSTED");
+    bal = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(bal.quantity).toBe(8);
+
+    await expect(approveAdjustment(draft.id, USER)).rejects.toMatchObject({ status: 404 });
+
+    // Positive adjustment approval adds stock back.
+    const up = await requestAdjustment({ itemId, warehouseId: whMainId, quantity: 3, direction: 1 }, USER);
+    await approveAdjustment(up.id, USER);
+    bal = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(bal.quantity).toBe(11);
+  });
+
+  it("idempotencyKey replays return the original posting without double-applying", async () => {
+    const key = `retry-${Date.now()}`;
+    const first = await postReceipt(
+      { itemId, warehouseId: whMainId, quantity: 7, unitCostMinor: 3000, idempotencyKey: key },
+      USER
+    );
+    const second = await postReceipt(
+      { itemId, warehouseId: whMainId, quantity: 7, unitCostMinor: 3000, idempotencyKey: key },
+      USER
+    );
+    expect(second!.id).toBe(first!.id);
+    const bal = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(bal.quantity).toBe(7); // not 14
+  });
+
+  it("recomputeBalances replays the ledger deterministically (reconcile matches derived balances)", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 5000 }, USER);
+    await postIssue({ itemId, warehouseId: whMainId, quantity: 4 }, USER);
+    await postTransfer({ itemId, fromWarehouseId: whMainId, toWarehouseId: whKitchenId, quantity: 2 }, USER);
+    const ret = await postReturn({ itemId, warehouseId: whMainId, quantity: 1 }, USER);
+    await reverseStockTransaction(ret!.id, "not a real return", USER);
+
+    // Wipe the derived rows — reconcile must rebuild them from the ledger.
+    await db.inventoryBalance.updateMany({ data: { quantity: 0 } });
+
+    await recomputeBalances({}, USER);
+
+    const main = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    const kitchen = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whKitchenId } },
+    });
+    expect(main.quantity).toBe(4); // 10 - 4 - 2, return reversed
+    expect(kitchen.quantity).toBe(2);
+    expect(main.avgUnitCostMinor).toBe(5000);
+  });
+
+  it("stock card shows the running balance and reversed rows excluded", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
+    await postIssue({ itemId, warehouseId: whMainId, quantity: 3 }, USER);
+    const issue2 = await postIssue({ itemId, warehouseId: whMainId, quantity: 1 }, USER);
+    await reverseStockTransaction(issue2!.id, "miscounted", USER);
+
+    const { card } = await getStockCard(itemId, whMainId);
+    expect(card).toHaveLength(4); // receipt, issue, issue2, reversal
+    const last = card[card.length - 1];
+    expect(last.type).toBe("REVERSAL");
+    expect(last.runningQuantity).toBe(7);
+    // The reversed issue row shows zero running effect.
+    const reversedRow = card.find((r) => r.status === "REVERSED");
+    expect(reversedRow).toBeDefined();
+  });
+});

@@ -25,6 +25,7 @@ const CashAdvancePage = dynamic(() => import('@/components/cash-advance/cash-adv
 const ApprovalsPage = dynamic(() => import('@/components/approvals/approvals-page').then(mod => mod.ApprovalsPage), { loading: PageSkeleton });
 const SettingsPage = dynamic(() => import('@/components/settings/settings-page').then(mod => mod.SettingsPage), { loading: PageSkeleton });
 const AssetsPage = dynamic(() => import('@/components/assets/assets-page').then(mod => mod.AssetsPage), { loading: PageSkeleton });
+const InventoryPage = dynamic(() => import('@/components/inventory/inventory-page').then(mod => mod.InventoryPage), { loading: PageSkeleton });
 const UsersPage = dynamic(() => import('@/components/users/users-page').then(mod => mod.UsersPage), { loading: PageSkeleton });
 
 function PageSkeleton() {
@@ -63,6 +64,8 @@ const SectionContent = React.memo(function SectionContent({ section }: { section
       return <ReportsPage />;
     case 'assets':
       return <AssetsPage />;
+    case 'inventory':
+      return <InventoryPage />;
     case 'cashAdvance':
       return <CashAdvancePage />;
     case 'approvals':
