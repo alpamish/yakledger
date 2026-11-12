@@ -41,6 +41,7 @@ import {
 import type { Timesheet as ClaimTimesheet } from "@/types/contractor";
 import type { ContractorContract } from "@/types/contract";
 import { machinerySuppliesApi, type SupplySettlement } from "@/services/inventory-api";
+import { fromMinor } from "@/lib/money";
 import { format } from "date-fns";
 import { toast } from "sonner";
 
@@ -633,7 +634,9 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
                         <span className="flex-1">{d.description}</span>
                         <span className="font-medium">−{fmtMoney(d.amount)}</span>
                         {d.supplySettlementId && (
-                          <Badge variant="secondary" className="text-xs">Supply</Badge>
+                          <Badge variant="secondary" className="text-xs">
+                            {d.type === "FUEL" ? "Fuel" : "Supply"}
+                          </Badge>
                         )}
                         {detail.status === "DRAFT" && canEdit && (
                           <Button
@@ -656,19 +659,21 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
                         {canApplySettlement && supplySettlements.length > 0 && (
                           <div className="flex items-end gap-2">
                             <div className="w-64">
-                              <Label className="text-xs">Supply deduction</Label>
+                              <Label className="text-xs">Machinery charge</Label>
                               <Select
                                 value={selectedSupply}
                                 onValueChange={setSelectedSupply}
                                 disabled={applyingSupply}
                               >
                                 <SelectTrigger className="h-8">
-                                  <SelectValue placeholder="Add from pending supplies" />
+                                  <SelectValue placeholder="Add from pending charges" />
                                 </SelectTrigger>
                                 <SelectContent>
                                   {supplySettlements.map((s) => (
                                     <SelectItem key={s.id} value={s.id}>
-                                      {s.supply?.supplyNumber ?? "—"} · {s.supply?.machinery?.machineryName}
+                                      {s.label ?? s.supply?.supplyNumber ?? "—"}
+                                      {" · "}
+                                      {fmtMoney(fromMinor(s.amountMinor))} AFN
                                     </SelectItem>
                                   ))}
                                 </SelectContent>

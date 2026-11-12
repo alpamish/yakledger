@@ -123,6 +123,29 @@ export const FILTER_TYPE_LABELS: Record<FilterType, string> = {
   OTHER: "Other",
 };
 
+/** How a machinery supply / fuel issue is paid for.
+ * - FREE_COMPANY_SUPPLIED: company bears the cost (no contractor deduction)
+ * - DEDUCT_FROM_CONTRACTOR: charged to the contractor (reduces total demand) */
+export const SETTLEMENT_METHODS = [
+  "DEDUCT_FROM_CONTRACTOR",
+  "FREE_COMPANY_SUPPLIED",
+] as const;
+export type SettlementMethodValue = (typeof SETTLEMENT_METHODS)[number];
+
+export const SETTLEMENT_METHOD_LABELS: Record<SettlementMethodValue, string> = {
+  DEDUCT_FROM_CONTRACTOR: "Deduct from contractor",
+  FREE_COMPANY_SUPPLIED: "Free / company supplied",
+};
+
+/** Settlement source type for the widened SupplySettlement model. */
+export const SETTLEMENT_SOURCE_TYPES = ["SUPPLY", "FUEL"] as const;
+export type SettlementSourceTypeValue = (typeof SETTLEMENT_SOURCE_TYPES)[number];
+
+export const SETTLEMENT_SOURCE_TYPE_LABELS: Record<SettlementSourceTypeValue, string> = {
+  SUPPLY: "Machinery supply",
+  FUEL: "Fuel issue",
+};
+
 // ── Stock ledger (Phase 2) ───────────────────────────────────────────────────
 
 export const STOCK_TRANSACTION_TYPES = [

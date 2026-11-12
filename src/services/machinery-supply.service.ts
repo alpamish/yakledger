@@ -19,6 +19,7 @@ import { SUPPLY_NUMBER, STOCK_NUMBER } from "@/lib/inventory-number";
 import { applyMovement } from "@/services/stock-transaction.service";
 import { InventoryError } from "@/services/inventory.service";
 import { fromMinor, round2 } from "@/lib/money";
+import { SETTLEMENT_METHODS } from "@/lib/inventory-constants";
 import z from "zod";
 
 export { InventoryError };
@@ -31,7 +32,7 @@ export type SupplyType = (typeof SUPPLY_TYPES)[number];
 export const SUPPLY_PURPOSES = ["TOPUP", "SCHEDULED_REPLACEMENT", "REPAIR", "OTHER"] as const;
 export type SupplyPurpose = (typeof SUPPLY_PURPOSES)[number];
 
-export const SETTLEMENT_METHODS = ["DEDUCT_FROM_CONTRACTOR", "FREE_COMPANY_SUPPLIED"] as const;
+export { SETTLEMENT_METHODS };
 export type SettlementMethod = (typeof SETTLEMENT_METHODS)[number];
 
 export const METER_TYPES = ["HOURS", "KM"] as const;
@@ -57,7 +58,8 @@ export const supplyIssueSchema = z.object({
   quantity: z.number().positive("Quantity must be greater than zero").max(1_000_000_000),
   supplyType: z.enum(SUPPLY_TYPES),
   purpose: z.enum(SUPPLY_PURPOSES).default("TOPUP"),
-  settlementMethod: z.enum(SETTLEMENT_METHODS),
+  // Optional: defaults to the item's configured settlement policy.
+  settlementMethod: z.enum(SETTLEMENT_METHODS).optional(),
   idempotencyKey: z.string().min(8).max(120).nullish(),
   issueDate: z.string().nullish(), // ISO date; defaults to now
   projectId: z.string().max(120).nullish(),
@@ -123,10 +125,30 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
 
     // Company-owned machinery: no contractor settlement possible (plan §5.5).
     const isCompanyMachine = machine.ownershipType === "COMPANY";
-    let settlementMethod = input.settlementMethod;
     let contractorId: string | null = machine.assignedContractorId;
+
+    const item = await tx.inventoryItem.findUnique({
+      where: { id: input.itemId },
+      select: {
+        itemCode: true,
+        name: true,
+        isBillable: true,
+        salePriceMinor: true,
+        defaultSettlementMethod: true,
+      },
+    });
+    if (!item) throw new InventoryError("Item not found", 404);
+
+    // Settlement resolution: explicit choice → item default. Company-owned
+    // machinery always falls back to a free company-supplied charge.
+    let settlementMethod: SettlementMethod =
+      input.settlementMethod ??
+      (item.isBillable
+        ? (item.defaultSettlementMethod as SettlementMethod)
+        : "FREE_COMPANY_SUPPLIED");
+
     if (isCompanyMachine) {
-      if (input.settlementMethod === "DEDUCT_FROM_CONTRACTOR") {
+      if (settlementMethod === "DEDUCT_FROM_CONTRACTOR") {
         throw new InventoryError(
           "Deduct-from-contractor is not applicable to company-owned machinery — record it as free company supplied",
           400
@@ -137,11 +159,13 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
       throw new InventoryError("Machinery has no assigned contractor", 400);
     }
 
-    const item = await tx.inventoryItem.findUnique({
-      where: { id: input.itemId },
-      select: { itemCode: true, name: true },
-    });
-    if (!item) throw new InventoryError("Item not found", 404);
+    // Only billable items may be charged to a contractor.
+    if (settlementMethod === "DEDUCT_FROM_CONTRACTOR" && !item.isBillable) {
+      throw new InventoryError(
+        `${item.itemCode} is not marked billable — record this issue as free company supplied`,
+        400
+      );
+    }
 
     const balance = await tx.inventoryBalance.findUnique({
       where: { itemId_warehouseId: { itemId: input.itemId, warehouseId: input.warehouseId } },
@@ -163,10 +187,16 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
       idempotencyKey: input.idempotencyKey ?? null,
     });
 
-    // 2. The supply record freezes the value at the issue-time average.
+    // 2. The supply record freezes the value at the issue-time average; a
+    // billable issue additionally freezes the sale-price charge.
     const unitCostMinor = balance?.avgUnitCostMinor ?? 0;
+    const totalCostMinor = Math.round(input.quantity * unitCostMinor);
+    const chargeable = !isCompanyMachine && settlementMethod === "DEDUCT_FROM_CONTRACTOR";
+    const billingUnitPriceMinor = chargeable ? item.salePriceMinor ?? unitCostMinor : null;
+    const billingAmountMinor =
+      billingUnitPriceMinor != null ? Math.round(input.quantity * billingUnitPriceMinor) : null;
     const supplyNumber = await generateBusinessNumber(tx, SUPPLY_NUMBER);
-    const settlementStatus = isCompanyMachine ? "NOT_APPLICABLE" : "PENDING";
+    const settlementStatus = chargeable ? "PENDING" : "NOT_APPLICABLE";
 
     const supply = await tx.machinerySupply.create({
       data: {
@@ -178,7 +208,9 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
         warehouseId: input.warehouseId,
         quantity: input.quantity,
         unitCostMinor,
-        totalCostMinor: Math.round(input.quantity * unitCostMinor),
+        totalCostMinor,
+        billingUnitPriceMinor,
+        billingAmountMinor,
         supplyType: input.supplyType,
         purpose: input.purpose,
         settlementMethod,
@@ -191,14 +223,15 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
       },
     });
 
-    // 3. Deductable ⇒ exactly one pending settlement at the issue cost.
-    if (!isCompanyMachine && settlementMethod === "DEDUCT_FROM_CONTRACTOR") {
+    // 3. Deductable ⇒ exactly one pending settlement at the charge amount.
+    if (chargeable) {
       await tx.supplySettlement.create({
         data: {
+          sourceType: "SUPPLY",
           machinerySupplyId: supply.id,
           machineryId: machine.id,
           contractorId,
-          amountMinor: supply.totalCostMinor,
+          amountMinor: supply.billingAmountMinor ?? supply.totalCostMinor,
           status: "PENDING",
           createdBy: userId,
         },
@@ -300,6 +333,8 @@ async function finalizeMachinerySupplyReversal(supplyId: string, reason: string,
         quantity: supply.quantity,
         unitCostMinor: supply.unitCostMinor,
         totalCostMinor: supply.totalCostMinor,
+        billingUnitPriceMinor: supply.billingUnitPriceMinor,
+        billingAmountMinor: supply.billingAmountMinor,
         supplyType: supply.supplyType,
         purpose: supply.purpose,
         settlementMethod: supply.settlementMethod,
@@ -374,14 +409,17 @@ async function finalizeMachinerySupplyReversal(supplyId: string, reason: string,
 
 /**
  * Materialize a PENDING settlement as a deduction on a DRAFT claim.
- * Duplicate-safe: machinerySupplyId is unique on the settlement and the
- * settlement→claim link is set in the same transaction.
+ * Supports a supply (MATERIALS) or a fuel issue (FUEL). Null-safe for the
+ * widened SupplySettlement model (exactly one source is set).
  */
 export async function applySettlementToClaim(settlementId: string, claimId: string, userId: string) {
   return db.$transaction(async (tx) => {
     const settlement = await tx.supplySettlement.findUnique({
       where: { id: settlementId },
-      include: { supply: { include: { machinery: { select: { machineryName: true } } } } },
+      include: {
+        supply: { include: { machinery: { select: { machineryName: true } } } },
+        fuelTransaction: { select: { fuelType: true, date: true, quantity: true } },
+      },
     });
     if (!settlement) throw new InventoryError("Settlement not found", 404);
     if (settlement.status !== "PENDING") {
@@ -391,24 +429,40 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
     const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
     if (!claim) throw new InventoryError("Claim not found", 404);
     if (claim.status !== "DRAFT") {
-      throw new InventoryError("Supply deductions can only be added while the claim is a draft", 409);
+      throw new InventoryError("Machinery charge deductions can only be added while the claim is a draft", 409);
     }
     if (claim.contractorId !== settlement.contractorId) {
       throw new InventoryError(
-        "This supply belongs to a different contractor than the claim",
+        "This charge belongs to a different contractor than the claim",
         400
       );
     }
 
     const amount = round2(fromMinor(settlement.amountMinor));
-    const supply = settlement.supply;
-    const description = `Machinery supply ${supply.supplyNumber}: ${supply.quantity} × ${supply.itemId}` +
-      ` (${supply.machinery.machineryName})`;
+
+    let type: "MATERIALS" | "FUEL";
+    let description: string;
+
+    if (settlement.sourceType === "FUEL") {
+      const ft = settlement.fuelTransaction;
+      if (!ft) throw new InventoryError("Fuel settlement has no source transaction", 400);
+      type = "FUEL";
+      const machineryName = (await tx.machinery.findUnique({
+        where: { id: settlement.machineryId },
+        select: { machineryName: true },
+      }))?.machineryName ?? "unknown";
+      description = `Fuel ${ft.fuelType}: ${ft.quantity}L → ${machineryName} (${ft.date.toDateString()})`;
+    } else {
+      const supply = settlement.supply;
+      if (!supply) throw new InventoryError("Supply settlement has no source", 400);
+      type = "MATERIALS";
+      description = `Machinery supply ${supply.supplyNumber}: ${supply.quantity} × ${supply.itemId} → ${supply.machinery.machineryName}`;
+    }
 
     await tx.contractorDeduction.create({
       data: {
         claimId,
-        type: "MATERIALS",
+        type,
         description,
         amount,
         appliedBy: userId,
@@ -419,10 +473,14 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
       where: { id: settlement.id },
       data: { status: "APPLIED", claimId, appliedAt: new Date() },
     });
-    await tx.machinerySupply.update({
-      where: { id: settlement.machinerySupplyId },
-      data: { settlementStatus: "APPLIED" },
-    });
+    if (settlement.sourceType === "FUEL") {
+      // Fuel settlements do not tie a MachinerySupply row; nothing else flips.
+    } else {
+      await tx.machinerySupply.update({
+        where: { id: settlement.machinerySupplyId },
+        data: { settlementStatus: "APPLIED" },
+      });
+    }
 
     const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
     const updated = await recomputeClaimTotals(claimId, tx);
@@ -433,7 +491,7 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
       "APPLY",
       "SupplySettlement",
       settlement.id,
-      `Applied machinery supply deduction ${description} (AFN ${amount}) to claim ${claim.claimNumber}`
+      `Applied ${settlement.sourceType.toLowerCase()} charge ${description} (AFN ${amount}) to claim ${claim.claimNumber}`
     );
 
     return updated;
@@ -450,7 +508,7 @@ export async function removeSettlementFromClaim(settlementId: string, userId: st
     }
     const claim = await tx.contractorClaim.findUnique({ where: { id: settlement.claimId } });
     if (!claim || claim.status !== "DRAFT") {
-      throw new InventoryError("Supply deductions can only be changed while the claim is a draft", 409);
+      throw new InventoryError("Machinery charge deductions can only be changed while the claim is a draft", 409);
     }
     const deduction = await tx.contractorDeduction.findFirst({
       where: { supplySettlementId: settlement.id },
@@ -460,10 +518,12 @@ export async function removeSettlementFromClaim(settlementId: string, userId: st
       where: { id: settlement.id },
       data: { status: "PENDING", claimId: null, appliedAt: null },
     });
-    await tx.machinerySupply.update({
-      where: { id: settlement.machinerySupplyId },
-      data: { settlementStatus: "PENDING" },
-    });
+    if (settlement.machinerySupplyId) {
+      await tx.machinerySupply.update({
+        where: { id: settlement.machinerySupplyId },
+        data: { settlementStatus: "PENDING" },
+      });
+    }
     const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
     const updated = await recomputeClaimTotals(settlement.claimId, tx);
 
@@ -597,7 +657,7 @@ export async function listSupplies(filters: SupplyFilters) {
     }),
     db.machinerySupply.groupBy({
       by: ["settlementMethod"],
-      _sum: { totalCostMinor: true },
+      _sum: { totalCostMinor: true, billingAmountMinor: true },
       _count: true,
       where,
     }),
@@ -609,7 +669,12 @@ export async function listSupplies(filters: SupplyFilters) {
     page,
     pageSize,
     totalPages: Math.ceil(total / pageSize),
-    aggregates,
+    aggregates: aggregates.map((a) => ({
+      settlementMethod: a.settlementMethod,
+      totalCostMinor: a._sum.totalCostMinor ?? 0,
+      billedMinor: a._sum.billingAmountMinor ?? 0,
+      count: a._count,
+    })),
   };
 }
 
@@ -632,7 +697,7 @@ export async function listInstallations(filters: { machineryId?: string; dueBefo
 }
 
 export async function listPendingSettlements(contractorsId?: string) {
-  return db.supplySettlement.findMany({
+  const rows = await db.supplySettlement.findMany({
     where: {
       status: "PENDING",
       ...(contractorsId ? { contractorId: contractorsId } : {}),
@@ -640,12 +705,47 @@ export async function listPendingSettlements(contractorsId?: string) {
     include: {
       supply: {
         select: {
-          supplyNumber: true, quantity: true, itemId: true, issueDate: true, machinery: { select: { machineryName: true, machineryType: true } },
+          supplyNumber: true, quantity: true, itemId: true, issueDate: true,
+          machinery: { select: { machineryName: true, machineryType: true } },
+          billingUnitPriceMinor: true, billingAmountMinor: true, settlementMethod: true,
         },
+      },
+      fuelTransaction: {
+        select: { fuelType: true, date: true, quantity: true, billingTotal: true },
       },
     },
     orderBy: { createdAt: "desc" },
     take: 500,
+  });
+
+  return rows.map((r) => {
+    if (r.sourceType === "FUEL") {
+      const ft = r.fuelTransaction!;
+      return {
+        id: r.id,
+        sourceType: "FUEL" as const,
+        status: r.status,
+        label: `Fuel ${ft.fuelType}: ${ft.quantity}L → ${r.machinery.machineryName} (${ft.date.toDateString()})`,
+        machineryId: r.machineryId,
+        contractorId: r.contractorId,
+        amountMinor: r.amountMinor,
+        createdAt: r.createdAt,
+        fuelTransactionId: r.fuelTransactionId,
+      };
+    }
+    const supply = r.supply!;
+    return {
+      id: r.id,
+      sourceType: "SUPPLY" as const,
+      status: r.status,
+      label: `Machinery supply ${supply.supplyNumber}: ${supply.quantity} × ${supply.itemId} → ${supply.machinery.machineryName}`,
+      machineryId: r.machineryId,
+      contractorId: r.contractorId,
+      amountMinor: r.amountMinor,
+      billingAmountMinor: supply.billingAmountMinor ?? supply.totalCostMinor,
+      createdAt: r.createdAt,
+      machinerySupplyId: supply.id,
+    };
   });
 }
 
@@ -682,7 +782,7 @@ export async function supplyConsumptionReport(filters: { machineryId?: string; f
   const rows = await db.machinerySupply.groupBy({
     by: ["machineryId"],
     where,
-    _sum: { totalCostMinor: true, quantity: true },
+    _sum: { totalCostMinor: true, billingAmountMinor: true, quantity: true },
     _count: true,
   });
   const machines = await db.machinery.findMany({
@@ -699,6 +799,7 @@ export async function supplyConsumptionReport(filters: { machineryId?: string; f
       machineryType: nameById.get(r.machineryId)?.machineryType ?? null,
       totalCostMinor: r._sum.totalCostMinor ?? 0,
       totalQuantity: r._sum.quantity ?? 0,
+      billedMinor: r._sum.billingAmountMinor ?? 0,
       suppliesCount: r._count,
     }))
     .sort((a, b) => b.totalCostMinor - a.totalCostMinor);

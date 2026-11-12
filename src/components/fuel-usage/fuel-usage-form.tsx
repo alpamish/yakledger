@@ -55,6 +55,8 @@ const formSchema = z.object({
   fuelStation: z.string().optional().nullable(),
   containerId: z.string().min(1, 'Source container is required'),
   billable: z.boolean().optional().default(false),
+  // Optional per-litre charge override; blank = bill at the issue cost.
+  billingUnitPrice: z.coerce.number().min(0).optional(),
   notes: z.string().optional().nullable(),
 });
 
@@ -95,6 +97,7 @@ export function FuelUsageForm({ open, onOpenChange, editingFuelUsage, onSuccess 
       fuelStation: '',
       containerId: '',
       billable: false,
+      billingUnitPrice: undefined,
       notes: '',
     },
   });
@@ -133,6 +136,10 @@ export function FuelUsageForm({ open, onOpenChange, editingFuelUsage, onSuccess 
           fuelStation: editingFuelUsage.fuelStation ?? '',
           containerId: '',
           billable: editingFuelUsage.billable ?? false,
+          billingUnitPrice:
+            editingFuelUsage.billable && editingFuelUsage.fuelTransaction?.billingUnitPrice != null
+              ? editingFuelUsage.fuelTransaction.billingUnitPrice
+              : undefined,
           notes: editingFuelUsage.notes ?? '',
         });
       } else {
@@ -147,6 +154,7 @@ export function FuelUsageForm({ open, onOpenChange, editingFuelUsage, onSuccess 
           fuelStation: '',
           containerId: '',
           billable: false,
+          billingUnitPrice: undefined,
           notes: '',
         });
       }
@@ -184,6 +192,10 @@ export function FuelUsageForm({ open, onOpenChange, editingFuelUsage, onSuccess 
         fuelStation: values.fuelStation || undefined,
         containerId: values.containerId,
         billable: values.billable,
+        billingUnitPrice:
+          values.billable && values.billingUnitPrice != null && values.billingUnitPrice > 0
+            ? values.billingUnitPrice
+            : undefined,
         notes: values.notes || undefined,
       };
 
@@ -415,14 +427,38 @@ export function FuelUsageForm({ open, onOpenChange, editingFuelUsage, onSuccess 
                   <Checkbox checked={field.value} onCheckedChange={field.onChange} />
                 </FormControl>
                 <div className="space-y-1 leading-none">
-                  <FormLabel>Billable to contractor (paid later)</FormLabel>
+                  <FormLabel>Deduct from contractor</FormLabel>
                   <p className="text-xs text-muted-foreground">
-                    Marks this fuel usage as a contractor obligation to be paid later.
+                    Creates a pending deduction on the contractor claim at the bill rate below.
                   </p>
                 </div>
                 <FormMessage />
               </FormItem>
             )} />
+
+            {form.watch('billable') && (
+              <FormField control={form.control} name="billingUnitPrice" render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Bill rate per litre (AFN)</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      placeholder={`Issue cost${unitPrice ? ` (${unitPrice})` : ''}`}
+                      value={field.value ?? ''}
+                      onChange={(e) =>
+                        field.onChange(e.target.value === '' ? undefined : Number(e.target.value))
+                      }
+                    />
+                  </FormControl>
+                  <p className="text-xs text-muted-foreground">
+                    Leave blank to bill the contractor at the issue cost.
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )} />
+            )}
 
             <DialogFooter className="pt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>

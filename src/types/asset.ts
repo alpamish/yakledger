@@ -130,6 +130,9 @@ export interface FuelTransaction {
   machinery?: { id: string; machineryName: string; plateNumber?: string | null } | null;
   issuedToName?: string | null;
   notes?: string | null;
+  /** Charge basis snapshot when this issue is billed to a contractor. */
+  billingUnitPrice?: number | null;
+  billingTotal?: number | null;
   date: string;
   createdBy: string;
   createdAt: string;
@@ -169,6 +172,8 @@ export interface FuelTransactionFormData {
   machineryId?: string;
   issuedToName?: string;
   billable?: boolean;
+  /** Optional billing override (per unit); defaults to the issue cost. */
+  billingUnitPrice?: number;
   createExpense?: boolean;
   paymentMethod?: string;
   paidBy?: string;

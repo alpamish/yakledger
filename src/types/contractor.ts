@@ -588,6 +588,16 @@ export interface FuelUsage {
     amount: number;
     category: string;
   } | null;
+  /** Linked stock transaction (issue) and its charge snapshot, when billable. */
+  fuelTransaction?: {
+    id: string;
+    type: string;
+    quantity: number;
+    unitPrice: number | null;
+    totalCost: number | null;
+    billingUnitPrice?: number | null;
+    billingTotal?: number | null;
+  } | null;
 }
 
 export interface Machinery {
@@ -820,6 +830,8 @@ export interface FuelUsageFormData {
   linkedExpenseId?: string;
   containerId: string;
   billable?: boolean;
+  /** Optional per-unit charge override for a billable issue (defaults to cost). */
+  billingUnitPrice?: number;
   notes?: string;
 }
 

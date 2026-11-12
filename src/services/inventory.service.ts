@@ -44,6 +44,25 @@ export class InventoryError extends Error {
   }
 }
 
+/**
+ * A billable item must carry BOTH a purchase price and a sale price (> 0).
+ * Shared by create/update so direct service calls enforce the same rule as the
+ * Zod schema.
+ */
+function assertBillingPrices(
+  isBillable: boolean,
+  purchasePriceMinor: number | null | undefined,
+  salePriceMinor: number | null | undefined
+): void {
+  if (!isBillable) return;
+  if (!purchasePriceMinor || purchasePriceMinor <= 0) {
+    throw new InventoryError("Purchase price is required for a billable item", 400);
+  }
+  if (!salePriceMinor || salePriceMinor <= 0) {
+    throw new InventoryError("Sale price is required for a billable item", 400);
+  }
+}
+
 /** Classify unexpected Prisma errors (unique constraints, FK violations). */
 function rethrowKnownPrismaErrors(error: unknown, fallbackMessage: string): never {
   if (error instanceof InventoryError) throw error;
@@ -223,6 +242,7 @@ export async function createItem(input: InventoryItemInput, itemCode: string | u
   if (invalidNature || invalidTracking || invalidTreatment) {
     throw new InventoryError("Invalid nature, tracking method, or accounting treatment", 400);
   }
+  assertBillingPrices(input.isBillable, input.purchasePriceMinor ?? null, input.salePriceMinor ?? null);
 
   return db.$transaction(async (tx) => {
     const category = await tx.inventoryCategory.findUnique({ where: { id: input.categoryId } });
@@ -248,6 +268,10 @@ export async function createItem(input: InventoryItemInput, itemCode: string | u
         oilSpec: input.oilSpec ?? null,
         filterType: input.filterType ?? null,
         reorderLevel: input.reorderLevel ?? null,
+        isBillable: input.isBillable,
+        purchasePriceMinor: input.purchasePriceMinor ?? null,
+        salePriceMinor: input.salePriceMinor ?? null,
+        defaultSettlementMethod: input.defaultSettlementMethod,
         isActive: input.isActive,
         createdBy: userId,
       },
@@ -265,6 +289,12 @@ export async function updateItem(id: string, input: Partial<InventoryItemInput>,
   return db.$transaction(async (tx) => {
     const existing = await tx.inventoryItem.findUnique({ where: { id } });
     if (!existing) throw new InventoryError("Item not found", 404);
+
+    assertBillingPrices(
+      input.isBillable ?? existing.isBillable,
+      input.purchasePriceMinor !== undefined ? input.purchasePriceMinor : existing.purchasePriceMinor,
+      input.salePriceMinor !== undefined ? input.salePriceMinor : existing.salePriceMinor
+    );
 
     if (input.categoryId && input.categoryId !== existing.categoryId) {
       const category = await tx.inventoryCategory.findUnique({ where: { id: input.categoryId } });
@@ -300,6 +330,12 @@ export async function updateItem(id: string, input: Partial<InventoryItemInput>,
         ...(input.oilSpec !== undefined ? { oilSpec: input.oilSpec ?? null } : {}),
         ...(input.filterType !== undefined ? { filterType: input.filterType ?? null } : {}),
         ...(input.reorderLevel !== undefined ? { reorderLevel: input.reorderLevel ?? null } : {}),
+        ...(input.isBillable !== undefined ? { isBillable: input.isBillable } : {}),
+        ...(input.purchasePriceMinor !== undefined ? { purchasePriceMinor: input.purchasePriceMinor ?? null } : {}),
+        ...(input.salePriceMinor !== undefined ? { salePriceMinor: input.salePriceMinor ?? null } : {}),
+        ...(input.defaultSettlementMethod !== undefined
+          ? { defaultSettlementMethod: input.defaultSettlementMethod }
+          : {}),
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       },
       include: { category: true, baseUom: true },

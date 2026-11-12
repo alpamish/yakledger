@@ -49,12 +49,16 @@ import {
   USE_AREA_LABELS,
   FILTER_TYPES,
   FILTER_TYPE_LABELS,
+  SETTLEMENT_METHODS,
+  SETTLEMENT_METHOD_LABELS,
   type InventoryNature,
   type InventoryTrackingMethod,
   type InventoryAccountingTreatment,
   type InventoryUseArea,
   type FilterType,
+  type SettlementMethodValue,
 } from '@/lib/inventory-constants';
+import { fromMinor, toMinor } from '@/lib/money';
 
 // Client-side mirror of the server's inventoryItemSchema. reorderLevel uses a
 // plain z.number() because z.coerce's input typing breaks the react-hook-form
@@ -74,6 +78,19 @@ const itemFormSchema = z.object({
   filterType: z.string().max(40).nullable(),
   reorderLevel: z.number().min(0).nullable(),
   isActive: z.boolean(),
+  // Billing: prices are entered in major units (AFN) and stored as minor.
+  isBillable: z.boolean(),
+  purchasePrice: z.number().min(0).nullable(),
+  salePrice: z.number().min(0).nullable(),
+  defaultSettlementMethod: z.enum(SETTLEMENT_METHODS),
+}).superRefine((v, ctx) => {
+  if (!v.isBillable) return;
+  if (v.purchasePrice == null || v.purchasePrice <= 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['purchasePrice'], message: 'Required for billable items' });
+  }
+  if (v.salePrice == null || v.salePrice <= 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['salePrice'], message: 'Required for billable items' });
+  }
 });
 
 type ItemFormValues = z.infer<typeof itemFormSchema>;
@@ -107,6 +124,10 @@ export function ItemFormDialog({ open, onClose, editing, categories, onSaved }: 
       filterType: null,
       reorderLevel: null,
       isActive: true,
+      isBillable: false,
+      purchasePrice: null,
+      salePrice: null,
+      defaultSettlementMethod: 'FREE_COMPANY_SUPPLIED',
     },
   });
 
@@ -139,6 +160,10 @@ export function ItemFormDialog({ open, onClose, editing, categories, onSaved }: 
         filterType: editing.filterType ?? null,
         reorderLevel: editing.reorderLevel ?? null,
         isActive: editing.isActive,
+        isBillable: editing.isBillable ?? false,
+        purchasePrice: editing.purchasePriceMinor != null ? fromMinor(editing.purchasePriceMinor) : null,
+        salePrice: editing.salePriceMinor != null ? fromMinor(editing.salePriceMinor) : null,
+        defaultSettlementMethod: (editing.defaultSettlementMethod as SettlementMethodValue) ?? 'FREE_COMPANY_SUPPLIED',
       });
     } else {
       form.reset({
@@ -156,12 +181,17 @@ export function ItemFormDialog({ open, onClose, editing, categories, onSaved }: 
         filterType: null,
         reorderLevel: null,
         isActive: true,
+        isBillable: false,
+        purchasePrice: null,
+        salePrice: null,
+        defaultSettlementMethod: 'FREE_COMPANY_SUPPLIED',
       });
     }
   }, [open, editing, form]);
 
   const categoryId = form.watch('categoryId');
   const nature = form.watch('nature');
+  const isBillable = form.watch('isBillable');
 
   // A newly chosen category fills empty classification fields with its defaults.
   useEffect(() => {
@@ -174,12 +204,39 @@ export function ItemFormDialog({ open, onClose, editing, categories, onSaved }: 
   }, [categoryId, editing, categories, form]);
 
   const onSubmit = async (values: ItemFormValues) => {
+    // Only billable items carry prices; a non-billable item sends just the
+    // flag (any previously stored prices are kept for a later re-enable).
+    const payload = {
+      name: values.name,
+      description: values.description,
+      categoryId: values.categoryId,
+      nature: values.nature,
+      trackingMethod: values.trackingMethod,
+      accountingTreatment: values.accountingTreatment,
+      baseUomId: values.baseUomId,
+      useArea: values.useArea,
+      brand: values.brand,
+      partNumber: values.partNumber,
+      oilSpec: values.oilSpec,
+      filterType: values.filterType,
+      reorderLevel: values.reorderLevel,
+      isActive: values.isActive,
+      ...(values.isBillable
+        ? {
+            isBillable: true,
+            purchasePriceMinor: values.purchasePrice != null ? toMinor(values.purchasePrice) : null,
+            salePriceMinor: values.salePrice != null ? toMinor(values.salePrice) : null,
+            defaultSettlementMethod: values.defaultSettlementMethod,
+          }
+        : { isBillable: false }),
+    };
+
     try {
       if (isEditing && editing) {
-        await inventoryItemsApi.update(editing.id, values);
+        await inventoryItemsApi.update(editing.id, payload);
         toast.success('Item updated');
       } else {
-        await inventoryItemsApi.create(values);
+        await inventoryItemsApi.create(payload);
         toast.success('Item created');
       }
       onSaved();
@@ -348,6 +405,63 @@ export function ItemFormDialog({ open, onClose, editing, categories, onSaved }: 
                     <FormMessage />
                   </FormItem>
                 )} />
+              )}
+            </div>
+
+            {/* Billing / sale pricing — only meaningful for chargeable items. */}
+            <div className="rounded-lg border p-3 space-y-4">
+              <FormField control={form.control} name="isBillable" render={({ field }) => (
+                <FormItem className="flex items-center justify-between">
+                  <div>
+                    <FormLabel>Billable to contractor</FormLabel>
+                    <p className="text-xs text-muted-foreground">
+                      Charge issues of this item to the contractor at the sale price.
+                    </p>
+                  </div>
+                  <FormControl>
+                    <Switch checked={field.value} onCheckedChange={field.onChange} />
+                  </FormControl>
+                </FormItem>
+              )} />
+              {isBillable && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <FormField control={form.control} name="purchasePrice" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Purchase price (AFN) *</FormLabel>
+                      <FormControl>
+                        <Input type="number" step="0.01" min={0} placeholder="0.00"
+                          value={field.value ?? ''}
+                          onChange={(e) => field.onChange(e.target.value === '' ? null : Number(e.target.value))} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="salePrice" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Sale price (AFN) *</FormLabel>
+                      <FormControl>
+                        <Input type="number" step="0.01" min={0} placeholder="0.00"
+                          value={field.value ?? ''}
+                          onChange={(e) => field.onChange(e.target.value === '' ? null : Number(e.target.value))} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="defaultSettlementMethod" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Default settlement *</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          {SETTLEMENT_METHODS.map((m) => (
+                            <SelectItem key={m} value={m}>{SETTLEMENT_METHOD_LABELS[m]}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
               )}
             </div>
 

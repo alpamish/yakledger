@@ -79,6 +79,11 @@ export interface InventoryItem {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+  // New billing fields.
+  isBillable: boolean;
+  purchasePriceMinor: number | null;
+  salePriceMinor: number | null;
+  defaultSettlementMethod: string;
 }
 
 export interface InventoryItemFormData {
@@ -96,6 +101,11 @@ export interface InventoryItemFormData {
   filterType?: string | null;
   reorderLevel?: number | null;
   isActive: boolean;
+  // Billing / sale pricing (integer minor units, 1 AFN = 100).
+  isBillable?: boolean;
+  purchasePriceMinor?: number | null;
+  salePriceMinor?: number | null;
+  defaultSettlementMethod?: "DEDUCT_FROM_CONTRACTOR" | "FREE_COMPANY_SUPPLIED" | string;
 }
 
 export interface InventoryCategoryFormData {
@@ -416,6 +426,65 @@ export type SupplySettlementMethodValue = "DEDUCT_FROM_CONTRACTOR" | "FREE_COMPA
 export type SupplySettlementStatusValue = "NOT_APPLICABLE" | "PENDING" | "APPLIED" | "POSTED" | "REVERSED";
 export type MachinerySupplyStatusValue = "ACTIVE" | "REVERSED";
 
+/** Inventory valuation summary (cost basis; settlement-driven recoverability). */
+export interface InventoryValuationTotals {
+  stockValueMinor: number;
+  itemCount: number;
+  /** Charges still to be deducted (PENDING + APPLIED). */
+  recoverableMinor: number;
+  /** Charges already deducted on approved claims (POSTED). */
+  recoveredMinor: number;
+  /** Cost of free (company-supplied) issues — never recoverable. */
+  companyBorneMinor: number;
+  /** Total charge of every deductible supply issue. */
+  billedMinor: number;
+  /** Cost backing those charges (margin = billed − billedCost). */
+  billedCostMinor: number;
+  marginMinor: number;
+}
+
+export interface InventoryValuationWarehouse {
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  warehouseType: string;
+  valueMinor: number;
+  itemCount: number;
+}
+
+export interface InventoryValuationCategory {
+  categoryId: string;
+  categoryCode: string;
+  categoryName: string;
+  valueMinor: number;
+  itemCount: number;
+}
+
+export interface InventoryValuationItem {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  categoryId: string;
+  categoryName: string;
+  useArea: string | null;
+  nature: string;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  quantity: number;
+  avgUnitCostMinor: number;
+  valueMinor: number;
+  purchasePriceMinor: number | null;
+  salePriceMinor: number | null;
+}
+
+export interface InventoryValuation {
+  totals: InventoryValuationTotals;
+  byWarehouse: InventoryValuationWarehouse[];
+  byCategory: InventoryValuationCategory[];
+  items: InventoryValuationItem[];
+}
+
 export interface MachinerySupply {
   id: string;
   supplyNumber: string;
@@ -450,7 +519,14 @@ export interface MachinerySupplyListResponse {
   page: number;
   pageSize: number;
   totalPages: number;
-  aggregates: Array<{ settlementMethod: SupplySettlementMethodValue; _sum: { totalCostMinor: number | null }; _count: number }>;
+  aggregates: Array<{
+    settlementMethod: SupplySettlementMethodValue;
+    /** Company cost of the issues in this bucket (minor units). */
+    totalCostMinor: number;
+    /** Sale-price charge of the same issues (minor units). */
+    billedMinor: number;
+    count: number;
+  }>;
 }
 
 export interface MachinerySupplyIssuePayload {
@@ -500,18 +576,30 @@ export interface InstallationRecord {
   supply?: { supplyNumber: string; supplyType: MachinerySupplyTypeValue; unitCostMinor: number; settlementStatus: SupplySettlementStatusValue };
 }
 
+/**
+ * A machinery charge settlement. Widened for fuel: exactly one of
+ * `machinerySupplyId` / `fuelTransactionId` is set, discriminated by `sourceType`.
+ * The pending-settlement endpoint returns a flattened, source-agnostic `label`.
+ */
 export interface SupplySettlement {
   id: string;
-  machinerySupplyId: string;
+  sourceType?: "SUPPLY" | "FUEL";
+  machinerySupplyId?: string | null;
+  fuelTransactionId?: string | null;
   machineryId: string;
   contractorId: string;
   amountMinor: number;
+  /** Charge snapshot at issue time (supplies) — falls back to company cost. */
+  billingAmountMinor?: number | null;
+  /** Human-readable one-line description, e.g. "Machinery supply SUP-00001: …". */
+  label?: string;
   claimId?: string | null;
   status: SupplySettlementStatusValue;
   appliedAt?: string | null;
   postedAt?: string | null;
   createdAt: string;
   supply?: {
+    id?: string;
     supplyNumber: string;
     quantity: number;
     itemId: string;
@@ -592,5 +680,22 @@ export const machinerySuppliesApi = {
     request<ApiResponse<Record<string, unknown>>>(`/contractor-claims/${claimId}/supply-settlements`, {
       method: "DELETE",
       params: { settlementId },
+    }),
+};
+
+/**
+ * Inventory valuation (cost basis) with the recoverable / company-borne split
+ * derived from machinery charge settlements. Fuel is excluded by design.
+ */
+export const inventoryValuationApi = {
+  get: (params?: {
+    warehouseId?: string;
+    categoryId?: string;
+    useArea?: string;
+    from?: string;
+    to?: string;
+  }) =>
+    request<ApiResponse<InventoryValuation>>("/inventory/valuation", {
+      params: params ?? {},
     }),
 };

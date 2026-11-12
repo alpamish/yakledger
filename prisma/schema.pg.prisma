@@ -2013,6 +2013,9 @@ model FuelTransaction {
   machineryId            String?
   machinery              Machinery?          @relation(fields: [machineryId], references: [id], onDelete: SetNull)
   issuedToName           String?
+  // Optional charge override when billed to a contractor (major units).
+  billingUnitPrice       Float?
+  billingTotal           Float?
   notes                  String?
   date                   DateTime            @default(now())
   createdBy              String
@@ -2022,6 +2025,7 @@ model FuelTransaction {
   creator    User        @relation(fields: [createdBy], references: [id], onDelete: Cascade)
   fuelUsages FuelUsage[]
   expenses   Expense[]   @relation("FuelTransactionExpense")
+  settlement SupplySettlement?
 
   @@index([type])
   @@index([fuelType])
@@ -2182,6 +2186,12 @@ model InventoryItem {
   oilSpec      String?
   filterType   String?
   reorderLevel Float?
+
+  // Billing / sale pricing (1 AFN = 100 minor units).
+  isBillable         Boolean @default(false)
+  purchasePriceMinor Int?
+  salePriceMinor     Int?
+  defaultSettlementMethod String @default("FREE_COMPANY_SUPPLIED")
 
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
@@ -2364,6 +2374,9 @@ model MachinerySupply {
   quantity           Float
   unitCostMinor      Int // moving-average snapshot at issue (1 AFN = 100)
   totalCostMinor     Int
+  // Charge snapshot (billable items): sale price baked into the settlement.
+  billingUnitPriceMinor Int?
+  billingAmountMinor    Int?
 
   supplyType         SupplyType
   // A supply issue is not necessarily an oil change.
@@ -2403,8 +2416,11 @@ model MachinerySupply {
 // when the claim posts to the ledger → REVERSED with the supply.
 model SupplySettlement {
   id                String                 @id @default(cuid())
-  machinerySupplyId String                 @unique
-  supply            MachinerySupply        @relation(fields: [machinerySupplyId], references: [id], onDelete: Restrict)
+  sourceType        String                 @default("SUPPLY") // SUPPLY | FUEL
+  machinerySupplyId String?                @unique
+  supply            MachinerySupply?       @relation(fields: [machinerySupplyId], references: [id], onDelete: Restrict)
+  fuelTransactionId String?                @unique
+  fuelTransaction   FuelTransaction?       @relation(fields: [fuelTransactionId], references: [id], onDelete: Restrict)
   machineryId       String
   contractorId      String
   amountMinor       Int
@@ -2421,6 +2437,7 @@ model SupplySettlement {
   @@index([contractorId])
   @@index([claimId])
   @@index([status])
+  @@index([sourceType])
 }
 
 // Installation / replacement event. Records the meter at installation and

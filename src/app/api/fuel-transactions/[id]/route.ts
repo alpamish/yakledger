@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
+import { computeFuelCharge, voidFuelSettlement, syncFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
+import { fromMinor } from "@/lib/money";
 
 const updateFuelTransactionSchema = z.object({
   type: z.enum(["PURCHASE", "TRANSFER", "ISSUE"]).optional(),
@@ -20,6 +22,8 @@ const updateFuelTransactionSchema = z.object({
   issuedToName: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
   date: z.string().optional(),
+  // Billing override for deductible issues (defaults to issue cost).
+  billingUnitPrice: z.coerce.number().min(0).optional().nullable(),
 });
 
 const transactionIncludes = {
@@ -69,6 +73,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         destinationContainerId: true,
         contractorId: true,
         machineryId: true,
+        billingUnitPrice: true,
         date: true,
       },
     });
@@ -115,6 +120,27 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       }
     }
 
+    // A settlement may exist for this issue (billable contractor fuel). Editing
+    // the billed amount is refused when the settlement is already on a claim.
+    const linkedSettlement = await db.supplySettlement.findUnique({
+      where: { fuelTransactionId: id },
+      select: { id: true, status: true },
+    });
+    const isBillableIssue = existing.type === "ISSUE" && !!existing.contractorId && !!existing.machineryId;
+
+    // Effective values (an edit only sends a subset).
+    const effQuantity = data.quantity ?? existing.quantity;
+    const effUnitPrice = data.unitPrice !== undefined ? data.unitPrice ?? 0 : existing.unitPrice ?? 0;
+    const effTotalCost = data.totalCost !== undefined ? data.totalCost ?? 0 : existing.totalCost ?? 0;
+    // An edit that does not mention the override keeps the stored one.
+    const effectiveBillingUnitPrice =
+      data.billingUnitPrice !== undefined
+        ? data.billingUnitPrice
+        : existing.billingUnitPrice ?? null;
+    const charge = isBillableIssue
+      ? computeFuelCharge(effectiveBillingUnitPrice, null, effUnitPrice, effQuantity, effTotalCost)
+      : null;
+
     const transaction = await db.$transaction(async (tx) => {
       // Validate the post-update balance: the edited row's own previous draw is
       // excluded so we only check against other transactions.
@@ -155,8 +181,29 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
+      // Keep the charge snapshot on the row in step with the settlement.
+      if (linkedSettlement && charge) {
+        await tx.fuelTransaction.update({
+          where: { id },
+          data: {
+            billingUnitPrice:
+              data.billingUnitPrice != null && data.billingUnitPrice > 0
+                ? data.billingUnitPrice
+                : effUnitPrice > 0
+                  ? effUnitPrice
+                  : null,
+            billingTotal: fromMinor(charge.chargeMinor),
+          },
+        });
+      }
+
       return updated;
     });
+
+    // Re-sync the pending settlement. APPLIED/POSTED settlements are locked (409).
+    if (linkedSettlement && charge) {
+      await syncFuelSettlement(existing.id, charge.chargeMinor, user.id);
+    }
 
     await db.auditLog.create({
       data: { action: "UPDATE", entity: "FuelTransaction", entityId: id, details: `Updated fuel transaction`, userId: user.id },
@@ -166,6 +213,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   } catch (error) {
     if (error instanceof InsufficientStockError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+    if (error instanceof InventoryError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("Update fuel transaction error:", error);
     return NextResponse.json({ success: false, error: "Failed to update fuel transaction" }, { status: 500 });
@@ -186,7 +236,8 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     if (!existing) return NextResponse.json({ success: false, error: "Fuel transaction not found" }, { status: 404 });
 
     await db.$transaction(async (tx) => {
-      // Also delete linked FuelUsage if exists.
+      // Void the charge settlement if one exists and it is not yet locked on a claim.
+      await voidFuelSettlement(id, user.id, tx);
       await tx.fuelUsage.deleteMany({ where: { fuelTransactionId: id } });
       await tx.fuelTransaction.delete({ where: { id } });
 
@@ -197,6 +248,9 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
 
     return NextResponse.json({ success: true, message: "Fuel transaction deleted successfully" });
   } catch (error) {
+    if (error instanceof InventoryError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    }
     console.error("Delete fuel transaction error:", error);
     return NextResponse.json({ success: false, error: "Failed to delete fuel transaction" }, { status: 500 });
   }

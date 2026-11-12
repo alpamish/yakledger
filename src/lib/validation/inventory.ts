@@ -10,6 +10,7 @@ import {
   ACCOUNTING_TREATMENTS,
   INVENTORY_USE_AREAS,
   WAREHOUSE_TYPES,
+  SETTLEMENT_METHODS,
 } from "@/lib/inventory-constants";
 
 export const unitOfMeasureSchema = z.object({
@@ -42,7 +43,7 @@ export const warehouseSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export const inventoryItemSchema = z.object({
+export const inventoryItemFieldsSchema = z.object({
   name: z.string().min(1, "Item name is required").max(200),
   description: z.string().max(2000).nullish(),
   categoryId: z.string().min(1, "Category is required"),
@@ -56,10 +57,41 @@ export const inventoryItemSchema = z.object({
   oilSpec: z.string().max(80).nullish(),
   filterType: z.string().max(40).nullish(),
   reorderLevel: z.coerce.number().min(0).nullish(),
+  // Billing / sale pricing. Prices are integer minor units (1 AFN = 100).
+  isBillable: z.boolean().default(false),
+  purchasePriceMinor: z.coerce.number().int().min(0).nullish(),
+  salePriceMinor: z.coerce.number().int().min(0).nullish(),
+  defaultSettlementMethod: z.enum(SETTLEMENT_METHODS).default("FREE_COMPANY_SUPPLIED"),
   isActive: z.boolean().default(true),
 });
 
-export const updateInventoryItemSchema = inventoryItemSchema.partial();
+/** A billable item must carry BOTH a purchase price and a sale price. */
+export const inventoryItemSchema = inventoryItemFieldsSchema.superRefine((value, ctx) => {
+  if (!value.isBillable) return;
+  if (!value.purchasePriceMinor || value.purchasePriceMinor <= 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["purchasePriceMinor"],
+      message: "Purchase price is required for a billable item",
+    });
+  }
+  if (!value.salePriceMinor || value.salePriceMinor <= 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["salePriceMinor"],
+      message: "Sale price is required for a billable item",
+    });
+  }
+});
+
+// NOTE: `.partial()` alone keeps the field-level defaults, which would reset
+// `isBillable` / `isActive` to their defaults on every partial update. Override
+// them here so an omitted field really means "leave unchanged".
+export const updateInventoryItemSchema = inventoryItemFieldsSchema.partial().extend({
+  isBillable: z.boolean().optional(),
+  defaultSettlementMethod: z.enum(SETTLEMENT_METHODS).optional(),
+  isActive: z.boolean().optional(),
+});
 
 export const updateUnitOfMeasureSchema = unitOfMeasureSchema.partial();
 

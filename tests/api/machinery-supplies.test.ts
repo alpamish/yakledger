@@ -96,6 +96,9 @@ beforeAll(async () => {
       accountingTreatment: "INVENTORY",
       baseUomId: uom.id,
       useArea: "MACHINERY",
+      isBillable: true,
+      purchasePriceMinor: toMinor(12.5),
+      salePriceMinor: toMinor(15),
       createdBy: adminId,
     },
   });
@@ -380,8 +383,9 @@ describe("/api/contractor-claims/[id]/supply-settlements", () => {
     expect(applyRes.status).toBe(201);
     const applied = await applyRes.json();
     expect(applied.success).toBe(true);
-    expect(applied.data.deductionsTotal).toBe(5 * 12.5);
-    expect(applied.data.netAmount).toBe(500 - 5 * 12.5);
+    // Deduction is charged at the item's sale price (5 × 15 = 75), not the unit cost.
+    expect(applied.data.deductionsTotal).toBe(5 * 15);
+    expect(applied.data.netAmount).toBe(500 - 5 * 15);
 
     const deduction = await db.contractorDeduction.findFirst({ where: { claimId: claim.id } });
     expect(deduction?.type).toBe("MATERIALS");

@@ -5,8 +5,10 @@ import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
 import { buildAccessScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
+import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { createPurchaseExpense } from "@/services/purchase-expense.service";
 import { PAYMENT_METHODS } from "@/types/expense";
+import { fromMinor } from "@/lib/money";
 
 const createFuelTransactionSchema = z.object({
   type: z.enum(["PURCHASE", "TRANSFER", "ISSUE"]),
@@ -29,6 +31,8 @@ const createFuelTransactionSchema = z.object({
   walletId: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
   date: z.string().optional(),
+  // Billing override — optional; defaults to issue cost.
+  billingUnitPrice: z.coerce.number().min(0).optional().nullable(),
 });
 
 const transactionIncludes = {
@@ -185,6 +189,19 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // A billable contractor issue carries a charge snapshot on the row itself
+      // so edits and reports never have to re-derive it from the settlement.
+      const billableIssue =
+        data.type === "ISSUE" && !!data.contractorId && !!data.machineryId && data.billable === true;
+      const charge = billableIssue
+        ? computeFuelCharge(data.billingUnitPrice, null, data.unitPrice, data.quantity, data.totalCost)
+        : null;
+      const billingUnitPrice = charge
+        ? (data.billingUnitPrice != null && data.billingUnitPrice > 0
+            ? data.billingUnitPrice
+            : data.unitPrice ?? null)
+        : null;
+
       const created = await tx.fuelTransaction.create({
         data: {
           type: data.type,
@@ -192,6 +209,8 @@ export async function POST(request: NextRequest) {
           quantity: data.quantity,
           unitPrice: data.unitPrice ?? null,
           totalCost: data.totalCost ?? null,
+          billingUnitPrice,
+          billingTotal: charge ? fromMinor(charge.chargeMinor) : null,
           supplier: data.supplier ?? null,
           assetId: data.assetId ?? null,
           containerId: data.containerId ?? null,
@@ -207,6 +226,19 @@ export async function POST(request: NextRequest) {
       });
 
       if (data.type === "ISSUE" && data.contractorId) {
+        if (charge) {
+          // Materialize a PENDING settlement for a billable contractor fuel issue.
+          await createFuelSettlement(
+            {
+              fuelTransactionId: created.id,
+              machineryId: data.machineryId!,
+              contractorId: data.contractorId,
+              chargeMinor: charge.chargeMinor,
+              userId: user.id,
+            },
+            tx
+          );
+        }
         await tx.fuelUsage.create({
           data: {
             contractorId: data.contractorId,

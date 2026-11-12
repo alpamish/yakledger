@@ -43,6 +43,8 @@ const issueSchema = z.object({
   machineryId: z.string().optional(),
   issuedToName: z.string().optional(),
   billable: z.boolean().optional().default(false),
+  // Optional per-litre charge override; blank = bill at issue cost.
+  billingUnitPrice: z.coerce.number().min(0).optional(),
   notes: z.string().optional(),
 });
 
@@ -75,6 +77,7 @@ export function FuelIssueForm({ onSuccess, initialData }: FuelIssueFormProps) {
       machineryId: initialData?.machineryId || '',
       issuedToName: initialData?.issuedToName || '',
       billable: false,
+      billingUnitPrice: initialData?.billingUnitPrice ?? undefined,
       notes: initialData?.notes || '',
     },
   });
@@ -160,6 +163,10 @@ export function FuelIssueForm({ onSuccess, initialData }: FuelIssueFormProps) {
         machineryId: data.machineryId || undefined,
         issuedToName: data.issuedToName || undefined,
         billable: data.contractorId ? data.billable : undefined,
+        billingUnitPrice:
+          data.contractorId && data.billable && data.billingUnitPrice != null && data.billingUnitPrice > 0
+            ? data.billingUnitPrice
+            : undefined,
         notes: data.notes || undefined,
         date: isEditing && initialData?.date ? initialData.date : new Date().toISOString(),
       };
@@ -419,11 +426,39 @@ export function FuelIssueForm({ onSuccess, initialData }: FuelIssueFormProps) {
                     />
                   </FormControl>
                   <div className="space-y-1 leading-none">
-                    <FormLabel>Billable to contractor (paid later)</FormLabel>
+                    <FormLabel>Deduct from contractor</FormLabel>
                     <p className="text-xs text-muted-foreground">
-                      Marks this issue as a contractor obligation to be paid later.
+                      Creates a pending deduction charged at the bill rate below.
                     </p>
                   </div>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          )}
+
+          {selectedContractorId && form.watch('billable') && (
+            <FormField
+              control={form.control}
+              name="billingUnitPrice"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Bill rate per unit (AFN)</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      placeholder={`Issue cost${unitPrice ? ` (${unitPrice})` : ''}`}
+                      value={field.value ?? ''}
+                      onChange={(e) =>
+                        field.onChange(e.target.value === '' ? undefined : Number(e.target.value))
+                      }
+                    />
+                  </FormControl>
+                  <p className="text-xs text-muted-foreground">
+                    Leave blank to bill the contractor at the issue cost.
+                  </p>
                   <FormMessage />
                 </FormItem>
               )}

@@ -353,7 +353,7 @@ export async function removeDeduction(input: {
     if (!deduction) throw new ClaimError("Deduction not found", 404);
     if (deduction.supplySettlementId) {
       throw new ClaimError(
-        "This deduction originates from a machinery supply — detach it through the supply settlement flow",
+        "This deduction originates from a machinery charge — detach it through the settlement flow",
         409
       );
     }
@@ -719,10 +719,16 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
         where: { claimId, status: { in: ["APPLIED", "POSTED"] } },
         data: { status: "PENDING", claimId: null, appliedAt: null, postedAt: null },
       });
-      await tx.machinerySupply.updateMany({
-        where: { id: { in: voidedSettlements.map((s) => s.machinerySupplyId) } },
-        data: { settlementStatus: "PENDING" },
-      });
+      // Fuel settlements have no machinerySupplyId — drop the nulls.
+      const supplyIds = voidedSettlements
+        .map((s) => s.machinerySupplyId)
+        .filter((id): id is string => Boolean(id));
+      if (supplyIds.length > 0) {
+        await tx.machinerySupply.updateMany({
+          where: { id: { in: supplyIds } },
+          data: { settlementStatus: "PENDING" },
+        });
+      }
     }
 
     await tx.auditLog.create({

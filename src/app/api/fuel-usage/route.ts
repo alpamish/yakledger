@@ -5,6 +5,8 @@ import { requirePermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
 import { buildListScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 import { ensureSufficientStock, ensureContainerFuelTypeMatches, InsufficientStockError } from "@/lib/fuel-stock";
+import { computeFuelCharge, createFuelSettlement } from "@/services/machinery-charge.service";
+import { fromMinor } from "@/lib/money";
 
 const FUEL_TYPE_VALUES = [
   "DIESEL", "GASOLINE", "LPG", "CNG", "OTHER",
@@ -23,6 +25,8 @@ const createFuelUsageSchema = z.object({
   linkedExpenseId: z.string().optional().nullable(),
   containerId: z.string().min(1, "Source container is required"),
   billable: z.boolean().optional().default(false),
+  // Optional per-unit charge override for a billable issue (defaults to cost).
+  billingUnitPrice: z.number().min(0).optional().nullable(),
   notes: z.string().optional().nullable(),
 });
 
@@ -192,6 +196,18 @@ export async function POST(request: NextRequest) {
       const purchaseCost = aggregation._sum?.totalCost || 0;
       const avgPrice = totalQty > 0 ? purchaseCost / totalQty : data.unitPrice;
 
+      // A billable issue carries its charge snapshot on the fuel row and
+      // materializes one PENDING settlement for the contractor claim.
+      const charge = data.billable
+        ? computeFuelCharge(
+            data.billingUnitPrice,
+            null,
+            avgPrice,
+            data.quantity,
+            avgPrice * data.quantity
+          )
+        : null;
+
       const fuelTxn = await tx.fuelTransaction.create({
         data: {
           type: 'ISSUE',
@@ -199,6 +215,13 @@ export async function POST(request: NextRequest) {
           quantity: data.quantity,
           unitPrice: avgPrice,
           totalCost: avgPrice * data.quantity,
+          billingUnitPrice:
+            charge && data.billingUnitPrice != null && data.billingUnitPrice > 0
+              ? data.billingUnitPrice
+              : charge
+                ? avgPrice
+                : null,
+          billingTotal: charge ? fromMinor(charge.chargeMinor) : null,
           containerId: data.containerId,
           contractorId: data.contractorId,
           machineryId: data.machineryId ?? null,
@@ -206,6 +229,19 @@ export async function POST(request: NextRequest) {
           createdBy: user.id,
         },
       });
+
+      if (charge && data.machineryId) {
+        await createFuelSettlement(
+          {
+            fuelTransactionId: fuelTxn.id,
+            machineryId: data.machineryId,
+            contractorId: data.contractorId,
+            chargeMinor: charge.chargeMinor,
+            userId: user.id,
+          },
+          tx
+        );
+      }
 
       return tx.fuelUsage.create({
         data: {

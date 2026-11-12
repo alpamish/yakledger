@@ -256,15 +256,35 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
     return m ? m.machineryName : id;
   };
 
+  // Charge preview: billable items are billed at the sale price, free ones at cost.
+  const selectedItem = useMemo(
+    () => itemOptions.find((i) => i.id === issueForm.itemId) ?? null,
+    [itemOptions, issueForm.itemId]
+  );
+  const selectedMachine = useMemo(
+    () => machineOptions.find((m) => m.id === issueForm.machineryId) ?? null,
+    [machineOptions, issueForm.machineryId]
+  );
+  const isCompanyOwned = selectedMachine?.ownershipType === 'COMPANY';
+  const canDeduct = Boolean(selectedItem?.isBillable) && Boolean(selectedMachine) && !isCompanyOwned;
+  const previewQty = Number(issueForm.quantity) || 0;
+  const previewUnitMinor = selectedItem?.salePriceMinor ?? selectedItem?.purchasePriceMinor ?? null;
+  const previewChargeMinor =
+    issueForm.settlementMethod === 'DEDUCT_FROM_CONTRACTOR' && previewUnitMinor != null
+      ? Math.round(previewUnitMinor * previewQty)
+      : null;
+
   const totals = useMemo(() => {
     if (!list?.aggregates) return null;
     const deducted = list.aggregates.find((a) => a.settlementMethod === 'DEDUCT_FROM_CONTRACTOR');
     const free = list.aggregates.find((a) => a.settlementMethod === 'FREE_COMPANY_SUPPLIED');
     return {
-      deductedMinor: deducted?._sum.totalCostMinor ?? 0,
-      deductedCount: deducted?._count ?? 0,
-      freeMinor: free?._sum.totalCostMinor ?? 0,
-      freeCount: free?._count ?? 0,
+      // Charge (sale price) side, with the underlying company cost alongside.
+      deductedMinor: deducted?.billedMinor ?? 0,
+      deductedCostMinor: deducted?.totalCostMinor ?? 0,
+      deductedCount: deducted?.count ?? 0,
+      freeMinor: free?.totalCostMinor ?? 0,
+      freeCount: free?.count ?? 0,
     };
   }, [list]);
 
@@ -305,8 +325,11 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
             <CardContent className="text-lg font-semibold">{list?.total ?? 0}</CardContent>
           </Card>
           <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Deducted from contractors</CardTitle></CardHeader>
-            <CardContent className="text-lg font-semibold">{fmtMoney(totals.deductedMinor)} AFN <span className="text-xs text-muted-foreground">({totals.deductedCount})</span></CardContent>
+            <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Charged to contractors</CardTitle></CardHeader>
+            <CardContent className="text-lg font-semibold">
+              {fmtMoney(totals.deductedMinor)} AFN <span className="text-xs text-muted-foreground">({totals.deductedCount})</span>
+              <div className="text-xs font-normal text-muted-foreground">cost {fmtMoney(totals.deductedCostMinor)} AFN</div>
+            </CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Free company supplies</CardTitle></CardHeader>
@@ -520,11 +543,26 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
             </div>
             <div>
               <Label className="text-xs">Item *</Label>
-              <Select value={issueForm.itemId} onValueChange={(v) => setIssueForm((f) => ({ ...f, itemId: v }))}>
+              <Select
+                value={issueForm.itemId}
+                onValueChange={(v) => {
+                  const item = itemOptions.find((i) => i.id === v);
+                  const method =
+                    item?.isBillable
+                      ? (item.defaultSettlementMethod ?? 'FREE_COMPANY_SUPPLIED')
+                      : 'FREE_COMPANY_SUPPLIED';
+                  setIssueForm((f) => ({ ...f, itemId: v, settlementMethod: method }));
+                }}
+              >
                 <SelectTrigger><SelectValue placeholder="Select item" /></SelectTrigger>
                 <SelectContent>
                   {itemOptions.map((i) => (
-                    <SelectItem key={i.id} value={i.id}>{i.itemCode} — {i.name}</SelectItem>
+                    <SelectItem key={i.id} value={i.id}>
+                      {i.itemCode} — {i.name}
+                      {i.isBillable && i.salePriceMinor != null
+                        ? ` · ${fromMinor(i.salePriceMinor).toFixed(2)} AFN/unit`
+                        : ''}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -572,14 +610,37 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
             </div>
             <div>
               <Label className="text-xs">Settlement treatment</Label>
-              <Select value={issueForm.settlementMethod}
-                onValueChange={(v) => setIssueForm((f) => ({ ...f, settlementMethod: v }))}>
+              <Select
+                value={issueForm.settlementMethod}
+                onValueChange={(v) => setIssueForm((f) => ({ ...f, settlementMethod: v }))}
+              >
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="FREE_COMPANY_SUPPLIED">Free / company cost (no deduction)</SelectItem>
-                  <SelectItem value="DEDUCT_FROM_CONTRACTOR">Deduct from contractor (pending claim deduction)</SelectItem>
+                  <SelectItem value="DEDUCT_FROM_CONTRACTOR" disabled={!canDeduct}>
+                    Deduct from contractor (pending claim deduction)
+                  </SelectItem>
                 </SelectContent>
               </Select>
+              {!canDeduct && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  {selectedItem && !selectedItem.isBillable
+                    ? 'This item is not billable — issuance is a free company cost.'
+                    : isCompanyOwned
+                      ? 'Company-owned machinery cannot be charged to a contractor.'
+                      : 'Select a billable item issued to contractor-owned machinery to charge it.'}
+                </p>
+              )}
+              {previewChargeMinor != null && (
+                <p className="text-xs font-medium mt-1">
+                  Charge to contractor: {fmtMoney(previewChargeMinor)} AFN
+                  {previewUnitMinor != null && previewQty > 0 && (
+                    <span className="text-muted-foreground font-normal">
+                      {' '}({fmtQty(previewQty)} × {fmtMoney(previewUnitMinor)})
+                    </span>
+                  )}
+                </p>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -599,9 +660,9 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
                 onChange={(e) => setIssueForm((f) => ({ ...f, notes: e.target.value }))} />
             </div>
             <p className="text-xs text-muted-foreground">
-              The issue cost is taken from the item&apos;s current moving-average value in the chosen
-              warehouse at posting time. Deductable supplies create one pending deduction which is
-              applied to a draft contractor claim.
+              The company cost is the item&apos;s current moving-average value in the chosen warehouse at
+              posting time. Billable supplies are charged to the contractor at the item&apos;s sale price
+              and create one pending deduction, applied to a draft contractor claim.
             </p>
           </div>
           <DialogFooter>

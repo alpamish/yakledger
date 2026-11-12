@@ -44,6 +44,8 @@ beforeEach(async () => {
       nature: "CONSUMABLE",
       trackingMethod: "QUANTITY",
       accountingTreatment: "INVENTORY",
+      isBillable: false,
+      defaultSettlementMethod: "FREE_COMPANY_SUPPLIED",
       baseUomId: uom.id,
       isActive: true,
     },

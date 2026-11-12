@@ -50,6 +50,7 @@ import {
   type UnitOfMeasure,
 } from '@/services/inventory-api';
 import { StockTab } from './stock-tab';
+import { ValuationTab } from './valuation-tab';
 import {
   INVENTORY_NATURES,
   INVENTORY_NATURE_LABELS,
@@ -91,6 +92,7 @@ export function InventoryPage() {
         <TabsList>
           <TabsTrigger value="items">All Items</TabsTrigger>
           <TabsTrigger value="stock">Stock</TabsTrigger>
+          <TabsTrigger value="valuation">Valuation</TabsTrigger>
           <TabsTrigger value="categories">Categories</TabsTrigger>
           <TabsTrigger value="warehouses">Warehouses &amp; Units</TabsTrigger>
         </TabsList>
@@ -108,6 +110,9 @@ export function InventoryPage() {
             canAdjust={hasPermission('inventory:adjust')}
             canApprove={hasPermission('inventory:approve')}
           />
+        </TabsContent>
+        <TabsContent value="valuation" className="mt-6">
+          <ValuationTab />
         </TabsContent>
         <TabsContent value="categories" className="mt-6">
           <CategoriesPanel canCreate={canCreate('inventory')} canEdit={canEdit('inventory')} />

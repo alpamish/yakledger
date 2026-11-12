@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { requirePermission, isAdminUser } from "@/lib/permissions";
 import { buildAccessScope, buildListScope, withScope, resolveApprovalStatusOnEdit, APPROVED } from "@/lib/access-control";
 import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
+import { computeFuelCharge, createFuelSettlement, syncFuelSettlement, voidFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
+import { fromMinor } from "@/lib/money";
 
 const FUEL_TYPE_VALUES = [
   "DIESEL", "GASOLINE", "LPG", "CNG", "OTHER",
@@ -21,6 +23,8 @@ const updateFuelUsageSchema = z.object({
   receiptAttachment: z.string().optional().nullable(),
   linkedExpenseId: z.string().optional().nullable(),
   billable: z.boolean().optional(),
+  // Optional per-unit charge override for a billable issue (defaults to cost).
+  billingUnitPrice: z.number().min(0).optional().nullable(),
   notes: z.string().optional().nullable(),
 });
 
@@ -49,7 +53,16 @@ export async function GET(
           select: { id: true, title: true, amount: true, category: true },
         },
         fuelTransaction: {
-          select: { id: true, type: true, quantity: true, unitPrice: true, totalCost: true, containerId: true },
+          select: {
+            id: true,
+            type: true,
+            quantity: true,
+            unitPrice: true,
+            totalCost: true,
+            billingUnitPrice: true,
+            billingTotal: true,
+            containerId: true,
+          },
         },
       },
     });
@@ -98,7 +111,15 @@ export async function PUT(
     // Get existing record including fuelTransactionId
     const existing = await db.fuelUsage.findFirst({
       where: withScope({ id }, await buildAccessScope(user, "fuelUsage")),
-      select: { quantity: true, unitPrice: true, fuelTransactionId: true, approvalStatus: true },
+      select: {
+        quantity: true,
+        unitPrice: true,
+        fuelTransactionId: true,
+        approvalStatus: true,
+        billable: true,
+        contractorId: true,
+        machineryId: true,
+      },
     });
 
     if (!existing) {
@@ -115,9 +136,46 @@ export async function PUT(
       );
     }
 
+    // A billable issue may already have a PENDING settlement that must follow
+    // any change to the billed amount (APPLIED/POSTED ones are locked → 409).
+    const linkedSettlement = existing.fuelTransactionId
+      ? await db.supplySettlement.findUnique({
+          where: { fuelTransactionId: existing.fuelTransactionId },
+          select: { id: true, status: true },
+        })
+      : null;
+    const linkedFuelTxn = existing.fuelTransactionId
+      ? await db.fuelTransaction.findUnique({
+          where: { id: existing.fuelTransactionId },
+          select: { billingUnitPrice: true },
+        })
+      : null;
+    const effQuantity = data.quantity ?? existing.quantity;
+    const effUnitPrice = data.unitPrice ?? existing.unitPrice;
+    const effectiveBillingUnitPrice =
+      data.billingUnitPrice !== undefined
+        ? data.billingUnitPrice
+        : linkedFuelTxn?.billingUnitPrice ?? null;
+    const effectiveBillable = data.billable ?? existing.billable;
+    const canCharge = Boolean(
+      existing.fuelTransactionId && existing.contractorId && existing.machineryId
+    );
+    const charge =
+      effectiveBillable && canCharge
+        ? computeFuelCharge(
+            effectiveBillingUnitPrice,
+            null,
+            effUnitPrice,
+            effQuantity,
+            effQuantity * effUnitPrice
+          )
+        : null;
+
     // Build update object for FuelUsage
     const updateData: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(data)) {
+      // billingUnitPrice belongs to the linked fuel transaction, not FuelUsage.
+      if (key === "billingUnitPrice") continue;
       if (value !== undefined) {
         if (key === "date" && value) {
           updateData[key] = new Date(value as string);
@@ -195,11 +253,41 @@ export async function PUT(
           }
         }
 
+        if ((effectiveBillable && canCharge && charge) || (!effectiveBillable && linkedSettlement)) {
+          txnUpdateData.billingUnitPrice =
+            effectiveBillable && data.billingUnitPrice != null && data.billingUnitPrice > 0
+              ? data.billingUnitPrice
+              : effectiveBillable && effUnitPrice > 0
+                ? effUnitPrice
+                : null;
+          txnUpdateData.billingTotal = effectiveBillable && charge ? fromMinor(charge.chargeMinor) : null;
+        }
+
         if (Object.keys(txnUpdateData).length > 0) {
           await tx.fuelTransaction.update({
             where: { id: existing.fuelTransactionId },
             data: txnUpdateData,
           });
+        }
+
+        // Keep the settlement in lockstep with the usage's billed state.
+        if (effectiveBillable && canCharge && charge) {
+          if (linkedSettlement) {
+            await syncFuelSettlement(existing.fuelTransactionId, charge.chargeMinor, user.id, tx);
+          } else {
+            await createFuelSettlement(
+              {
+                fuelTransactionId: existing.fuelTransactionId,
+                machineryId: existing.machineryId!,
+                contractorId: existing.contractorId!,
+                chargeMinor: charge.chargeMinor,
+                userId: user.id,
+              },
+              tx
+            );
+          }
+        } else if (!effectiveBillable && linkedSettlement) {
+          await voidFuelSettlement(existing.fuelTransactionId, user.id, tx);
         }
       }
 
@@ -225,6 +313,9 @@ export async function PUT(
   } catch (error) {
     if (error instanceof InsufficientStockError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+    if (error instanceof InventoryError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("Update fuel usage error:", error);
     return NextResponse.json(
@@ -280,6 +371,8 @@ export async function DELETE(
     // Delete both FuelUsage and linked FuelTransaction in a transaction
     await db.$transaction(async (tx) => {
       if (fuelUsage.fuelTransactionId) {
+        // Remove/void the billed charge before the source row (FK is Restrict).
+        await voidFuelSettlement(fuelUsage.fuelTransactionId, user.id, tx);
         await tx.fuelTransaction.delete({
           where: { id: fuelUsage.fuelTransactionId },
         });
@@ -292,6 +385,9 @@ export async function DELETE(
       message: "Fuel usage record deleted successfully",
     });
   } catch (error) {
+    if (error instanceof InventoryError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    }
     console.error("Delete fuel usage error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to delete fuel usage record" },

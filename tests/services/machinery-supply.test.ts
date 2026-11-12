@@ -95,6 +95,11 @@ beforeAll(async () => {
       accountingTreatment: "INVENTORY",
       baseUomId: uom.id,
       useArea: "MACHINERY",
+      // Billable at cost so the charge equals the stored cost in these tests.
+      isBillable: true,
+      purchasePriceMinor: UNIT_COST_MINOR,
+      salePriceMinor: UNIT_COST_MINOR,
+      defaultSettlementMethod: "DEDUCT_FROM_CONTRACTOR",
       createdBy: adminId,
     },
   });
@@ -489,7 +494,10 @@ describe("machinery supply queries", () => {
     expect(pending.every((p) => p.status === "PENDING")).toBe(true);
     expect(pending.every((p) => p.contractorId === contractorId)).toBe(true);
     for (const p of pending) {
-      expect(p.supply.machinery.machineryName).toBe("Truck T300");
+      // Pending settlements are returned source-agnostic and pre-labelled.
+      expect(p.sourceType).toBe("SUPPLY");
+      expect(p.label).toContain("Truck T300");
+      expect(p.amountMinor).toBeGreaterThan(0);
     }
   });
 
