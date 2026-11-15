@@ -563,15 +563,26 @@ export const walletService = {
   },
 
   async getLedger(employeeId: string): Promise<LedgerEntry[]> {
-    const transactions = await db.cashTransaction.findMany({
-      where: { employeeId, approvalStatus: APPROVED },
-      orderBy: { createdAt: "asc" },
-    });
-
-    const expenses = await db.expense.findMany({
-      where: { paidById: employeeId, approvalStatus: APPROVED },
-      orderBy: { createdAt: "asc" },
-    });
+    const [transactions, expenses, transfersFrom, transfersTo] = await Promise.all([
+      db.cashTransaction.findMany({
+        where: { employeeId, approvalStatus: APPROVED },
+        orderBy: { createdAt: "asc" },
+      }),
+      db.expense.findMany({
+        where: { paidById: employeeId, approvalStatus: APPROVED },
+        orderBy: { createdAt: "asc" },
+      }),
+      db.transfer.findMany({
+        where: { fromEmployeeId: employeeId, approvalStatus: APPROVED },
+        include: { toEmployee: { select: { fullName: true } } },
+        orderBy: { createdAt: "asc" },
+      }),
+      db.transfer.findMany({
+        where: { toEmployeeId: employeeId, approvalStatus: APPROVED },
+        include: { fromEmployee: { select: { fullName: true } } },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
 
     const entries: { date: Date; type: LedgerEntry["type"]; description: string; amount: number }[] = [];
 
@@ -618,17 +629,6 @@ export const walletService = {
         amount: -exp.amount,
       });
     }
-
-    const transfersFrom = await db.transfer.findMany({
-      where: { fromEmployeeId: employeeId, approvalStatus: APPROVED },
-      include: { toEmployee: { select: { fullName: true } } },
-      orderBy: { createdAt: "asc" },
-    });
-    const transfersTo = await db.transfer.findMany({
-      where: { toEmployeeId: employeeId, approvalStatus: APPROVED },
-      include: { fromEmployee: { select: { fullName: true } } },
-      orderBy: { createdAt: "asc" },
-    });
 
     for (const trf of transfersFrom) {
       entries.push({

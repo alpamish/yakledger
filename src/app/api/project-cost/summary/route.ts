@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope, approvedOnly } from "@/lib/access-control";
 import { computeTimesheetRevenue, resolveTimesheetHourlyRate } from "@/lib/contractor-rate";
-import { round2 } from "@/lib/money";
+import { round2, toMinor, fromMinor } from "@/lib/money";
 
 export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "projectCost:view");
@@ -175,15 +175,18 @@ export async function GET(request: NextRequest) {
     const activeEmployees = allEmployees.filter((e) => e.status === "ACTIVE");
     const inactiveEmployees = allEmployees.filter((e) => e.status !== "ACTIVE");
 
-    // Active employees: salary/30 * days since hireDate
+    // Active employees: salary/30 * days since hireDate, computed in integer
+    // minor units (1 AFN = 100) so the daily accrual doesn't drift with
+    // floating-point math.
     const now = new Date();
-    let totalActiveEarned = 0;
+    let totalActiveEarnedMinor = 0;
     const activeDetails: { id: string; name: string; status: string; total: number; paid: number; unpaid: number }[] = [];
     for (const emp of activeEmployees) {
       const hireDate = new Date(emp.hireDate);
       const daysSinceHire = Math.max(0, Math.floor((now.getTime() - hireDate.getTime()) / (1000 * 60 * 60 * 24)));
-      const earned = (emp.salary / 30) * daysSinceHire;
-      totalActiveEarned += earned;
+      const earnedMinor = Math.round((toMinor(emp.salary) / 30) * daysSinceHire);
+      totalActiveEarnedMinor += earnedMinor;
+      const earned = fromMinor(earnedMinor);
       activeDetails.push({
         id: emp.id,
         name: emp.fullName,
@@ -198,57 +201,51 @@ export async function GET(request: NextRequest) {
     const inactiveIds = inactiveEmployees.map((e) => e.id);
     let totalInactivePaid = 0;
     const inactiveDetails: { id: string; name: string; status: string; total: number; paid: number; unpaid: number }[] = [];
-    if (inactiveIds.length > 0) {
-      const salaryExpenses = await db.expense.findMany({
+
+    // Paid salary per employee in ONE grouped query covering both groups,
+    // instead of two full findMany scans reduced in JS.
+    const activeIds = activeEmployees.map((e) => e.id);
+    const allSalaryIds = [...inactiveIds, ...activeIds];
+    const paidByEmployee: Record<string, number> = {};
+    if (allSalaryIds.length > 0) {
+      const paidRows = await db.expense.groupBy({
+        by: ["paidToId"],
         where: scopedExpenses({
           category: "SALARY",
-          paidToId: { in: inactiveIds },
+          paidToId: { in: allSalaryIds },
         }) as never,
-        select: { paidToId: true, amount: true },
+        _sum: { amount: true },
       });
-      const paidMap: Record<string, number> = {};
-      for (const exp of salaryExpenses) {
-        if (!exp.paidToId) continue;
-        paidMap[exp.paidToId] = (paidMap[exp.paidToId] ?? 0) + exp.amount;
-      }
-      for (const emp of inactiveEmployees) {
-        const paid = paidMap[emp.id] ?? 0;
-        totalInactivePaid += paid;
-        inactiveDetails.push({
-          id: emp.id,
-          name: emp.fullName,
-          status: emp.status,
-          total: paid,
-          paid,
-          unpaid: 0,
-        });
+      for (const row of paidRows) {
+        if (row.paidToId) paidByEmployee[row.paidToId] = row._sum.amount ?? 0;
       }
     }
 
-    // Paid amounts for active employees
-    const activeIds = activeEmployees.map((e) => e.id);
-    if (activeIds.length > 0) {
-      const activeSalaryExpenses = await db.expense.findMany({
-        where: scopedExpenses({
-          category: "SALARY",
-          paidToId: { in: activeIds },
-        }) as never,
-        select: { paidToId: true, amount: true },
+    for (const emp of inactiveEmployees) {
+      const paid = paidByEmployee[emp.id] ?? 0;
+      totalInactivePaid += paid;
+      inactiveDetails.push({
+        id: emp.id,
+        name: emp.fullName,
+        status: emp.status,
+        total: paid,
+        paid,
+        unpaid: 0,
       });
-      for (const exp of activeSalaryExpenses) {
-        if (!exp.paidToId) continue;
-        const detail = activeDetails.find((d) => d.id === exp.paidToId);
-        if (detail) {
-          detail.paid += exp.amount;
-          detail.unpaid = Math.max(0, detail.total - detail.paid);
-        }
-      }
+    }
+
+    // Paid amounts for active employees — O(1) map lookups instead of a
+    // nested find() over the detail list.
+    for (const detail of activeDetails) {
+      const paid = paidByEmployee[detail.id] ?? 0;
+      detail.paid = paid;
+      detail.unpaid = Math.max(0, detail.total - paid);
     }
 
     const salaryDetails = [...activeDetails, ...inactiveDetails]
       .map(({ id: _, ...rest }) => rest)
       .filter((d) => d.total > 0);
-    const totalSalary = totalActiveEarned + totalInactivePaid;
+    const totalSalary = fromMinor(totalActiveEarnedMinor) + totalInactivePaid;
     const salaryPaid = salaryDetails.reduce((s, d) => s + d.paid, 0);
     const salaryRemaining = Math.max(0, totalSalary - salaryPaid);
 

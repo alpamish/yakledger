@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
 
     const where = buildPayrollWhere(q, { employeeIds });
 
-    const [rows, total, lineAgg, paidLines, totalLines, settlementRows] =
+    const [rows, total, lineAgg, paidLines, totalLines, totalPaidAgg, settlementRows, lineSums] =
       await Promise.all([
         db.payroll.findMany({
           where,
@@ -69,29 +69,41 @@ export async function GET(request: NextRequest) {
         }),
         db.payrollLine.count({ where: { payroll: where, paymentStatus: "PAID" } }),
         db.payrollLine.count({ where: { payroll: where } }),
-        // Minimal projection so we can total what has actually been paid and
-        // the salary still outstanding per payroll (Prisma can't express the
-        // per-row `max(netPay − paid, 0)` in an aggregate).
+        // Paid amount for the whole filtered set, aggregated server-side.
+        db.payroll.aggregate({
+          where,
+          _sum: { totalPaidMinor: true },
+        }),
+        // Minimal scalar projection (no full line rows are loaded). The
+        // per-payroll net-pay sums come from the grouped line aggregate below,
+        // so the previously unbounded findMany-with-lines is gone.
         db.payroll.findMany({
           where,
           select: {
+            id: true,
             status: true,
             totalPaidMinor: true,
-            lines: { select: { netPayMinor: true } },
           },
+        }),
+        db.payrollLine.groupBy({
+          by: ["payrollId"],
+          where: { payroll: where },
+          _sum: { netPayMinor: true },
         }),
       ]);
 
     // Payrolls that have been approved (fully or partially paid) can still owe
     // salary; drafts are not yet a liability.
     const outstandingStatuses = new Set(["APPROVED", "PARTIALLY_PAID"]);
-    const totalPaidMinor = settlementRows.reduce(
-      (sum, p) => sum + (p.totalPaidMinor ?? 0),
-      0
+    const totalPaidMinor = totalPaidAgg._sum.totalPaidMinor ?? 0;
+    const netPayByPayroll = new Map<string, number>(
+      (lineSums as Array<{ payrollId: string; _sum: { netPayMinor: number | null } }>).map(
+        (l): [string, number] => [l.payrollId, l._sum.netPayMinor ?? 0]
+      )
     );
-    const totalOutstandingMinor = settlementRows.reduce((sum, p) => {
+    const totalOutstandingMinor = settlementRows.reduce((sum: number, p: { id: string; status: string; totalPaidMinor: number | null }) => {
       if (!outstandingStatuses.has(p.status)) return sum;
-      const netPay = p.lines?.reduce((s, l) => s + (l.netPayMinor ?? 0), 0) ?? 0;
+      const netPay = netPayByPayroll.get(p.id) ?? 0;
       return sum + Math.max(netPay - (p.totalPaidMinor ?? 0), 0);
     }, 0);
 
@@ -177,6 +189,7 @@ export async function POST(request: NextRequest) {
           walletId: d.walletId,
           deductExpenses: d.deductExpenses,
           workDays: d.workDays,
+          daysPerMonth: d.daysPerMonth,
           type: d.type,
         })
       )

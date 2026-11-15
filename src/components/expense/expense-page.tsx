@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useState, useMemo, useEffect } from 'react';
+import { LIVE_REFRESH_POLL_MS } from "@/lib/live-refresh";
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useExpenseStore } from '@/hooks/use-expense-store';
@@ -32,7 +33,7 @@ export function ExpensePage() {
   // Keep the store copy (used for PDF export) fresh on live refresh events
   useLiveRefresh(() => {
     fetchExpenses();
-  }, 30_000);
+  }, LIVE_REFRESH_POLL_MS);
 
   // Fetch expenses on mount to populate the store for PDF export
   useEffect(() => {

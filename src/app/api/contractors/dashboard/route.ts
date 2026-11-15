@@ -16,77 +16,106 @@ export async function GET(request: NextRequest) {
       buildAggregateScope(user, "fuelUsage"),
     ]);
 
-    // Get counts by status (archived contractors excluded, like the lists)
-    const [totalContractors, activeContractors, inactiveContractors, suspendedContractors] =
-      await Promise.all([
-        db.contractor.count({ where: withScope({ status: { not: "ARCHIVED" } }, contractorScope) }),
-        db.contractor.count({ where: withScope({ status: "ACTIVE" }, contractorScope) }),
-        db.contractor.count({ where: withScope({ status: "INACTIVE" }, contractorScope) }),
-        db.contractor.count({ where: withScope({ status: "SUSPENDED" }, contractorScope) }),
-      ]);
-
-    // Total contractor expenses (sum of all linked expenses)
-    const totalExpensesResult = await db.expense.aggregate({
-      where: withScope({ paidToContractorId: { not: null } }, expenseScope),
-      _sum: { amount: true },
-    });
-    const totalContractorExpenses = totalExpensesResult._sum.amount ?? 0;
-
-    // Monthly contractor payments (this month)
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
-    const monthlyPaymentsResult = await db.expense.aggregate({
-      where: withScope(
-        {
-          paidToContractorId: { not: null },
-          expenseDate: { gte: startOfMonth, lte: endOfMonth },
+    // Run every independent dashboard query concurrently — latency is one
+    // round trip instead of the sum of nine sequential ones.
+    const [
+      totalContractors,
+      activeContractors,
+      inactiveContractors,
+      suspendedContractors,
+      totalExpensesResult,
+      monthlyPaymentsResult,
+      totalTimesheetHoursResult,
+      totalFuelCostResult,
+      contractorsByTypeRaw,
+      monthlyExpensesRaw,
+      recentContractors,
+      topContractorsRaw,
+    ] = await Promise.all([
+      // Counts by status (archived contractors excluded, like the lists)
+      db.contractor.count({ where: withScope({ status: { not: "ARCHIVED" } }, contractorScope) }),
+      db.contractor.count({ where: withScope({ status: "ACTIVE" }, contractorScope) }),
+      db.contractor.count({ where: withScope({ status: "INACTIVE" }, contractorScope) }),
+      db.contractor.count({ where: withScope({ status: "SUSPENDED" }, contractorScope) }),
+      // Total contractor expenses (sum of all linked expenses)
+      db.expense.aggregate({
+        where: withScope({ paidToContractorId: { not: null } }, expenseScope),
+        _sum: { amount: true },
+      }),
+      // Monthly contractor payments (this month)
+      db.expense.aggregate({
+        where: withScope(
+          {
+            paidToContractorId: { not: null },
+            expenseDate: { gte: startOfMonth, lte: endOfMonth },
+          },
+          expenseScope
+        ),
+        _sum: { amount: true },
+      }),
+      // Total timesheet hours
+      db.timesheet.aggregate({
+        where: timesheetScope,
+        _sum: { totalHours: true },
+      }),
+      // Total fuel cost
+      db.fuelUsage.aggregate({
+        where: fuelUsageScope,
+        _sum: { totalCost: true },
+      }),
+      // Contractors by type
+      db.contractor.groupBy({
+        by: ["contractorType"],
+        where: contractorScope,
+        _count: { id: true },
+        orderBy: { _count: { id: "desc" } },
+      }),
+      // Monthly payment trend (last 6 months)
+      db.expense.findMany({
+        where: withScope(
+          {
+            paidToContractorId: { not: null },
+            expenseDate: { gte: sixMonthsAgo },
+          },
+          expenseScope
+        ),
+        select: { amount: true, expenseDate: true },
+      }),
+      // Recent contractors (5 most recent)
+      db.contractor.findMany({
+        where: contractorScope,
+        include: {
+          creator: {
+            select: { id: true, email: true, name: true, role: true, avatar: true },
+          },
         },
-        expenseScope
-      ),
-      _sum: { amount: true },
-    });
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      }),
+      // Top contractors by expense amount
+      db.expense.groupBy({
+        by: ["paidToContractorId"],
+        where: withScope({ paidToContractorId: { not: null } }, expenseScope),
+        _sum: { amount: true },
+        orderBy: { _sum: { amount: "desc" } },
+        take: 5,
+      }),
+    ]);
+
+    const totalContractorExpenses = totalExpensesResult._sum.amount ?? 0;
     const monthlyContractorPayments = monthlyPaymentsResult._sum.amount ?? 0;
-
-    // Total timesheet hours
-    const totalTimesheetHoursResult = await db.timesheet.aggregate({
-      where: timesheetScope,
-      _sum: { totalHours: true },
-    });
     const totalTimesheetHours = totalTimesheetHoursResult._sum.totalHours ?? 0;
-
-    // Total fuel cost
-    const totalFuelCostResult = await db.fuelUsage.aggregate({
-      where: fuelUsageScope,
-      _sum: { totalCost: true },
-    });
     const totalFuelCost = totalFuelCostResult._sum.totalCost ?? 0;
 
-    // Contractors by type
-    const contractorsByTypeRaw = await db.contractor.groupBy({
-      by: ["contractorType"],
-      where: contractorScope,
-      _count: { id: true },
-      orderBy: { _count: { id: "desc" } },
-    });
     const contractorsByType = contractorsByTypeRaw.map((item) => ({
       type: item.contractorType,
       count: item._count.id,
     }));
-
-    // Monthly payment trend (last 6 months)
-    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
-    const monthlyExpensesRaw = await db.expense.findMany({
-      where: withScope(
-        {
-          paidToContractorId: { not: null },
-          expenseDate: { gte: sixMonthsAgo },
-        },
-        expenseScope
-      ),
-      select: { amount: true, expenseDate: true },
-    });
 
     const monthMap = new Map<string, number>();
     // Initialize all 6 months with 0
@@ -104,35 +133,16 @@ export async function GET(request: NextRequest) {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, amount]) => ({ month, amount }));
 
-    // Recent contractors (5 most recent)
-    const recentContractors = await db.contractor.findMany({
-      where: contractorScope,
-      include: {
-        creator: {
-          select: { id: true, email: true, name: true, role: true, avatar: true },
-        },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-    });
-
-    // Top contractors by expense amount
-    const topContractorsRaw = await db.expense.groupBy({
-      by: ["paidToContractorId"],
-      where: withScope({ paidToContractorId: { not: null } }, expenseScope),
-      _sum: { amount: true },
-      orderBy: { _sum: { amount: "desc" } },
-      take: 5,
-    });
-
     const topContractorIds = topContractorsRaw
       .map((item) => item.paidToContractorId)
       .filter((id): id is string => id !== null);
 
-    const topContractorDetails = await db.contractor.findMany({
-      where: { id: { in: topContractorIds } },
-      select: { id: true, contractorName: true },
-    });
+    const topContractorDetails = topContractorIds.length
+      ? await db.contractor.findMany({
+          where: { id: { in: topContractorIds } },
+          select: { id: true, contractorName: true },
+        })
+      : [];
 
     const topContractorsByExpense = topContractorsRaw
       .filter((item) => item.paidToContractorId !== null)

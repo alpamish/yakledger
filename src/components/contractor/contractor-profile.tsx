@@ -1,13 +1,15 @@
 'use client';
 
 import * as React from 'react';
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { pdf } from "@react-pdf/renderer";
 import ContractorPDFDocument from "@/components/pdf/contractor-pdf-document";
 import ContractorFinancialSummaryPDFDocument from "@/components/pdf/contractor-financial-summary-pdf-document";
 import ContractorFinancialSummaryFarsiPDFDocument from "@/components/pdf/contractor-financial-summary-farsi-pdf-document";
 import { useContractorStore } from '@/hooks/use-contractor-store';
 import { usePermissions } from '@/hooks/use-permissions';
+import { useDebounce } from '@/hooks/use-debounce';
+import { SimpleDataTable } from '@/components/common/simple-data-table';
 import {
   CONTRACTOR_TYPE_LABELS,
   CONTRACTOR_STATUS_LABELS,
@@ -135,16 +137,27 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
   const isLoading = useContractorStore((s) => s.isLoading);
   const timesheets = useContractorStore((s) => s.timesheets);
   const fuelUsages = useContractorStore((s) => s.fuelUsages);
+  const profileDataLoadedFor = useContractorStore((s) => s.profileDataLoadedFor);
   const fetchContractorProfile = useContractorStore((s) => s.fetchContractorProfile);
+  const ensureProfileData = useContractorStore((s) => s.ensureProfileData);
   const clearSelectedContractor = useContractorStore((s) => s.clearSelectedContractor);
   const openForm = useContractorStore((s) => s.openForm);
   const updateContractor = useContractorStore((s) => s.updateContractor);
   const { canEdit, hasPermission, canView } = usePermissions();
 
-  // Search states for tab filtering
-  const [expenseSearch, setExpenseSearch] = useState('');
-  const [timesheetSearch, setTimesheetSearch] = useState('');
-  const [fuelSearch, setFuelSearch] = useState('');
+  // Search states for tab filtering — debounced so filtering the (up to 200
+  // row) profile datasets doesn't recompute on every keystroke.
+  const [expenseSearchRaw, setExpenseSearch] = useState('');
+  const [timesheetSearchRaw, setTimesheetSearch] = useState('');
+  const [fuelSearchRaw, setFuelSearch] = useState('');
+  const expenseSearch = useDebounce(expenseSearchRaw, 200);
+  const timesheetSearch = useDebounce(timesheetSearchRaw, 200);
+  const fuelSearch = useDebounce(fuelSearchRaw, 200);
+
+  // Active tab is controlled so the heavy timesheet/fuel data can be fetched
+  // lazily the first time a tab that needs it is opened.
+  const [activeTab, setActiveTab] = useState('overview');
+  const DATA_TABS = new Set(['timesheets', 'fuel', 'financial']);
 
   // Pagination state for expenses tab
   const [expensePage, setExpensePage] = useState(1);
@@ -180,8 +193,13 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
     if (!selectedContractor?.id) return;
     setIsPdfGenerating(true);
     try {
-      let filteredTimesheets = timesheets;
-      let filteredFuelUsages = fuelUsages;
+      // Make sure the timesheet/fuel data is loaded (no-op when it already is),
+      // then read the fresh copies from the store.
+      await ensureProfileData(selectedContractor.id);
+      const freshTimesheets = useContractorStore.getState().timesheets;
+      const freshFuelUsages = useContractorStore.getState().fuelUsages;
+      let filteredTimesheets = freshTimesheets;
+      let filteredFuelUsages = freshFuelUsages;
       if (dateFrom) {
         filteredTimesheets = filteredTimesheets.filter((ts) => ts.date >= dateFrom);
         filteredFuelUsages = filteredFuelUsages.filter((fu) => fu.date >= dateFrom);
@@ -215,14 +233,33 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
     } finally {
       setIsPdfGenerating(false);
     }
-  }, [selectedContractor, timesheets, fuelUsages, dateFrom, dateTo]);
+  }, [selectedContractor, dateFrom, dateTo, ensureProfileData]);
 
+  // Fetch the contractor profile once per id. The ref guard prevents the
+  // effect from re-firing after `selectedContractor` is populated (which
+  // previously caused a duplicate fetch on every profile open).
+  const lastProfileFetchRef = useRef<string | null>(null);
   useEffect(() => {
     const targetId = contractorId ?? selectedContractor?.id;
-    if (targetId) {
-      fetchContractorProfile(targetId);
+    if (!targetId || lastProfileFetchRef.current === targetId) return;
+    // If the parent (e.g. the contractor table) already loaded this profile,
+    // skip the redundant refetch.
+    if (useContractorStore.getState().selectedContractor?.id === targetId) {
+      lastProfileFetchRef.current = targetId;
+      return;
     }
+    lastProfileFetchRef.current = targetId;
+    fetchContractorProfile(targetId);
   }, [contractorId, selectedContractor?.id, fetchContractorProfile]);
+
+  // Lazily load the timesheet/fuel data the first time a tab that needs it is
+  // opened (idempotent per contractor via the store's guard).
+  useEffect(() => {
+    if (!DATA_TABS.has(activeTab)) return;
+    const targetId = contractorId ?? selectedContractor?.id;
+    if (targetId) void ensureProfileData(targetId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, contractorId, selectedContractor?.id, ensureProfileData]);
 
   if (isLoading && !selectedContractor) {
     return (
@@ -238,6 +275,10 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
 
   const c = selectedContractor;
   const initials = c.contractorName.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2);
+
+  // True only when the lazily-loaded timesheet/fuel data for THIS contractor
+  // is actually present in the store (guards the financial tab + PDFs).
+  const profileDataReady = profileDataLoadedFor === c.id;
 
   const typeColor = CONTRACTOR_TYPE_COLORS[c.contractorType as ContractorType] ?? '#78716c';
   const statusColor = CONTRACTOR_STATUS_COLORS[c.status as ContractorStatus] ?? '#78716c';
@@ -471,6 +512,9 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
     if (!selectedContractor?.id) return;
     setIsFinPdfGenerating(true);
     try {
+      // No-op when the financial tab already loaded the data; covers a fast
+      // click before the lazy tab fetch resolves.
+      await ensureProfileData(selectedContractor.id);
       const blob = await pdf(
         <ContractorFinancialSummaryPDFDocument
           contractorName={selectedContractor.contractorName}
@@ -505,12 +549,15 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
     } finally {
       setIsFinPdfGenerating(false);
     }
-  }, [selectedContractor, finDateFrom, finDateTo, finTotalHours, finTotalOvertime, timesheetRevenue, finTabTotalExpenses, finTabExpenseList, finTotalFuelCost, finTotalFuelQty, netFinancial, netWithoutFuel, rateTierRows, monthlyRateEntries, dailyEntries]);
+  }, [selectedContractor, finDateFrom, finDateTo, finTotalHours, finTotalOvertime, timesheetRevenue, finTabTotalExpenses, finTabExpenseList, finTotalFuelCost, finTotalFuelQty, netFinancial, netWithoutFuel, rateTierRows, monthlyRateEntries, dailyEntries, ensureProfileData]);
 
   const handleDownloadFinancialFarsiPDF = useCallback(async () => {
     if (!selectedContractor?.id) return;
     setIsFarsiPdfGenerating(true);
     try {
+      // No-op when the financial tab already loaded the data; covers a fast
+      // click before the lazy tab fetch resolves.
+      await ensureProfileData(selectedContractor.id);
       const blob = await pdf(
         <ContractorFinancialSummaryFarsiPDFDocument
           contractorName={selectedContractor.contractorName}
@@ -545,7 +592,7 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
     } finally {
       setIsFarsiPdfGenerating(false);
     }
-   }, [selectedContractor, finDateFrom, finDateTo, finTotalHours, finTotalOvertime, timesheetRevenue, finTabTotalExpenses, finTabExpenseList, finTotalFuelCost, finTotalFuelQty, netFinancial, netWithoutFuel, rateTierRows, monthlyRateEntries]);
+   }, [selectedContractor, finDateFrom, finDateTo, finTotalHours, finTotalOvertime, timesheetRevenue, finTabTotalExpenses, finTabExpenseList, finTotalFuelCost, finTotalFuelQty, netFinancial, netWithoutFuel, rateTierRows, monthlyRateEntries, ensureProfileData]);
 
   const handleIdImageSelect = (e: React.ChangeEvent<HTMLInputElement>, side: 'front' | 'back') => {
     const file = e.target.files?.[0];
@@ -749,7 +796,7 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
       </Card>
 
       {/* Tabs */}
-      <Tabs defaultValue="overview" className="space-y-4">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="flex-wrap">
           <TabsTrigger value="overview" className="gap-1.5">
             <User className="h-4 w-4" /> Overview
@@ -1226,46 +1273,50 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
           {/* Expenses Table */}
           <Card>
             <CardContent className="p-0">
-              {filteredExpenses.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Title</TableHead>
-                        <TableHead>Category</TableHead>
-                        <TableHead className="text-right">Amount</TableHead>
-                        <TableHead>Date</TableHead>
-                        <TableHead>Payment Method</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {paginatedExpenses.map((exp) => {
-                        const catColor = EXP_CATEGORY_COLORS[exp.category as Category] ?? '#78716c';
-                        return (
-                          <TableRow key={exp.id}>
-                            <TableCell className="font-medium max-w-[200px] truncate">{exp.title}</TableCell>
-                            <TableCell>
-                              <Badge variant="outline" className="border-0 text-[10px] px-1.5 py-0" style={{ backgroundColor: `${catColor}18`, color: catColor }}>
-                                {EXP_CATEGORY_LABELS[exp.category as Category] ?? exp.category}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="text-right font-mono tabular-nums">{formatCurrency(exp.amount)}</TableCell>
-                            <TableCell className="text-muted-foreground">{format(new Date(exp.expenseDate), 'MMM dd, yyyy')}</TableCell>
-                            <TableCell className="text-muted-foreground">{exp.paymentMethod ?? '—'}</TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="py-12 text-center">
-                  <Receipt className="h-10 w-10 text-muted-foreground/40 mx-auto mb-3" />
-                  <p className="text-sm text-muted-foreground">
-                    {expenseSearch ? 'No expenses match your search' : 'No expenses recorded for this contractor'}
-                  </p>
-                </div>
-              )}
+              <SimpleDataTable
+                columns={[
+                  {
+                    key: 'title',
+                    header: 'Title',
+                    className: 'font-medium max-w-[200px] truncate',
+                    render: (exp) => exp.title,
+                  },
+                  {
+                    key: 'category',
+                    header: 'Category',
+                    render: (exp) => {
+                      const catColor = EXP_CATEGORY_COLORS[exp.category as Category] ?? '#78716c';
+                      return (
+                        <Badge variant="outline" className="border-0 text-[10px] px-1.5 py-0" style={{ backgroundColor: `${catColor}18`, color: catColor }}>
+                          {EXP_CATEGORY_LABELS[exp.category as Category] ?? exp.category}
+                        </Badge>
+                      );
+                    },
+                  },
+                  {
+                    key: 'amount',
+                    header: 'Amount',
+                    className: 'text-right font-mono tabular-nums',
+                    render: (exp) => formatCurrency(exp.amount),
+                  },
+                  {
+                    key: 'date',
+                    header: 'Date',
+                    className: 'text-muted-foreground',
+                    render: (exp) => format(new Date(exp.expenseDate), 'MMM dd, yyyy'),
+                  },
+                  {
+                    key: 'method',
+                    header: 'Payment Method',
+                    className: 'text-muted-foreground',
+                    render: (exp) => exp.paymentMethod ?? '—',
+                  },
+                ]}
+                rows={paginatedExpenses}
+                rowKey={(exp) => exp.id}
+                emptyTitle={expenseSearch ? 'No expenses match your search' : 'No expenses recorded for this contractor'}
+                emptyIcon={Receipt}
+              />
             </CardContent>
           </Card>
 
@@ -1347,56 +1398,68 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
           {/* Timesheets Table */}
           <Card>
             <CardContent className="p-0">
-              {filteredTimesheets.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Date</TableHead>
-                        <TableHead>Operator</TableHead>
-                        <TableHead>Work Site</TableHead>
-                        <TableHead>Morning</TableHead>
-                        <TableHead>Afternoon</TableHead>
-                        <TableHead className="text-right">Hours</TableHead>
-                        <TableHead className="text-right">OT</TableHead>
-                        <TableHead>Machinery</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filteredTimesheets.map((ts) => (
-                        <TableRow key={ts.id}>
-                          <TableCell className="text-muted-foreground">{format(new Date(ts.date), 'MMM dd, yyyy')}</TableCell>
-                          <TableCell className="font-medium">{ts.operatorName ?? '—'}</TableCell>
-                          <TableCell className="max-w-[120px] truncate">{ts.workSite ?? '—'}</TableCell>
-                          <TableCell className="text-muted-foreground">
-                            {ts.startTime && ts.lunchStart ? `${ts.startTime}–${ts.lunchStart}` : ts.startTime ?? '—'}
-                          </TableCell>
-                          <TableCell className="text-muted-foreground">
-                            {ts.lunchEnd && ts.endTime ? `${ts.lunchEnd}–${ts.endTime}` : ts.lunchEnd ?? ts.endTime ?? '—'}
-                          </TableCell>
-                          <TableCell className="text-right font-mono tabular-nums">{ts.totalHours.toFixed(2)}</TableCell>
-                          <TableCell className="text-right font-mono tabular-nums">{ts.overtimeHours.toFixed(2)}</TableCell>
-                          <TableCell className="max-w-[150px] truncate">
-                            {ts.machinery ? (
-                              <span className="text-sm">
-                                {ts.machinery.machineryName}
-                                <span className="text-xs text-muted-foreground ml-1">({ts.machinery.plateNumber ?? '—'})</span>
-                              </span>
-                            ) : '—'}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="py-12 text-center">
-                  <Clock className="h-10 w-10 text-muted-foreground/40 mx-auto mb-3" />
-                  <p className="text-sm text-muted-foreground">
-                    {timesheetSearch ? 'No timesheets match your search' : 'No timesheets recorded for this contractor'}
-                  </p>
-                </div>
-              )}
+              <SimpleDataTable
+                columns={[
+                  {
+                    key: 'date',
+                    header: 'Date',
+                    className: 'text-muted-foreground',
+                    render: (ts) => format(new Date(ts.date), 'MMM dd, yyyy'),
+                  },
+                  {
+                    key: 'operator',
+                    header: 'Operator',
+                    className: 'font-medium',
+                    render: (ts) => ts.operatorName ?? '—',
+                  },
+                  {
+                    key: 'workSite',
+                    header: 'Work Site',
+                    className: 'max-w-[120px] truncate',
+                    render: (ts) => ts.workSite ?? '—',
+                  },
+                  {
+                    key: 'morning',
+                    header: 'Morning',
+                    className: 'text-muted-foreground',
+                    render: (ts) => (ts.startTime && ts.lunchStart ? `${ts.startTime}–${ts.lunchStart}` : ts.startTime ?? '—'),
+                  },
+                  {
+                    key: 'afternoon',
+                    header: 'Afternoon',
+                    className: 'text-muted-foreground',
+                    render: (ts) => (ts.lunchEnd && ts.endTime ? `${ts.lunchEnd}–${ts.endTime}` : ts.lunchEnd ?? ts.endTime ?? '—'),
+                  },
+                  {
+                    key: 'hours',
+                    header: 'Hours',
+                    className: 'text-right font-mono tabular-nums',
+                    render: (ts) => ts.totalHours.toFixed(2),
+                  },
+                  {
+                    key: 'ot',
+                    header: 'OT',
+                    className: 'text-right font-mono tabular-nums',
+                    render: (ts) => ts.overtimeHours.toFixed(2),
+                  },
+                  {
+                    key: 'machinery',
+                    header: 'Machinery',
+                    className: 'max-w-[150px] truncate',
+                    render: (ts) =>
+                      ts.machinery ? (
+                        <span className="text-sm">
+                          {ts.machinery.machineryName}
+                          <span className="text-xs text-muted-foreground ml-1">({ts.machinery.plateNumber ?? '—'})</span>
+                        </span>
+                      ) : '—',
+                  },
+                ]}
+                rows={filteredTimesheets}
+                rowKey={(ts) => ts.id}
+                emptyTitle={timesheetSearch ? 'No timesheets match your search' : 'No timesheets recorded for this contractor'}
+                emptyIcon={Clock}
+              />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1447,62 +1510,75 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
           {/* Fuel Usage Table */}
           <Card>
             <CardContent className="p-0">
-              {filteredFuelUsages.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Date</TableHead>
-                        <TableHead>Fuel Type</TableHead>
-                        <TableHead className="text-right">Quantity</TableHead>
-                        <TableHead className="text-right">Unit Price</TableHead>
-                        <TableHead className="text-right">Total Cost</TableHead>
-                        <TableHead>Fuel Station</TableHead>
-                        <TableHead>Machinery</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filteredFuelUsages.map((fu) => {
-                        const fColor = FUEL_TYPE_COLORS[fu.fuelType as FuelType] ?? '#78716c';
-                        return (
-                          <TableRow key={fu.id}>
-                            <TableCell className="text-muted-foreground">{format(new Date(fu.date), 'MMM dd, yyyy')}</TableCell>
-                            <TableCell>
-                              <Badge variant="outline" className="border-0 text-[10px] px-1.5 py-0" style={{ backgroundColor: `${fColor}18`, color: fColor }}>
-                                {FUEL_TYPE_LABELS[fu.fuelType as FuelType] ?? fu.fuelType}
-                              </Badge>
-                              {fu.billable && (
-                                <Badge variant="outline" className="ml-1 border-0 text-[10px] px-1.5 py-0 bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">
-                                  Billable
-                                </Badge>
-                              )}
-                            </TableCell>
-                            <TableCell className="text-right font-mono tabular-nums">{fu.quantity.toFixed(2)}</TableCell>
-                            <TableCell className="text-right font-mono tabular-nums">{formatCurrency(fu.unitPrice)}</TableCell>
-                            <TableCell className="text-right font-mono tabular-nums font-medium">{formatCurrency(fu.totalCost)}</TableCell>
-                            <TableCell className="max-w-[120px] truncate">{fu.fuelStation ?? '—'}</TableCell>
-                            <TableCell className="max-w-[150px] truncate">
-                              {fu.machinery ? (
-                                <span className="text-sm">
-                                  {fu.machinery.machineryName}
-                                  <span className="text-xs text-muted-foreground ml-1">({fu.machinery.plateNumber ?? '—'})</span>
-                                </span>
-                              ) : '—'}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="py-12 text-center">
-                  <Fuel className="h-10 w-10 text-muted-foreground/40 mx-auto mb-3" />
-                  <p className="text-sm text-muted-foreground">
-                    {fuelSearch ? 'No fuel records match your search' : 'No fuel usage records for this contractor'}
-                  </p>
-                </div>
-              )}
+              <SimpleDataTable
+                columns={[
+                  {
+                    key: 'date',
+                    header: 'Date',
+                    className: 'text-muted-foreground',
+                    render: (fu) => format(new Date(fu.date), 'MMM dd, yyyy'),
+                  },
+                  {
+                    key: 'fuelType',
+                    header: 'Fuel Type',
+                    render: (fu) => {
+                      const fColor = FUEL_TYPE_COLORS[fu.fuelType as FuelType] ?? '#78716c';
+                      return (
+                        <>
+                          <Badge variant="outline" className="border-0 text-[10px] px-1.5 py-0" style={{ backgroundColor: `${fColor}18`, color: fColor }}>
+                            {FUEL_TYPE_LABELS[fu.fuelType as FuelType] ?? fu.fuelType}
+                          </Badge>
+                          {fu.billable && (
+                            <Badge variant="outline" className="ml-1 border-0 text-[10px] px-1.5 py-0 bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">
+                              Billable
+                            </Badge>
+                          )}
+                        </>
+                      );
+                    },
+                  },
+                  {
+                    key: 'quantity',
+                    header: 'Quantity',
+                    className: 'text-right font-mono tabular-nums',
+                    render: (fu) => fu.quantity.toFixed(2),
+                  },
+                  {
+                    key: 'unitPrice',
+                    header: 'Unit Price',
+                    className: 'text-right font-mono tabular-nums',
+                    render: (fu) => formatCurrency(fu.unitPrice),
+                  },
+                  {
+                    key: 'totalCost',
+                    header: 'Total Cost',
+                    className: 'text-right font-mono tabular-nums font-medium',
+                    render: (fu) => formatCurrency(fu.totalCost),
+                  },
+                  {
+                    key: 'fuelStation',
+                    header: 'Fuel Station',
+                    className: 'max-w-[120px] truncate',
+                    render: (fu) => fu.fuelStation ?? '—',
+                  },
+                  {
+                    key: 'machinery',
+                    header: 'Machinery',
+                    className: 'max-w-[150px] truncate',
+                    render: (fu) =>
+                      fu.machinery ? (
+                        <span className="text-sm">
+                          {fu.machinery.machineryName}
+                          <span className="text-xs text-muted-foreground ml-1">({fu.machinery.plateNumber ?? '—'})</span>
+                        </span>
+                      ) : '—',
+                  },
+                ]}
+                rows={filteredFuelUsages}
+                rowKey={(fu) => fu.id}
+                emptyTitle={fuelSearch ? 'No fuel records match your search' : 'No fuel usage records for this contractor'}
+                emptyIcon={Fuel}
+              />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1660,6 +1736,10 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
 
         {/* ─── Financial Summary Tab ──────────────────────────── */}
         <TabsContent value="financial">
+          {/* The financial aggregates are computed from the lazily-loaded
+              timesheet/fuel data — only render once it has actually arrived,
+              so the numbers and the PDF buttons can never use empty data. */}
+          {profileDataReady ? (<>
           {/* Date range filter */}
           <div className="flex items-center gap-2 mb-6">
             <Input
@@ -1937,39 +2017,56 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
                 <CardDescription>Filtered expense records</CardDescription>
               </CardHeader>
               <CardContent className="p-0">
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Title</TableHead>
-                        <TableHead>Notes</TableHead>
-                        <TableHead>Category</TableHead>
-                        <TableHead className="text-right">Amount</TableHead>
-                        <TableHead>Date</TableHead>
-                        <TableHead>Payment Method</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {finTabExpenseList.map((exp) => {
+                <SimpleDataTable
+                  columns={[
+                    {
+                      key: 'title',
+                      header: 'Title',
+                      className: 'font-medium max-w-[150px] truncate',
+                      render: (exp) => exp.title,
+                    },
+                    {
+                      key: 'notes',
+                      header: 'Notes',
+                      className: 'max-w-[150px] truncate text-muted-foreground text-xs whitespace-pre-wrap',
+                      render: (exp) => exp.notes ?? '—',
+                    },
+                    {
+                      key: 'category',
+                      header: 'Category',
+                      render: (exp) => {
                         const catColor = EXP_CATEGORY_COLORS[exp.category as Category] ?? '#78716c';
                         return (
-                          <TableRow key={exp.id}>
-                            <TableCell className="font-medium max-w-[150px] truncate">{exp.title}</TableCell>
-                            <TableCell className="max-w-[150px] truncate text-muted-foreground text-xs whitespace-pre-wrap">{exp.notes ?? '—'}</TableCell>
-                            <TableCell>
-                              <Badge variant="outline" className="border-0 text-[10px] px-1.5 py-0" style={{ backgroundColor: `${catColor}18`, color: catColor }}>
-                                {EXP_CATEGORY_LABELS[exp.category as Category] ?? exp.category}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="text-right font-mono tabular-nums">{formatCurrency(exp.amount)}</TableCell>
-                            <TableCell className="text-muted-foreground">{format(new Date(exp.expenseDate), 'MMM dd, yyyy')}</TableCell>
-                            <TableCell className="text-muted-foreground">{exp.paymentMethod ?? '—'}</TableCell>
-                          </TableRow>
+                          <Badge variant="outline" className="border-0 text-[10px] px-1.5 py-0" style={{ backgroundColor: `${catColor}18`, color: catColor }}>
+                            {EXP_CATEGORY_LABELS[exp.category as Category] ?? exp.category}
+                          </Badge>
                         );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
+                      },
+                    },
+                    {
+                      key: 'amount',
+                      header: 'Amount',
+                      className: 'text-right font-mono tabular-nums',
+                      render: (exp) => formatCurrency(exp.amount),
+                    },
+                    {
+                      key: 'date',
+                      header: 'Date',
+                      className: 'text-muted-foreground',
+                      render: (exp) => format(new Date(exp.expenseDate), 'MMM dd, yyyy'),
+                    },
+                    {
+                      key: 'method',
+                      header: 'Payment Method',
+                      className: 'text-muted-foreground',
+                      render: (exp) => exp.paymentMethod ?? '—',
+                    },
+                  ]}
+                  rows={finTabExpenseList}
+                  rowKey={(exp) => exp.id}
+                  emptyTitle="No expenses"
+                  emptyIcon={Receipt}
+                />
               </CardContent>
             </Card>
           )}
@@ -1984,6 +2081,13 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
                     ? 'No financial data matches the selected date range'
                     : 'No financial data recorded for this contractor'}
                 </p>
+              </CardContent>
+            </Card>
+          )}
+          </>) : (
+            <Card>
+              <CardContent className="flex h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading financial data...
               </CardContent>
             </Card>
           )}

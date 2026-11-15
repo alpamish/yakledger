@@ -3,7 +3,9 @@ import {
   isTabActive,
   isTabVisible,
   subscribeRefresh,
+  LIVE_REFRESH_POLL_MS,
 } from "@/lib/live-refresh";
+import { useSectionActive } from "@/components/layout/section-active";
 
 /**
  * Keep a page's data fresh without a manual reload.
@@ -11,9 +13,10 @@ import {
  * - Fetches immediately on mount.
  * - Refetches instantly whenever `emitRefresh()` fires in-app (e.g. a record
  *   was approved/rejected on the Approvals page).
- * - Polls every `pollMs` — but ONLY while the tab is visible AND focused.
- *   Background/hidden tabs never poll; on regaining focus the data refetches
- *   immediately.
+ * - Polls every `pollMs` — but ONLY while the tab is visible AND focused AND
+ *   the section the hook lives in is the active one. With keep-alive tab
+ *   switching, hidden sections stay mounted but never poll or refetch; when a
+ *   section becomes active again its data refetches immediately.
  */
 export function useLiveRefresh(
   refetch: () => void,
@@ -24,13 +27,29 @@ export function useLiveRefresh(
   refetchRef.current = refetch;
   const fetchOnMount = options?.fetchOnMount ?? true;
 
+  const sectionActive = useSectionActive();
+  const sectionActiveRef = useRef(sectionActive);
+  sectionActiveRef.current = sectionActive;
+
+  // Refetch once when this section becomes the active one again (first mount
+  // is handled by fetchOnMount, so only transitions trigger a fetch here).
+  const prevSectionActiveRef = useRef(sectionActive);
   useEffect(() => {
-    if (fetchOnMount) {
+    if (sectionActive && !prevSectionActiveRef.current) {
+      refetchRef.current();
+    }
+    prevSectionActiveRef.current = sectionActive;
+  }, [sectionActive]);
+
+  useEffect(() => {
+    if (fetchOnMount && sectionActiveRef.current) {
       refetchRef.current();
     }
 
     const unsubscribe = subscribeRefresh(() => {
-      refetchRef.current();
+      if (sectionActiveRef.current) {
+        refetchRef.current();
+      }
     });
 
     let interval: ReturnType<typeof setInterval> | null = null;
@@ -47,17 +66,19 @@ export function useLiveRefresh(
       }
     };
 
+    const shouldFetch = () => isTabActive() && sectionActiveRef.current;
+
     const startPolling = () => {
       clearPolling();
       interval = setInterval(() => {
-        if (isTabActive()) {
+        if (shouldFetch()) {
           refetchRef.current();
         }
-      }, pollMs);
+      }, pollMs ?? LIVE_REFRESH_POLL_MS);
     };
 
     const handleActive = () => {
-      if (isTabActive()) {
+      if (shouldFetch()) {
         refetchRef.current();
         startPolling();
       } else {
@@ -66,7 +87,7 @@ export function useLiveRefresh(
     };
 
     const handleVisibility = () => {
-      if (isTabVisible()) {
+      if (isTabVisible() && sectionActiveRef.current) {
         refetchRef.current();
         startPolling();
       } else {

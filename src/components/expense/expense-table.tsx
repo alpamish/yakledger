@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LIVE_REFRESH_POLL_MS } from "@/lib/live-refresh";
 import {
   useReactTable,
   getCoreRowModel,
@@ -95,7 +96,7 @@ export function ExpenseTable({
   const expenses = queryData?.data ?? [];
   useLiveRefresh(() => {
     refetch();
-  }, 15_000, { fetchOnMount: false });
+  }, LIVE_REFRESH_POLL_MS, { fetchOnMount: false });
   const selectedExpenseIds = useExpenseStore((s) => s.selectedExpenseIds);
   const filters = useExpenseStore((s) => s.filters);
   const pagination = useExpenseStore((s) => s.pagination);

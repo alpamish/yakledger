@@ -265,9 +265,19 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   updateExpense: async (id: string, data: Partial<ExpenseFormData>) => {
     set({ isLoading: true, error: null });
     try {
-      await expensesApi.update(id, data);
-      set({ isLoading: false, isFormOpen: false, editingExpense: null });
-      await get().fetchExpenses();
+      const response = await expensesApi.update(id, data);
+      const updated = response.data;
+      // Patch the affected row in place instead of refetching the whole list
+      // after every edit. Server-side filters/sorts are re-applied on the next
+      // natural fetch (filter change, pagination, live refresh).
+      set((state) => ({
+        isLoading: false,
+        isFormOpen: false,
+        editingExpense: null,
+        expenses: updated
+          ? state.expenses.map((e) => (e.id === id ? { ...e, ...updated } : e))
+          : state.expenses,
+      }));
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to update expense";
       set({ isLoading: false, error: message });
@@ -279,11 +289,23 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       await expensesApi.delete(id);
-      // Remove from selection if selected
+      // Remove from selection and remove the row in place — no full refetch.
       const newSelected = new Set(get().selectedExpenseIds);
       newSelected.delete(id);
-      set({ isLoading: false, selectedExpenseIds: newSelected });
-      await get().fetchExpenses();
+      set((state) => ({
+        isLoading: false,
+        selectedExpenseIds: newSelected,
+        expenses: state.expenses.filter((e) => e.id !== id),
+        pagination: {
+          ...state.pagination,
+          total: Math.max(0, state.pagination.total - 1),
+        },
+      }));
+      // If the current page emptied out, step back a page and refetch.
+      if (get().expenses.length === 0 && get().pagination.page > 1) {
+        set({ pagination: { ...get().pagination, page: get().pagination.page - 1 } });
+        await get().fetchExpenses();
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to delete expense";
       set({ isLoading: false, error: message });

@@ -33,6 +33,12 @@ interface ContractorStore {
 
   // Profile
   selectedContractor: Contractor | null;
+  // Tracks which contractor id the profile's timesheet/fuel data was loaded
+  // for, so tab data is fetched lazily (and only once) per profile visit.
+  // `profileDataLoadingFor` guards against concurrent duplicate loads; the
+  // "loaded" flag is only set after both requests resolve.
+  profileDataLoadedFor: string | null;
+  profileDataLoadingFor: string | null;
 
   // Contractor list for dropdowns
   contractorList: Pick<Contractor, "id" | "contractorName" | "fatherName" | "contractorType" | "status">[];
@@ -81,7 +87,9 @@ interface ContractorStore {
 
   // Profile
   fetchContractorProfile: (id: string) => Promise<void>;
+  ensureProfileData: (id: string) => Promise<void>;
   clearSelectedContractor: () => void;
+
 
   // Contractor list for dropdowns
   fetchContractorList: () => Promise<void>;
@@ -119,6 +127,8 @@ export const useContractorStore = create<ContractorStore>((set, get) => ({
 
   // ─── Profile ───────────────────────────────────────────────────
   selectedContractor: null,
+  profileDataLoadedFor: null,
+  profileDataLoadingFor: null,
 
   // ─── Contractor list for dropdowns ──────────────────────────────
   contractorList: [],
@@ -171,8 +181,7 @@ export const useContractorStore = create<ContractorStore>((set, get) => ({
     try {
       await contractorsApi.create(data);
       set({ isLoading: false, isFormOpen: false, editingContractor: null });
-      await get().fetchContractors();
-      await get().fetchContractorList(); // Refresh dropdown list
+      await Promise.all([get().fetchContractors(), get().fetchContractorList()]);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to create contractor";
       set({ isLoading: false, error: message });
@@ -183,15 +192,24 @@ export const useContractorStore = create<ContractorStore>((set, get) => ({
   updateContractor: async (id: string, data: Partial<ContractorFormData>) => {
     set({ isLoading: true, error: null });
     try {
-      await contractorsApi.update(id, data);
-      set({ isLoading: false, isFormOpen: false, editingContractor: null });
-      await get().fetchContractors();
-      await get().fetchContractorList(); // Refresh dropdown list
-      // Refresh selected contractor profile if it matches the updated contractor
-      const selected = get().selectedContractor;
-      if (selected?.id === id) {
-        await get().fetchContractorProfile(id);
-      }
+      const response = await contractorsApi.update(id, data);
+      const updated = response.data;
+      // Patch the affected rows in place instead of refetching the whole list
+      // after every edit. Server-side filters/sorts are re-applied on the next
+      // natural fetch (filter change, pagination, live refresh).
+      set((state) => ({
+        isLoading: false,
+        isFormOpen: false,
+        editingContractor: null,
+        contractors: updated
+          ? state.contractors.map((c) => (c.id === id ? { ...c, ...updated } : c))
+          : state.contractors,
+        selectedContractor:
+          state.selectedContractor?.id === id && updated
+            ? { ...state.selectedContractor, ...updated }
+            : state.selectedContractor,
+      }));
+      void get().fetchContractorList();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to update contractor";
       set({ isLoading: false, error: message });
@@ -205,9 +223,23 @@ export const useContractorStore = create<ContractorStore>((set, get) => ({
       await contractorsApi.delete(id);
       const newSelected = new Set(get().selectedContractorIds);
       newSelected.delete(id);
-      set({ isLoading: false, selectedContractorIds: newSelected });
-      await get().fetchContractors();
-      await get().fetchContractorList();
+      // Remove the row in place and adjust the local total — no full refetch.
+      set((state) => ({
+        isLoading: false,
+        selectedContractorIds: newSelected,
+        contractors: state.contractors.filter((c) => c.id !== id),
+        pagination: {
+          ...state.pagination,
+          total: Math.max(0, state.pagination.total - 1),
+        },
+        selectedContractor: state.selectedContractor?.id === id ? null : state.selectedContractor,
+      }));
+      // If the current page emptied out, step back a page and refetch.
+      if (get().contractors.length === 0 && get().pagination.page > 1) {
+        set({ pagination: { ...get().pagination, page: get().pagination.page - 1 } });
+        await get().fetchContractors();
+      }
+      void get().fetchContractorList();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to delete contractor";
       set({ isLoading: false, error: message });
@@ -222,8 +254,7 @@ export const useContractorStore = create<ContractorStore>((set, get) => ({
     try {
       await contractorsApi.bulkAction(Array.from(selectedContractorIds), action);
       set({ isLoading: false, selectedContractorIds: new Set<string>() });
-      await get().fetchContractors();
-      await get().fetchContractorList();
+      await Promise.all([get().fetchContractors(), get().fetchContractorList()]);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to perform bulk action";
       set({ isLoading: false, error: message });
@@ -313,25 +344,64 @@ export const useContractorStore = create<ContractorStore>((set, get) => ({
 
   // ─── Profile ───────────────────────────────────────────────────
 
+  // Fetch only the contractor itself — this is the fast path for opening a
+  // profile. Timesheet/fuel tab data loads lazily via `ensureProfileData`.
   fetchContractorProfile: async (id: string) => {
+    const previous = get().selectedContractor;
+    if (previous && previous.id !== id) {
+      // Switching contractors: drop the stale tab data immediately so no
+      // other contractor's timesheets/fuel can be shown while loading.
+      set({
+        selectedContractor: null,
+        profileDataLoadedFor: null,
+        profileDataLoadingFor: null,
+        timesheets: [],
+        timesheetPagination: { ...DEFAULT_PAGINATION },
+        fuelUsages: [],
+        fuelUsagePagination: { ...DEFAULT_PAGINATION },
+      });
+    }
     set({ isLoading: true, error: null });
     try {
       const response = await contractorsApi.getById(id);
       if (response.data) {
         set({ selectedContractor: response.data, isLoading: false });
+      } else {
+        set({ isLoading: false });
       }
-      // Also fetch timesheets and fuel usages for this contractor (fetch all for profile views)
-      await get().fetchTimesheets(id, { pageSize: 100 });
-      await get().fetchFuelUsages(id, { pageSize: 100 });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to fetch contractor profile";
       set({ isLoading: false, error: message });
     }
   },
 
+  // Load the profile's timesheet + fuel data once per contractor visit.
+  // Both requests run concurrently; a repeated call for the same id (loading
+  // or loaded) is a no-op. The "loaded" flag is set only after success so
+  // consumers can rely on it to know the data is actually present.
+  ensureProfileData: async (id: string) => {
+    const state = get();
+    if (state.profileDataLoadedFor === id || state.profileDataLoadingFor === id) return;
+    set({ profileDataLoadingFor: id });
+    try {
+      await Promise.all([
+        get().fetchTimesheets(id, { pageSize: 100 }),
+        get().fetchFuelUsages(id, { pageSize: 100 }),
+      ]);
+      set({ profileDataLoadedFor: id, profileDataLoadingFor: null });
+    } catch (err) {
+      // Allow a retry if either request failed.
+      set({ profileDataLoadingFor: null });
+      const message = err instanceof Error ? err.message : "Failed to fetch contractor profile data";
+      set({ error: message });
+    }
+  },
+
   clearSelectedContractor: () => {
     set({
       selectedContractor: null,
+      profileDataLoadedFor: null,
+      profileDataLoadingFor: null,
       timesheets: [],
       timesheetPagination: { ...DEFAULT_PAGINATION },
       fuelUsages: [],

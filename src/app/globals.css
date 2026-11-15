@@ -89,6 +89,22 @@
   --chart-3: oklch(0.508 0.118 165.612); /* emerald-700 */
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
+  /* Entity badge colors (approvals page) — light-mode values */
+  --entity-expense: oklch(0.637 0.237 25.331); /* red-500 */
+  --entity-timesheet: oklch(0.623 0.214 259.815); /* blue-500 */
+  --entity-fuel-usage: oklch(0.795 0.184 86.047); /* amber-500 */
+  --entity-cash-transaction: oklch(0.696 0.17 162.48); /* emerald-500 */
+  --entity-transfer: oklch(0.606 0.25 292.717); /* violet-500 */
+  --entity-attendance: oklch(0.715 0.143 215.221); /* cyan-500 */
+  --entity-asset-log: oklch(0.585 0.233 277.117); /* indigo-500 */
+  --entity-loan: oklch(0.586 0.253 17.585); /* rose-600 */
+  --entity-contractor-claim: oklch(0.51 0.096 186.391); /* teal-700 */
+  /* Asset status badge colors */
+  --asset-active: oklch(0.696 0.17 162.48); /* emerald-500 */
+  --asset-in-use: oklch(0.623 0.214 259.815); /* blue-500 */
+  --asset-under-repair: oklch(0.795 0.184 86.047); /* amber-500 */
+  --asset-sold: oklch(0.637 0.237 25.331); /* red-500 */
+  --asset-lost: oklch(0.554 0.016 285.938); /* stone-ish neutral */
   /* Sidebar: dark slate */
   --sidebar: oklch(0.208 0.042 265.755); /* slate-900 */
   --sidebar-foreground: oklch(0.929 0.006 264.542); /* slate-200 */
@@ -124,6 +140,21 @@
   --chart-3: oklch(0.508 0.118 165.612);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
+  /* Entity badge colors (approvals page) — lighter in dark mode for contrast */
+  --entity-expense: oklch(0.704 0.191 22.216); /* red-400 */
+  --entity-timesheet: oklch(0.707 0.165 254.624); /* blue-400 */
+  --entity-fuel-usage: oklch(0.828 0.189 84.429); /* amber-400 */
+  --entity-cash-transaction: oklch(0.696 0.17 162.48); /* emerald-500 */
+  --entity-transfer: oklch(0.702 0.183 293.541); /* violet-400 */
+  --entity-attendance: oklch(0.789 0.154 211.53); /* cyan-400 */
+  --entity-asset-log: oklch(0.673 0.182 276.935); /* indigo-400 */
+  --entity-loan: oklch(0.712 0.194 13.428); /* rose-400 */
+  --entity-contractor-claim: oklch(0.704 0.14 182.503); /* teal-400 */
+  --asset-active: oklch(0.696 0.17 162.48); /* emerald-500 */
+  --asset-in-use: oklch(0.707 0.165 254.624); /* blue-400 */
+  --asset-under-repair: oklch(0.828 0.189 84.429); /* amber-400 */
+  --asset-sold: oklch(0.704 0.191 22.216); /* red-400 */
+  --asset-lost: oklch(0.705 0.015 286.067); /* lighter neutral */
   /* Sidebar: even darker in dark mode */
   --sidebar: oklch(0.129 0.042 265.755); /* slate-950 */
   --sidebar-foreground: oklch(0.929 0.006 264.542);
@@ -148,6 +179,11 @@
 @layer utilities {
   .font-vazirmatn {
     font-family: var(--font-vazirmatn), sans-serif;
+  }
+
+  /* Dari locale: switch the whole UI to the Vazirmatn font (Arabic subset). */
+  html[lang='fa'] body {
+    font-family: var(--font-vazirmatn), var(--font-geist-sans), sans-serif;
   }
 
   .scrollbar-thin {

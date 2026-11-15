@@ -6,6 +6,7 @@ import { employeesApi } from "@/services/api";
 import { getToken } from "@/services/api";
 import { formatMinor, formatMajor } from "@/lib/money";
 import { toast } from "sonner";
+import { SimpleDataTable, type SimpleColumn } from "@/components/common/simple-data-table";
 import {
   Card,
   CardContent,
@@ -566,49 +567,53 @@ function WalletTransactionsTab() {
           </Button>
         </div>
 
-        {loading ? (
-          <div className="py-10">
-            <LoadingSpinner text="Loading transactions..." />
-          </div>
-        ) : rows.length === 0 ? (
-          <EmptyState
-            icon={Wallet}
-            title="No transactions"
-            description="No ledger entries match the current filters."
-          />
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Date</TableHead>
-                <TableHead>Wallet</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Amount</TableHead>
-                <TableHead>Note</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((t) => (
-                <TableRow key={t.id}>
-                  <TableCell className="whitespace-nowrap text-sm">{fmtDate(t.createdAt)}</TableCell>
-                  <TableCell className="font-medium">{t.wallet?.name ?? "—"}</TableCell>
-                  <TableCell>{TX_TYPE_LABELS[t.type] ?? t.type}</TableCell>
-                  <TableCell
-                    className={`font-mono font-semibold ${
-                      t.amount < 0 ? "text-red-600" : "text-green-600"
-                    }`}
-                  >
-                    {t.amount < 0 ? "−" : "+"}
-                    {formatMinor(Math.round(Math.abs(t.amount) * 100), t.wallet?.currency)}
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {t.note || (t.payrollId ? "Linked to payroll" : "—")}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
+        <SimpleDataTable
+          columns={[
+            {
+              key: "date",
+              header: "Date",
+              className: "whitespace-nowrap text-sm",
+              render: (t) => fmtDate(t.createdAt),
+            },
+            {
+              key: "wallet",
+              header: "Wallet",
+              className: "font-medium",
+              render: (t) => t.wallet?.name ?? "—",
+            },
+            {
+              key: "type",
+              header: "Type",
+              render: (t) => TX_TYPE_LABELS[t.type] ?? t.type,
+            },
+            {
+              key: "amount",
+              header: "Amount",
+              render: (t) => (
+                <span
+                  className={`font-mono font-semibold ${
+                    t.amount < 0 ? "text-red-600" : "text-green-600"
+                  }`}
+                >
+                  {t.amount < 0 ? "−" : "+"}
+                  {formatMinor(Math.round(Math.abs(t.amount) * 100), t.wallet?.currency)}
+                </span>
+              ),
+            },
+            {
+              key: "note",
+              header: "Note",
+              className: "text-sm text-muted-foreground",
+              render: (t) => t.note || (t.payrollId ? "Linked to payroll" : "—"),
+            },
+          ]}
+          rows={rows}
+          rowKey={(t) => t.id}
+          isLoading={loading}
+          emptyTitle="No transactions"
+          emptyDescription="No ledger entries match the current filters."
+          emptyIcon={Wallet}
+        />
 
         {total > 0 && (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -697,15 +702,58 @@ function WalletTransactionsDialog({
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (open && wallet) {
-      setLoading(true);
-      walletApi
-        .get(wallet.id)
-        .then((res) => setTxs(res.data?.transactions ?? []))
-        .catch(() => setTxs([]))
-        .finally(() => setLoading(false));
-    }
+    if (!open || !wallet) return;
+    const controller = new AbortController();
+    setLoading(true);
+    walletApi
+      .get(wallet.id)
+      .then((res) => {
+        // Ignore the response if the dialog was closed/reopened meanwhile.
+        if (controller.signal.aborted) return;
+        setTxs(res.data?.transactions ?? []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTxs([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [open, wallet]);
+
+  const txColumns: SimpleColumn<any>[] = [
+    {
+      key: "date",
+      header: "Date",
+      className: "whitespace-nowrap text-sm",
+      render: (t) => fmtDate(t.createdAt),
+    },
+    {
+      key: "type",
+      header: "Type",
+      render: (t) => TX_TYPE_LABELS[t.type] ?? t.type,
+    },
+    {
+      key: "amount",
+      header: "Amount",
+      render: (t) => (
+        <span
+          className={`font-mono font-semibold ${
+            t.amount < 0 ? "text-red-600" : "text-green-600"
+          }`}
+        >
+          {t.amount < 0 ? "−" : "+"}
+          {formatMinor(Math.round(Math.abs(t.amount) * 100), wallet?.currency)}
+        </span>
+      ),
+    },
+    {
+      key: "note",
+      header: "Note",
+      className: "text-sm text-muted-foreground",
+      render: (t) => t.note || (t.payrollId ? "Linked to payroll" : "—"),
+    },
+  ];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -719,51 +767,17 @@ function WalletTransactionsDialog({
             <span className="font-mono">{fmt(wallet.balance, wallet.currency)}</span>
           </p>
         )}
-        <div className="max-h-[60vh] overflow-auto">
-          {loading ? (
-            <div className="py-8">
-              <LoadingSpinner text="Loading transactions..." />
-            </div>
-          ) : txs.length === 0 ? (
-            <EmptyState
-              icon={Wallet}
-              title="No transactions"
-              description="No ledger entries for this wallet yet."
-            />
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Amount</TableHead>
-                  <TableHead>Note</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {txs.map((t) => (
-                  <TableRow key={t.id}>
-                    <TableCell className="whitespace-nowrap text-sm">
-                      {fmtDate(t.createdAt)}
-                    </TableCell>
-                    <TableCell>{TX_TYPE_LABELS[t.type] ?? t.type}</TableCell>
-                    <TableCell
-                      className={`font-mono font-semibold ${
-                        t.amount < 0 ? "text-red-600" : "text-green-600"
-                      }`}
-                    >
-                      {t.amount < 0 ? "−" : "+"}
-                      {formatMinor(Math.round(Math.abs(t.amount) * 100), wallet?.currency)}
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      {t.note || (t.payrollId ? "Linked to payroll" : "—")}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </div>
+        <SimpleDataTable
+          columns={txColumns}
+          rows={txs}
+          rowKey={(t) => t.id}
+          isLoading={loading}
+          emptyTitle="No transactions"
+          emptyDescription="No ledger entries for this wallet yet."
+          emptyIcon={Wallet}
+          virtualizeThreshold={60}
+          maxHeight={400}
+        />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Close

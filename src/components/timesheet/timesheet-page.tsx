@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LIVE_REFRESH_POLL_MS, LIVE_REFRESH_SLOW_POLL_MS } from "@/lib/live-refresh";
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -271,7 +272,7 @@ export function TimesheetPage() {
 
   // One initial load; `fetchOnMount: false` stops the live-refresh hook from
   // firing the same request a second time on mount.
-  useLiveRefresh(silentFetchData, 15_000, { fetchOnMount: false });
+  useLiveRefresh(silentFetchData, LIVE_REFRESH_POLL_MS, { fetchOnMount: false });
 
   useEffect(() => {
     void fetchData();
@@ -290,12 +291,13 @@ export function TimesheetPage() {
     void fetchMonthly(monthlyKey);
   }, [activeTab, monthlyKey, fetchMonthly]);
 
-  // Keep an open Daily Hours / Financial tab fresh without the 15s churn.
+  // Keep an open Daily Hours / Financial tab fresh without the standard
+  // polling churn — a slower cadence suffices for these heavy aggregations.
   useLiveRefresh(
     () => {
       if (activeTab !== 'timesheets') void fetchMonthly(monthlyKey);
     },
-    60_000,
+    LIVE_REFRESH_SLOW_POLL_MS,
     { fetchOnMount: false }
   );
 

@@ -138,8 +138,7 @@ export const useEmployeeStore = create<EmployeeStore>((set, get) => ({
     try {
       await employeesApi.create(data);
       set({ isLoading: false, isFormOpen: false, editingEmployee: null });
-      await get().fetchEmployees();
-      await get().fetchEmployeeList(); // Refresh dropdown list
+      await Promise.all([get().fetchEmployees(), get().fetchEmployeeList()]);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to create employee";
       set({ isLoading: false, error: message });
@@ -150,15 +149,24 @@ export const useEmployeeStore = create<EmployeeStore>((set, get) => ({
   updateEmployee: async (id: string, data: Partial<EmployeeFormData>) => {
     set({ isLoading: true, error: null });
     try {
-      await employeesApi.update(id, data);
-      set({ isLoading: false, isFormOpen: false, editingEmployee: null });
-      await get().fetchEmployees();
-      await get().fetchEmployeeList();
-      // Refresh selected employee profile if it matches the updated employee
-      const selected = get().selectedEmployee;
-      if (selected?.id === id) {
-        await get().fetchEmployeeProfile(id);
-      }
+      const response = await employeesApi.update(id, data);
+      const updated = response.data;
+      // Patch the affected rows in place instead of refetching the whole list
+      // after every edit. Server-side filters/sorts are re-applied on the next
+      // natural fetch (filter change, pagination, live refresh).
+      set((state) => ({
+        isLoading: false,
+        isFormOpen: false,
+        editingEmployee: null,
+        employees: updated
+          ? state.employees.map((e) => (e.id === id ? { ...e, ...updated } : e))
+          : state.employees,
+        selectedEmployee:
+          state.selectedEmployee?.id === id && updated
+            ? { ...state.selectedEmployee, ...updated }
+            : state.selectedEmployee,
+      }));
+      void get().fetchEmployeeList();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to update employee";
       set({ isLoading: false, error: message });
@@ -172,9 +180,23 @@ export const useEmployeeStore = create<EmployeeStore>((set, get) => ({
       await employeesApi.delete(id);
       const newSelected = new Set(get().selectedEmployeeIds);
       newSelected.delete(id);
-      set({ isLoading: false, selectedEmployeeIds: newSelected });
-      await get().fetchEmployees();
-      await get().fetchEmployeeList();
+      // Remove the row in place and adjust the local total — no full refetch.
+      set((state) => ({
+        isLoading: false,
+        selectedEmployeeIds: newSelected,
+        employees: state.employees.filter((e) => e.id !== id),
+        pagination: {
+          ...state.pagination,
+          total: Math.max(0, state.pagination.total - 1),
+        },
+        selectedEmployee: state.selectedEmployee?.id === id ? null : state.selectedEmployee,
+      }));
+      // If the current page emptied out, step back a page and refetch.
+      if (get().employees.length === 0 && get().pagination.page > 1) {
+        set({ pagination: { ...get().pagination, page: get().pagination.page - 1 } });
+        await get().fetchEmployees();
+      }
+      void get().fetchEmployeeList();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to delete employee";
       set({ isLoading: false, error: message });
@@ -189,8 +211,7 @@ export const useEmployeeStore = create<EmployeeStore>((set, get) => ({
     try {
       await employeesApi.bulkAction(Array.from(selectedEmployeeIds), action);
       set({ isLoading: false, selectedEmployeeIds: new Set<string>() });
-      await get().fetchEmployees();
-      await get().fetchEmployeeList();
+      await Promise.all([get().fetchEmployees(), get().fetchEmployeeList()]);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to perform bulk action";
       set({ isLoading: false, error: message });

@@ -235,9 +235,19 @@ export async function allocatePayment(input: AllocateInput) {
       );
     }
 
+    // Batch-load every referenced claim once instead of one findUnique per
+    // allocation inside the loop.
+    const claimIds = [...new Set(allocations.map((a) => a.claimId))];
+    const claimRows = claimIds.length
+      ? await tx.contractorClaim.findMany({ where: { id: { in: claimIds } } })
+      : [];
+    const claimMap = new Map<string, (typeof claimRows)[number]>(
+      claimRows.map((c) => [c.id, c])
+    );
+
     const results: Array<{ id: string }> = [];
     for (const a of allocations) {
-      const claim = await tx.contractorClaim.findUnique({ where: { id: a.claimId } });
+      const claim = claimMap.get(a.claimId);
       if (!claim) throw new PaymentError(`Claim ${a.claimId} not found`, 404);
       if (claim.contractorId !== payment.contractorId) {
         throw new PaymentError(
@@ -353,8 +363,17 @@ export async function reversePayment(input: {
 
     // 1. Unwind allocations.
     const allocations = await tx.paymentAllocation.findMany({ where: { paymentId } });
+    // Batch-load every referenced claim once instead of one findUnique per
+    // allocation inside the loop.
+    const allocClaimIds = [...new Set(allocations.map((a) => a.claimId))];
+    const allocClaims = allocClaimIds.length
+      ? await tx.contractorClaim.findMany({ where: { id: { in: allocClaimIds } } })
+      : [];
+    const allocClaimMap = new Map<string, (typeof allocClaims)[number]>(
+      allocClaims.map((c) => [c.id, c])
+    );
     for (const alloc of allocations) {
-      const claim = await tx.contractorClaim.findUnique({ where: { id: alloc.claimId } });
+      const claim = allocClaimMap.get(alloc.claimId);
       if (!claim) continue;
       const newPaid = round2(Math.max(0, claim.paidAmount - alloc.amount));
       await tx.contractorClaim.update({

@@ -108,22 +108,26 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        totalExpenses,
-        totalAmount,
-        averageAmount,
-        expensesThisMonth,
-        amountThisMonth,
-        expensesByCategory: expensesByCategoryFormatted,
-        monthlyTrend,
-        recentExpenses,
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          totalExpenses,
+          totalAmount,
+          averageAmount,
+          expensesThisMonth,
+          amountThisMonth,
+          expensesByCategory: expensesByCategoryFormatted,
+          monthlyTrend,
+          recentExpenses,
+        },
       },
-      headers: {
-        "Cache-Control": "private, max-age=15, must-revalidate",
-      },
-    });
+      {
+        headers: {
+          "Cache-Control": "private, max-age=15, must-revalidate",
+        },
+      }
+    );
   } catch (error) {
     console.error("Dashboard stats error:", error);
     return NextResponse.json(

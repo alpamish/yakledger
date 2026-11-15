@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { CheckCircle2, XCircle, Loader2, Inbox, ExternalLink } from 'lucide-react';
 import ExpenseDetailModal from '@/components/expense/expense-detail-modal';
@@ -47,16 +48,18 @@ const ENTITY_LABELS: Record<string, string> = {
   contractorClaim: 'Contractor Claim',
 };
 
+// Entity colors come from the design-token system (see globals.css:
+// --entity-*), so badges adapt to light/dark mode instead of hardcoding hex.
 const ENTITY_COLORS: Record<string, string> = {
-  expense: '#ef4444',
-  timesheet: '#3b82f6',
-  fuelUsage: '#f59e0b',
-  cashTransaction: '#10b981',
-  transfer: '#8b5cf6',
-  attendance: '#06b6d4',
-  assetLog: '#6366f1',
-  loan: '#e11d48',
-  contractorClaim: '#0f766e',
+  expense: 'var(--entity-expense)',
+  timesheet: 'var(--entity-timesheet)',
+  fuelUsage: 'var(--entity-fuel-usage)',
+  cashTransaction: 'var(--entity-cash-transaction)',
+  transfer: 'var(--entity-transfer)',
+  attendance: 'var(--entity-attendance)',
+  assetLog: 'var(--entity-asset-log)',
+  loan: 'var(--entity-loan)',
+  contractorClaim: 'var(--entity-contractor-claim)',
 };
 
 function formatAmount(value?: number): string {
@@ -65,6 +68,8 @@ function formatAmount(value?: number): string {
 }
 
 export function ApprovalsPage() {
+  const t = useTranslations('approvals');
+  const tCommon = useTranslations('common');
   const { canApprove, hasPermission } = usePermissions();
   const [status, setStatus] = useState<ApprovalStatus>('PENDING');
   const [entity, setEntity] = useState<string>('all');
@@ -92,11 +97,11 @@ export function ApprovalsPage() {
       setTotal(res.data?.total ?? 0);
       setTotalPages(res.data?.totalPages ?? 1);
     } catch {
-      toast.error('Failed to load approvals');
+      toast.error(t('toast.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [status, entity, page]);
+  }, [status, entity, page, t]);
 
   useEffect(() => {
     load();
@@ -115,32 +120,34 @@ export function ApprovalsPage() {
 
   const entityTabs = useMemo(() => {
     const tabs: { key: string; label: string; count: number }[] = [
-      { key: 'all', label: 'All', count: Object.values(counts).reduce((a, b) => a + b, 0) },
+      { key: 'all', label: t('entities.all'), count: Object.values(counts).reduce((a, b) => a + b, 0) },
     ];
     for (const key of ['expense', 'timesheet', 'fuelUsage', 'cashTransaction', 'transfer', 'attendance', 'assetLog', 'loan', 'contractorClaim']) {
-      tabs.push({ key, label: ENTITY_LABELS[key], count: counts[key] ?? 0 });
+      // Prefer the localized label; fall back to the English map if a key is missing.
+      const label = t.has(`entities.${key}`) ? t(`entities.${key}`) : (ENTITY_LABELS[key] ?? key);
+      tabs.push({ key, label, count: counts[key] ?? 0 });
     }
     return tabs;
-  }, [counts]);
+  }, [counts, t]);
 
-  const handleAction = async (item: ApprovalItem, action: 'approve' | 'reject') => {
+  const handleAction = useCallback(async (item: ApprovalItem, action: 'approve' | 'reject') => {
     setActingId(`${action}:${item.entity}:${item.id}`);
     try {
       if (action === 'approve') {
         await approvalsApi.approve(item.entity, item.id);
-        toast.success('Record approved');
+        toast.success(t('toast.approved'));
       } else {
         await approvalsApi.reject(item.entity, item.id);
-        toast.success('Record rejected');
+        toast.success(t('toast.rejected'));
       }
       load();
       emitRefresh();
     } catch {
-      toast.error(action === 'approve' ? 'Failed to approve record' : 'Failed to reject record');
+      toast.error(action === 'approve' ? t('toast.approveFailed') : t('toast.rejectFailed'));
     } finally {
       setActingId(null);
     }
-  };
+  }, [load, t]);
 
   const toggleSelect = (item: ApprovalItem) => {
     const key = `${item.entity}:${item.id}`;
@@ -172,12 +179,14 @@ export function ApprovalsPage() {
     try {
       const res = await approvalsApi.approveMany(bulkItems);
       const { approved, skipped } = res.data ?? { approved: 0, skipped: 0 };
-      toast.success(`${approved} approved${skipped > 0 ? `, ${skipped} skipped` : ''}`);
+      toast.success(
+        skipped > 0 ? t('toast.bulkApprovedSkipped', { approved, skipped }) : t('toast.bulkApproved', { approved }),
+      );
       setSelected(new Set());
       load();
       emitRefresh();
     } catch {
-      toast.error('Failed to approve selected records');
+      toast.error(t('toast.bulkApproveFailed'));
     } finally {
       setBulkApproving(false);
     }
@@ -194,21 +203,21 @@ export function ApprovalsPage() {
         setDetailExpense(res.data);
       } else {
         setDetailOpen(false);
-        toast.error('Expense not found');
+        toast.error(t('toast.expenseNotFound'));
       }
     } catch {
       setDetailOpen(false);
-      toast.error('Failed to load expense details');
+      toast.error(t('toast.expenseLoadFailed'));
     } finally {
       setDetailLoading(null);
     }
-  }, []);
+  }, [t]);
 
   if (!canApproveAny) {
     return (
       <div className="flex flex-col items-center justify-center h-64 text-center">
         <Inbox className="h-12 w-12 text-muted-foreground mb-4" />
-        <p className="text-muted-foreground">You do not have permission to approve records.</p>
+        <p className="text-muted-foreground">{t('noPermission')}</p>
       </div>
     );
   }
@@ -216,9 +225,9 @@ export function ApprovalsPage() {
   return (
     <div className="space-y-6 font-vazirmatn">
       <div>
-        <h1 className="text-2xl font-bold">Approvals</h1>
+        <h1 className="text-2xl font-bold">{t('title')}</h1>
         <p className="text-muted-foreground text-sm">
-          Review and approve pending records before they count toward totals.
+          {t('subtitle')}
         </p>
       </div>
 
@@ -242,12 +251,12 @@ export function ApprovalsPage() {
       <div className="flex items-center gap-2">
         <Select value={status} onValueChange={(v) => changeStatus(v as ApprovalStatus)}>
           <SelectTrigger className="w-[160px]">
-            <SelectValue placeholder="Status" />
+            <SelectValue placeholder={t('statusPlaceholder')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="PENDING">Pending</SelectItem>
-            <SelectItem value="APPROVED">Approved</SelectItem>
-            <SelectItem value="REJECTED">Rejected</SelectItem>
+            <SelectItem value="PENDING">{t('status.PENDING')}</SelectItem>
+            <SelectItem value="APPROVED">{t('status.APPROVED')}</SelectItem>
+            <SelectItem value="REJECTED">{t('status.REJECTED')}</SelectItem>
           </SelectContent>
         </Select>
         {status === 'PENDING' && (
@@ -259,16 +268,18 @@ export function ApprovalsPage() {
             disabled={selected.size === 0 || bulkApproving}
           >
             {bulkApproving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <CheckCircle2 className="h-3.5 w-3.5 mr-1" />}
-            Approve Selected ({selected.size})
+            {t('approveSelected', { count: selected.size })}
           </Button>
         )}
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>{status === 'PENDING' ? 'Awaiting Approval' : `${status.charAt(0) + status.slice(1).toLowerCase()} Records`}</CardTitle>
+          <CardTitle>
+            {status === 'PENDING' ? t('pendingTitle') : status === 'APPROVED' ? t('approvedTitle') : t('rejectedTitle')}
+          </CardTitle>
           <CardDescription>
-            {total} record{total === 1 ? '' : 's'}
+            {t('recordCount', { count: total })}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -281,7 +292,7 @@ export function ApprovalsPage() {
           ) : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <CheckCircle2 className="h-10 w-10 text-emerald-500 mb-3" />
-              <p className="text-muted-foreground">No records found.</p>
+              <p className="text-muted-foreground">{t('noRecords')}</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -296,14 +307,14 @@ export function ApprovalsPage() {
                         />
                       </TableHead>
                     )}
-                    <TableHead>Type</TableHead>
-                    <TableHead>Details</TableHead>
-                    <TableHead>Amount</TableHead>
-                    <TableHead>Hours</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Submitted By</TableHead>
-                    {status === 'REJECTED' && <TableHead>Note</TableHead>}
-                    {status === 'PENDING' && <TableHead className="text-right">Actions</TableHead>}
+                    <TableHead>{t('table.type')}</TableHead>
+                    <TableHead>{t('table.details')}</TableHead>
+                    <TableHead>{t('table.amount')}</TableHead>
+                    <TableHead>{t('table.hours')}</TableHead>
+                    <TableHead>{t('table.date')}</TableHead>
+                    <TableHead>{t('table.submittedBy')}</TableHead>
+                    {status === 'REJECTED' && <TableHead>{t('table.note')}</TableHead>}
+                    {status === 'PENDING' && <TableHead className="text-right">{t('table.actions')}</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -329,17 +340,20 @@ export function ApprovalsPage() {
                         <Badge
                           variant="outline"
                           className="gap-1"
-                          style={{ borderColor: `${ENTITY_COLORS[item.entity]}40`, color: ENTITY_COLORS[item.entity] }}
+                          style={{
+                            borderColor: `color-mix(in srgb, ${ENTITY_COLORS[item.entity]} 25%, transparent)`,
+                            color: ENTITY_COLORS[item.entity],
+                          }}
                         >
                           <span className="size-2 rounded-full inline-block" style={{ backgroundColor: ENTITY_COLORS[item.entity] }} />
-                          {ENTITY_LABELS[item.entity] ?? item.entity}
+                          {t.has(`entities.${item.entity}`) ? t(`entities.${item.entity}`) : (ENTITY_LABELS[item.entity] ?? item.entity)}
                         </Badge>
                       </TableCell>
                       <TableCell className="max-w-[300px] truncate">
                         {isLoading ? (
                           <span className="flex items-center gap-1.5 text-muted-foreground">
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            Loading...
+                            {tCommon('loading')}
                           </span>
                         ) : (
                           <span className="flex items-center gap-1.5">
@@ -360,12 +374,12 @@ export function ApprovalsPage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            className="text-emerald-600 hover:bg-emerald-50 border-emerald-600/30"
+                            className="text-primary hover:bg-primary/10 border-primary/30"
                             onClick={() => handleAction(item, 'approve')}
                             disabled={actingId === `approve:${item.entity}:${item.id}`}
                           >
                             {actingId === `approve:${item.entity}:${item.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                            Approve
+                            {tCommon('approve')}
                           </Button>
                           <Button
                             size="sm"
@@ -375,7 +389,7 @@ export function ApprovalsPage() {
                             disabled={actingId === `reject:${item.entity}:${item.id}`}
                           >
                             {actingId === `reject:${item.entity}:${item.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
-                            Reject
+                            {tCommon('reject')}
                           </Button>
                         </TableCell>
                       )}
@@ -390,7 +404,7 @@ export function ApprovalsPage() {
           {total > PAGE_SIZE && (
             <div className="flex items-center justify-between mt-4 text-xs text-muted-foreground">
               <span>
-                Showing {((page - 1) * PAGE_SIZE) + 1}–{Math.min(page * PAGE_SIZE, total)} of {total}
+                {t('showing', { from: (page - 1) * PAGE_SIZE + 1, to: Math.min(page * PAGE_SIZE, total), total })}
               </span>
               <div className="flex items-center gap-1">
                 <Button
@@ -400,7 +414,7 @@ export function ApprovalsPage() {
                   disabled={page <= 1 || loading}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                 >
-                  Previous
+                  {tCommon('previous')}
                 </Button>
                 <span className="px-2">
                   {page} / {totalPages}
@@ -412,7 +426,7 @@ export function ApprovalsPage() {
                   disabled={page >= totalPages || loading}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 >
-                  Next
+                  {tCommon('next')}
                 </Button>
               </div>
             </div>

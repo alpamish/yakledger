@@ -1,0 +1,102 @@
+{
+  "nav": {
+    "groups": {
+      "main": "اصلی",
+      "finance": "مالی",
+      "people": "کارمندان",
+      "operations": "عملیات",
+      "system": "سیستمی"
+    },
+    "items": {
+      "dashboard": "داشبورد",
+      "projectCost": "هزینه پروژه",
+      "expenses": "مصارف",
+      "employees": "کارمندان",
+      "payroll": "معاشات",
+      "wallets": "کیف پول ها",
+      "contractors": "پیمانکاران",
+      "timesheets": "ورق کار",
+      "fuelUsage": "مصرف سوخت",
+      "fuelStock": "ذخیره سوخت",
+      "machinery": "ماشین آلات",
+      "assets": "دارایی ها",
+      "inventory": "انبار",
+      "cashAdvance": "نقد و پیشکش",
+      "approvals": "تاییدیه ها",
+      "reports": "گزارشات",
+      "settings": "تنظیمات",
+      "users": "کاربران"
+    }
+  },
+  "header": {
+    "search": "جستجو...",
+    "searchAria": "جستجو",
+    "toggleTheme": "تغییر حالت روشن و تاریک",
+    "userMenu": "منوی کاربر",
+    "profile": "پروفایل",
+    "settings": "تنظیمات",
+    "logout": "خروج",
+    "language": "زبان"
+  },
+  "common": {
+    "loading": "بارگیری...",
+    "approve": "تایید",
+    "reject": "رد",
+    "previous": "قبلی",
+    "next": "بعدی",
+    "close": "بستن"
+  },
+  "approvals": {
+    "title": "تاییدیه ها",
+    "subtitle": "ریکوردهای در انتظار را قبل از محاسبه در مجموع بررسی و تایید کنید.",
+    "all": "همه",
+    "status": {
+      "PENDING": "در انتظار",
+      "APPROVED": "تایید شده",
+      "REJECTED": "رد شده"
+    },
+    "statusPlaceholder": "حالت",
+    "pendingTitle": "در انتظار تایید",
+    "approvedTitle": "ریکوردهای تایید شده",
+    "rejectedTitle": "ریکوردهای رد شده",
+    "recordCount": "{count, plural, =1 {۱ ریکورد} other {# ریکورد}}",
+    "noRecords": "ریکوردی یافت نشد.",
+    "noPermission": "شما اجازه تایید ریکوردها را ندارید.",
+    "approveSelected": "تایید انتخاب شده ها ({count})",
+    "showing": "نمایش {from}–{to} از {total}",
+    "table": {
+      "type": "نوعیت",
+      "details": "جزئیات",
+      "amount": "مبلغ",
+      "hours": "ساعت",
+      "date": "تاریخ",
+      "submittedBy": "ثبت کننده",
+      "note": "یادداشت",
+      "actions": "عملیات"
+    },
+    "entities": {
+      "all": "همه",
+      "expense": "مصرف",
+      "timesheet": "ورق کار",
+      "fuelUsage": "مصرف سوخت",
+      "cashTransaction": "معامله نقدی",
+      "transfer": "انتقال",
+      "attendance": "حاضری",
+      "assetLog": "ثبت دارایی",
+      "loan": "قرض",
+      "contractorClaim": "ادعای پیمانکار"
+    },
+    "toast": {
+      "approved": "ریکورد تایید شد",
+      "rejected": "ریکورد رد شد",
+      "approveFailed": "تایید ریکورد ناکام شد",
+      "rejectFailed": "رد ریکورد ناکام شد",
+      "bulkApproved": "{approved} تایید شد",
+      "bulkApprovedSkipped": "{approved} تایید شد، {skipped} صرف نظر شد",
+      "bulkApproveFailed": "تایید ریکوردهای انتخاب شده ناکام شد",
+      "expenseNotFound": "مصرف یافت نشد",
+      "expenseLoadFailed": "بارگیری جزئیات مصرف ناکام شد",
+      "loadFailed": "بارگیری تاییدیه ها ناکام شد"
+    }
+  }
+}

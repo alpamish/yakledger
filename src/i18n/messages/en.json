@@ -1,0 +1,102 @@
+{
+  "nav": {
+    "groups": {
+      "main": "Main",
+      "finance": "Finance",
+      "people": "People",
+      "operations": "Operations",
+      "system": "System"
+    },
+    "items": {
+      "dashboard": "Dashboard",
+      "projectCost": "Project Cost",
+      "expenses": "Expenses",
+      "employees": "Employees",
+      "payroll": "Payroll",
+      "wallets": "Wallets",
+      "contractors": "Contractors",
+      "timesheets": "Timesheets",
+      "fuelUsage": "Fuel Usage",
+      "fuelStock": "Fuel Stock",
+      "machinery": "Machinery",
+      "assets": "Assets",
+      "inventory": "Inventory",
+      "cashAdvance": "Cash & Advances",
+      "approvals": "Approvals",
+      "reports": "Reports",
+      "settings": "Settings",
+      "users": "Users"
+    }
+  },
+  "header": {
+    "search": "Search...",
+    "searchAria": "Search",
+    "toggleTheme": "Toggle theme",
+    "userMenu": "User menu",
+    "profile": "Profile",
+    "settings": "Settings",
+    "logout": "Log out",
+    "language": "Language"
+  },
+  "common": {
+    "loading": "Loading...",
+    "approve": "Approve",
+    "reject": "Reject",
+    "previous": "Previous",
+    "next": "Next",
+    "close": "Close"
+  },
+  "approvals": {
+    "title": "Approvals",
+    "subtitle": "Review and approve pending records before they count toward totals.",
+    "all": "All",
+    "status": {
+      "PENDING": "Pending",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected"
+    },
+    "statusPlaceholder": "Status",
+    "pendingTitle": "Awaiting Approval",
+    "approvedTitle": "Approved Records",
+    "rejectedTitle": "Rejected Records",
+    "recordCount": "{count, plural, =1 {1 record} other {# records}}",
+    "noRecords": "No records found.",
+    "noPermission": "You do not have permission to approve records.",
+    "approveSelected": "Approve Selected ({count})",
+    "showing": "Showing {from}–{to} of {total}",
+    "table": {
+      "type": "Type",
+      "details": "Details",
+      "amount": "Amount",
+      "hours": "Hours",
+      "date": "Date",
+      "submittedBy": "Submitted By",
+      "note": "Note",
+      "actions": "Actions"
+    },
+    "entities": {
+      "all": "All",
+      "expense": "Expense",
+      "timesheet": "Timesheet",
+      "fuelUsage": "Fuel Usage",
+      "cashTransaction": "Cash Transaction",
+      "transfer": "Transfer",
+      "attendance": "Attendance",
+      "assetLog": "Asset Log",
+      "loan": "Loan",
+      "contractorClaim": "Contractor Claim"
+    },
+    "toast": {
+      "approved": "Record approved",
+      "rejected": "Record rejected",
+      "approveFailed": "Failed to approve record",
+      "rejectFailed": "Failed to reject record",
+      "bulkApproved": "{approved} approved",
+      "bulkApprovedSkipped": "{approved} approved, {skipped} skipped",
+      "bulkApproveFailed": "Failed to approve selected records",
+      "expenseNotFound": "Expense not found",
+      "expenseLoadFailed": "Failed to load expense details",
+      "loadFailed": "Failed to load approvals"
+    }
+  }
+}

@@ -239,19 +239,23 @@ export async function GET(request: NextRequest) {
 
     const totalPages = Math.ceil(total / pageSize);
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        data: expenses,
-        total,
-        page,
-        pageSize,
-        totalPages,
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          data: expenses,
+          total,
+          page,
+          pageSize,
+          totalPages,
+        },
       },
-      headers: {
-        "Cache-Control": "private, max-age=10, must-revalidate",
-      },
-    });
+      {
+        headers: {
+          "Cache-Control": "private, max-age=10, must-revalidate",
+        },
+      }
+    );
   } catch (error) {
     console.error("Get expenses error:", error);
     return NextResponse.json(

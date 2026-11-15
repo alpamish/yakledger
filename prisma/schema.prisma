@@ -353,6 +353,9 @@ model Payroll {
   status             String                         @default("DRAFT")
   // STANDARD | FINAL_SETTLEMENT
   type               String                         @default("STANDARD")
+  // Month base used for salary proration this run: 28 or 30 days. Extra
+  // worked days beyond the base are paid via PayrollLine.extraDaysPayMinor.
+  daysPerMonth       Int                            @default(30)
   // Sum of posted PayrollPayment.amountMinor (integer minor units).
   totalPaidMinor     Int                            @default(0)
   notes              String?
@@ -497,6 +500,10 @@ model PayrollLine {
   baseSalaryMinor                  Int       @default(0)
   currency                         String    @default("AFN")
   attendanceDays                   Float     @default(0)
+  // Days worked beyond the payroll's daysPerMonth base (from approved
+  // attendance), paid via extraDaysPayMinor (auto-suggested, HR-editable).
+  extraDays                        Float     @default(0)
+  extraDaysPayMinor                Int       @default(0)
   workDays                         Int       @default(0)
   overtimeHours                    Float     @default(0)
   overtimePayMinor                 Int       @default(0)
@@ -784,11 +791,19 @@ model ContractorContract {
   // Free-text project reference (no Project model exists yet; kept consistent
   // with EmployeeContract.project / Asset.project conventions).
   projectName                String?
+  // BUILDING | ROAD_CONSTRUCTION | CIVIL_ENGINEERING | GROUND | CONCRETE_WORKS |
+  // STEEL_FIXING | SPECIALIZED_WORKS | OFFICE_LEASE | HOUSE_LEASE | LAND_LEASE |
+  // CAR_LEASE | VEHICLE_LEASE | MACHINERY_HIRE | VEHICLE_HIRE |
+  // TRANSPORTATION | LABOR | MATERIAL_SUPPLY | SERVICES | MIXED
   contractType               String                @default("MACHINERY_HIRE")
   value                      Float                 @default(0)
   startDate                  DateTime
   endDate                    DateTime?
   paymentTerms               String?
+  // Recurring payment cadence for lease/progress contracts (ONE_TIME = today's
+  // per-claim billing). cycleAmount is the fixed recurring amount (optional).
+  paymentCycle               String                @default("ONE_TIME") // ONE_TIME | MONTHLY | ANNUAL
+  cycleAmount                Float?
   retentionPercent           Float                 @default(0)
   advanceAllowed             Boolean               @default(true)
   workHoursPerDay            Int                   @default(9)
@@ -811,6 +826,7 @@ model ContractorContract {
   variations                 ContractVariation[]
   timesheets                 Timesheet[]
   claims                     ContractorClaim[]
+  scheduleItems              ContractScheduleItem[]
   machineryAssignments       MachineryAssignment[]
   machineryDailyLogs         MachineryDailyLog[]
 
@@ -869,6 +885,29 @@ model ContractVariation {
   @@index([contractId, status])
 }
 
+// Recurring payment schedule for contracts with a MONTHLY/ANNUAL payment
+// cycle (e.g. house construction progress, land lease). Items are generated
+// when the contract activates and are fulfilled exclusively through claims —
+// claimId links the billing claim; no separate ledger path exists.
+model ContractScheduleItem {
+  id          String             @id @default(cuid())
+  contractId  String
+  dueDate     DateTime
+  // "2026-05" for monthly, "2026" for annual — one item per period, ever.
+  periodLabel String
+  // Amount at generation time (from contract.cycleAmount); billed items keep
+  // this snapshot even if the contract's cycleAmount changes later.
+  amount      Float
+  claimId     String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  contract    ContractorContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  claim       ContractorClaim?   @relation(fields: [claimId], references: [id], onDelete: SetNull)
+
+  @@unique([contractId, periodLabel])
+  @@index([contractId, dueDate])
+}
+
 // ─── Phase 4: Claims, advances, payments, ledger ────────────────────────────
 
 model ContractorClaim {
@@ -912,10 +951,14 @@ model ContractorClaim {
   retentionReleases    RetentionRelease[]
   advanceRecoveries    AdvanceRecovery[]
   allocations          PaymentAllocation[]
+  scheduleItems        ContractScheduleItem[]
 
   @@index([contractorId])
   @@index([contractId])
   @@index([status])
+  // Hot report path: outstanding claims + payable aging filter by
+  // contractor + status and order by periodEnd.
+  @@index([contractorId, status, periodEnd])
   @@index([approvalStatus, createdBy])
 }
 
@@ -1551,6 +1594,8 @@ model WalletTransaction {
   expense   Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
 
   @@index([walletId])
+  // Ledger/history reads filter by wallet and order by createdAt.
+  @@index([walletId, createdAt])
   @@index([type])
   @@index([payrollId])
   @@index([expenseId])

@@ -79,7 +79,7 @@ export function AssetDetailPage() {
     );
   }
 
-  const statusColor = ASSET_STATUS_COLORS[asset.status as keyof typeof ASSET_STATUS_COLORS] || '#78716c';
+  const statusColor = ASSET_STATUS_COLORS[asset.status as keyof typeof ASSET_STATUS_COLORS] || 'var(--asset-lost)';
 
   return (
     <div className="space-y-6">
@@ -121,7 +121,7 @@ export function AssetDetailPage() {
             <Badge
               variant="outline"
               className="border-0 text-base"
-              style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+              style={{ backgroundColor: `color-mix(in srgb, ${statusColor} 12%, transparent)`, color: statusColor }}
             >
               {ASSET_STATUS_LABELS[asset.status] || asset.status}
             </Badge>

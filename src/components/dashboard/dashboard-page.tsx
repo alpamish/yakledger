@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { LIVE_REFRESH_POLL_MS } from "@/lib/live-refresh";
 import { useExpenseStore } from '@/hooks/use-expense-store';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useLiveRefresh } from '@/hooks/use-live-refresh';
@@ -206,7 +207,7 @@ export function DashboardPage() {
   useLiveRefresh(() => {
     if (canViewDashboard) fetchDashboard();
     loadPayrollSummary();
-  }, 30_000);
+  }, LIVE_REFRESH_POLL_MS);
 
   if (!canView('dashboard')) return null;
 

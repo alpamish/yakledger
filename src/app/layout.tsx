@@ -4,6 +4,7 @@ import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { QueryProvider } from "@/components/query-provider";
+import { LocaleProvider } from "@/i18n/locale-provider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -46,9 +47,11 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} ${vazirmatn.variable} antialiased bg-background text-foreground`}
       >
         <ThemeProvider>
-          <QueryProvider>
-            {children}
-          </QueryProvider>
+          <LocaleProvider>
+            <QueryProvider>
+              {children}
+            </QueryProvider>
+          </LocaleProvider>
           <Toaster />
         </ThemeProvider>
       </body>

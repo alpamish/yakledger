@@ -424,10 +424,12 @@ export const ASSET_CATEGORY_COLORS: Record<AssetCategory, string> = {
   OTHER: '#78716c',
 };
 
+// Status colors come from the design-token system (globals.css: --asset-*)
+// so badges adapt to light/dark mode.
 export const ASSET_STATUS_COLORS: Record<AssetStatus, string> = {
-  ACTIVE: '#10b981',
-  IN_USE: '#3b82f6',
-  UNDER_REPAIR: '#f59e0b',
-  SOLD: '#ef4444',
-  LOST: '#78716c',
+  ACTIVE: 'var(--asset-active)',
+  IN_USE: 'var(--asset-in-use)',
+  UNDER_REPAIR: 'var(--asset-under-repair)',
+  SOLD: 'var(--asset-sold)',
+  LOST: 'var(--asset-lost)',
 };

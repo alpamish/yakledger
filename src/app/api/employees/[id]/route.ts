@@ -93,35 +93,35 @@ export async function GET(
       );
     }
 
-    // Calculate totals
+    // Calculate totals: one concurrent batch (a single grouped aggregate
+    // covers paidTo, salary, and rewards instead of three overlapping scans).
+    const [totalExpensesPaidBy, paidToByCategory, overtimeAgg] = await Promise.all([
+      db.expense.aggregate({
+        where: { ...expenseScope, paidById: id },
+        _sum: { amount: true },
+      }),
+      db.expense.groupBy({
+        by: ["category"],
+        where: { ...expenseScope, paidToId: id },
+        _sum: { amount: true },
+      }),
+      db.attendance.aggregate({
+        where: withScope(
+          { employeeId: id },
+          attendanceScope
+        ),
+        _sum: { overtimeHours: true },
+      }),
+    ]);
 
-    const totalExpensesPaidBy = await db.expense.aggregate({
-      where: { ...expenseScope, paidById: id },
-      _sum: { amount: true },
-    });
+    const totalExpensesPaidTo = paidToByCategory.reduce((sum, row) => sum + (row._sum.amount ?? 0), 0);
+    const totalSalaryPaid = paidToByCategory
+      .filter((row) => row.category === "SALARY")
+      .reduce((sum, row) => sum + (row._sum.amount ?? 0), 0);
+    const totalRewards = paidToByCategory
+      .filter((row) => row.category === "REWARD" || row.category === "BONUS")
+      .reduce((sum, row) => sum + (row._sum.amount ?? 0), 0);
 
-    const totalExpensesPaidTo = await db.expense.aggregate({
-      where: { ...expenseScope, paidToId: id },
-      _sum: { amount: true },
-    });
-
-    const totalSalaryPaid = await db.expense.aggregate({
-      where: { ...expenseScope, paidToId: id, category: "SALARY" },
-      _sum: { amount: true },
-    });
-
-    const totalRewards = await db.expense.aggregate({
-      where: { ...expenseScope, paidToId: id, category: { in: ["REWARD", "BONUS"] } },
-      _sum: { amount: true },
-    });
-
-    const overtimeAgg = await db.attendance.aggregate({
-      where: withScope(
-        { employeeId: id },
-        attendanceScope
-      ),
-      _sum: { overtimeHours: true },
-    });
     const totalOvertimeHours = overtimeAgg._sum.overtimeHours ?? 0;
     const workHoursPerDay = employee.workHoursPerDay ?? 9;
     const overtimeRate = employee.overtimeRate ?? 1.25;

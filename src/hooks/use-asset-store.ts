@@ -206,9 +206,18 @@ export const useAssetStore = create<AssetStore>((set, get) => ({
   updateAsset: async (id: string, data: Partial<AssetFormData>) => {
     set({ isLoading: true, error: null });
     try {
-      await assetsApi.update(id, data);
-      set({ isLoading: false, activeView: "list" });
-      await get().fetchAssets();
+      const response = await assetsApi.update(id, data);
+      const updated = response.data;
+      // Patch the affected row in place instead of refetching the whole list
+      // after every edit. Server-side filters/sorts are re-applied on the next
+      // natural fetch (filter change, pagination, live refresh).
+      set((state) => ({
+        isLoading: false,
+        activeView: "list",
+        assets: updated
+          ? state.assets.map((a) => (a.id === id ? { ...a, ...updated } : a))
+          : state.assets,
+      }));
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to update asset";
       set({ isLoading: false, error: message });
@@ -220,8 +229,20 @@ export const useAssetStore = create<AssetStore>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       await assetsApi.delete(id);
-      set({ isLoading: false });
-      await get().fetchAssets();
+      // Remove the row in place and adjust the local total — no full refetch.
+      set((state) => ({
+        isLoading: false,
+        assets: state.assets.filter((a) => a.id !== id),
+        assetPagination: {
+          ...state.assetPagination,
+          total: Math.max(0, state.assetPagination.total - 1),
+        },
+      }));
+      // If the current page emptied out, step back a page and refetch.
+      if (get().assets.length === 0 && get().assetPagination.page > 1) {
+        set({ assetPagination: { ...get().assetPagination, page: get().assetPagination.page - 1 } });
+        await get().fetchAssets();
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to delete asset";
       set({ isLoading: false, error: message });

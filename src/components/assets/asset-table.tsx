@@ -99,12 +99,12 @@ export function AssetTable({ data, onEdit, onDelete, onView }: AssetTableProps) 
   const currentPage = pagination.page;
 
   const getStatusBadge = (status: string) => {
-    const color = ASSET_STATUS_COLORS[status as keyof typeof ASSET_STATUS_COLORS] || '#78716c';
+    const color = ASSET_STATUS_COLORS[status as keyof typeof ASSET_STATUS_COLORS] || 'var(--asset-lost)';
     return (
       <Badge
         variant="outline"
         className="border-0"
-        style={{ backgroundColor: `${color}20`, color }}
+        style={{ backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)`, color }}
       >
         {ASSET_STATUS_LABELS[status as keyof typeof ASSET_STATUS_LABELS] || status}
       </Badge>

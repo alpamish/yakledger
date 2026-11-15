@@ -111,9 +111,19 @@ export const useMachineryStore = create<MachineryStore>((set, get) => ({
   updateMachinery: async (id: string, data: Partial<MachineryFormData>) => {
     set({ isLoading: true, error: null });
     try {
-      await machineryApi.update(id, data);
-      set({ isLoading: false, isFormOpen: false, editingMachinery: null });
-      await get().fetchMachinery();
+      const res = await machineryApi.update(id, data);
+      const updated = res.data;
+      // Patch the affected row in place instead of refetching the whole list
+      // after every edit. Server-side filters/sorts are re-applied on the next
+      // natural fetch (filter change, pagination, live refresh).
+      set((state) => ({
+        isLoading: false,
+        isFormOpen: false,
+        editingMachinery: null,
+        machinery: updated
+          ? state.machinery.map((m) => (m.id === id ? { ...m, ...updated } : m))
+          : state.machinery,
+      }));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to update machinery';
       set({ isLoading: false, error: message });
@@ -127,8 +137,21 @@ export const useMachineryStore = create<MachineryStore>((set, get) => ({
       await machineryApi.delete(id);
       const newSelected = new Set(get().selectedIds);
       newSelected.delete(id);
-      set({ isLoading: false, selectedIds: newSelected });
-      await get().fetchMachinery();
+      // Remove the row in place and adjust the local total — no full refetch.
+      set((state) => ({
+        isLoading: false,
+        selectedIds: newSelected,
+        machinery: state.machinery.filter((m) => m.id !== id),
+        pagination: {
+          ...state.pagination,
+          total: Math.max(0, state.pagination.total - 1),
+        },
+      }));
+      // If the current page emptied out, step back a page and refetch.
+      if (get().machinery.length === 0 && get().pagination.page > 1) {
+        set({ pagination: { ...get().pagination, page: get().pagination.page - 1 } });
+        await get().fetchMachinery();
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to delete machinery';
       set({ isLoading: false, error: message });

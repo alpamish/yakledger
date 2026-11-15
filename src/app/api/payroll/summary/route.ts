@@ -22,19 +22,35 @@ export async function GET(request: NextRequest) {
       where.employeeId = { in: scopedEmployeeIds };
     }
 
-    const rows = await db.payroll.findMany({
-      where,
-      select: {
-        totalPaidMinor: true,
-        lines: { select: { netPayMinor: true } },
-      },
-    });
+    // Lightweight scalar projection + one grouped line aggregate, instead of
+    // loading every matching payroll with its full line rows.
+    const [rows, lineSums] = await Promise.all([
+      db.payroll.findMany({
+        where,
+        select: {
+          id: true,
+          status: true,
+          totalPaidMinor: true,
+        },
+      }),
+      db.payrollLine.groupBy({
+        by: ["payrollId"],
+        where: { payroll: where },
+        _sum: { netPayMinor: true },
+      }),
+    ]);
+
+    const netPayByPayroll = new Map<string, number>(
+      (lineSums as Array<{ payrollId: string; _sum: { netPayMinor: number | null } }>).map(
+        (l): [string, number] => [l.payrollId, l._sum.netPayMinor ?? 0]
+      )
+    );
 
     let outstandingSalaryMinor = 0;
     let unpaidPayrolls = 0;
-    for (const p of rows) {
+    for (const p of rows as Array<{ id: string; status: string; totalPaidMinor: number }>) {
       const remaining = Math.max(
-        (p.lines[0]?.netPayMinor ?? 0) - p.totalPaidMinor,
+        (netPayByPayroll.get(p.id) ?? 0) - p.totalPaidMinor,
         0
       );
       if (remaining > 0) {

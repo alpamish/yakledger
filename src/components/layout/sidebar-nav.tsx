@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/sidebar';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { usePermissions } from '@/hooks/use-permissions';
+import { useTranslations } from 'next-intl';
 import Image from 'next/image';
 
 export type NavSection = 'dashboard' | 'projectCost' | 'expenses' | 'employees' | 'payroll' | 'wallets' | 'contractors' | 'timesheets' | 'fuelUsage' | 'fuelStock' | 'machinery' | 'reports' | 'cashAdvance' | 'approvals' | 'settings' | 'assets' | 'inventory' | 'users';
@@ -96,6 +97,7 @@ export function SidebarNav({
   userEmail = 'demo@yakhshiledger.com',
 }: SidebarNavProps) {
   const { hasPermission } = usePermissions();
+  const tNav = useTranslations('nav');
   const initials = userName
     .split(' ')
     .map((n) => n[0])
@@ -152,33 +154,36 @@ export function SidebarNav({
           return (
             <SidebarGroup key={group.key}>
               <SidebarGroupLabel className="text-sidebar-foreground/50">
-                {group.label}
+                {tNav(`groups.${group.key}`)}
               </SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {items.map((item) => (
-                    <SidebarMenuItem key={item.id}>
-                      <SidebarMenuButton
-                        isActive={activeSection === item.id}
-                        onClick={() => onSectionChange(item.id)}
-                        tooltip={item.label}
-                        className={
-                          activeSection === item.id
-                            ? 'bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 hover:text-emerald-400 font-medium'
-                            : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground'
-                        }
-                      >
-                        <item.icon
+                  {items.map((item) => {
+                    const itemLabel = tNav(`items.${item.id}`);
+                    return (
+                      <SidebarMenuItem key={item.id}>
+                        <SidebarMenuButton
+                          isActive={activeSection === item.id}
+                          onClick={() => onSectionChange(item.id)}
+                          tooltip={itemLabel}
                           className={
                             activeSection === item.id
-                              ? 'text-emerald-400'
-                              : 'text-sidebar-foreground/50'
+                              ? 'bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 hover:text-emerald-400 font-medium'
+                              : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground'
                           }
-                        />
-                        <span>{item.label}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  ))}
+                        >
+                          <item.icon
+                            className={
+                              activeSection === item.id
+                                ? 'text-emerald-400'
+                                : 'text-sidebar-foreground/50'
+                            }
+                          />
+                          <span>{itemLabel}</span>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    );
+                  })}
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>

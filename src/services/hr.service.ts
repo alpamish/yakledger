@@ -303,8 +303,13 @@ export async function generatePayroll(params: {
    * against their debt in this payroll. Defaults to false — reimbursements
    * happen outside payroll unless HR chooses to include them. */
   deductExpenses?: boolean;
-  /** Number of days the employee worked in this period. Auto-calculated from hireDate if omitted. */
+  /** Number of days the employee worked in this period. Auto-calculated from hireDate if omitted.
+   * Capped at daysPerMonth for base-salary proration; worked days beyond the base
+   * become PayrollLine.extraDays, paid via extraDaysPayMinor. */
   workDays?: number;
+  /** Month base for salary proration: 28 or 30 days (default 30). Stored on the
+   * payroll so edit/recalc paths reuse the same divisor. */
+  daysPerMonth?: number;
   /** Payroll type: a FINAL_SETTLEMENT covers the window up to termination. */
   type?: "STANDARD" | "FINAL_SETTLEMENT";
 }): Promise<{ payroll: any; created: boolean }> {
@@ -334,6 +339,9 @@ export async function generatePayroll(params: {
   const salary = await getEmployeeSalaryAtDate(params.employeeId, periodEnd);
   if (!salary) throw new Error("No salary found for employee in this period");
 
+  // Month base for proration (28 or 30). Anything else falls back to 30.
+  const daysPerMonth = params.daysPerMonth === 28 ? 28 : 30;
+
   // Auto-calculate workDays from the employment window if not provided.
   // Salary starts at the hire date and stops at the termination date
   // (Plan-payroll.pdf §1 "Attendance & Hiring/Termination"), so the same
@@ -354,11 +362,16 @@ export async function generatePayroll(params: {
         termination && termination < periodEnd ? termination : periodEnd;
       const startDay =
         employee.hireDate > periodStart ? employee.hireDate.getDate() : 1;
-      workDays = Math.min(lastDay.getDate() - startDay + 1, totalDays, 30);
+      workDays = Math.min(lastDay.getDate() - startDay + 1, totalDays, daysPerMonth);
       workDays = Math.max(workDays, 0);
     } else {
-      workDays = 30; // fallback
+      workDays = daysPerMonth; // fallback
     }
+  } else {
+    // Base salary never exceeds one full month at the chosen base; days worked
+    // beyond the base are compensated as extra-day pay instead.
+    workDays = Math.min(workDays, daysPerMonth);
+    workDays = Math.max(workDays, 0);
   }
 
   const attendance = await db.attendance.aggregate({
@@ -390,11 +403,17 @@ export async function generatePayroll(params: {
   const attendanceDays = attendance._count._all + halfDays * 0.5;
   const overtimeHours = overtime._sum.overtimeHours ?? 0;
 
-  // Pro-rate base salary based on workDays (out of 30)
-  const baseSalaryMinor = Math.round(salary.amountMinor * workDays / 30);
+  // Days worked beyond the month base (e.g. 30 attended days on a 28-day
+  // base) are paid on top of the prorated salary. The amount is auto-suggested
+  // at the plain daily rate; HR can edit it before approval.
+  const extraDays = Math.max(0, attendanceDays - daysPerMonth);
+  const extraDaysPayMinor = Math.round(salary.amountMinor / daysPerMonth * extraDays);
+
+  // Pro-rate base salary based on workDays (out of daysPerMonth)
+  const baseSalaryMinor = Math.round(salary.amountMinor * workDays / daysPerMonth);
   // Overtime rate uses full monthly salary for fair calculation
   const { rate, paidDailyHours } = await employeePayrollParams(params.employeeId);
-  const hourlyMinor = Math.round(salary.amountMinor / 30 / paidDailyHours);
+  const hourlyMinor = Math.round(salary.amountMinor / daysPerMonth / paidDailyHours);
   const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
 
   const allowancesMinor = params.allowancesMinor ?? 0;
@@ -408,6 +427,7 @@ export async function generatePayroll(params: {
   const grossPayMinor =
     baseSalaryMinor +
     overtimePayMinor +
+    extraDaysPayMinor +
     allowancesMinor +
     bonusesMinor -
     deductionsMinor +
@@ -443,6 +463,7 @@ export async function generatePayroll(params: {
       currency: salary.currency,
       status: "DRAFT",
       type: params.type ?? "STANDARD",
+      daysPerMonth,
       walletId: params.walletId ?? null,
       createdById: params.createdById,
       lines: {
@@ -451,6 +472,8 @@ export async function generatePayroll(params: {
           baseSalaryMinor,
           currency: salary.currency,
           attendanceDays,
+          extraDays,
+          extraDaysPayMinor,
           workDays,
           overtimeHours,
           overtimePayMinor,
@@ -656,12 +679,16 @@ export async function computePayrollFigures(
   opts?: { deductExpenses?: boolean }
 ) {
   // Prior approved payrolls (any period before this one): gross earned vs
-  // what of it has already been settled through payroll payments.
+  // what of it has already been settled through payroll payments. Ordering is
+  // by period *start* — payrolls are often generated as touching periods where
+  // one ends on the day the next starts (e.g. 23 Aug–23 Sep, 23 Sep–23 Oct), so
+  // keying on `periodEnd < periodStart` would silently drop the immediately
+  // preceding payroll. Payment allocation uses the same chronological order.
   const priorPayrolls = await db.payroll.findMany({
     where: {
       employeeId,
       status: { in: [...ALLOCATING_PAYROLL_STATUSES] },
-      periodEnd: { lt: periodStart },
+      periodStart: { lt: periodStart },
     },
     select: {
       totalPaidMinor: true,
@@ -882,6 +909,7 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
     payroll.employeeId,
     payroll.periodStart,
     payroll.periodEnd,
+    payroll.daysPerMonth || 30,
     { ...line, ...adj }
   );
 
@@ -987,6 +1015,8 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
             where: { id: line.id },
             data: {
               attendanceDays: att.attendanceDays,
+              extraDays: att.extraDays,
+              extraDaysPayMinor: att.extraDaysPayMinor,
               overtimeHours: att.overtimeHours,
               overtimePayMinor: att.overtimePayMinor,
               grossPayMinor: att.grossPayMinor,
@@ -1045,7 +1075,7 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
   // Approving an earlier payroll (re-)establishes its open balance, which any
   // later approved payroll already embedded — refresh those figures so the
   // carry-forward matches the new reality.
-  await repriceLaterPayrolls(employeeId, payroll.periodEnd, approvedById);
+  await repriceLaterPayrolls(employeeId, payroll.periodStart, approvedById);
 
   return db.payroll.findUnique({
     where: { id: payrollId },
@@ -1301,11 +1331,12 @@ export async function recordPayrollPayment(
 
   // Later open payrolls embedded the carry-forward of whatever this payment
   // just settled (e.g. the June salary carried into an approved July payroll):
-  // refresh their figures so the settled period is not owed twice.
-  const earliestSettledEnd = new Date(
-    Math.min(...allocations.map((a) => a.payroll.periodEnd.getTime()))
+  // refresh their figures so the settled period is not owed twice. The anchor
+  // is the earliest settled period's start, matching the carry-forward rule.
+  const earliestSettledStart = new Date(
+    Math.min(...allocations.map((a) => a.payroll.periodStart.getTime()))
   );
-  await repriceLaterPayrolls(employeeId, earliestSettledEnd, paidById);
+  await repriceLaterPayrolls(employeeId, earliestSettledStart, paidById);
 
   await walletService.recomputeBalance(employeeId);
 
@@ -1342,14 +1373,14 @@ export async function recordPayrollPayment(
  */
 async function repriceLaterPayrolls(
   employeeId: string,
-  afterPeriodEnd: Date,
+  afterPeriodStart: Date,
   userId: string
 ) {
   const later = await db.payroll.findMany({
     where: {
       employeeId,
       status: { in: ["APPROVED", "PARTIALLY_PAID"] },
-      periodStart: { gt: afterPeriodEnd },
+      periodStart: { gt: afterPeriodStart },
     },
     include: { lines: true },
     orderBy: { periodStart: "asc" },
@@ -1420,6 +1451,43 @@ async function repriceLaterPayrolls(
 }
 
 /**
+ * Recompute every open payroll (unpaid approved / partially paid) for one
+ * employee in chronological order, oldest period first.
+ *
+ * Used to repair stored carry-forward figures after the prior-period rule or
+ * the figures themselves were corrected: each payroll is recomputed only after
+ * the ones before it are up to date, so the chain settles in one pass. Drafts
+ * are skipped (they recompute on approval) and paid payrolls are never touched
+ * (corrections to paid history go through an adjustment).
+ */
+export async function recomputeOpenPayrollsForEmployee(
+  employeeId: string,
+  userId: string
+): Promise<{ updated: string[] }> {
+  const before = await db.payroll.findMany({
+    where: {
+      employeeId,
+      status: { in: ["APPROVED", "PARTIALLY_PAID"] },
+    },
+    select: { id: true, lines: { select: { netPayMinor: true } } },
+  });
+  const previous = new Map(before.map((p) => [p.id, p.lines[0]?.netPayMinor ?? 0]));
+
+  // Epoch anchor: every open payroll is "later" than it, so all are repriced
+  // and the function's own ordering (periodStart asc) repairs the chain.
+  await repriceLaterPayrolls(employeeId, new Date(0), userId);
+
+  const after = await db.payroll.findMany({
+    where: { id: { in: [...previous.keys()] } },
+    select: { id: true, lines: { select: { netPayMinor: true } } },
+  });
+  const updated = after
+    .filter((p) => (p.lines[0]?.netPayMinor ?? 0) !== previous.get(p.id))
+    .map((p) => p.id);
+  return { updated };
+}
+
+/**
  * Reverse every still-active salary accrual of a payroll, each exactly once.
  * An approval entry is "active" until some PAYROLL_REVERSAL points at it, so
  * corrected entries (reversal + new accrual) never get double-reversed.
@@ -1433,11 +1501,20 @@ async function reverseActiveApprovals(
   const approvals = await tx.accountingEntry.findMany({
     where: { payrollId, type: "PAYROLL_APPROVAL" },
   });
+  if (approvals.length === 0) return;
+
+  // One batched check for existing reversals instead of a findFirst per
+  // entry inside the loop.
+  const existingReversals = await tx.accountingEntry.findMany({
+    where: { payrollId, type: "PAYROLL_REVERSAL", reversalOfId: { in: approvals.map((a) => a.id) } },
+    select: { reversalOfId: true },
+  });
+  const alreadyReversedIds = new Set(
+    existingReversals.map((r) => r.reversalOfId).filter((id): id is string => id !== null)
+  );
+
   for (const entry of approvals) {
-    const alreadyReversed = await tx.accountingEntry.findFirst({
-      where: { reversalOfId: entry.id },
-    });
-    if (alreadyReversed) continue;
+    if (alreadyReversedIds.has(entry.id)) continue;
     await tx.accountingEntry.create({
       data: {
         type: "PAYROLL_REVERSAL",
@@ -1469,6 +1546,7 @@ export async function updatePayrollLine(
     allowancesMinor?: number;
     bonusesMinor?: number;
     deductionsMinor?: number;
+    extraDaysPayMinor?: number;
     loanDeductionMinor?: number;
     netPayableMinor?: number;
     remainingEmployeeDebtMinor?: number;
@@ -1499,11 +1577,14 @@ export async function updatePayrollLine(
   const allowancesMinor = updates.allowancesMinor ?? line.allowancesMinor;
   const bonusesMinor = updates.bonusesMinor ?? line.bonusesMinor;
   const deductionsMinor = updates.deductionsMinor ?? line.deductionsMinor;
+  const extraDaysPayMinor = updates.extraDaysPayMinor ?? line.extraDaysPayMinor;
   const deductExpenses = updates.deductExpenses ?? line.deductExpenses;
 
-  // Recompute overtime pay if hours changed
+  // Recompute overtime pay if hours changed. The divisor is the month base
+  // the payroll was generated with (28 or 30), not a hardcoded 30.
   const { rate, paidDailyHours } = await employeePayrollParams(line.employeeId);
-  const hourlyMinor = Math.round(line.baseSalaryMinor / 30 / paidDailyHours);
+  const daysPerMonth = payroll.daysPerMonth || 30;
+  const hourlyMinor = Math.round(line.baseSalaryMinor / daysPerMonth / paidDailyHours);
   const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
 
   // Recompute gross — stored manual adjustments stay inside it until the
@@ -1511,6 +1592,7 @@ export async function updatePayrollLine(
   const grossPayMinor =
     line.baseSalaryMinor +
     overtimePayMinor +
+    extraDaysPayMinor +
     allowancesMinor +
     bonusesMinor -
     deductionsMinor +
@@ -1665,6 +1747,7 @@ export async function updatePayrollLine(
       data: {
         overtimeHours,
         overtimePayMinor,
+        extraDaysPayMinor,
         allowancesMinor,
         bonusesMinor,
         deductionsMinor,
@@ -1721,6 +1804,7 @@ export async function updatePayrollLine(
       allowancesMinor,
       bonusesMinor,
       deductionsMinor,
+      extraDaysPayMinor,
       grossPayMinor,
       loanDeductionMinor,
       netPayMinor,
@@ -1838,7 +1922,7 @@ export async function revertPayroll(
 
   // A reverted payroll no longer earns an approved balance: refresh any later
   // approved payrolls that were carrying its open amount.
-  await repriceLaterPayrolls(employeeId, payroll.periodEnd, userId);
+  await repriceLaterPayrolls(employeeId, payroll.periodStart, userId);
 
   return db.payroll.findUnique({
     where: { id: payroll.id },
@@ -1904,6 +1988,7 @@ async function computeAttendanceFigures(
   employeeId: string,
   periodStart: Date,
   periodEnd: Date,
+  daysPerMonth: number,
   line: {
     baseSalaryMinor: number;
     allowancesMinor: number;
@@ -1912,11 +1997,15 @@ async function computeAttendanceFigures(
     overtimePayMinor: number;
     adjustmentsDeductedMinor: number;
     adjustmentsEarnedMinor: number;
+    attendanceDays: number;
+    extraDaysPayMinor: number;
   }
 ): Promise<{
   attendanceDays: number;
   overtimeHours: number;
   overtimePayMinor: number;
+  extraDays: number;
+  extraDaysPayMinor: number;
   grossPayMinor: number;
 }> {
   const [attendance, halfDays, overtime] = await Promise.all([
@@ -1949,28 +2038,44 @@ async function computeAttendanceFigures(
 
   const attendanceDays = attendance._count._all + halfDays * 0.5;
   const overtimeHours = overtime._sum.overtimeHours ?? 0;
-
+  // Worked days beyond the payroll's month base (extra-day compensation).
+  const extraDays = Math.max(0, attendanceDays - daysPerMonth);
+  // inputs generatePayroll uses. Without a salary record the stored overtime
   // Overtime pay uses the salary applicable at the period end — the same
   // inputs generatePayroll uses. Without a salary record the stored overtime
   // pay is kept as-is rather than zeroed.
   const salary = await getEmployeeSalaryAtDate(employeeId, periodEnd);
   let overtimePayMinor = line.overtimePayMinor;
+  let extraDaysPayMinor = line.extraDaysPayMinor;
   if (salary) {
     const { rate, paidDailyHours } = await employeePayrollParams(employeeId);
-    const hourlyMinor = Math.round(salary.amountMinor / 30 / paidDailyHours);
+    const hourlyMinor = Math.round(salary.amountMinor / daysPerMonth / paidDailyHours);
     overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
+    // Extra-day pay is auto-suggested at the plain daily rate. If the stored
+    // value matches the suggestion for the previously known attendance, it was
+    // never manually overridden — refresh the suggestion. An HR-edited amount
+    // (different from the old suggestion) survives the recomputation.
+    const suggestedForOld = Math.round(
+      salary.amountMinor / daysPerMonth * Math.max(0, line.attendanceDays - daysPerMonth)
+    );
+    if (extraDaysPayMinor === suggestedForOld) {
+      extraDaysPayMinor = Math.round(
+        salary.amountMinor / daysPerMonth * extraDays
+      );
+    }
   }
 
   const grossPayMinor =
     line.baseSalaryMinor +
     overtimePayMinor +
+    extraDaysPayMinor +
     line.allowancesMinor +
     line.bonusesMinor -
     line.deductionsMinor +
     line.adjustmentsEarnedMinor -
     line.adjustmentsDeductedMinor;
 
-  return { attendanceDays, overtimeHours, overtimePayMinor, grossPayMinor };
+  return { attendanceDays, overtimeHours, overtimePayMinor, extraDays, extraDaysPayMinor, grossPayMinor };
 }
 
 /**
@@ -2011,12 +2116,15 @@ export async function refreshPayrollAttendance(
     payroll.employeeId,
     payroll.periodStart,
     payroll.periodEnd,
+    payroll.daysPerMonth || 30,
     { ...line, ...adj }
   );
   const changed =
     att.attendanceDays !== line.attendanceDays ||
     att.overtimeHours !== line.overtimeHours ||
     att.overtimePayMinor !== line.overtimePayMinor ||
+    att.extraDays !== line.extraDays ||
+    att.extraDaysPayMinor !== line.extraDaysPayMinor ||
     att.grossPayMinor !== line.grossPayMinor ||
     adj.adjustmentsDeductedMinor !== line.adjustmentsDeductedMinor ||
     adj.adjustmentsEarnedMinor !== line.adjustmentsEarnedMinor ||
@@ -2034,6 +2142,8 @@ export async function refreshPayrollAttendance(
       attendanceDays: line.attendanceDays,
       overtimeHours: line.overtimeHours,
       overtimePayMinor: line.overtimePayMinor,
+      extraDays: line.extraDays,
+      extraDaysPayMinor: line.extraDaysPayMinor,
       grossPayMinor: line.grossPayMinor,
       adjustmentsDeductedMinor: line.adjustmentsDeductedMinor,
       adjustmentsEarnedMinor: line.adjustmentsEarnedMinor,
@@ -2193,6 +2303,7 @@ export async function recalculatePayroll(
     payroll.employeeId,
     payroll.periodStart,
     payroll.periodEnd,
+    payroll.daysPerMonth || 30,
     { ...line, ...adj }
   );
 
@@ -2245,6 +2356,8 @@ export async function recalculatePayroll(
             where: { id: line.id },
             data: {
               attendanceDays: att.attendanceDays,
+              extraDays: att.extraDays,
+              extraDaysPayMinor: att.extraDaysPayMinor,
               overtimeHours: att.overtimeHours,
               overtimePayMinor: att.overtimePayMinor,
               grossPayMinor: att.grossPayMinor,
@@ -2628,10 +2741,11 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
       // the payroll status so approved / paid / pending figures stay distinct.
       db.payrollLine.findMany({
         where: { employeeId },
+        orderBy: { createdAt: "desc" },
         select: {
           grossPayMinor: true,
           netPayMinor: true,
-          payroll: { select: { status: true, totalPaidMinor: true } },
+          payroll: { select: { status: true, totalPaidMinor: true, daysPerMonth: true } },
         },
       }),
     ]);
@@ -2654,7 +2768,10 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
   }
 
   const totalOvertimeHours = otAgg._sum.overtimeHours ?? 0;
-  const dailySalary = (employee.salary ?? 0) / 30;
+  // Month base for the daily-salary estimate: the employee's most recent
+  // payroll defines it (28 or 30); legacy payrolls default to 30.
+  const daysPerMonth = payrollLines[0]?.payroll.daysPerMonth || 30;
+  const dailySalary = (employee.salary ?? 0) / daysPerMonth;
   const workHours =
     employee.workHoursPerDay && employee.workHoursPerDay > 0
       ? employee.workHoursPerDay
@@ -2707,6 +2824,7 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
     employeeId,
     daysWorked,
     totalOvertimeHours,
+    daysPerMonth,
     overtimePay,
     earnedSalary,
     salaryPaid,
@@ -3066,21 +3184,29 @@ export async function deletePayroll(
       const entries = await tx.accountingEntry.findMany({
         where: { payrollId, reversalOfId: null },
       });
-      for (const entry of entries) {
-        const alreadyReversed = await tx.accountingEntry.findFirst({
-          where: { reversalOfId: entry.id },
+      if (entries.length > 0) {
+        // One batched check for existing reversals instead of a findFirst per
+        // entry inside the loop.
+        const existingReversals = await tx.accountingEntry.findMany({
+          where: { payrollId, type: "PAYROLL_REVERSAL", reversalOfId: { in: entries.map((e) => e.id) } },
+          select: { reversalOfId: true },
         });
-        if (alreadyReversed) continue;
-        await tx.accountingEntry.create({
-          data: {
-            type: "PAYROLL_REVERSAL",
-            amountMinor: -entry.amountMinor,
-            description: `Reversal for deleted payroll ${periodLabel} (${entry.type})`,
-            payrollId,
-            reversalOfId: entry.id,
-            postedById: userId,
-          },
-        });
+        const alreadyReversedIds = new Set(
+          existingReversals.map((r) => r.reversalOfId).filter((id): id is string => id !== null)
+        );
+        for (const entry of entries) {
+          if (alreadyReversedIds.has(entry.id)) continue;
+          await tx.accountingEntry.create({
+            data: {
+              type: "PAYROLL_REVERSAL",
+              amountMinor: -entry.amountMinor,
+              description: `Reversal for deleted payroll ${periodLabel} (${entry.type})`,
+              payrollId,
+              reversalOfId: entry.id,
+              postedById: userId,
+            },
+          });
+        }
       }
     }
 
