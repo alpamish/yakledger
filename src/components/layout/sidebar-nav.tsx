@@ -38,6 +38,7 @@ import {
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useTranslations } from 'next-intl';
+import { useLocaleSwitcher } from '@/i18n/locale-provider';
 import Image from 'next/image';
 
 export type NavSection = 'dashboard' | 'projectCost' | 'expenses' | 'employees' | 'payroll' | 'wallets' | 'contractors' | 'timesheets' | 'fuelUsage' | 'fuelStock' | 'machinery' | 'reports' | 'cashAdvance' | 'approvals' | 'settings' | 'assets' | 'inventory' | 'users';
@@ -98,6 +99,10 @@ export function SidebarNav({
 }: SidebarNavProps) {
   const { hasPermission } = usePermissions();
   const tNav = useTranslations('nav');
+  // Mirror the whole sidebar to the right for RTL locales (Dari). The shadcn
+  // Sidebar supports both sides natively — anchoring, border, rail and the
+  // mobile sheet all follow this prop.
+  const { rtl } = useLocaleSwitcher();
   const initials = userName
     .split(' ')
     .map((n) => n[0])
@@ -111,7 +116,7 @@ export function SidebarNav({
   );
 
   return (
-    <Sidebar collapsible="icon" className="border-r-0">
+    <Sidebar collapsible="icon" side={rtl ? 'right' : 'left'} className="border-x-0">
       {/* Header - App Logo */}
       <SidebarHeader className="p-3">
         <SidebarMenu>
@@ -131,7 +136,7 @@ export function SidebarNav({
                   />
                 
               </div>
-              <div className="grid flex-1 text-left text-sm leading-tight">
+              <div className="grid flex-1 text-start text-sm leading-tight">
                 <span className="truncate font-bold text-sidebar-foreground">
                   YakhshiLedger
                 </span>
@@ -207,7 +212,7 @@ export function SidebarNav({
                   {initials}
                 </AvatarFallback>
               </Avatar>
-              <div className="grid flex-1 text-left text-sm leading-tight">
+              <div className="grid flex-1 text-start text-sm leading-tight">
                 <span className="truncate font-medium text-sidebar-foreground">
                   {userName}
                 </span>

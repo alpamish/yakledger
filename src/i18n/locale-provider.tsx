@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { NextIntlClientProvider } from 'next-intl';
+import { DirectionProvider } from '@radix-ui/react-direction';
 
 import {
   DEFAULT_LOCALE,
@@ -75,9 +76,22 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <LocaleContext.Provider value={value}>
-      <NextIntlClientProvider locale={locale} messages={messages}>
-        {children}
-      </NextIntlClientProvider>
+      {/* Radix primitives (dropdowns, popovers, selects, tooltips…) read the
+          document `dir` attribute too late — they need the direction from
+          context so their flip/mirroring and collision detection match the
+          active locale. */}
+      <DirectionProvider dir={isRtl(locale) ? 'rtl' : 'ltr'}>
+        {/* The `-u-nu-latn` extension keeps ICU number placeholders ({count},
+            {total}, …) on Latin digits — the app's accounting convention —
+            while everything else stays Dari. Message lookup is ours, so the
+            tag only affects number/date formatting. */}
+        <NextIntlClientProvider
+          locale={isRtl(locale) ? `${locale}-u-nu-latn` : locale}
+          messages={messages}
+        >
+          {children}
+        </NextIntlClientProvider>
+      </DirectionProvider>
     </LocaleContext.Provider>
   );
 }

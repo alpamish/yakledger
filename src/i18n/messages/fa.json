@@ -59,7 +59,7 @@
     "pendingTitle": "در انتظار تایید",
     "approvedTitle": "ریکوردهای تایید شده",
     "rejectedTitle": "ریکوردهای رد شده",
-    "recordCount": "{count, plural, =1 {۱ ریکورد} other {# ریکورد}}",
+    "recordCount": "{count, plural, =1 {1 ریکورد} other {# ریکورد}}",
     "noRecords": "ریکوردی یافت نشد.",
     "noPermission": "شما اجازه تایید ریکوردها را ندارید.",
     "approveSelected": "تایید انتخاب شده ها ({count})",

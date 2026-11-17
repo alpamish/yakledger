@@ -58,9 +58,9 @@ export function Header({
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-card px-4 transition-colors">
       {/* Sidebar trigger (desktop) / Mobile menu trigger */}
-      <SidebarTrigger className="-ml-1" />
+      <SidebarTrigger className="-ms-1" />
 
-      <Separator orientation="vertical" className="mr-2 h-4" />
+      <Separator orientation="vertical" className="me-2 h-4" />
 
       {/* Page title */}
       <h1 className="text-base font-semibold text-foreground">
@@ -154,17 +154,17 @@ export function Header({
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem>
-              <User className="mr-2 size-4" />
+              <User className="me-2 size-4" />
               {tHeader('profile')}
             </DropdownMenuItem>
             <DropdownMenuItem>
-              <Settings className="mr-2 size-4" />
+              <Settings className="me-2 size-4" />
               {tHeader('settings')}
             </DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={onLogout}>
-            <LogOut className="mr-2 size-4" />
+            <LogOut className="me-2 size-4" />
             {tHeader('logout')}
           </DropdownMenuItem>
         </DropdownMenuContent>

@@ -29,6 +29,33 @@ export function fromMinor(minor: number | null | undefined): number {
   return minor / MINOR_PER_UNIT;
 }
 
+/* ─── Display formatting (major-unit AFN) ────────────────────────── */
+
+/** Afghani currency symbol (؋) — kept as an escape so this file stays ASCII. */
+export const AFN_SYMBOL = "\u060b";
+
+/** Grouped number only, no symbol. */
+export function formatAFN(
+  amount: number | null | undefined,
+  opts?: { decimals?: number }
+): string {
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: opts?.decimals ?? 0,
+    maximumFractionDigits: opts?.decimals ?? 0,
+  }).format(amount ?? 0);
+}
+
+/** Major-unit Afghani with the currency symbol — Float fields (balances, rates, salaries). */
+export function afn(
+  amount: number | null | undefined,
+  opts?: { decimals?: number; signed?: boolean }
+): string {
+  const value = amount ?? 0;
+  const body = formatAFN(Math.abs(value), opts);
+  const sign = opts?.signed ? (value >= 0 ? "+" : "−") : value < 0 ? "-" : "";
+  return `${sign}${AFN_SYMBOL} ${body}`;
+}
+
 export function formatMinor(
   minor: number | null | undefined,
   currency = "AFN"
