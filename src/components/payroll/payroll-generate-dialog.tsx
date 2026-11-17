@@ -54,6 +54,9 @@ const generateFormSchema = z.object({
   deductExpenses: z.boolean(),
   walletId: z.string(),
   workDays: z.number().int().min(1).max(31).optional(),
+  // Month base for salary proration; worked days beyond it are paid as
+  // extra-day pay (auto-suggested, editable before approval).
+  daysPerMonth: z.union([z.literal(28), z.literal(30)]),
   type: z.enum(["STANDARD", "FINAL_SETTLEMENT"]),
 });
 
@@ -96,6 +99,7 @@ export function PayrollGenerateDialog({
       deductExpenses: false,
       walletId: "",
       workDays: undefined,
+      daysPerMonth: 30,
       type: "STANDARD",
     },
   });
@@ -112,6 +116,7 @@ export function PayrollGenerateDialog({
         deductExpenses: false,
         walletId: "",
         workDays: undefined,
+        daysPerMonth: 30,
         type: "STANDARD",
       });
       walletApi
@@ -122,10 +127,12 @@ export function PayrollGenerateDialog({
   }, [open, form]);
 
   // Work Days defaults to the number of days in the chosen period (capped at
-  // 30, matching the server's own auto-calc, since salary pro-rates over 30).
-  // It stays editable; a manual value is kept until the period changes again.
+  // the selected month base, matching the server's own auto-calc, since
+  // salary pro-rates over that base). It stays editable; a manual value is
+  // kept until the period changes again.
   const periodStart = form.watch("periodStart");
   const periodEnd = form.watch("periodEnd");
+  const daysPerMonth = form.watch("daysPerMonth");
   useEffect(() => {
     if (!periodStart || !periodEnd) return;
     const start = new Date(periodStart);
@@ -133,8 +140,8 @@ export function PayrollGenerateDialog({
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
     if (end < start) return;
     const days = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
-    form.setValue("workDays", Math.min(30, Math.max(1, days)));
-  }, [periodStart, periodEnd, form]);
+    form.setValue("workDays", Math.min(daysPerMonth, Math.max(1, days)));
+  }, [periodStart, periodEnd, daysPerMonth, form]);
 
   // For a single-employee scope, show what the employee paid out of pocket
   // during the period so the user knows what the toggle would deduct.
@@ -179,6 +186,7 @@ export function PayrollGenerateDialog({
         deductExpenses: values.deductExpenses,
         ...(values.walletId ? { walletId: values.walletId } : {}),
         ...(values.workDays ? { workDays: values.workDays } : {}),
+        daysPerMonth: values.daysPerMonth,
         type: values.type,
       });
       const errors: string[] = res.data?.errors ?? [];
@@ -357,34 +365,62 @@ export function PayrollGenerateDialog({
                 </FormItem>
               )}
             />
-            <FormField
-              control={form.control}
-              name="workDays"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Work Days (optional)</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={31}
-                      placeholder="Auto-calculate from hire date"
-                      {...field}
-                      value={field.value ?? ""}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        field.onChange(val === "" ? undefined : parseInt(val, 10));
-                      }}
-                    />
-                  </FormControl>
-                  <p className="text-xs text-muted-foreground">
-                    Defaults to the number of days in the period (capped at 30). Clear it to
-                    auto-calculate from the employee hire date. Salary is pro-rated over 30 days.
-                  </p>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            <div className="grid grid-cols-2 gap-4">
+              <FormField
+                control={form.control}
+                name="daysPerMonth"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Days per Month</FormLabel>
+                    <Select
+                      value={String(field.value)}
+                      onValueChange={(v) => field.onChange(parseInt(v, 10))}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="30">30 days</SelectItem>
+                        <SelectItem value="28">28 days</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="workDays"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Work Days (optional)</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={31}
+                        placeholder="Auto-calculate from hire date"
+                        {...field}
+                        value={field.value ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          field.onChange(val === "" ? undefined : parseInt(val, 10));
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground -mt-2">
+              Salary is pro-rated over {daysPerMonth} days. Worked days beyond that base
+              (from approved attendance) are suggested as extra-day pay at the daily rate —
+              the amount stays editable before approval. Work Days defaults to the period
+              length (capped at {daysPerMonth}); clear it to auto-calculate from the hire date.
+            </p>
             <FormField
               control={form.control}
               name="walletId"

@@ -71,6 +71,9 @@ export const payrollGenerateSchema = z.object({
   walletId: z.string().optional(),
   deductExpenses: z.boolean().optional(),
   workDays: z.number().int().min(1).max(31).optional(),
+  // Month base for salary proration: 28 or 30 days (default 30). Stored on
+  // each generated payroll so edits/recalculations reuse the same divisor.
+  daysPerMonth: z.union([z.literal(28), z.literal(30)]).optional(),
   type: z.enum(PAYROLL_TYPES).optional(),
 });
 
@@ -80,6 +83,9 @@ export const payrollLineUpdateSchema = z.object({
   allowancesMinor: z.number().int().min(0).optional(),
   bonusesMinor: z.number().int().min(0).optional(),
   deductionsMinor: z.number().int().min(0).optional(),
+  // AFN amount paid for worked days beyond the payroll's month base
+  // (auto-suggested at generation; HR-editable).
+  extraDaysPayMinor: z.number().int().min(0).optional(),
   // AFN amount of loan repayment to deduct this period (0 = none). Becomes a
   // sticky HR override of the automatic proposal.
   loanDeductionMinor: z.number().min(0).optional(),

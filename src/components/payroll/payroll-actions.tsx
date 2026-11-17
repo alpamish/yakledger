@@ -352,7 +352,7 @@ export function PayrollActions({
               <Button variant="outline" onClick={() => setPayOpen(false)}>
                 Cancel
               </Button>
-              <Button onClick={handlePay} disabled={busy || insufficientFunds}>
+              <Button onClick={handlePay} disabled={busy || insufficientFunds} className="bg-emerald-600 text-white hover:bg-emerald-700">
                 {busy ? "Saving..." : "Record Payment"}
               </Button>
             </DialogFooter>

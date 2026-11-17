@@ -21,11 +21,12 @@ import { useSectionActive } from "@/components/layout/section-active";
 export function useLiveRefresh(
   refetch: () => void,
   pollMs = 15_000,
-  options?: { fetchOnMount?: boolean }
+  options?: { fetchOnMount?: boolean; enabled?: boolean }
 ): void {
   const refetchRef = useRef(refetch);
   refetchRef.current = refetch;
   const fetchOnMount = options?.fetchOnMount ?? true;
+  const enabled = options?.enabled ?? true;
 
   const sectionActive = useSectionActive();
   const sectionActiveRef = useRef(sectionActive);
@@ -42,6 +43,10 @@ export function useLiveRefresh(
   }, [sectionActive]);
 
   useEffect(() => {
+    // When disabled (e.g. Edit Mode is on and a poll would clobber unsaved
+    // inline edits), attach nothing at all.
+    if (!enabled) return;
+
     if (fetchOnMount && sectionActiveRef.current) {
       refetchRef.current();
     }
@@ -110,5 +115,5 @@ export function useLiveRefresh(
       window.removeEventListener("focus", handleActive);
       window.removeEventListener("blur", handleActive);
     };
-  }, [pollMs]);
+  }, [pollMs, enabled]);
 }

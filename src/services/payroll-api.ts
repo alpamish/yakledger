@@ -51,6 +51,8 @@ export interface PayrollListParams {
   /** Coarse payment grouping: UNPAID | PARTIAL | PAID. */
   paymentState?: string;
   search?: string;
+  /** Restrict to a single employee (e.g. the employee-profile payroll tab). */
+  employeeId?: string;
   periodStart?: string;
   periodEnd?: string;
   department?: string;
@@ -76,6 +78,7 @@ export function buildPayrollQuery(params: PayrollListParams): string {
   set("status", params.status);
   set("paymentState", params.paymentState);
   set("search", params.search);
+  set("employeeId", params.employeeId);
   set("periodStart", params.periodStart);
   set("periodEnd", params.periodEnd);
   set("department", params.department);
@@ -100,6 +103,8 @@ export interface PayrollGenerateBody {
   walletId?: string;
   deductExpenses?: boolean;
   workDays?: number;
+  /** Month base for salary proration: 28 or 30 days (default 30). */
+  daysPerMonth?: 28 | 30;
   type?: "STANDARD" | "FINAL_SETTLEMENT";
 }
 
@@ -120,6 +125,8 @@ export interface UpdatePayrollLineBody {
   allowancesMinor?: number;
   bonusesMinor?: number;
   deductionsMinor?: number;
+  /** AFN amount paid for worked days beyond the payroll's month base. */
+  extraDaysPayMinor?: number;
   /** AFN amount of loan repayment to deduct this period (0 = none). */
   loanDeductionMinor?: number;
   netPayableMinor?: number;
@@ -246,6 +253,16 @@ export const payrollApi = {
     request(`/employees/${employeeId}/payroll`, {
       method: "POST",
       body: JSON.stringify({ action: "approve", payrollId }),
+    }),
+
+  // Approve several DRAFT payrolls at once. Each runs through the same
+  // service as a single approval; non-drafts are skipped, failures returned.
+  bulkApprove: async (
+    ids: string[]
+  ): Promise<ApiResponse<{ approved: number; skipped: number; failed: { id: string; error: string }[] }>> =>
+    request(`/payroll/bulk-approve`, {
+      method: "POST",
+      body: JSON.stringify({ ids }),
     }),
 
   // One partial salary payment (§2 action 6). `amountMinor` omitted = settle
