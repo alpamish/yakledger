@@ -1,24 +1,35 @@
 'use client';
 
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useContractorStore } from '@/hooks/use-contractor-store';
 import { ContractorDashboard } from '@/components/contractor/contractor-dashboard';
 import { ContractorTable } from '@/components/contractor/contractor-table';
 import { ContractorForm } from '@/components/contractor/contractor-form';
-import { ContractorProfile } from '@/components/contractor/contractor-profile';
+import { ContractorProfileView } from '@/components/contractor/contractor-profile-view';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import type { Contractor } from '@/types/contractor';
-import { Plus, HardHat, LayoutDashboard, List } from 'lucide-react';
+import {
+  Plus,
+  HardHat,
+  LayoutDashboard,
+  List,
+  ChevronRight,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { usePermissions } from '@/hooks/use-permissions';
+
+type ContractorView = 'dashboard' | 'list';
+
+const VIEWS: { value: ContractorView; label: string; icon: typeof List }[] = [
+  { value: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+  { value: 'list', label: 'Contractors', icon: List },
+];
 
 export function ContractorPage() {
   const { canView, canCreate, canEdit, canDelete } = usePermissions();
 
-  if (!canView('contractors')) return null;
   const openForm = useContractorStore((s) => s.openForm);
   const deleteContractor = useContractorStore((s) => s.deleteContractor);
   const bulkAction = useContractorStore((s) => s.bulkAction);
@@ -27,8 +38,11 @@ export function ContractorPage() {
   const fetchContractorProfile = useContractorStore((s) => s.fetchContractorProfile);
   const clearSelectedContractor = useContractorStore((s) => s.clearSelectedContractor);
 
-  // Active tab: 'dashboard' | 'list' | 'profile'
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [view, setView] = useState<ContractorView>('dashboard');
+  // Where to return when the profile is closed (also used by browser Back).
+  const returnView = useRef<ContractorView>('list');
+  // Keeps the header subtitle stable while content swaps in.
+  const totalContractors = useContractorStore((s) => s.pagination.total);
 
   // Delete confirmation state
   const [deleteConfirm, setDeleteConfirm] = useState<{
@@ -48,7 +62,12 @@ export function ContractorPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && e.key === 'n') {
         const target = e.target as HTMLElement;
-        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+        if (
+          target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable
+        )
+          return;
         e.preventDefault();
         openForm();
       }
@@ -57,9 +76,44 @@ export function ContractorPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [openForm, canCreate]);
 
-  // If profile is selected, compute active tab
-  const computedTab = selectedContractor ? 'profile' : activeTab;
-  const effectiveTab = activeTab === 'profile' && !selectedContractor ? 'dashboard' : computedTab;
+  const profileActive = !!selectedContractor;
+  // True while a row click / quick-search is still resolving the full
+  // profile (a partial record arrives first from quick-search).
+  const profileLoading = !selectedContractor || !selectedContractor.createdAt;
+
+  const handleViewProfile = useCallback(
+    (contractor: Contractor) => {
+      returnView.current = view;
+      void fetchContractorProfile(contractor.id);
+    },
+    [fetchContractorProfile, view]
+  );
+
+  const handleBackFromProfile = useCallback(() => {
+    clearSelectedContractor();
+    setView(returnView.current);
+  }, [clearSelectedContractor]);
+
+  // Browser back closes the profile instead of leaving the module.
+  useEffect(() => {
+    if (!profileActive) return;
+    const onPop = () => {
+      clearSelectedContractor();
+      setView(returnView.current);
+    };
+    window.history.pushState({ contractorProfile: true }, '');
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [profileActive, clearSelectedContractor]);
+
+  const handleChangeView = useCallback(
+    (next: ContractorView) => {
+      returnView.current = next;
+      setView(next);
+      if (profileActive) clearSelectedContractor();
+    },
+    [clearSelectedContractor, profileActive]
+  );
 
   const handleEdit = useCallback(
     (contractor: Contractor) => {
@@ -69,10 +123,13 @@ export function ContractorPage() {
     [openForm, canEdit]
   );
 
-  const handleDelete = useCallback((contractor: Contractor) => {
-    if (!canDelete('contractors')) return;
-    setDeleteConfirm({ open: true, contractor });
-  }, [canDelete]);
+  const handleDelete = useCallback(
+    (contractor: Contractor) => {
+      if (!canDelete('contractors')) return;
+      setDeleteConfirm({ open: true, contractor });
+    },
+    [canDelete]
+  );
 
   const handleDeleteConfirm = useCallback(async () => {
     if (deleteConfirm.contractor) {
@@ -80,13 +137,6 @@ export function ContractorPage() {
     }
     setDeleteConfirm({ open: false, contractor: null });
   }, [deleteConfirm.contractor, deleteContractor]);
-
-  const handleViewProfile = useCallback(
-    (contractor: Contractor) => {
-      fetchContractorProfile(contractor.id);
-    },
-    [fetchContractorProfile]
-  );
 
   const handleBulkAction = useCallback((action: 'delete' | 'activate' | 'suspend') => {
     setBulkConfirm({ open: true, action });
@@ -98,75 +148,99 @@ export function ContractorPage() {
     toast.success(`Bulk ${bulkConfirm.action} completed successfully`);
   }, [bulkAction, bulkConfirm.action]);
 
-  const handleTabChange = useCallback((value: string) => {
-    setActiveTab(value);
-    if (value !== 'profile') {
-      clearSelectedContractor();
-    }
-  }, [clearSelectedContractor]);
+  // Permission gate stays after every hook so the hook order never changes.
+  if (!canView('contractors')) return null;
+
+  if (profileActive) {
+    return (
+      <div className="space-y-4">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm">
+          <button
+            type="button"
+            onClick={handleBackFromProfile}
+            className="flex items-center gap-1.5 rounded-md px-1.5 py-1 font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <HardHat className="h-3.5 w-3.5" />
+            Contractors
+          </button>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
+          <span className="truncate font-medium text-foreground">
+            {selectedContractor?.contractorName ?? (profileLoading ? 'Loading…' : 'Profile')}
+          </span>
+        </nav>
+
+        {profileLoading && !selectedContractor ? (
+          <SkeletonScreen />
+        ) : (
+          <ContractorProfileView
+            contractor={selectedContractor}
+            onBack={handleBackFromProfile}
+          />
+        )}
+
+        <ContractorForm />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
             <HardHat className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
             Contractors
           </h1>
-          <p className="text-muted-foreground mt-1">
-            Manage contractors, timesheets, fuel usage, and machinery
+          <p className="mt-1 text-sm text-muted-foreground">
+            {totalContractors > 0
+              ? `${totalContractors} contractor record${totalContractors === 1 ? '' : 's'} — contracts, claims, payments and machinery`
+              : 'Manage contractors, timesheets, fuel usage, and machinery'}
           </p>
         </div>
-        {canCreate('contractors') && (
-          <Button onClick={() => openForm()} className="bg-emerald-600 hover:bg-emerald-700 text-white">
-            <Plus className="mr-2 h-4 w-4" />
-            Add Contractor
-          </Button>
-        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-0.5 rounded-lg border bg-card p-1 shadow-sm">
+            {VIEWS.map(({ value, label, icon: Icon }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => handleChangeView(value)}
+                aria-pressed={view === value}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                  view === value
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {canCreate('contractors') && (
+            <Button
+              onClick={() => openForm()}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Add Contractor
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Tabs */}
-      <Tabs value={effectiveTab} onValueChange={handleTabChange}>
-        <TabsList>
-          <TabsTrigger value="dashboard" className="gap-1.5">
-            <LayoutDashboard className="h-4 w-4" />
-            Dashboard
-          </TabsTrigger>
-          <TabsTrigger value="list" className="gap-1.5">
-            <List className="h-4 w-4" />
-            Contractor List
-          </TabsTrigger>
-          {selectedContractor && (
-            <TabsTrigger value="profile" className="gap-1.5">
-              Profile
-            </TabsTrigger>
-          )}
-        </TabsList>
+      {view === 'dashboard' && <ContractorDashboard onViewProfile={handleViewProfile} />}
 
-        <TabsContent value="dashboard" className="mt-6">
-          <ContractorDashboard />
-        </TabsContent>
-
-        <TabsContent value="list" className="mt-6">
-          <Card>
-            <CardContent className="p-4 sm:p-6">
-              <ContractorTable
-                onEdit={handleEdit}
-                onDelete={handleDelete}
-                onViewProfile={handleViewProfile}
-                onBulkAction={handleBulkAction}
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {selectedContractor && (
-          <TabsContent value="profile" className="mt-6">
-            <ContractorProfile />
-          </TabsContent>
-        )}
-      </Tabs>
+      {view === 'list' && (
+        <ContractorTable
+          onEdit={handleEdit}
+          onDelete={handleDelete}
+          onViewProfile={handleViewProfile}
+          onBulkAction={handleBulkAction}
+        />
+      )}
 
       {/* Contractor Form Dialog */}
       <ContractorForm />
@@ -206,6 +280,20 @@ export function ContractorPage() {
         confirmText={bulkConfirm.action === 'delete' ? 'Delete All' : bulkConfirm.action === 'activate' ? 'Activate' : 'Suspend'}
         variant={bulkConfirm.action === 'delete' ? 'destructive' : 'default'}
       />
+    </div>
+  );
+}
+
+function SkeletonScreen() {
+  return (
+    <div className="space-y-4">
+      <Skeleton className="h-28 w-full rounded-xl" />
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-24 rounded-xl" />
+        ))}
+      </div>
+      <Skeleton className="h-96 w-full rounded-xl" />
     </div>
   );
 }

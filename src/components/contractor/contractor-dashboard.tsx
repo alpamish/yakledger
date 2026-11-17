@@ -2,525 +2,300 @@
 
 import * as React from 'react';
 import { useContractorStore } from '@/hooks/use-contractor-store';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Panel, StatTile, ContractorAvatar, ContractorStatusPill, contractorInitials } from '@/components/contractor/contractor-ui';
+import { CONTRACTOR_TYPE_LABELS, CONTRACTOR_TYPE_COLORS } from '@/types/contractor';
+import type { Contractor, ContractorType } from '@/types/contractor';
+import { afn } from '@/lib/money';
 import {
-  CONTRACTOR_TYPE_LABELS,
-  CONTRACTOR_TYPE_COLORS,
-  CONTRACTOR_STATUS_LABELS,
-  CONTRACTOR_STATUS_COLORS,
-} from '@/types/contractor';
-import type { ContractorType, ContractorStatus } from '@/types/contractor';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { LoadingSpinner } from '@/components/common/loading-spinner';
-import { EmptyState } from '@/components/common/empty-state';
-import {
-  HardHat,
-  UserCheck,
-  DollarSign,
-  Calendar,
+  AlertTriangle,
+  ArrowRight,
+  CalendarClock,
   Clock,
+  DollarSign,
   Fuel,
-  PieChart,
+  HardHat,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import {
-  BarChart,
   Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart as RechartsPieChart,
-  Pie,
-  Cell,
-  Legend,
 } from 'recharts';
 
-// ─── Helpers ──────────────────────────────────────────────────────
-
-function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'AFN',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
-}
-
-function formatHours(hours: number): string {
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 1,
-  }).format(hours);
-}
-
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-// ─── Custom Tooltip for Bar Chart ─────────────────────────────────
-
-function BarChartTooltip({
-  active,
-  payload,
-  label,
+/**
+ * Contractors overview: headline KPIs, type mix, 6-month payment trend, and
+ * click-through rankings. All figures are the dashboard endpoint's
+ * server-side aggregates — no money math happens here.
+ */
+export function ContractorDashboard({
+  onViewProfile,
 }: {
-  active?: boolean;
-  payload?: Array<{ value: number }>;
-  label?: string;
+  onViewProfile?: (contractor: Contractor) => void;
 }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="rounded-lg border border-border/50 bg-background px-3 py-2 text-xs shadow-xl">
-      <p className="mb-1 font-medium text-foreground">{label}</p>
-      <p className="text-emerald-600 dark:text-emerald-400">
-        Amount: {formatCurrency(payload[0].value)}
-      </p>
-    </div>
-  );
-}
-
-// ─── Custom Tooltip for Pie Chart ─────────────────────────────────
-
-function PieChartTooltip({
-  active,
-  payload,
-}: {
-  active?: boolean;
-  payload?: Array<{
-    name: string;
-    value: number;
-    payload: { count: number; contractorType: string };
-  }>;
-}) {
-  if (!active || !payload?.length) return null;
-  const data = payload[0];
-  return (
-    <div className="rounded-lg border border-border/50 bg-background px-3 py-2 text-xs shadow-xl">
-      <p className="mb-1 font-medium text-foreground">{data.name}</p>
-      <p className="text-emerald-600 dark:text-emerald-400">
-        Count: {data.value} contractor{data.value !== 1 ? 's' : ''}
-      </p>
-    </div>
-  );
-}
-
-// ─── Custom Legend for Pie Chart ──────────────────────────────────
-
-function PieChartLegend({
-  payload,
-}: {
-  payload?: Array<{ value: string; color: string }>;
-}) {
-  if (!payload?.length) return null;
-  return (
-    <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
-      {payload.map((entry, index) => (
-        <div key={index} className="flex items-center gap-1.5">
-          <div
-            className="h-2.5 w-2.5 shrink-0 rounded-sm"
-            style={{ backgroundColor: entry.color }}
-          />
-          <span className="text-muted-foreground">{entry.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ─── Stat Card ────────────────────────────────────────────────────
-
-interface StatCardProps {
-  title: string;
-  value: string;
-  description: string;
-  icon: React.ComponentType<{ className?: string }>;
-  iconColor?: string;
-}
-
-function StatCard({ title, value, description, icon: Icon, iconColor = 'text-emerald-600 dark:text-emerald-400' }: StatCardProps) {
-  return (
-    <Card className="transition-shadow hover:shadow-md">
-      <CardHeader className="flex flex-row items-center justify-between pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground">
-          {title}
-        </CardTitle>
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600/10">
-          <Icon className={`h-4 w-4 ${iconColor}`} />
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className="text-2xl font-bold tracking-tight">{value}</div>
-        <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── Main Dashboard Component ─────────────────────────────────────
-
-export function ContractorDashboard() {
-  const { dashboardStats, fetchDashboard, isLoading } = useContractorStore();
-  const [hasFetched, setHasFetched] = React.useState(false);
+  const dashboardStats = useContractorStore((s) => s.dashboardStats);
+  const fetchDashboard = useContractorStore((s) => s.fetchDashboard);
+  const isLoading = useContractorStore((s) => s.isLoading);
 
   React.useEffect(() => {
-    if (!hasFetched) {
-      fetchDashboard();
-      setHasFetched(true);
-    }
-  }, [fetchDashboard, hasFetched]);
+    void fetchDashboard();
+  }, [fetchDashboard]);
 
-  // ─── Loading state ──────────────────────────────────────────
-  if (isLoading && !dashboardStats) {
+  const stats = dashboardStats;
+
+  const typeData = React.useMemo(
+    () =>
+      (stats?.contractorsByType ?? [])
+        .filter((t) => t.count > 0)
+        .map((t) => ({
+          key: t.type,
+          label: CONTRACTOR_TYPE_LABELS[t.type as ContractorType] ?? t.type,
+          count: t.count,
+        }))
+        .sort((a, b) => b.count - a.count),
+    [stats]
+  );
+
+  const trendData = React.useMemo(
+    () =>
+      (stats?.monthlyPaymentTrend ?? []).map((m) => ({
+        month: (() => {
+          try {
+            return new Date(m.month + '-01').toLocaleDateString('en-US', { month: 'short' });
+          } catch {
+            return m.month;
+          }
+        })(),
+        amount: m.amount,
+      })),
+    [stats]
+  );
+
+  if (isLoading && !stats) {
     return (
-      <div className="flex h-[40vh] items-center justify-center">
-        <LoadingSpinner size="lg" text="Loading contractor dashboard..." />
+      <div className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-24 rounded-xl" />
+          ))}
+        </div>
+        <div className="grid gap-5 lg:grid-cols-7">
+          <Skeleton className="h-80 rounded-xl lg:col-span-4" />
+          <Skeleton className="h-80 rounded-xl lg:col-span-3" />
+        </div>
       </div>
     );
   }
 
-  // ─── Empty state ────────────────────────────────────────────
-  if (!dashboardStats) {
-    return (
-      <div className="flex h-[40vh] items-center justify-center">
-        <EmptyState
-          icon={HardHat}
-          title="No contractor data"
-          description="Start adding contractors to see dashboard statistics and charts."
-        />
-      </div>
-    );
-  }
+  if (!stats) return null;
 
-  const {
-    totalContractors,
-    activeContractors,
-    totalContractorExpenses,
-    monthlyContractorPayments,
-    totalTimesheetHours,
-    totalFuelCost,
-    contractorsByType,
-    monthlyPaymentTrend,
-    recentContractors,
-    topContractorsByExpense,
-  } = dashboardStats;
-
-  // Prepare pie chart data
-  const pieData = contractorsByType.map((item) => ({
-    name: CONTRACTOR_TYPE_LABELS[item.type as ContractorType] ?? item.type,
-    value: item.count,
-    contractorType: item.type,
-  }));
+  const attentionCount = stats.suspendedContractors;
 
   return (
-    <div className="space-y-6">
-      {/* ─── 1. Statistics Cards Row ─────────────────────────────── */}
-      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          title="Total Contractors"
-          value={totalContractors.toString()}
-          description={`${activeContractors} active`}
-          icon={HardHat}
+    <div className="space-y-5">
+      {/* Attention banner */}
+      {attentionCount > 0 && (
+        <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <p>
+            <span className="font-semibold">{attentionCount}</span> suspended contractor
+            {attentionCount === 1 ? '' : 's'} — payments are blocked until reinstated.
+          </p>
+        </div>
+      )}
+
+      {/* KPI band */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile
+          label="Total Contractors"
+          value={stats.totalContractors}
+          icon={Users}
+          hint={`${stats.activeContractors} active · ${stats.inactiveContractors} inactive`}
         />
-        <StatCard
-          title="Active Contractors"
-          value={activeContractors.toString()}
-          description={`${totalContractors > 0 ? ((activeContractors / totalContractors) * 100).toFixed(0) : 0}% of total`}
-          icon={UserCheck}
-          iconColor="text-emerald-600 dark:text-emerald-400"
-        />
-        <StatCard
-          title="Total Expenses"
-          value={formatCurrency(totalContractorExpenses)}
-          description="All contractor expenses"
+        <StatTile
+          label="Expenses Paid"
+          value={afn(stats.totalContractorExpenses, { decimals: 2 })}
           icon={DollarSign}
+          tone="violet"
+          hint="All recorded contractor expenses"
         />
-        <StatCard
-          title="Monthly Payments"
-          value={formatCurrency(monthlyContractorPayments)}
-          description="This month's payments"
-          icon={Calendar}
-        />
-        <StatCard
-          title="Timesheet Hours"
-          value={`${formatHours(totalTimesheetHours)} hrs`}
-          description="Total hours logged"
+        <StatTile
+          label="Timesheet Hours"
+          value={stats.totalTimesheetHours.toLocaleString('en-US', { maximumFractionDigits: 0 })}
           icon={Clock}
-          iconColor="text-teal-600 dark:text-teal-400"
+          tone="sky"
+          hint="Across all machinery timesheets"
         />
-        <StatCard
-          title="Total Fuel Cost"
-          value={formatCurrency(totalFuelCost)}
-          description="All fuel expenses"
+        <StatTile
+          label="Fuel Cost"
+          value={afn(stats.totalFuelCost, { decimals: 2 })}
           icon={Fuel}
-          iconColor="text-amber-600 dark:text-amber-400"
+          tone="amber"
+          hint="All fuel usage records"
         />
       </div>
 
-      {/* ─── 2. Charts Section ──────────────────────────────────── */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {/* Contractor Type Distribution Pie Chart */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <PieChart className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-              Contractor Type Distribution
-            </CardTitle>
-            <CardDescription>Breakdown by contractor type</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {pieData.length === 0 ? (
-              <div className="flex h-[300px] items-center justify-center">
-                <p className="text-sm text-muted-foreground">
-                  No type data available
-                </p>
-              </div>
+      <div className="grid gap-5 lg:grid-cols-7">
+        {/* Left column: charts */}
+        <div className="space-y-5 lg:col-span-4">
+          <Panel
+            title="Contractors by Type"
+            icon={HardHat}
+            description={`${typeData.length} type${typeData.length === 1 ? '' : 's'} in use`}
+          >
+            {typeData.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">No contractor data available</p>
             ) : (
-              <div className="h-[320px]">
+              <div className="h-[290px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <RechartsPieChart>
-                    <Pie
-                      data={pieData}
-                      cx="50%"
-                      cy="45%"
-                      innerRadius={55}
-                      outerRadius={90}
-                      paddingAngle={2}
-                      dataKey="value"
-                      nameKey="name"
-                      strokeWidth={1}
-                      stroke="hsl(var(--background))"
-                    >
-                      {pieData.map((entry, index) => (
-                        <Cell
-                          key={`cell-${index}`}
-                          fill={
-                            CONTRACTOR_TYPE_COLORS[entry.contractorType as ContractorType] ??
-                            '#78716c'
-                          }
-                        />
-                      ))}
-                    </Pie>
-                    <Tooltip content={<PieChartTooltip />} />
-                    <Legend
-                      content={<PieChartLegend />}
-                      layout="horizontal"
-                      verticalAlign="bottom"
-                    />
-                  </RechartsPieChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Monthly Payment Trend Bar Chart */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <TrendingUp className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-              Monthly Payment Trend
-            </CardTitle>
-            <CardDescription>Payment trends over recent months</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {monthlyPaymentTrend.length === 0 ? (
-              <div className="flex h-[300px] items-center justify-center">
-                <p className="text-sm text-muted-foreground">
-                  No payment trend data available
-                </p>
-              </div>
-            ) : (
-              <div className="h-[320px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={monthlyPaymentTrend}
-                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-                  >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      vertical={false}
-                      className="stroke-border/50"
-                    />
+                  <BarChart data={typeData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-border/50" />
                     <XAxis
-                      dataKey="month"
+                      dataKey="label"
                       tickLine={false}
                       axisLine={false}
-                      tick={{ fontSize: 12 }}
-                      className="fill-muted-foreground"
+                      tick={{ fontSize: 10 }}
+                      angle={-30}
+                      textAnchor="end"
+                      height={70}
+                      interval={0}
                     />
-                    <YAxis
-                      tickLine={false}
-                      axisLine={false}
-                      tick={{ fontSize: 12 }}
-                      tickFormatter={(value: number) =>
-                        value >= 1000
-                          ? `AFN ${(value / 1000).toFixed(0)}k`
-                          : `AFN ${value}`
-                      }
-                      className="fill-muted-foreground"
+                    <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11 }} allowDecimals={false} width={32} />
+                    <Tooltip
+                      cursor={{ fill: 'hsl(var(--muted) / 0.3)' }}
+                      content={({ active, payload, label }) => {
+                        if (!active || !payload?.length) return null;
+                        return (
+                          <div className="rounded-lg border bg-background px-3 py-2 text-xs shadow-lg">
+                            <p className="font-medium">{label}</p>
+                            <p className="text-emerald-600 dark:text-emerald-400">
+                              {payload[0].value} contractor{Number(payload[0].value) === 1 ? '' : 's'}
+                            </p>
+                          </div>
+                        );
+                      }}
                     />
-                    <Tooltip content={<BarChartTooltip />} cursor={{ fill: 'hsl(var(--muted) / 0.3)' }} />
-                    <Bar
-                      dataKey="amount"
-                      radius={[6, 6, 0, 0]}
-                      maxBarSize={56}
-                      className="fill-emerald-600 dark:fill-emerald-500"
-                    />
+                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={44}>
+                      {typeData.map((entry) => (
+                        <Cell key={entry.key} fill={CONTRACTOR_TYPE_COLORS[entry.key as ContractorType] ?? '#78716c'} />
+                      ))}
+                    </Bar>
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </Panel>
+
+          <Panel title="Monthly Payments" icon={TrendingUp} description="Expenses paid to contractors over the last 6 months">
+            {trendData.every((t) => t.amount === 0) ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">No payments recorded yet</p>
+            ) : (
+              <div className="h-[240px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={trendData} margin={{ top: 8, right: 8, left: -4, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-border/50" />
+                    <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11 }} />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      tick={{ fontSize: 10 }}
+                      width={56}
+                      tickFormatter={(v: number) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v))}
+                    />
+                    <Tooltip
+                      cursor={{ fill: 'hsl(var(--muted) / 0.3)' }}
+                      content={({ active, payload, label }) => {
+                        if (!active || !payload?.length) return null;
+                        return (
+                          <div className="rounded-lg border bg-background px-3 py-2 text-xs shadow-lg">
+                            <p className="font-medium">{label}</p>
+                            <p className="text-emerald-600 tabular-nums dark:text-emerald-400">
+                              {afn(Number(payload[0].value), { decimals: 2 })}
+                            </p>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Bar dataKey="amount" fill="#059669" radius={[6, 6, 0, 0]} maxBarSize={44} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </Panel>
+        </div>
+
+        {/* Right column: rankings */}
+        <div className="space-y-5 lg:col-span-3">
+          <Panel
+            title="Top Contractors by Spend"
+            icon={DollarSign}
+            description="Highest recorded expenses"
+            bodyClassName="p-2 sm:p-3"
+          >
+            {stats.topContractorsByExpense.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">No expense data yet</p>
+            ) : (
+              <ul className="space-y-1">
+                {stats.topContractorsByExpense.map((top, i) => (
+                  <li key={top.id}>
+                    <button
+                      type="button"
+                      onClick={() => onViewProfile?.({ id: top.id, contractorName: top.contractorName } as Contractor)}
+                      className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span className="w-5 shrink-0 text-center text-xs font-bold text-muted-foreground/60">{i + 1}</span>
+                      <ContractorAvatar name={top.contractorName} size="sm" />
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{top.contractorName}</span>
+                      <span className="shrink-0 text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {afn(top.totalAmount, { decimals: 0 })}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+
+          <Panel
+            title="Recently Added"
+            icon={CalendarClock}
+            description="Latest contractor records — click to open the profile"
+            bodyClassName="p-2 sm:p-3"
+          >
+            {stats.recentContractors.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">No contractors yet</p>
+            ) : (
+              <ul className="divide-y divide-border/60">
+                {stats.recentContractors.slice(0, 6).map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      onClick={() => onViewProfile?.(c)}
+                      className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <ContractorAvatar name={c.contractorName} contractorType={c.contractorType} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{c.contractorName}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {c.companyName ?? contractorInitials(c.contractorName)}
+                        </span>
+                      </span>
+                      <ContractorStatusPill status={c.status} size="sm" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+        </div>
       </div>
-
-      {/* ─── 3. Top Contractors by Expense ────────────────────────── */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <DollarSign className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-            Top Contractors by Expense
-          </CardTitle>
-          <CardDescription>Highest expense contractors</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {topContractorsByExpense.length === 0 ? (
-            <div className="flex h-24 items-center justify-center">
-              <p className="text-sm text-muted-foreground">
-                No expense data available
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {topContractorsByExpense.map((contractor, index) => {
-                const maxAmount = topContractorsByExpense[0]?.totalAmount ?? 1;
-                const percentage =
-                  maxAmount > 0 ? (contractor.totalAmount / maxAmount) * 100 : 0;
-                return (
-                  <div
-                    key={contractor.id}
-                    className="flex items-center gap-4 rounded-lg border p-3 transition-colors hover:bg-muted/50"
-                  >
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-600/10 text-emerald-700 dark:text-emerald-400 text-sm font-bold">
-                      {index + 1}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {contractor.contractorName}
-                      </p>
-                      <div className="mt-1 h-1.5 w-full rounded-full bg-muted">
-                        <div
-                          className="h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all"
-                          style={{ width: `${percentage}%` }}
-                        />
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className="text-sm font-semibold tabular-nums">
-                        {formatCurrency(contractor.totalAmount)}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── 4. Recent Contractors ───────────────────────────────── */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-            Recent Contractors
-          </CardTitle>
-          <CardDescription>Latest 5 registered contractors</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {recentContractors.length === 0 ? (
-            <div className="flex h-24 items-center justify-center">
-              <p className="text-sm text-muted-foreground">
-                No recent contractors
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {recentContractors.map((contractor) => {
-                const typeColor =
-                  CONTRACTOR_TYPE_COLORS[contractor.contractorType as ContractorType] ??
-                  '#78716c';
-                const statusColor =
-                  CONTRACTOR_STATUS_COLORS[contractor.status as ContractorStatus] ??
-                  '#78716c';
-                return (
-                  <div
-                    key={contractor.id}
-                    className="flex items-center justify-between rounded-lg border p-3 transition-colors hover:bg-muted/50"
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600/10 text-emerald-700 dark:text-emerald-400 text-sm font-semibold">
-                        {contractor.contractorName
-                          .split(' ')
-                          .map((n) => n[0])
-                          .join('')
-                          .toUpperCase()
-                          .slice(0, 2)}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">
-                          {contractor.contractorName}
-                        </p>
-                        <div className="mt-1 flex items-center gap-1.5">
-                          <Badge
-                            variant="outline"
-                            className="border-0 text-[10px] px-1.5 py-0"
-                            style={{
-                              backgroundColor: `${typeColor}18`,
-                              color: typeColor,
-                            }}
-                          >
-                            {CONTRACTOR_TYPE_LABELS[contractor.contractorType as ContractorType] ??
-                              contractor.contractorType}
-                          </Badge>
-                          <Badge
-                            variant="outline"
-                            className="border-0 text-[10px] px-1.5 py-0"
-                            style={{
-                              backgroundColor: `${statusColor}18`,
-                              color: statusColor,
-                            }}
-                          >
-                            {CONTRACTOR_STATUS_LABELS[contractor.status as ContractorStatus] ??
-                              contractor.status}
-                          </Badge>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="ml-4 shrink-0 text-right">
-                      <p className="text-xs text-muted-foreground">
-                        {formatDate(contractor.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 }
