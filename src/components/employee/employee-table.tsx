@@ -46,17 +46,24 @@ import {
   EMPLOYMENT_TYPE_LABELS,
   EMPLOYEE_STATUS_LABELS,
   DEPARTMENT_COLORS,
-  EMPLOYEE_STATUS_COLORS,
   SEARCH_FIELDS,
   SEARCH_FIELD_LABELS,
 } from '@/types/employee';
 import type { Employee, Department, EmploymentType, EmployeeStatus, SearchField } from '@/types/employee';
 import type { Expense } from '@/types/expense';
 import { EmptyState } from '@/components/common/empty-state';
+import {
+  EmployeeAvatar,
+  StatusPill,
+  DepartmentPill,
+  EmploymentTypePill,
+  afn,
+} from '@/components/employee/employee-ui';
 import { pdf } from '@react-pdf/renderer';
 import { toast } from 'sonner';
 import { employeesApi as empApi } from '@/services/employee-api';
-import { cashAdvanceApi, attendanceApi } from '@/services/api';
+import { cashAdvanceApi } from '@/services/api';
+import { cn } from '@/lib/utils';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -65,7 +72,7 @@ import {
   Pencil,
   Trash2,
   Search,
-  Filter,
+  SlidersHorizontal,
   X,
   ChevronLeft,
   ChevronRight,
@@ -78,6 +85,7 @@ import {
   Calculator,
   Download,
   Scale,
+  Phone,
 } from 'lucide-react';
 
 function HighlightMatch({ text, query }: { text: string; query: string }) {
@@ -88,7 +96,7 @@ function HighlightMatch({ text, query }: { text: string; query: string }) {
     <>
       {parts.map((part, i) =>
         part.toLowerCase() === query.toLowerCase()
-          ? <mark key={i} className="rounded-sm bg-yellow-200 dark:bg-yellow-800/60 px-0.5">{part}</mark>
+          ? <mark key={i} className="rounded-sm bg-yellow-200 px-0.5 dark:bg-yellow-800/60">{part}</mark>
           : part
       )}
     </>
@@ -113,6 +121,7 @@ export function EmployeeTable({
   onStatement,
 }: EmployeeTableProps) {
   const { canEdit, canDelete, hasPermission } = usePermissions();
+  const canViewSalary = hasPermission('employees:salary:view');
   const employees = useEmployeeStore((s) => s.employees);
   const selectedEmployeeIds = useEmployeeStore((s) => s.selectedEmployeeIds);
   const filters = useEmployeeStore((s) => s.filters);
@@ -223,6 +232,34 @@ export function EmployeeTable({
     return count;
   }, [filters]);
 
+  /** Removable chips for everything currently narrowing the list. */
+  const activeChips = useMemo(() => {
+    const chips: { key: string; label: string; remove: () => void }[] = [];
+    (filters.departments ?? []).forEach((d) =>
+      chips.push({
+        key: `dept-${d}`,
+        label: DEPARTMENT_LABELS[d as Department] ?? d,
+        remove: () => setFilters({ departments: (filters.departments ?? []).filter((x) => x !== d) }),
+      })
+    );
+    (filters.statuses ?? []).forEach((s) =>
+      chips.push({
+        key: `status-${s}`,
+        label: EMPLOYEE_STATUS_LABELS[s] ?? s,
+        remove: () => setFilters({ statuses: (filters.statuses ?? []).filter((x) => x !== s) }),
+      })
+    );
+    (filters.employmentTypes ?? []).forEach((t) =>
+      chips.push({
+        key: `type-${t}`,
+        label: EMPLOYMENT_TYPE_LABELS[t] ?? t,
+        remove: () =>
+          setFilters({ employmentTypes: (filters.employmentTypes ?? []).filter((x) => x !== t) }),
+      })
+    );
+    return chips;
+  }, [filters, setFilters]);
+
   const [sortingState, setSortingState] = useState<SortingState>([
     { id: sorting.sortBy, desc: sorting.sortOrder === 'desc' },
   ]);
@@ -254,208 +291,178 @@ export function EmployeeTable({
           </div>
         ),
         enableSorting: false,
-        size: 40,
+        size: 44,
       },
       {
         accessorKey: 'fullName',
-        header: ({ column }) => {
-          const sorted = column.getIsSorted();
+        header: sortableHeader('Name', 'fullName'),
+        cell: ({ row }) => {
+          const emp = row.original;
           return (
-            <Button variant="ghost" size="sm" className="-ml-3 h-8" onClick={() => column.toggleSorting(sorted === 'asc')}>
-              Name
-              {sorted === 'asc' ? <ArrowUp className="ml-1 h-4 w-4" /> : sorted === 'desc' ? <ArrowDown className="ml-1 h-4 w-4" /> : <ArrowUpDown className="ml-1 h-4 w-4 opacity-50" />}
-            </Button>
+            <div className="flex min-w-0 items-center gap-3">
+              <EmployeeAvatar
+                name={emp.fullName}
+                photo={emp.idImageFront}
+                department={emp.department}
+                size="sm"
+              />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">
+                  <HighlightMatch text={emp.fullName} query={searchInput} />
+                </p>
+                <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                  {emp.employeeNumber && (
+                    <span className="font-mono">{emp.employeeNumber}</span>
+                  )}
+                  <span className="truncate">
+                    <HighlightMatch text={emp.jobTitle} query={searchInput} />
+                  </span>
+                </p>
+              </div>
+            </div>
           );
         },
-        cell: ({ row }) => (
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-600/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold">
-              {row.original.fullName.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2)}
-            </div>
-            <div className="min-w-0">
-              <p className="font-medium text-sm truncate max-w-[160px]">
-                <HighlightMatch text={row.original.fullName} query={searchInput} />
-              </p>
-              <p className="text-xs text-muted-foreground truncate">
-                <HighlightMatch text={row.original.jobTitle} query={searchInput} />
-              </p>
-            </div>
-          </div>
-        ),
+        size: 260,
       },
       {
         accessorKey: 'department',
-        header: ({ column }) => {
-          const sorted = column.getIsSorted();
-          return (
-            <Button variant="ghost" size="sm" className="-ml-3 h-8" onClick={() => column.toggleSorting(sorted === 'asc')}>
-              Department
-              {sorted === 'asc' ? <ArrowUp className="ml-1 h-4 w-4" /> : sorted === 'desc' ? <ArrowDown className="ml-1 h-4 w-4" /> : <ArrowUpDown className="ml-1 h-4 w-4 opacity-50" />}
-            </Button>
-          );
-        },
-        cell: ({ getValue }) => {
-          const dept = getValue() as Department;
-          return (
-            <Badge
-              variant="outline"
-              className="border-0 text-xs"
-              style={{
-                backgroundColor: `${DEPARTMENT_COLORS[dept] ?? '#78716c'}18`,
-                color: DEPARTMENT_COLORS[dept] ?? '#78716c',
-              }}
-            >
-              {DEPARTMENT_LABELS[dept] ?? dept}
-            </Badge>
-          );
-        },
+        header: sortableHeader('Department', 'department'),
+        cell: ({ getValue }) => <DepartmentPill department={getValue() as string} />,
+        size: 150,
       },
       {
         accessorKey: 'employmentType',
-        header: ({ column }) => {
-          const sorted = column.getIsSorted();
-          return (
-            <Button variant="ghost" size="sm" className="-ml-3 h-8" onClick={() => column.toggleSorting(sorted === 'asc')}>
-              Type
-              {sorted === 'asc' ? <ArrowUp className="ml-1 h-4 w-4" /> : sorted === 'desc' ? <ArrowDown className="ml-1 h-4 w-4" /> : <ArrowUpDown className="ml-1 h-4 w-4 opacity-50" />}
-            </Button>
-          );
-        },
-        cell: ({ getValue }) => {
-          const type = getValue() as EmploymentType;
-          return <span className="text-sm">{EMPLOYMENT_TYPE_LABELS[type] ?? type}</span>;
-        },
+        header: sortableHeader('Type', 'employmentType'),
+        cell: ({ getValue }) => <EmploymentTypePill type={getValue() as string} />,
+        size: 130,
       },
-      {
-        accessorKey: 'salary',
-        header: ({ column }) => {
-          const sorted = column.getIsSorted();
-          return (
-            <Button variant="ghost" size="sm" className="-ml-3 h-8" onClick={() => column.toggleSorting(sorted === 'asc')}>
-              Salary
-              {sorted === 'asc' ? <ArrowUp className="ml-1 h-4 w-4" /> : sorted === 'desc' ? <ArrowDown className="ml-1 h-4 w-4" /> : <ArrowUpDown className="ml-1 h-4 w-4 opacity-50" />}
-            </Button>
-          );
-        },
-        cell: ({ getValue }) => {
-          const salary = getValue() as number;
-          return (
-            <span className="font-mono tabular-nums text-sm">
-              Afs {salary.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
-            </span>
-          );
-        },
-      },
+      ...(canViewSalary
+        ? [
+            {
+              accessorKey: 'salary',
+              header: sortableHeader('Salary', 'salary', 'right'),
+              cell: ({ getValue }: { getValue: () => unknown }) => (
+                <span className="font-mono text-sm tabular-nums">{afn(getValue() as number)}</span>
+              ),
+              size: 130,
+            },
+          ]
+        : []),
       {
         accessorKey: 'status',
-        header: ({ column }) => {
-          const sorted = column.getIsSorted();
-          return (
-            <Button variant="ghost" size="sm" className="-ml-3 h-8" onClick={() => column.toggleSorting(sorted === 'asc')}>
-              Status
-              {sorted === 'asc' ? <ArrowUp className="ml-1 h-4 w-4" /> : sorted === 'desc' ? <ArrowDown className="ml-1 h-4 w-4" /> : <ArrowUpDown className="ml-1 h-4 w-4 opacity-50" />}
-            </Button>
-          );
-        },
-        cell: ({ getValue }) => {
-          const status = getValue() as EmployeeStatus;
-          return (
-            <Badge
-              variant="outline"
-              className="border-0 text-xs"
-              style={{
-                backgroundColor: `${EMPLOYEE_STATUS_COLORS[status] ?? '#78716c'}18`,
-                color: EMPLOYEE_STATUS_COLORS[status] ?? '#78716c',
-              }}
-            >
-              {EMPLOYEE_STATUS_LABELS[status] ?? status}
-            </Badge>
-          );
-        },
+        header: sortableHeader('Status', 'status'),
+        cell: ({ getValue }) => <StatusPill status={getValue() as string} />,
+        size: 120,
       },
       {
         accessorKey: 'phoneNumber',
         header: 'Phone',
         cell: ({ getValue }) => {
           const phone = getValue() as string;
-          return <span className="text-sm text-muted-foreground">{phone}</span>;
+          if (!phone) return <span className="text-sm text-muted-foreground/60">—</span>;
+          return (
+            <a
+              href={`tel:${phone}`}
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Phone className="h-3.5 w-3.5" />
+              <span className="font-mono tabular-nums">{phone}</span>
+            </a>
+          );
         },
         enableSorting: false,
+        size: 150,
       },
       {
         accessorKey: 'hireDate',
-        header: ({ column }) => {
-          const sorted = column.getIsSorted();
-          return (
-            <Button variant="ghost" size="sm" className="-ml-3 h-8" onClick={() => column.toggleSorting(sorted === 'asc')}>
-              Hire Date
-              {sorted === 'asc' ? <ArrowUp className="ml-1 h-4 w-4" /> : sorted === 'desc' ? <ArrowDown className="ml-1 h-4 w-4" /> : <ArrowUpDown className="ml-1 h-4 w-4 opacity-50" />}
-            </Button>
-          );
-        },
+        header: sortableHeader('Hired', 'hireDate'),
         cell: ({ getValue }) => {
           const date = getValue() as string;
-          try { return format(new Date(date), 'MMM dd, yyyy'); } catch { return date; }
+          let relative = '';
+          try {
+            const days = Math.round((Date.now() - new Date(date).getTime()) / 86400000);
+            relative =
+              days < 30 ? `${days}d ago` : days < 365 ? `${Math.round(days / 30)}mo ago` : `${Math.round(days / 365)}y ago`;
+          } catch {
+            relative = '';
+          }
+          return (
+            <div className="leading-tight">
+              <p className="text-sm">
+                {(() => {
+                  try {
+                    return format(new Date(date), 'MMM dd, yyyy');
+                  } catch {
+                    return date;
+                  }
+                })()}
+              </p>
+              {relative && <p className="text-[11px] text-muted-foreground">{relative}</p>}
+            </div>
+          );
         },
+        size: 130,
       },
       {
         id: 'actions',
         cell: ({ row }) => (
           <div onClick={(e) => e.stopPropagation()}>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8">
-                <MoreHorizontal className="h-4 w-4" />
-                <span className="sr-only">Open menu</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => onViewProfile(row.original)}>
-                <Eye className="mr-2 h-4 w-4" />
-                View Profile
-              </DropdownMenuItem>
-              {onStatement && hasPermission('employees:payroll:view') && (
-                <DropdownMenuItem onClick={() => onStatement(row.original)}>
-                  <Scale className="mr-2 h-4 w-4" />
-                  Financial Statement
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="h-8 w-8">
+                  <MoreHorizontal className="h-4 w-4" />
+                  <span className="sr-only">Actions for {row.original.fullName}</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => onViewProfile(row.original)}>
+                  <Eye className="mr-2 h-4 w-4" />
+                  View Profile
                 </DropdownMenuItem>
-              )}
-              {hasPermission('reports:generatePdf') && (
-                <DropdownMenuItem
-                  onClick={() => handleDownloadPdf(row.original)}
-                  disabled={generatingPdfId === row.original.id}
-                >
-                  <Download className="mr-2 h-4 w-4" />
-                  {generatingPdfId === row.original.id ? 'Generating...' : 'Download PDF Report'}
-                </DropdownMenuItem>
-              )}
-              {canEdit('employees') && (
-                <DropdownMenuItem onClick={() => onEdit(row.original)}>
-                  <Pencil className="mr-2 h-4 w-4" />
-                  Edit
-                </DropdownMenuItem>
-              )}
-              {canDelete('employees') && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => onDelete(row.original)}
-                    className="text-destructive focus:text-destructive"
-                  >
-                    <Trash2 className="mr-2 h-4 w-4" />
-                    Delete
+                {onStatement && hasPermission('employees:payroll:view') && (
+                  <DropdownMenuItem onClick={() => onStatement(row.original)}>
+                    <Scale className="mr-2 h-4 w-4" />
+                    Financial Statement
                   </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                )}
+                {hasPermission('reports:generatePdf') && (
+                  <DropdownMenuItem
+                    onClick={() => handleDownloadPdf(row.original)}
+                    disabled={generatingPdfId === row.original.id}
+                  >
+                    <Download className="mr-2 h-4 w-4" />
+                    {generatingPdfId === row.original.id ? 'Generating...' : 'Download PDF Report'}
+                  </DropdownMenuItem>
+                )}
+                {canEdit('employees') && (
+                  <DropdownMenuItem onClick={() => onEdit(row.original)}>
+                    <Pencil className="mr-2 h-4 w-4" />
+                    Edit
+                  </DropdownMenuItem>
+                )}
+                {canDelete('employees') && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={() => onDelete(row.original)}
+                      className="text-destructive focus:text-destructive"
+                    >
+                      <Trash2 className="mr-2 h-4 w-4" />
+                      Delete
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         ),
         enableSorting: false,
-        size: 50,
+        size: 52,
       },
     ],
-    [employees, selectedEmployeeIds, toggleSelectEmployee, selectAllEmployees, clearSelection, onEdit, onDelete, onViewProfile, onStatement, canEdit, canDelete]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [employees, selectedEmployeeIds, toggleSelectEmployee, selectAllEmployees, clearSelection, onEdit, onDelete, onViewProfile, onStatement, canEdit, canDelete, canViewSalary, searchInput, handleDownloadPdf, generatingPdfId, hasPermission]
   );
 
   const table = useReactTable({
@@ -530,45 +537,30 @@ export function EmployeeTable({
     return pages;
   }, [pagination.totalPages, pagination.page]);
 
-  if (isLoading && employees.length === 0) {
-    return (
-      <div className="space-y-4">
-        <div className="flex items-center gap-3">
-          <Skeleton className="h-9 w-64" />
-          <Skeleton className="h-9 w-24" />
-        </div>
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="flex items-center gap-4">
-            <Skeleton className="h-4 w-4" />
-            <Skeleton className="h-8 w-8 rounded-full" />
-            <Skeleton className="h-4 w-40" />
-            <Skeleton className="h-6 w-24" />
-            <Skeleton className="h-4 w-20" />
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-8 w-8" />
-          </div>
-        ))}
-      </div>
-    );
-  }
+  if (isLoading && employees.length === 0) return <TableSkeleton />;
 
   return (
     <div className="space-y-4">
-      {/* Search & Filter Bar */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-        <div className="flex flex-1 w-full sm:max-w-md gap-0">
+      {/* Toolbar */}
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-sm sm:flex-row sm:items-center">
+        <div className="flex min-w-0 flex-1 items-stretch gap-0">
           <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Search employees... (press / to focus)"
+              placeholder="Search employees…  /"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Escape' && setSearchInput('')}
-              className="pl-9 rounded-r-none"
+              className="h-9 rounded-r-none pl-9"
               ref={searchInputRef}
+              aria-label="Search employees"
             />
             {searchInput && (
-              <button onClick={() => setSearchInput('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+              <button
+                onClick={() => setSearchInput('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="Clear search"
+              >
                 <X className="h-4 w-4" />
               </button>
             )}
@@ -576,7 +568,8 @@ export function EmployeeTable({
           <select
             value={searchField}
             onChange={(e) => setSearchField(e.target.value as SearchField)}
-            className="h-9 rounded-md rounded-l-none border border-l-0 bg-muted/30 px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
+            aria-label="Search field"
+            className="h-9 cursor-pointer rounded-md rounded-l-none border border-l-0 bg-muted/40 px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
           >
             {SEARCH_FIELDS.map((field) => (
               <option key={field} value={field}>{SEARCH_FIELD_LABELS[field]}</option>
@@ -584,234 +577,365 @@ export function EmployeeTable({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setFiltersOpen(!filtersOpen)} className="relative">
-            <Filter className="mr-2 h-4 w-4" />
-            Filters
-            {activeFilterCount > 0 && (
-              <Badge className="ml-2 h-5 w-5 rounded-full p-0 flex items-center justify-center text-[10px] bg-emerald-600 text-white border-0">
-                {activeFilterCount}
-              </Badge>
-            )}
-          </Button>
-          {activeFilterCount > 0 && (
-            <Button variant="ghost" size="sm" onClick={handleResetFilters} className="text-muted-foreground">
-              <X className="mr-1 h-4 w-4" />
-              Reset
-            </Button>
-          )}
+        <div className="flex shrink-0 items-center gap-2">
+          <Popover open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <PopoverTrigger asChild>
+              <Button variant="outline" size="sm" className="relative h-9">
+                <SlidersHorizontal className="mr-2 h-4 w-4" />
+                Filters
+                {activeFilterCount > 0 && (
+                  <Badge className="ml-2 h-5 min-w-5 justify-center rounded-full border-0 bg-emerald-600 p-0 text-[10px] text-white">
+                    {activeFilterCount}
+                  </Badge>
+                )}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72 p-4">
+              <div className="space-y-4">
+                <FilterGroup label="Department">
+                  <div className="max-h-40 space-y-0.5 overflow-y-auto pr-1">
+                    {DEPARTMENTS.map((dept) => (
+                      <FilterOption
+                        key={dept}
+                        active={localDepartments.includes(dept)}
+                        onClick={() => toggleDepartment(dept)}
+                      >
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: DEPARTMENT_COLORS[dept] }}
+                        />
+                        {DEPARTMENT_LABELS[dept]}
+                      </FilterOption>
+                    ))}
+                  </div>
+                </FilterGroup>
+
+                <FilterGroup label="Status">
+                  {EMPLOYEE_STATUSES.map((status) => (
+                    <FilterOption
+                      key={status}
+                      active={localStatuses.includes(status)}
+                      onClick={() => toggleStatus(status)}
+                    >
+                      {EMPLOYEE_STATUS_LABELS[status]}
+                    </FilterOption>
+                  ))}
+                </FilterGroup>
+
+                <FilterGroup label="Employment Type">
+                  {EMPLOYMENT_TYPES.map((type) => (
+                    <FilterOption
+                      key={type}
+                      active={localEmploymentTypes.includes(type)}
+                      onClick={() => toggleEmploymentType(type)}
+                    >
+                      {EMPLOYMENT_TYPE_LABELS[type]}
+                    </FilterOption>
+                  ))}
+                </FilterGroup>
+
+                <div className="flex items-center justify-between gap-2 border-t pt-3">
+                  <Button size="sm" variant="ghost" onClick={handleResetFilters} className="text-muted-foreground">
+                    Reset
+                  </Button>
+                  <Button size="sm" onClick={applyFilters} className="bg-emerald-600 text-white hover:bg-emerald-700">
+                    Apply
+                  </Button>
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {pagination.total} total
+          </span>
         </div>
       </div>
 
-      {/* Collapsible Filter Panel */}
-      {filtersOpen && (
-        <div className="border rounded-lg p-4 bg-card space-y-4 animate-in slide-in-from-top-2 duration-200">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {/* Department Multi-Select */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Department</label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="outline" size="sm" className="w-full justify-start text-left font-normal">
-                    {localDepartments.length > 0 ? `${localDepartments.length} selected` : 'Select departments'}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-56 max-h-64 overflow-y-auto p-2" align="start">
-                  {DEPARTMENTS.map((dept) => (
-                    <button key={dept} className="flex items-center gap-2 w-full rounded-sm px-2 py-1.5 text-sm hover:bg-accent transition-colors" onClick={() => toggleDepartment(dept)}>
-                      {localDepartments.includes(dept) ? <CheckSquare className="h-4 w-4 text-emerald-600" /> : <Square className="h-4 w-4 text-muted-foreground" />}
-                      <Badge variant="outline" className="border-0 text-xs" style={{ backgroundColor: `${DEPARTMENT_COLORS[dept]}18`, color: DEPARTMENT_COLORS[dept] }}>
-                        {DEPARTMENT_LABELS[dept]}
-                      </Badge>
-                    </button>
-                  ))}
-                </PopoverContent>
-              </Popover>
-            </div>
-
-            {/* Status Multi-Select */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Status</label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="outline" size="sm" className="w-full justify-start text-left font-normal">
-                    {localStatuses.length > 0 ? `${localStatuses.length} selected` : 'Select statuses'}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-56 max-h-48 overflow-y-auto p-2" align="start">
-                  {EMPLOYEE_STATUSES.map((status) => (
-                    <button key={status} className="flex items-center gap-2 w-full rounded-sm px-2 py-1.5 text-sm hover:bg-accent transition-colors" onClick={() => toggleStatus(status)}>
-                      {localStatuses.includes(status) ? <CheckSquare className="h-4 w-4 text-emerald-600" /> : <Square className="h-4 w-4 text-muted-foreground" />}
-                      <Badge variant="outline" className="border-0 text-xs" style={{ backgroundColor: `${EMPLOYEE_STATUS_COLORS[status]}18`, color: EMPLOYEE_STATUS_COLORS[status] }}>
-                        {EMPLOYEE_STATUS_LABELS[status]}
-                      </Badge>
-                    </button>
-                  ))}
-                </PopoverContent>
-              </Popover>
-            </div>
-
-            {/* Employment Type Multi-Select */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Employment Type</label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="outline" size="sm" className="w-full justify-start text-left font-normal">
-                    {localEmploymentTypes.length > 0 ? `${localEmploymentTypes.length} selected` : 'Select types'}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-56 max-h-48 overflow-y-auto p-2" align="start">
-                  {EMPLOYMENT_TYPES.map((type) => (
-                    <button key={type} className="flex items-center gap-2 w-full rounded-sm px-2 py-1.5 text-sm hover:bg-accent transition-colors" onClick={() => toggleEmploymentType(type)}>
-                      {localEmploymentTypes.includes(type) ? <CheckSquare className="h-4 w-4 text-emerald-600" /> : <Square className="h-4 w-4 text-muted-foreground" />}
-                      {EMPLOYMENT_TYPE_LABELS[type]}
-                    </button>
-                  ))}
-                </PopoverContent>
-              </Popover>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 pt-2">
-            <Button size="sm" onClick={applyFilters} className="bg-emerald-600 hover:bg-emerald-700 text-white">
-              Apply Filters
-            </Button>
-            <Button size="sm" variant="outline" onClick={handleResetFilters}>
-              Reset All
-            </Button>
-          </div>
+      {/* Active filter chips */}
+      {activeChips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {activeChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              onClick={chip.remove}
+              className="inline-flex items-center gap-1 rounded-full border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/5"
+            >
+              {chip.label}
+              <X className="h-3 w-3 text-muted-foreground" />
+            </button>
+          ))}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleResetFilters}
+            className="h-6 px-2 text-xs text-muted-foreground"
+          >
+            Clear all
+          </Button>
         </div>
       )}
 
-      {/* Bulk Action Bar */}
+      {/* Bulk action bar */}
       {selectedEmployeeIds.size > 0 && (
-        <div className="flex items-center gap-3 p-3 rounded-lg border bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800">
-          <span className="text-sm font-medium">{selectedEmployeeIds.size} selected</span>
-          {canEdit('employees') && (
-            <Button size="sm" variant="outline" onClick={() => onBulkAction('activate')}>
-              <UserCheck className="mr-2 h-4 w-4" />
-              Activate
+        <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-2.5 shadow-lg dark:border-emerald-800 dark:bg-emerald-950/70">
+          <span className="ml-1 text-sm font-semibold">
+            {selectedEmployeeIds.size} selected
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {canEdit('employees') && (
+              <Button size="sm" variant="outline" onClick={() => onBulkAction('activate')}>
+                <UserCheck className="mr-2 h-4 w-4" />
+                Activate
+              </Button>
+            )}
+            {canEdit('employees') && (
+              <Button size="sm" variant="outline" onClick={() => onBulkAction('deactivate')}>
+                <UserX className="mr-2 h-4 w-4" />
+                Deactivate
+              </Button>
+            )}
+            {onFinancialSummary && (
+              <Button size="sm" variant="outline" onClick={onFinancialSummary}>
+                <Calculator className="mr-2 h-4 w-4" />
+                Financial Summary
+              </Button>
+            )}
+            {canDelete('employees') && (
+              <Button size="sm" variant="destructive" onClick={() => onBulkAction('delete')}>
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={clearSelection} className="text-muted-foreground">
+              Clear
             </Button>
-          )}
-          {canEdit('employees') && (
-            <Button size="sm" variant="outline" onClick={() => onBulkAction('deactivate')}>
-              <UserX className="mr-2 h-4 w-4" />
-              Deactivate
-            </Button>
-          )}
-          {canDelete('employees') && (
-            <Button size="sm" variant="destructive" onClick={() => onBulkAction('delete')}>
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </Button>
-          )}
-          {onFinancialSummary && (
-            <Button size="sm" variant="outline" onClick={onFinancialSummary}>
-              <Calculator className="mr-2 h-4 w-4" />
-              Financial Summary
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={clearSelection} className="text-muted-foreground">
-            Clear Selection
-          </Button>
+          </div>
         </div>
       )}
 
       {/* Table */}
-      <div className="rounded-lg border overflow-x-auto">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id} style={{ width: header.getSize() !== 150 ? header.getSize() : undefined }}>
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length > 0 ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  data-state={selectedEmployeeIds.has(row.original.id) ? 'selected' : undefined}
-                  onClick={() => onViewProfile(row.original)}
-                  className="cursor-pointer"
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+      <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+        <div className="overflow-x-auto">
+          <Table className="min-w-[980px]">
+            <TableHeader className="sticky top-0 z-10 bg-muted/60 backdrop-blur">
+              {table.getHeaderGroups().map((headerGroup) => (
+                <TableRow key={headerGroup.id} className="border-b hover:bg-transparent">
+                  {headerGroup.headers.map((header) => (
+                    <TableHead
+                      key={header.id}
+                      style={{ width: header.getSize() !== 150 ? header.getSize() : undefined }}
+                      className={cn(
+                        'h-10 whitespace-nowrap text-[11px] font-semibold uppercase tracking-wide text-muted-foreground',
+                        header.column.id === 'salary' && 'text-right'
+                      )}
+                    >
+                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                    </TableHead>
                   ))}
                 </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell colSpan={columns.length} className="h-64">
-                  <EmptyState
-                    icon={Users}
-                    title="No employees found"
-                    description={searchInput
-                      ? `No employees match "${searchInput}" in ${SEARCH_FIELD_LABELS[searchField].toLowerCase()}.`
-                      : activeFilterCount > 0
-                        ? 'Try adjusting your filters.'
-                        : 'Get started by adding your first employee.'}
-                  />
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {table.getRowModel().rows.length > 0 ? (
+                table.getRowModel().rows.map((row) => {
+                  const isSelected = selectedEmployeeIds.has(row.original.id);
+                  return (
+                    <TableRow
+                      key={row.id}
+                      data-state={isSelected ? 'selected' : undefined}
+                      tabIndex={0}
+                      role="link"
+                      aria-label={`Open profile for ${row.original.fullName}`}
+                      onClick={() => onViewProfile(row.original)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onViewProfile(row.original);
+                        }
+                      }}
+                      className={cn(
+                        'group cursor-pointer border-b-0 outline-none transition-colors last:border-0 hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                        isSelected && 'bg-emerald-50/60 hover:bg-emerald-50 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/40'
+                      )}
+                    >
+                      {row.getVisibleCells().map((cell) => (
+                        <TableCell
+                          key={cell.id}
+                          className={cn(
+                            'py-2.5 align-middle',
+                            cell.column.id === 'name' && 'font-medium',
+                            cell.column.id === 'salary' && 'text-right'
+                          )}
+                        >
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  );
+                })
+              ) : (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={columns.length} className="h-64">
+                    <EmptyState
+                      icon={Users}
+                      title="No employees found"
+                      description={searchInput
+                        ? `No employees match "${searchInput}" in ${SEARCH_FIELD_LABELS[searchField].toLowerCase()}.`
+                        : activeFilterCount > 0
+                          ? 'Try adjusting or clearing your filters.'
+                          : 'Get started by adding your first employee.'}
+                    />
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
 
-      {/* Pagination */}
-      {pagination.total > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="text-sm text-muted-foreground">
-            Showing <span className="font-medium text-foreground">{startIndex}</span>{' '}
-            to <span className="font-medium text-foreground">{endIndex}</span>{' '}
-            of <span className="font-medium text-foreground">{pagination.total}</span>{' '}
-            {pagination.total === 1 ? 'result' : 'results'}
-            {filters.search && (
-              <> for "<span className="font-medium text-foreground">{filters.search}</span>"</>
-            )}
-          </div>
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Rows:</span>
-              <select value={pagination.pageSize} onChange={(e) => setPageSize(Number(e.target.value))} className="h-8 rounded-md border bg-transparent px-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring">
-                {[10, 25, 50, 100].map((size) => (<option key={size} value={size}>{size}</option>))}
-              </select>
+        {/* Pagination footer */}
+        {pagination.total > 0 && (
+          <div className="flex flex-col items-center justify-between gap-3 border-t bg-muted/20 px-4 py-3 sm:flex-row">
+            <div className="flex items-center gap-3 text-sm text-muted-foreground">
+              <label className="flex items-center gap-1.5 text-xs">
+                Rows
+                <select
+                  value={pagination.pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="h-8 rounded-md border bg-card px-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                  aria-label="Rows per page"
+                >
+                  {[10, 25, 50, 100].map((size) => (<option key={size} value={size}>{size}</option>))}
+                </select>
+              </label>
+              <span className="tabular-nums">
+                <span className="font-medium text-foreground">{startIndex}–{endIndex}</span>{' '}
+                of <span className="font-medium text-foreground">{pagination.total}</span>
+                {filters.search && (
+                  <span className="hidden sm:inline"> matching “{filters.search}”</span>
+                )}
+              </span>
             </div>
             <div className="flex items-center gap-1">
-              <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setPage(pagination.page - 1)} disabled={pagination.page <= 1}>
+              <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setPage(pagination.page - 1)} disabled={pagination.page <= 1} aria-label="Previous page">
                 <ChevronLeft className="h-4 w-4" />
               </Button>
               {pageNumbers.map((page, idx) =>
                 page === -1 ? (
-                  <span key={`ellipsis-${idx}`} className="px-2 text-muted-foreground">...</span>
+                  <span key={`ellipsis-${idx}`} className="px-1.5 text-muted-foreground">…</span>
                 ) : (
-                  <Button key={page} variant={page === pagination.page ? 'default' : 'outline'} size="icon" className={`h-8 w-8 ${page === pagination.page ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : ''}`} onClick={() => setPage(page)}>
+                  <Button
+                    key={page}
+                    variant={page === pagination.page ? 'default' : 'outline'}
+                    size="icon"
+                    className={cn('h-8 w-8', page === pagination.page && 'bg-emerald-600 text-white hover:bg-emerald-700')}
+                    onClick={() => setPage(page)}
+                    aria-current={page === pagination.page ? 'page' : undefined}
+                  >
                     {page}
                   </Button>
                 )
               )}
-              <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setPage(pagination.page + 1)} disabled={pagination.page >= pagination.totalPages}>
+              <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setPage(pagination.page + 1)} disabled={pagination.page >= pagination.totalPages} aria-label="Next page">
                 <ChevronRight className="h-4 w-4" />
               </Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {isLoading && employees.length > 0 && (
-        <div className="rounded-lg border p-4">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <div className="h-4 w-4 animate-spin rounded-full border-2 border-emerald-600/20 border-t-emerald-600" />
-            Updating...
-          </div>
+        <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-emerald-600/20 border-t-emerald-600" />
+          Updating list…
         </div>
       )}
+    </div>
+  );
+}
+
+/** Header cell with a sort button (server-side sorting). */
+function sortableHeader(label: string, columnId: string, align?: 'right') {
+  return function Header({ column }: { column: { toggleSorting: (desc?: boolean) => void; getIsSorted: () => false | 'asc' | 'desc' } }) {
+    const sorted = column.getIsSorted();
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className={cn('-ml-3 h-8 text-[11px] font-semibold uppercase tracking-wide', align === 'right' && '-mr-3 ml-auto flex-row-reverse')}
+        onClick={() => column.toggleSorting(sorted === 'asc')}
+      >
+        {label}
+        {sorted === 'asc' ? (
+          <ArrowUp className="ml-1 h-3.5 w-3.5" />
+        ) : sorted === 'desc' ? (
+          <ArrowDown className="ml-1 h-3.5 w-3.5" />
+        ) : (
+          <ArrowUpDown className="ml-1 h-3.5 w-3.5 opacity-40" />
+        )}
+      </Button>
+    );
+  };
+}
+
+function FilterGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
+      <div className="space-y-0.5">{children}</div>
+    </div>
+  );
+}
+
+function FilterOption({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
+        active ? 'bg-emerald-600/10 font-medium text-emerald-700 dark:text-emerald-400' : 'hover:bg-muted'
+      )}
+    >
+      {active ? <CheckSquare className="h-4 w-4 shrink-0" /> : <Square className="h-4 w-4 shrink-0 text-muted-foreground/60" />}
+      <span className="flex min-w-0 items-center gap-2 truncate">{children}</span>
+    </button>
+  );
+}
+
+function TableSkeleton() {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
+        <Skeleton className="h-9 flex-1 rounded-md" />
+        <Skeleton className="h-9 w-24 rounded-md" />
+      </div>
+      <div className="divide-y rounded-xl border bg-card">
+        {Array.from({ length: 8 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-4 px-4 py-3">
+            <Skeleton className="h-4 w-4 rounded" />
+            <Skeleton className="h-8 w-8 rounded-full" />
+            <div className="flex-1 space-y-1.5">
+              <Skeleton className="h-3.5 w-40" />
+              <Skeleton className="h-3 w-24" />
+            </div>
+            <Skeleton className="h-5 w-24 rounded-full" />
+            <Skeleton className="h-5 w-16 rounded-full" />
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-8 w-8 rounded-md" />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

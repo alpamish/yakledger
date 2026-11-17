@@ -72,7 +72,7 @@ import { pdf } from "@react-pdf/renderer";
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { rotateCanvas } from '@/lib/image-utils';
-import { IdCaptureDialog } from '@/components/employee/id-capture-dialog';
+import { IdCaptureDialog } from '@/components/common/id-capture-dialog';
 
 function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('en-US', {
@@ -350,6 +350,22 @@ export function EmployeeProfile() {
     }
   }, [emp.id, emp.hireDate]);
 
+  // Month base for the daily-salary estimate: the employee's most recent
+  // payroll defines it (28 or 30); falls back to 30.
+  const [payrollDaysPerMonth, setPayrollDaysPerMonth] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    if (emp.id) {
+      employeesApi
+        .getFinancialSummary(emp.id)
+        .then((res) => {
+          if (res.success && res.data?.daysPerMonth) {
+            setPayrollDaysPerMonth(res.data.daysPerMonth);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [emp.id]);
+
   React.useEffect(() => {
     if (showExpensesDialog && emp.id) {
       setExpenseLoading(true);
@@ -433,7 +449,7 @@ export function EmployeeProfile() {
     }
   }, [emp, pdfDateFrom, pdfDateTo]);
 
-  const dailySalary = emp.salary / 30;
+  const dailySalary = emp.salary / (payrollDaysPerMonth ?? 30);
   const effectiveDays = attendanceSummary?.effectiveDays ?? null;
   const hasAttendance =
     attendanceSummary !== null && (attendanceSummary.totalDays > 0);

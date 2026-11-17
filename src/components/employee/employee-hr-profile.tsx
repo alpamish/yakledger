@@ -52,6 +52,7 @@ import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { EmptyState } from "@/components/common/empty-state";
 import { PayrollActions } from "@/components/payroll/payroll-actions";
 import { PayrollGenerateDialog } from "@/components/payroll/payroll-generate-dialog";
+import { PayrollExportDropdown } from "@/components/payroll/payroll-export-dropdown";
 import { EmployeeFinancialSummaryTab } from "@/components/employee/employee-financial-summary-tab";
 import { EmployeeExpensesTab } from "@/components/employee/employee-expenses-tab";
 import {
@@ -224,6 +225,8 @@ export function EmployeeHrProfile({ employee }: { employee: Employee }) {
                 <PayrollTab
                   rows={data.payroll ?? []}
                   employeeId={employee.id}
+                  employeeName={employee.fullName}
+                  employeeNumber={employee.employeeNumber}
                   canManage={canManagePayroll}
                   onChanged={load}
                 />
@@ -1202,34 +1205,19 @@ function LeaveTab({
 function PayrollTab({
   rows,
   employeeId,
+  employeeName,
+  employeeNumber,
   canManage,
   onChanged,
 }: {
   rows: any[];
   employeeId: string;
+  employeeName: string;
+  employeeNumber?: string | null;
   canManage: boolean;
   onChanged: () => void;
 }) {
   const [generateOpen, setGenerateOpen] = useState(false);
-
-  async function handleExport() {
-    try {
-      const res = await fetch("/api/payroll/export", {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      if (!res.ok) throw new Error("Export failed");
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "payroll-export.csv";
-      a.click();
-      window.URL.revokeObjectURL(url);
-      toast.success("Payroll CSV downloaded");
-    } catch (e: any) {
-      toast.error(e?.message || "Export failed");
-    }
-  }
 
   return (
     <Card>
@@ -1245,9 +1233,12 @@ function PayrollTab({
               Generate Payroll
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={handleExport}>
-            Export CSV
-          </Button>
+          <PayrollExportDropdown
+            filters={{ employeeId }}
+            employeeName={employeeName}
+            employeeNumber={employeeNumber}
+            size="sm"
+          />
         </div>
       </CardHeader>
       <CardContent>

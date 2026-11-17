@@ -2,31 +2,36 @@
 
 import * as React from 'react';
 import { useEmployeeStore } from '@/hooks/use-employee-store';
+import { Skeleton } from '@/components/ui/skeleton';
 import { employeesApi } from '@/services/employee-api';
 import {
-  DEPARTMENT_LABELS,
   DEPARTMENT_COLORS,
+  DEPARTMENT_LABELS,
+  EMPLOYEE_STATUS_COLORS,
+  EMPLOYEE_STATUS_LABELS,
 } from '@/types/employee';
-import type { Department, Employee } from '@/types/employee';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { LoadingSpinner } from '@/components/common/loading-spinner';
+import type { Department, Employee, EmployeeStatus } from '@/types/employee';
 import { EmptyState } from '@/components/common/empty-state';
+import {
+  Panel,
+  StatTile,
+  EmployeeAvatar,
+  StatusPill,
+  DepartmentPill,
+  afn,
+  employeeTenure,
+} from '@/components/employee/employee-ui';
 import {
   Users,
   UserCheck,
   UserX,
-  UserMinus,
-  DollarSign,
+  Wallet,
   TrendingUp,
-  Calendar,
   AlertTriangle,
+  CalendarClock,
+  ChevronRight,
+  ShieldAlert,
+  Percent,
 } from 'lucide-react';
 import {
   BarChart,
@@ -36,105 +41,25 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  PieChart as RechartsPieChart,
-  Pie,
   Cell,
-  Legend,
 } from 'recharts';
-
-function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'AFN',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
-
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-interface StatCardProps {
-  title: string;
-  value: string;
-  description: string;
-  icon: React.ComponentType<{ className?: string }>;
-  iconColor?: string;
-}
-
-function StatCard({ title, value, description, icon: Icon, iconColor = 'text-emerald-600 dark:text-emerald-400' }: StatCardProps) {
-  return (
-    <Card className="transition-shadow hover:shadow-md">
-      <CardHeader className="flex flex-row items-center justify-between pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground">
-          {title}
-        </CardTitle>
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600/10">
-          <Icon className={`h-4 w-4 ${iconColor}`} />
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className="text-2xl font-bold tracking-tight">{value}</div>
-        <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-      </CardContent>
-    </Card>
-  );
-}
-
-function DepartmentChartTooltip({
-  active,
-  payload,
-  label,
-}: {
-  active?: boolean;
-  payload?: Array<{ value: number }>;
-  label?: string;
-}) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="rounded-lg border border-border/50 bg-background px-3 py-2 text-xs shadow-xl">
-      <p className="mb-1 font-medium text-foreground">{label}</p>
-      <p className="text-emerald-600 dark:text-emerald-400">
-        {payload[0].value} employee{payload[0].value !== 1 ? 's' : ''}
-      </p>
-    </div>
-  );
-}
-
-function PieChartLegend({
-  payload,
-}: {
-  payload?: Array<{ value: string; color: string }>;
-}) {
-  if (!payload?.length) return null;
-  return (
-    <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
-      {payload.map((entry, index) => (
-        <div key={index} className="flex items-center gap-1.5">
-          <div
-            className="h-2.5 w-2.5 shrink-0 rounded-sm"
-            style={{ backgroundColor: entry.color }}
-          />
-          <span className="text-muted-foreground">{entry.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 interface EmployeeDashboardProps {
   onViewProfile?: (employee: Employee) => void;
 }
 
+/** HR alerts payload from /api/employees/alerts. */
+interface HrAlert {
+  type: string;
+  severity: 'warning' | 'info' | string;
+  message: string;
+  employeeId?: string;
+}
+
 export function EmployeeDashboard({ onViewProfile }: EmployeeDashboardProps) {
   const { dashboardStats, fetchDashboard, isLoading } = useEmployeeStore();
   const [hasFetched, setHasFetched] = React.useState(false);
-  const [alerts, setAlerts] = React.useState<any>(null);
+  const [alerts, setAlerts] = React.useState<HrAlert[] | null>(null);
 
   React.useEffect(() => {
     if (!hasFetched) {
@@ -144,23 +69,25 @@ export function EmployeeDashboard({ onViewProfile }: EmployeeDashboardProps) {
   }, [fetchDashboard, hasFetched]);
 
   React.useEffect(() => {
+    let cancelled = false;
     employeesApi
       .getAlerts()
-      .then((r) => setAlerts(r.data))
-      .catch(() => setAlerts(null));
+      .then((r) => {
+        if (!cancelled) setAlerts((r.data?.alerts as HrAlert[]) ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setAlerts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  if (isLoading && !dashboardStats) {
-    return (
-      <div className="flex h-[40vh] items-center justify-center">
-        <LoadingSpinner size="lg" text="Loading employee dashboard..." />
-      </div>
-    );
-  }
+  if (isLoading && !dashboardStats) return <DashboardSkeleton />;
 
   if (!dashboardStats) {
     return (
-      <div className="flex h-[40vh] items-center justify-center">
+      <div className="rounded-xl border bg-card">
         <EmptyState
           icon={Users}
           title="No employee data"
@@ -181,132 +108,110 @@ export function EmployeeDashboard({ onViewProfile }: EmployeeDashboardProps) {
     averageSalary,
   } = dashboardStats;
 
-  // Prepare bar chart data
-  const barData = employeesByDepartment.map((item) => ({
-    department: DEPARTMENT_LABELS[item.department as Department] ?? item.department,
-    count: item.count,
-    departmentKey: item.department,
-  }));
+  const share = (n: number) => (totalEmployees > 0 ? n / totalEmployees : 0);
 
-  // Prepare pie chart data
-  const pieData = employeesByDepartment.map((item) => ({
-    name: DEPARTMENT_LABELS[item.department as Department] ?? item.department,
-    value: item.count,
-    department: item.department,
-  }));
+  const barData = employeesByDepartment
+    .map((item) => ({
+      label: DEPARTMENT_LABELS[item.department as Department] ?? item.department,
+      count: item.count,
+      key: item.department,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const topDepartments = barData.slice(0, 6);
+  const maxDeptCount = barData.reduce((m, d) => Math.max(m, d.count), 0);
+
+  const statusRows: { status: EmployeeStatus; count: number }[] = [
+    { status: 'ACTIVE', count: activeEmployees },
+    { status: 'INACTIVE', count: inactiveEmployees },
+    { status: 'TERMINATED', count: terminatedEmployees },
+  ];
+
+  const attentionCount = alerts?.length ?? 0;
 
   return (
-    <div className="space-y-6">
-      {/* Statistics Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          title="Total Employees"
-          value={totalEmployees.toString()}
-          description={`${activeEmployees} active`}
+    <div className="space-y-5">
+      {/* KPI strip */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile
+          label="Total Employees"
+          value={totalEmployees.toLocaleString()}
           icon={Users}
+          tone="emerald"
+          hint={`${activeEmployees} active · ${inactiveEmployees + terminatedEmployees} off-roll`}
         />
-        <StatCard
-          title="Active"
-          value={activeEmployees.toString()}
-          description={`${totalEmployees > 0 ? ((activeEmployees / totalEmployees) * 100).toFixed(0) : 0}% of workforce`}
+        <StatTile
+          label="Active Workforce"
+          value={activeEmployees.toLocaleString()}
           icon={UserCheck}
-          iconColor="text-emerald-600 dark:text-emerald-400"
+          tone="sky"
+          progress={share(activeEmployees)}
+          hint={`${(share(activeEmployees) * 100).toFixed(0)}% of headcount`}
         />
-        <StatCard
-          title="Inactive"
-          value={inactiveEmployees.toString()}
-          description={`${terminatedEmployees} terminated`}
+        <StatTile
+          label="Inactive / Terminated"
+          value={`${inactiveEmployees} / ${terminatedEmployees}`}
           icon={UserX}
-          iconColor="text-amber-600 dark:text-amber-400"
+          tone="amber"
+          progress={share(inactiveEmployees + terminatedEmployees)}
+          hint="Off-roll records kept for history"
         />
-        <StatCard
-          title="Monthly Payroll"
-          value={formatCurrency(totalPayroll)}
-          description={`Avg: ${formatCurrency(averageSalary)}/employee`}
-          icon={DollarSign}
+        <StatTile
+          label="Monthly Payroll"
+          value={afn(totalPayroll)}
+          icon={Wallet}
+          tone="violet"
+          hint={`Avg salary ${afn(averageSalary)} per employee`}
         />
       </div>
 
-      {/* HR Alerts */}
-      {alerts && alerts.alerts && alerts.alerts.length > 0 && (
-        <Card className="border-amber-500/30 bg-amber-500/5">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <AlertTriangle className="h-5 w-5 text-amber-500" />
-              HR Alerts ({alerts.alerts.length})
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ul className="space-y-2">
-              {alerts.alerts.map((a: any, i: number) => (
-                <li
-                  key={i}
-                  className="flex items-center gap-2 text-sm"
-                >
-                  <Badge
-                    variant={a.severity === "warning" ? "destructive" : "secondary"}
-                  >
-                    {a.type.replace(/_/g, " ")}
-                  </Badge>
-                  <span>{a.message}</span>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Charts Section */}
-      <div className="grid gap-4 lg:grid-cols-7">
-        {/* Department Bar Chart */}
-        <Card className="lg:col-span-4">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <TrendingUp className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-              Employees by Department
-            </CardTitle>
-            <CardDescription>Distribution across departments</CardDescription>
-          </CardHeader>
-          <CardContent>
+      <div className="grid gap-5 lg:grid-cols-7">
+        {/* Left column: charts */}
+        <div className="space-y-5 lg:col-span-4">
+          <Panel
+            title="Headcount by Department"
+            icon={TrendingUp}
+            description={`${barData.length} department${barData.length === 1 ? '' : 's'} with staff`}
+          >
             {barData.length === 0 ? (
-              <div className="flex h-[280px] items-center justify-center">
-                <p className="text-sm text-muted-foreground">No department data available</p>
-              </div>
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                No department data available
+              </p>
             ) : (
-              <div className="h-[300px]">
+              <div className="h-[290px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={barData}
-                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-                  >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      vertical={false}
-                      className="stroke-border/50"
-                    />
+                  <BarChart data={barData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-border/50" />
                     <XAxis
-                      dataKey="department"
+                      dataKey="label"
                       tickLine={false}
                       axisLine={false}
                       tick={{ fontSize: 11 }}
-                      className="fill-muted-foreground"
-                      angle={-20}
+                      angle={-25}
                       textAnchor="end"
-                      height={60}
+                      height={64}
+                      interval={0}
                     />
-                    <YAxis
-                      tickLine={false}
-                      axisLine={false}
-                      tick={{ fontSize: 12 }}
-                      allowDecimals={false}
-                      className="fill-muted-foreground"
+                    <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11 }} allowDecimals={false} width={32} />
+                    <Tooltip
+                      cursor={{ fill: 'hsl(var(--muted) / 0.3)' }}
+                      content={({ active, payload, label }) => {
+                        if (!active || !payload?.length) return null;
+                        return (
+                          <div className="rounded-lg border bg-background px-3 py-2 text-xs shadow-lg">
+                            <p className="font-medium">{label}</p>
+                            <p className="text-emerald-600 dark:text-emerald-400">
+                              {payload[0].value} employee{Number(payload[0].value) === 1 ? '' : 's'}
+                            </p>
+                          </div>
+                        );
+                      }}
                     />
-                    <Tooltip content={<DepartmentChartTooltip />} cursor={{ fill: 'hsl(var(--muted) / 0.3)' }} />
-                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={56}>
-                      {barData.map((entry, index) => (
+                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={44}>
+                      {barData.map((entry) => (
                         <Cell
-                          key={`cell-${index}`}
-                          fill={DEPARTMENT_COLORS[entry.departmentKey as Department] ?? '#78716c'}
+                          key={entry.key}
+                          fill={DEPARTMENT_COLORS[entry.key as Department] ?? '#78716c'}
                         />
                       ))}
                     </Bar>
@@ -314,113 +219,186 @@ export function EmployeeDashboard({ onViewProfile }: EmployeeDashboardProps) {
                 </ResponsiveContainer>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </Panel>
 
-        {/* Department Distribution Pie Chart */}
-        <Card className="lg:col-span-3">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-              Department Distribution
-            </CardTitle>
-            <CardDescription>Proportional breakdown</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {pieData.length === 0 ? (
-              <div className="flex h-[280px] items-center justify-center">
-                <p className="text-sm text-muted-foreground">No data available</p>
-              </div>
+          <Panel
+            title="Recent Hires"
+            icon={CalendarClock}
+            description="Latest additions — click to open the profile"
+            bodyClassName="p-2 sm:p-3"
+          >
+            {recentHires.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">No recent hires</p>
             ) : (
-              <div className="h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <RechartsPieChart>
-                    <Pie
-                      data={pieData}
-                      cx="50%"
-                      cy="45%"
-                      innerRadius={50}
-                      outerRadius={85}
-                      paddingAngle={2}
-                      dataKey="value"
-                      nameKey="name"
-                      strokeWidth={1}
-                      stroke="hsl(var(--background))"
+              <ul className="divide-y divide-border/60">
+                {recentHires.map((emp) => (
+                  <li key={emp.id}>
+                    <button
+                      type="button"
+                      onClick={() => onViewProfile?.(emp)}
+                      className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      {pieData.map((entry, index) => (
-                        <Cell
-                          key={`cell-${index}`}
-                          fill={DEPARTMENT_COLORS[entry.department as Department] ?? '#78716c'}
-                        />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(value: number) => [`${value} employees`, 'Count']}
-                    />
-                    <Legend
-                      content={<PieChartLegend />}
-                      layout="horizontal"
-                      verticalAlign="bottom"
-                    />
-                  </RechartsPieChart>
-                </ResponsiveContainer>
-              </div>
+                      <EmployeeAvatar
+                        name={emp.fullName}
+                        photo={emp.idImageFront}
+                        department={emp.department}
+                        size="md"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{emp.fullName}</span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                          <span className="truncate">{emp.jobTitle || '—'}</span>
+                          <DepartmentPill department={emp.department} size="sm" />
+                          {employeeTenure(emp.hireDate) && (
+                            <span className="whitespace-nowrap">{employeeTenure(emp.hireDate)} ago</span>
+                          )}
+                        </span>
+                      </span>
+                      <StatusPill status={emp.status} size="sm" />
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
-          </CardContent>
-        </Card>
-      </div>
+          </Panel>
+        </div>
 
-      {/* Recent Hires */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-            Recently Hired Employees
-          </CardTitle>
-          <CardDescription>Latest additions to the team</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {recentHires.length === 0 ? (
-            <div className="flex h-24 items-center justify-center">
-              <p className="text-sm text-muted-foreground">No recent hires</p>
-            </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {recentHires.map((emp) => (
-                <button
-                  key={emp.id}
-                  type="button"
-                  onClick={() => onViewProfile?.(emp)}
-                  className="flex items-center gap-3 rounded-lg border p-3 transition-colors hover:bg-muted/50 cursor-pointer text-left w-full"
-                >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600/10 text-emerald-700 dark:text-emerald-400 text-sm font-semibold">
-                    {emp.fullName.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2)}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{emp.fullName}</p>
-                    <p className="truncate text-xs text-muted-foreground">{emp.jobTitle}</p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <Badge
-                        variant="outline"
-                        className="border-0 text-[10px] px-1.5 py-0"
-                        style={{
-                          backgroundColor: `${DEPARTMENT_COLORS[emp.department as Department] ?? '#78716c'}18`,
-                          color: DEPARTMENT_COLORS[emp.department as Department] ?? '#78716c',
-                        }}
-                      >
-                        {DEPARTMENT_LABELS[emp.department as Department] ?? emp.department}
-                      </Badge>
-                      <span className="text-[10px] text-muted-foreground">
-                        {formatDate(emp.hireDate)}
+        {/* Right column: composition + alerts */}
+        <div className="space-y-5 lg:col-span-3">
+          <Panel title="Workforce Status" icon={Percent} description="Share of total headcount">
+            <ul className="space-y-3">
+              {statusRows.map(({ status, count }) => {
+                const color = EMPLOYEE_STATUS_COLORS[status] ?? '#78716c';
+                const pct = share(count) * 100;
+                return (
+                  <li key={status}>
+                    <div className="mb-1 flex items-center justify-between text-xs">
+                      <span className="font-medium text-foreground">
+                        {EMPLOYEE_STATUS_LABELS[status] ?? status}
+                      </span>
+                      <span className="tabular-nums text-muted-foreground">
+                        {count} · {pct.toFixed(0)}%
                       </span>
                     </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{ width: `${pct}%`, backgroundColor: color }}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </Panel>
+
+          <Panel
+            title="Top Departments"
+            icon={Users}
+            description="Where the workforce is concentrated"
+          >
+            {topDepartments.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No data available</p>
+            ) : (
+              <ul className="space-y-2.5">
+                {topDepartments.map((d) => {
+                  const color = DEPARTMENT_COLORS[d.key as Department] ?? '#78716c';
+                  const pct = maxDeptCount > 0 ? (d.count / maxDeptCount) * 100 : 0;
+                  return (
+                    <li key={d.key} className="flex items-center gap-3">
+                      <span className="w-32 shrink-0 truncate text-xs font-medium">{d.label}</span>
+                      <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className="block h-full rounded-full"
+                          style={{ width: `${pct}%`, backgroundColor: color }}
+                        />
+                      </span>
+                      <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                        {d.count}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
+
+          <Panel
+            title="HR Alerts"
+            icon={ShieldAlert}
+            description={
+              attentionCount > 0
+                ? `${attentionCount} item${attentionCount === 1 ? '' : 's'} need attention`
+                : 'Contracts, documents and probation checks'
+            }
+            action={
+              attentionCount > 0 ? (
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                  {attentionCount}
+                </span>
+              ) : undefined
+            }
+            bodyClassName="p-2 sm:p-3"
+          >
+            {attentionCount === 0 ? (
+              <div className="flex items-center gap-2 px-2 py-4 text-sm text-muted-foreground">
+                <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                Everything is in order — no expiring documents or contracts.
+              </div>
+            ) : (
+              <ul className="space-y-1">
+                {alerts!.map((a, i) => {
+                  const warning = a.severity === 'warning';
+                  return (
+                    <li
+                      key={`${a.type}-${i}`}
+                      className="flex items-start gap-2.5 rounded-lg px-2 py-2 text-sm odd:bg-muted/30"
+                    >
+                      <AlertTriangle
+                        className={`mt-0.5 h-4 w-4 shrink-0 ${
+                          warning
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-sky-600 dark:text-sky-400'
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-foreground">{a.message}</span>
+                        <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                          {a.type.replace(/_/g, ' ')}
+                        </span>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-[112px] rounded-xl" />
+        ))}
+      </div>
+      <div className="grid gap-5 lg:grid-cols-7">
+        <div className="space-y-5 lg:col-span-4">
+          <Skeleton className="h-[360px] rounded-xl" />
+          <Skeleton className="h-[240px] rounded-xl" />
+        </div>
+        <div className="space-y-5 lg:col-span-3">
+          <Skeleton className="h-[180px] rounded-xl" />
+          <Skeleton className="h-[200px] rounded-xl" />
+          <Skeleton className="h-[180px] rounded-xl" />
+        </div>
+      </div>
     </div>
   );
 }
