@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
       case "activate": {
         const updated = await db.employee.updateMany({
           where: { id: { in: ids } },
-          data: { status: "ACTIVE" },
+          data: { status: "ACTIVE", quitingDate: null },
         });
         affected = updated.count;
         await db.auditLog.create({
@@ -64,11 +64,30 @@ export async function POST(request: NextRequest) {
         break;
       }
       case "deactivate": {
-        const updated = await db.employee.updateMany({
+        // Preserve an existing quitingDate; only set it if not already present.
+        // updateMany cannot conditionally set per-row, so fetch current rows first.
+        const current = await db.employee.findMany({
           where: { id: { in: ids } },
-          data: { status: "INACTIVE" },
+          select: { id: true, quitingDate: true },
         });
-        affected = updated.count;
+        const now = new Date();
+        // Group: those without quitingDate get now; those with keep theirs.
+        const needsDate = current.filter((e) => !e.quitingDate).map((e) => e.id);
+        const hasDate = current.filter((e) => !!e.quitingDate).map((e) => e.id);
+
+        if (needsDate.length > 0) {
+          await db.employee.updateMany({
+            where: { id: { in: needsDate } },
+            data: { status: "INACTIVE", quitingDate: now },
+          });
+        }
+        if (hasDate.length > 0) {
+          await db.employee.updateMany({
+            where: { id: { in: hasDate } },
+            data: { status: "INACTIVE" },
+          });
+        }
+        affected = current.length;
         await db.auditLog.create({
           data: {
             action: "BULK_DEACTIVATE",
