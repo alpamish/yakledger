@@ -310,7 +310,16 @@ describe("Payroll reporting (summary + CSV export)", () => {
   it("GET /api/payroll returns an aggregated summary", async () => {
     await db.employee.update({
       where: { id: adminEmpId },
-      data: { baseSalaryMinor: 2500000 },
+      data: { baseSalaryMinor: 2500000, hireDate: new Date("2026-01-01") },
+    });
+    await db.salaryHistory.deleteMany({ where: { employeeId: adminEmpId } });
+    await db.salaryHistory.create({
+      data: {
+        employeeId: adminEmpId,
+        amountMinor: 2500000,
+        currency: "AFN",
+        effectiveFrom: new Date("2026-01-01"),
+      },
     });
     await PayrollRoute.POST(
       buildRequest(`/api/payroll`, {
