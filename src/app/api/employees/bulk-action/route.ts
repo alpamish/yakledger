@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
       case "activate": {
         const updated = await db.employee.updateMany({
           where: { id: { in: ids } },
-          data: { status: "ACTIVE" },
+          data: { status: "ACTIVE", quitingDate: null },
         });
         affected = updated.count;
         await db.auditLog.create({
@@ -67,6 +67,12 @@ export async function POST(request: NextRequest) {
         const updated = await db.employee.updateMany({
           where: { id: { in: ids } },
           data: { status: "INACTIVE" },
+        });
+        // Set quitingDate only where it isn't already set, matching the
+        // single-employee edit path (never overwrite a prior date).
+        await db.employee.updateMany({
+          where: { id: { in: ids }, quitingDate: null },
+          data: { quitingDate: new Date() },
         });
         affected = updated.count;
         await db.auditLog.create({
