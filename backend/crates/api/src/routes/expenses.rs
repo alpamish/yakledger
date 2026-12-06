@@ -15,7 +15,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_optional_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, require_optional_project_scope, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -99,8 +99,6 @@ pub async fn create_expense(
     if payload.project_id.is_none() && payload.cost_center_id.is_none() {
         return Err(AppError::MissingDimension);
     }
-    require_optional_project_scope(&user.0, payload.project_id)?;
-
     let party = parse_party(payload.payee_type.clone(), payload.payee_id)?;
     let currency = payload
         .currency
@@ -110,6 +108,7 @@ pub async fn create_expense(
     let expense_date = payload.expense_date.unwrap_or_else(|| Utc::now().date_naive());
 
     let mut tx = state.pool.begin().await?;
+    require_project_dimensions(&mut tx, &user.0, payload.project_id, payload.cost_center_id).await?;
 
     let account = match (payload.account_code.as_deref(), payload.account_id) {
         (Some(code), None) => {
