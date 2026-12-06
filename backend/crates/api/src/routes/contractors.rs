@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, require_project_dimensions, require_project_in_company, require_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, require_project_dimensions, require_project_in_company, CurrentUser};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Contractor {
@@ -546,9 +546,10 @@ pub async fn list_contracts(
     require(&user.0, "contractors:view")?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, Contract>(
-        "SELECT * FROM contractors.contract \
-         WHERE company_id = $1 AND ($2::text IS NULL OR status = $2) \
-           AND ($4::boolean OR project_id = ANY($5)) \
+        "SELECT c.* FROM contractors.contract c \
+         WHERE c.company_id = $1 AND ($2::text IS NULL OR c.status = $2) \
+           AND EXISTS (SELECT 1 FROM projects.project p WHERE p.company_id = c.company_id AND p.id = c.project_id) \
+           AND ($4::boolean OR c.project_id = ANY($5)) \
          ORDER BY contract_no DESC LIMIT $3",
     )
     .bind(user.0.company_id)
@@ -575,7 +576,8 @@ pub async fn get_contract(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("contract {id}")))?;
-    require_project_scope(&user.0, contract.project_id)?;
+    let mut conn = state.pool.acquire().await?;
+    require_project_in_company(&mut conn, &user.0, contract.project_id).await?;
     Ok(Json(contract))
 }
 
@@ -788,9 +790,11 @@ pub async fn list_advances(
     require(&user.0, "contractors:view")?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, ContractorAdvance>(
-        "SELECT * FROM contractors.contractor_advance \
-         WHERE company_id = $1 AND ($2::text IS NULL OR status = $2) \
-           AND ($4::boolean OR project_id = ANY($5)) \
+        "SELECT a.* FROM contractors.contractor_advance a \
+         WHERE a.company_id = $1 AND ($2::text IS NULL OR a.status = $2) \
+           AND EXISTS (SELECT 1 FROM projects.project p WHERE p.company_id = a.company_id AND p.id = a.project_id) \
+           AND (a.cost_center_id IS NULL OR EXISTS (SELECT 1 FROM projects.cost_center cc WHERE cc.company_id = a.company_id AND cc.id = a.cost_center_id)) \
+           AND ($4::boolean OR a.project_id = ANY($5)) \
          ORDER BY advance_date DESC, advance_no DESC LIMIT $3",
     )
     .bind(user.0.company_id)
@@ -817,6 +821,7 @@ pub async fn get_advance(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("advance {id}")))?;
-    require_project_scope(&user.0, row.project_id)?;
+    let mut conn = state.pool.acquire().await?;
+    require_project_dimensions(&mut conn, &user.0, Some(row.project_id), row.cost_center_id).await?;
     Ok(Json(row))
 }
