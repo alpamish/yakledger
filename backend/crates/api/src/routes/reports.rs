@@ -19,7 +19,7 @@ use yl_accounting::reconciliation::{
 use yl_core::errors::AppResult;
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
 
 #[derive(Debug, Deserialize)]
 pub struct DateRangeQuery {
@@ -74,6 +74,7 @@ pub async fn trial_balance(
     Query(query): Query<DateRangeQuery>,
 ) -> AppResult<Response> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let from = query.from.unwrap_or_else(default_from);
     let to = query.to.unwrap_or_else(|| Utc::now().date_naive());
 
@@ -89,6 +90,7 @@ pub async fn income_statement(
     Query(query): Query<DateRangeQuery>,
 ) -> AppResult<Response> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let from = query.from.unwrap_or_else(default_from);
     let to = query.to.unwrap_or_else(|| Utc::now().date_naive());
 
@@ -104,6 +106,7 @@ pub async fn balance_sheet(
     Query(query): Query<AsOfQuery>,
 ) -> AppResult<Response> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let as_of = query.as_of.unwrap_or_else(|| Utc::now().date_naive());
 
     let mut conn = state.pool.acquire().await?;
@@ -117,6 +120,7 @@ pub async fn project_pnl(
     Query(query): Query<DateRangeQuery>,
 ) -> AppResult<Json<ProjectPnl>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let from = query.from.unwrap_or_else(default_from);
     let to = query.to.unwrap_or_else(|| Utc::now().date_naive());
 
@@ -132,6 +136,7 @@ pub async fn general_ledger(
     Query(query): Query<GeneralLedgerQuery>,
 ) -> AppResult<Json<Vec<GeneralLedgerRow>>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let from = query.from.unwrap_or_else(default_from);
     let to = query.to.unwrap_or_else(|| Utc::now().date_naive());
 
@@ -155,6 +160,7 @@ pub async fn kpis(
     Query(query): Query<DateRangeQuery>,
 ) -> AppResult<Json<DashboardKpi>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let from = query.from.unwrap_or_else(default_from);
     let to = query.to.unwrap_or_else(|| Utc::now().date_naive());
 
@@ -173,6 +179,7 @@ pub async fn reconciliation_full(
     Query(query): Query<AsOfQuery>,
 ) -> AppResult<Response> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let as_of = query.as_of.unwrap_or_else(|| Utc::now().date_naive());
 
     let mut conn = state.pool.acquire().await?;
@@ -200,6 +207,7 @@ pub async fn reconciliation_supplier(
     user: CurrentUser,
 ) -> AppResult<Json<SubledgerReconciliationLine>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(
         reconcile_supplier_payable(&mut conn, user.0.company_id).await?,
@@ -211,6 +219,7 @@ pub async fn reconciliation_contractor(
     user: CurrentUser,
 ) -> AppResult<Json<SubledgerReconciliationLine>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(
         reconcile_contractor_payable(&mut conn, user.0.company_id).await?,
@@ -222,6 +231,7 @@ pub async fn reconciliation_retention(
     user: CurrentUser,
 ) -> AppResult<Json<SubledgerReconciliationLine>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(
         reconcile_retention_payable(&mut conn, user.0.company_id).await?,
@@ -233,6 +243,7 @@ pub async fn reconciliation_salary(
     user: CurrentUser,
 ) -> AppResult<Json<SubledgerReconciliationLine>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(
         reconcile_salary_payable(&mut conn, user.0.company_id).await?,
@@ -244,6 +255,7 @@ pub async fn reconciliation_advances(
     user: CurrentUser,
 ) -> AppResult<Json<Vec<SubledgerReconciliationLine>>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(reconcile_advances(&mut conn, user.0.company_id).await?))
 }
@@ -253,6 +265,7 @@ pub async fn reconciliation_wallets(
     user: CurrentUser,
 ) -> AppResult<Json<Vec<SubledgerReconciliationLine>>> {
     require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(reconcile_wallets(&mut conn, user.0.company_id).await?))
 }
