@@ -20,7 +20,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -433,6 +433,7 @@ pub async fn create_payment(
             ),
         );
     }
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, dimensions.0, dimensions.1).await?;
 
     let payment_no =
         yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "payment", "PAY-", 6)
