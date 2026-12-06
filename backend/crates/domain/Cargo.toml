@@ -1,0 +1,14 @@
+[package]
+name = "yl-domain"
+description = "YakhshiLedger shared domain primitives and enums"
+publish = false
+edition = "2024"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+uuid = { workspace = true, features = ["v4", "v7"] }
+chrono = { workspace = true, features = ["serde"] }
+rust_decimal = { workspace = true, features = ["serde"] }
+yl-core = { path = "../core" }
+
+[dev-dependencies]

@@ -1,0 +1,576 @@
+//! Projects, cost centers, and budgets (Phase 2 dimensions).
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use yl_core::errors::{AppError, AppResult};
+use yl_core::session::AuthUser;
+
+use crate::app::AppState;
+use crate::auth_ext::{require, CurrentUser};
+
+// ── Models ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Project {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub client_id: Option<Uuid>,
+    pub status: String,
+    pub start_date: Option<NaiveDate>,
+    pub end_date: Option<NaiveDate>,
+    pub manager_id: Option<Uuid>,
+    pub contract_value_minor: i64,
+    pub currency: String,
+    pub default_cost_center_id: Option<Uuid>,
+    pub description: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct CostCenter {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub code: String,
+    pub name: String,
+    pub is_group: bool,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Budget {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub project_id: Uuid,
+    pub version_no: i32,
+    pub status: String,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub approved_by: Option<Uuid>,
+    pub approved_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct BudgetLine {
+    pub id: Uuid,
+    pub budget_id: Uuid,
+    pub account_id: Uuid,
+    pub cost_center_id: Option<Uuid>,
+    pub amount_minor: i64,
+    pub control_action: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BudgetWithLines {
+    #[serde(flatten)]
+    pub budget: Budget,
+    pub lines: Vec<BudgetLine>,
+}
+
+// ── Requests ────────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectQuery {
+    pub status: Option<String>,
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProject {
+    pub code: Option<String>,
+    pub name: String,
+    pub client_id: Option<Uuid>,
+    pub status: Option<String>,
+    pub start_date: Option<NaiveDate>,
+    pub end_date: Option<NaiveDate>,
+    pub manager_id: Option<Uuid>,
+    pub contract_value_minor: Option<i64>,
+    pub currency: Option<String>,
+    pub default_cost_center_id: Option<Uuid>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateProject {
+    pub name: Option<String>,
+    pub status: Option<String>,
+    pub start_date: Option<NaiveDate>,
+    pub end_date: Option<NaiveDate>,
+    pub manager_id: Option<Uuid>,
+    pub contract_value_minor: Option<i64>,
+    pub default_cost_center_id: Option<Uuid>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCostCenter {
+    pub code: Option<String>,
+    pub name: String,
+    pub parent_id: Option<Uuid>,
+    pub is_group: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BudgetLineRequest {
+    pub account_id: Uuid,
+    pub cost_center_id: Option<Uuid>,
+    pub amount_minor: i64,
+    pub control_action: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBudget {
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub lines: Vec<BudgetLineRequest>,
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────
+
+async fn scoped_project(
+    conn: &mut PgConnection,
+    user: &AuthUser,
+    project_id: Uuid,
+) -> AppResult<Project> {
+    let project = sqlx::query_as::<_, Project>(
+        r#"
+        SELECT id, company_id, code, name, client_id, status, start_date, end_date,
+               manager_id, contract_value_minor, currency, default_cost_center_id,
+               description, created_at, updated_at, version
+        FROM projects.project
+        WHERE company_id = $1 AND id = $2
+        "#,
+    )
+    .bind(user.company_id)
+    .bind(project_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("project {project_id}")))?;
+
+    if !user.project_scope.allows(project_id) {
+        // Out-of-scope projects are indistinguishable from missing ones.
+        return Err(AppError::NotFound(format!("project {project_id}")));
+    }
+    Ok(project)
+}
+
+const PROJECT_COLUMNS: &str = "id, company_id, code, name, client_id, status, start_date, end_date, \
+     manager_id, contract_value_minor, currency, default_cost_center_id, description, \
+     created_at, updated_at, version";
+
+// ── Project handlers ────────────────────────────────────────────────────
+
+pub async fn list_projects(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<ProjectQuery>,
+) -> AppResult<Json<Vec<Project>>> {
+    require(&user.0, "projects:view")?;
+
+    let status = query.status.unwrap_or_default();
+    let search = query.search.unwrap_or_default();
+    let pattern = format!("%{}%", search.trim());
+
+    let rows = if user.0.project_scope.all {
+        sqlx::query_as::<_, Project>(&format!(
+            "SELECT {PROJECT_COLUMNS} FROM projects.project \
+             WHERE company_id = $1 \
+               AND ($2 = '' OR status = $2) \
+               AND ($3 = '%%' OR name ILIKE $3 OR code ILIKE $3) \
+             ORDER BY code"
+        ))
+        .bind(user.0.company_id)
+        .bind(&status)
+        .bind(&pattern)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, Project>(&format!(
+            "SELECT {PROJECT_COLUMNS} FROM projects.project \
+             WHERE company_id = $1 \
+               AND id = ANY($2) \
+               AND ($3 = '' OR status = $3) \
+               AND ($4 = '%%' OR name ILIKE $4 OR code ILIKE $4) \
+             ORDER BY code"
+        ))
+        .bind(user.0.company_id)
+        .bind(&user.0.project_scope.ids)
+        .bind(&status)
+        .bind(&pattern)
+        .fetch_all(&state.pool)
+        .await?
+    };
+
+    Ok(Json(rows))
+}
+
+pub async fn get_project(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<Uuid>,
+) -> AppResult<Json<Project>> {
+    require(&user.0, "projects:view")?;
+    let mut conn = state.pool.acquire().await?;
+    let project = scoped_project(&mut conn, &user.0, project_id).await?;
+    Ok(Json(project))
+}
+
+pub async fn create_project(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateProject>,
+) -> AppResult<(StatusCode, Json<Project>)> {
+    require(&user.0, "projects:manage")?;
+
+    if payload.name.trim().is_empty() {
+        return Err(AppError::Validation("name is required".to_string()));
+    }
+    if let (Some(start), Some(end)) = (payload.start_date, payload.end_date) {
+        if end < start {
+            return Err(AppError::Validation("end_date must be on/after start_date".to_string()));
+        }
+    }
+
+    let mut tx = state.pool.begin().await?;
+
+    let code = match payload.code.filter(|c| !c.trim().is_empty()) {
+        Some(code) => code,
+        None => {
+            yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "project", "PRJ-", 5)
+                .await?
+        }
+    };
+
+    let project = sqlx::query_as::<_, Project>(&format!(
+        "INSERT INTO projects.project \
+            (company_id, code, name, client_id, status, start_date, end_date, manager_id, \
+             contract_value_minor, currency, default_cost_center_id, description) \
+         VALUES ($1, $2, $3, $4, COALESCE($5, 'PLANNED'), $6, $7, $8, $9, \
+                 COALESCE($10, 'AFN'), $11, $12) \
+         RETURNING {PROJECT_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(&code)
+    .bind(payload.name.trim())
+    .bind(payload.client_id)
+    .bind(payload.status)
+    .bind(payload.start_date)
+    .bind(payload.end_date)
+    .bind(payload.manager_id)
+    .bind(payload.contract_value_minor.unwrap_or(0))
+    .bind(payload.currency)
+    .bind(payload.default_cost_center_id)
+    .bind(payload.description)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(project)))
+}
+
+pub async fn update_project(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<UpdateProject>,
+) -> AppResult<Json<Project>> {
+    require(&user.0, "projects:manage")?;
+
+    let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+
+    let project = sqlx::query_as::<_, Project>(&format!(
+        "UPDATE projects.project SET \
+            name = COALESCE($3, name), \
+            status = COALESCE($4, status), \
+            start_date = COALESCE($5, start_date), \
+            end_date = COALESCE($6, end_date), \
+            manager_id = COALESCE($7, manager_id), \
+            contract_value_minor = COALESCE($8, contract_value_minor), \
+            default_cost_center_id = COALESCE($9, default_cost_center_id), \
+            description = COALESCE($10, description), \
+            updated_at = now(), version = version + 1 \
+         WHERE company_id = $1 AND id = $2 \
+         RETURNING {PROJECT_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .bind(payload.name)
+    .bind(payload.status)
+    .bind(payload.start_date)
+    .bind(payload.end_date)
+    .bind(payload.manager_id)
+    .bind(payload.contract_value_minor)
+    .bind(payload.default_cost_center_id)
+    .bind(payload.description)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(project))
+}
+
+// ── Cost centers ────────────────────────────────────────────────────────
+
+pub async fn list_cost_centers(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> AppResult<Json<Vec<CostCenter>>> {
+    require(&user.0, "projects:view")?;
+    let rows = sqlx::query_as::<_, CostCenter>(
+        r#"
+        SELECT id, company_id, parent_id, code, name, is_group, status,
+               created_at, updated_at, version
+        FROM projects.cost_center
+        WHERE company_id = $1
+        ORDER BY code
+        "#,
+    )
+    .bind(user.0.company_id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_cost_center(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateCostCenter>,
+) -> AppResult<(StatusCode, Json<CostCenter>)> {
+    require(&user.0, "projects:manage")?;
+    if payload.name.trim().is_empty() {
+        return Err(AppError::Validation("name is required".to_string()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let code = match payload.code.filter(|c| !c.trim().is_empty()) {
+        Some(code) => code,
+        None => {
+            yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "cost_center", "CC-", 5)
+                .await?
+        }
+    };
+    let row = sqlx::query_as::<_, CostCenter>(
+        r#"
+        INSERT INTO projects.cost_center (company_id, parent_id, code, name, is_group)
+        VALUES ($1, $2, $3, $4, COALESCE($5, false))
+        RETURNING id, company_id, parent_id, code, name, is_group, status,
+                  created_at, updated_at, version
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(payload.parent_id)
+    .bind(&code)
+    .bind(payload.name.trim())
+    .bind(payload.is_group)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+// ── Budgets ─────────────────────────────────────────────────────────────
+
+async fn budget_with_lines(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    project_id: Uuid,
+    budget_id: Uuid,
+) -> AppResult<BudgetWithLines> {
+    let budget = sqlx::query_as::<_, Budget>(
+        r#"
+        SELECT id, company_id, project_id, version_no, status, period_start,
+               period_end, approved_by, approved_at, created_at
+        FROM projects.project_budget
+        WHERE company_id = $1 AND project_id = $2 AND id = $3
+        "#,
+    )
+    .bind(company_id)
+    .bind(project_id)
+    .bind(budget_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("budget {budget_id}")))?;
+
+    let lines = sqlx::query_as::<_, BudgetLine>(
+        r#"
+        SELECT id, budget_id, account_id, cost_center_id, amount_minor, control_action
+        FROM projects.budget_line
+        WHERE budget_id = $1
+        ORDER BY id
+        "#,
+    )
+    .bind(budget_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(BudgetWithLines { budget, lines })
+}
+
+pub async fn list_budgets(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<Uuid>,
+) -> AppResult<Json<Vec<Budget>>> {
+    require(&user.0, "projects:view")?;
+    let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+
+    let rows = sqlx::query_as::<_, Budget>(
+        r#"
+        SELECT id, company_id, project_id, version_no, status, period_start,
+               period_end, approved_by, approved_at, created_at
+        FROM projects.project_budget
+        WHERE company_id = $1 AND project_id = $2
+        ORDER BY version_no DESC
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(rows))
+}
+
+pub async fn get_budget(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((project_id, budget_id)): Path<(Uuid, Uuid)>,
+) -> AppResult<Json<BudgetWithLines>> {
+    require(&user.0, "projects:view")?;
+    let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+    let budget = budget_with_lines(&mut tx, user.0.company_id, project_id, budget_id).await?;
+    tx.commit().await?;
+    Ok(Json(budget))
+}
+
+pub async fn create_budget(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<CreateBudget>,
+) -> AppResult<(StatusCode, Json<BudgetWithLines>)> {
+    require(&user.0, "projects:manage")?;
+    if payload.lines.is_empty() {
+        return Err(AppError::Validation("budget requires at least one line".to_string()));
+    }
+    if payload.period_end < payload.period_start {
+        return Err(AppError::Validation("period_end must be on/after period_start".to_string()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+
+    for line in &payload.lines {
+        if line.amount_minor < 0 {
+            return Err(AppError::Validation("budget amounts cannot be negative".to_string()));
+        }
+        let account = yl_accounting::accounts::by_id(
+            &mut tx,
+            user.0.company_id,
+            line.account_id,
+        )
+        .await?;
+        if account.is_group {
+            return Err(AppError::Validation(format!(
+                "budget line account {} is a group",
+                account.code
+            )));
+        }
+    }
+
+    let version_no = sqlx::query_scalar::<_, i32>(
+        "SELECT COALESCE(MAX(version_no), 0) + 1 FROM projects.project_budget WHERE project_id = $1",
+    )
+    .bind(project_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let budget = sqlx::query_as::<_, Budget>(
+        r#"
+        INSERT INTO projects.project_budget
+            (company_id, project_id, version_no, status, period_start, period_end)
+        VALUES ($1, $2, $3, 'DRAFT', $4, $5)
+        RETURNING id, company_id, project_id, version_no, status, period_start,
+                  period_end, approved_by, approved_at, created_at
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .bind(version_no)
+    .bind(payload.period_start)
+    .bind(payload.period_end)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for line in payload.lines {
+        sqlx::query(
+            r#"
+            INSERT INTO projects.budget_line
+                (budget_id, account_id, cost_center_id, amount_minor, control_action)
+            VALUES ($1, $2, $3, $4, COALESCE($5, 'WARN'))
+            "#,
+        )
+        .bind(budget.id)
+        .bind(line.account_id)
+        .bind(line.cost_center_id)
+        .bind(line.amount_minor)
+        .bind(line.control_action)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let result = budget_with_lines(&mut tx, user.0.company_id, project_id, budget.id).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(result)))
+}
+
+pub async fn approve_budget(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((project_id, budget_id)): Path<(Uuid, Uuid)>,
+) -> AppResult<Json<BudgetWithLines>> {
+    require(&user.0, "projects:approve")?;
+    let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+
+    let updated = sqlx::query(
+        r#"
+        UPDATE projects.project_budget
+        SET status = 'APPROVED', approved_by = $4, approved_at = now()
+        WHERE company_id = $1 AND project_id = $2 AND id = $3 AND status = 'DRAFT'
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .bind(budget_id)
+    .bind(user.0.user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    if updated.rows_affected() == 0 {
+        return Err(AppError::Conflict(
+            "budget is not in DRAFT status or does not exist".to_string(),
+        ));
+    }
+
+    let result = budget_with_lines(&mut tx, user.0.company_id, project_id, budget_id).await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}

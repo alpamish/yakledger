@@ -1,0 +1,865 @@
+//! Warehouses, stock items, and the stock ledger.
+//!
+//! Every stock movement is posted together with a GL journal so inventory
+//! valuation (SUM of move values) always reconciles to the inventory account:
+//!
+//! * receipt / adjustment gain — Dr inventory / Cr GR/IR or adjustment
+//! * issue                     — Dr project cost / Cr inventory
+//! * adjustment loss           — Dr inventory adjustment / Cr inventory
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use chrono::{DateTime, NaiveDate, Utc};
+use rust_decimal::Decimal;
+use rust_decimal::RoundingStrategy;
+use rust_decimal::prelude::ToPrimitive;
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use yl_core::account_role::AccountRole;
+use yl_core::errors::{AppError, AppResult};
+use yl_core::{Currency, MoneyMinor};
+use yl_domain::{JournalCommand, JournalLineCommand, JournalType};
+
+use crate::app::AppState;
+use crate::auth_ext::{require, CurrentUser};
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Warehouse {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Item {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub category: String,
+    pub unit: String,
+    pub inventory_role: String,
+    pub reorder_level: Option<Decimal>,
+    pub is_active: bool,
+    pub notes: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct StockMove {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub move_no: String,
+    pub move_date: NaiveDate,
+    pub item_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub movement_type: String,
+    pub quantity: Decimal,
+    pub unit_cost: Option<Decimal>,
+    pub value_minor: i64,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub journal_id: Option<Uuid>,
+    pub source_type: String,
+    pub source_id: Uuid,
+    pub idempotency_key: Option<String>,
+    pub description: String,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct OnHandRow {
+    pub item_id: Uuid,
+    pub item_code: String,
+    pub item_name: String,
+    pub unit: String,
+    pub warehouse_id: Uuid,
+    pub warehouse_code: String,
+    pub quantity: Decimal,
+    pub value_minor: i64,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ItemBalance {
+    pub item_id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub unit: String,
+    pub quantity: Decimal,
+    pub value_minor: i64,
+}
+
+const WAREHOUSE_COLUMNS: &str = "id, company_id, code, name, project_id, cost_center_id, \
+    is_active, created_at, updated_at, version";
+const ITEM_COLUMNS: &str = "id, company_id, code, name, category, unit, inventory_role, \
+    reorder_level, is_active, notes, created_at, updated_at, version";
+const MOVE_COLUMNS: &str = "id, company_id, move_no, move_date, item_id, warehouse_id, \
+    movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, \
+    source_type, source_id, idempotency_key, description, created_by, created_at";
+
+/// Round a Decimal amount to whole minor units (half away from zero).
+pub(crate) fn round_minor(value: Decimal) -> AppResult<i64> {
+    value
+        .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero)
+        .to_i64()
+        .ok_or_else(|| AppError::Validation("amount overflows minor units".to_string()))
+}
+
+/// The GL account role backing an item's inventory value.
+pub fn inventory_role_for_item(item_role: &str) -> AccountRole {
+    if item_role == "FUEL" {
+        AccountRole::InventoryFuel
+    } else {
+        AccountRole::InventoryMaterials
+    }
+}
+
+/// Resolve the default cost account for a stock issue.
+fn issue_account_role(item_role: &str) -> AccountRole {
+    if item_role == "FUEL" {
+        AccountRole::ConstructionCostFuel
+    } else {
+        AccountRole::ConstructionCostMaterials
+    }
+}
+
+pub(crate) async fn item_by_id(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    id: Uuid,
+) -> AppResult<Item> {
+    sqlx::query_as::<_, Item>(&format!(
+        "SELECT {ITEM_COLUMNS} FROM inventory.item WHERE company_id = $1 AND id = $2"
+    ))
+    .bind(company_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("item {id}")))
+}
+
+/// Serialize stock movements for one item.
+pub(crate) async fn lock_item(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    id: Uuid,
+) -> AppResult<()> {
+    sqlx::query("SELECT 1 FROM inventory.item WHERE company_id = $1 AND id = $2 FOR UPDATE")
+        .bind(company_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("item {id}")))?;
+    Ok(())
+}
+
+async fn warehouse_by_id(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    id: Uuid,
+) -> AppResult<Warehouse> {
+    sqlx::query_as::<_, Warehouse>(&format!(
+        "SELECT {WAREHOUSE_COLUMNS} FROM inventory.warehouse WHERE company_id = $1 AND id = $2"
+    ))
+    .bind(company_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("warehouse {id}")))
+}
+
+/// Current signed stock balance and valuation for an item in a warehouse.
+pub(crate) async fn stock_balance(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    item_id: Uuid,
+    warehouse_id: Uuid,
+) -> AppResult<(Decimal, i64)> {
+    let (quantity, value) = sqlx::query_as::<_, (Option<Decimal>, Option<i64>)>(
+        r#"
+        SELECT SUM(quantity), COALESCE(SUM(value_minor), 0)::bigint
+        FROM inventory.stock_move
+        WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3
+        "#,
+    )
+    .bind(company_id)
+    .bind(item_id)
+    .bind(warehouse_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok((quantity.unwrap_or(Decimal::ZERO), value.unwrap_or(0)))
+}
+
+#[derive(Debug)]
+pub(crate) struct NewStockMove<'a> {
+    pub move_date: NaiveDate,
+    pub item_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub movement_type: &'a str,
+    pub quantity: Decimal,
+    pub unit_cost: Option<Decimal>,
+    pub value_minor: i64,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub journal_id: Uuid,
+    pub source_type: &'a str,
+    pub source_id: Uuid,
+    pub idempotency_key: Option<&'a str>,
+    pub description: &'a str,
+    pub created_by: Uuid,
+}
+
+/// Insert a stock-ledger row. Callers post the matching journal in the same
+/// transaction and pass its id so valuation and GL stay aligned.
+pub(crate) async fn insert_move(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    new: NewStockMove<'_>,
+) -> AppResult<StockMove> {
+    let move_no =
+        yl_accounting::posting::next_sequence(&mut *conn, company_id, "stock_move", "SM-", 6)
+            .await?;
+    let row = sqlx::query_as::<_, StockMove>(&format!(
+        "INSERT INTO inventory.stock_move \
+            (company_id, move_no, move_date, item_id, warehouse_id, movement_type, \
+             quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, \
+             source_type, source_id, idempotency_key, description, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+         RETURNING {MOVE_COLUMNS}"
+    ))
+    .bind(company_id)
+    .bind(&move_no)
+    .bind(new.move_date)
+    .bind(new.item_id)
+    .bind(new.warehouse_id)
+    .bind(new.movement_type)
+    .bind(new.quantity)
+    .bind(new.unit_cost)
+    .bind(new.value_minor)
+    .bind(new.project_id)
+    .bind(new.cost_center_id)
+    .bind(new.journal_id)
+    .bind(new.source_type)
+    .bind(new.source_id)
+    .bind(new.idempotency_key)
+    .bind(new.description)
+    .bind(new.created_by)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(row)
+}
+
+// ── Items ───────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct CreateItem {
+    pub code: Option<String>,
+    pub name: String,
+    pub category: Option<String>,
+    pub unit: Option<String>,
+    pub inventory_role: Option<String>,
+    pub reorder_level: Option<Decimal>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateItem {
+    pub name: Option<String>,
+    pub category: Option<String>,
+    pub unit: Option<String>,
+    pub inventory_role: Option<String>,
+    pub reorder_level: Option<Decimal>,
+    pub is_active: Option<bool>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ItemQuery {
+    pub category: Option<String>,
+    pub active: Option<bool>,
+    pub limit: Option<i64>,
+}
+
+pub async fn list_items(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<ItemQuery>,
+) -> AppResult<Json<Vec<Item>>> {
+    require(&user.0, "inventory:view")?;
+    let limit = query.limit.unwrap_or(200).clamp(1, 500);
+    let rows = sqlx::query_as::<_, Item>(&format!(
+        "SELECT {ITEM_COLUMNS} FROM inventory.item \
+         WHERE company_id = $1 \
+           AND ($2::text IS NULL OR category = $2) \
+           AND ($3::bool IS NULL OR is_active = $3) \
+         ORDER BY code LIMIT $4"
+    ))
+    .bind(user.0.company_id)
+    .bind(query.category.map(|c| c.to_ascii_uppercase()))
+    .bind(query.active)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateWarehouse {
+    pub code: Option<String>,
+    pub name: String,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WarehouseQuery {
+    pub active: Option<bool>,
+}
+
+pub async fn list_warehouses(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<WarehouseQuery>,
+) -> AppResult<Json<Vec<Warehouse>>> {
+    require(&user.0, "inventory:view")?;
+    let rows = sqlx::query_as::<_, Warehouse>(&format!(
+        "SELECT {WAREHOUSE_COLUMNS} FROM inventory.warehouse \
+         WHERE company_id = $1 AND ($2::bool IS NULL OR is_active = $2) \
+         ORDER BY code"
+    ))
+    .bind(user.0.company_id)
+    .bind(query.active)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_warehouse(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateWarehouse>,
+) -> AppResult<(StatusCode, Json<Warehouse>)> {
+    require(&user.0, "inventory:manage")?;
+    let mut tx = state.pool.begin().await?;
+    let code = match payload.code {
+        Some(code) => code,
+        None => {
+            yl_accounting::posting::next_sequence(
+                &mut tx,
+                user.0.company_id,
+                "warehouse",
+                "WH-",
+                3,
+            )
+            .await?
+        }
+    };
+    let warehouse = sqlx::query_as::<_, Warehouse>(&format!(
+        "INSERT INTO inventory.warehouse (company_id, code, name, project_id, cost_center_id) \
+         VALUES ($1, $2, $3, $4, $5) RETURNING {WAREHOUSE_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(&code)
+    .bind(&payload.name)
+    .bind(payload.project_id)
+    .bind(payload.cost_center_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(warehouse)))
+}
+
+pub async fn create_item(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateItem>,
+) -> AppResult<(StatusCode, Json<Item>)> {
+    require(&user.0, "inventory:manage")?;
+    if payload.name.trim().is_empty() {
+        return Err(AppError::Validation("name is required".to_string()));
+    }
+    let category = payload
+        .category
+        .unwrap_or_else(|| "MATERIAL".to_string())
+        .to_ascii_uppercase();
+    if !matches!(category.as_str(), "MATERIAL" | "FUEL" | "SPARE_PART" | "CONSUMABLE") {
+        return Err(AppError::Validation(format!("unknown category {category}")));
+    }
+    let inventory_role = payload.inventory_role.unwrap_or_else(|| {
+        if category == "FUEL" {
+            "FUEL".to_string()
+        } else {
+            "MATERIALS".to_string()
+        }
+    });
+    if !matches!(inventory_role.as_str(), "MATERIALS" | "FUEL") {
+        return Err(AppError::Validation(format!(
+            "unknown inventory_role {inventory_role}"
+        )));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let code = match payload.code {
+        Some(code) => code,
+        None => {
+            yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "item", "ITM-", 5)
+                .await?
+        }
+    };
+    let item = sqlx::query_as::<_, Item>(&format!(
+        "INSERT INTO inventory.item \
+            (company_id, code, name, category, unit, inventory_role, reorder_level, notes) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING {ITEM_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(&code)
+    .bind(&payload.name)
+    .bind(&category)
+    .bind(payload.unit.as_deref().unwrap_or("UNIT"))
+    .bind(&inventory_role)
+    .bind(payload.reorder_level)
+    .bind(&payload.notes)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(item)))
+}
+
+pub async fn get_item(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<serde_json::Value>> {
+    require(&user.0, "inventory:view")?;
+    let mut conn = state.pool.acquire().await?;
+    let item = item_by_id(&mut conn, user.0.company_id, id).await?;
+    let balances = sqlx::query_as::<_, ItemBalance>(
+        r#"
+        SELECT m.item_id, i.code, i.name, i.unit,
+               COALESCE(SUM(m.quantity), 0) AS quantity,
+               COALESCE(SUM(m.value_minor), 0)::bigint AS value_minor
+        FROM inventory.stock_move m
+        JOIN inventory.item i ON i.id = m.item_id
+        WHERE m.company_id = $1 AND m.item_id = $2
+        GROUP BY m.item_id, i.code, i.name, i.unit
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(Json(serde_json::json!({ "item": item, "balance": balances })))
+}
+
+pub async fn update_item(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<UpdateItem>,
+) -> AppResult<Json<Item>> {
+    require(&user.0, "inventory:manage")?;
+    let item = sqlx::query_as::<_, Item>(&format!(
+        "UPDATE inventory.item SET \
+            name = COALESCE($3, name), \
+            category = COALESCE($4, category), \
+            unit = COALESCE($5, unit), \
+            inventory_role = COALESCE($6, inventory_role), \
+            reorder_level = COALESCE($7, reorder_level), \
+            is_active = COALESCE($8, is_active), \
+            notes = COALESCE($9, notes), \
+            updated_at = now(), version = version + 1 \
+         WHERE company_id = $1 AND id = $2 RETURNING {ITEM_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(id)
+    .bind(payload.name)
+    .bind(payload.category.map(|c| c.to_ascii_uppercase()))
+    .bind(payload.unit)
+    .bind(payload.inventory_role)
+    .bind(payload.reorder_level)
+    .bind(payload.is_active)
+    .bind(payload.notes)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("item {id}")))?;
+    Ok(Json(item))
+}
+
+// ── Stock moves ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct MoveQuery {
+    pub item_id: Option<Uuid>,
+    pub warehouse_id: Option<Uuid>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub limit: Option<i64>,
+}
+
+pub async fn list_moves(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<MoveQuery>,
+) -> AppResult<Json<Vec<StockMove>>> {
+    require(&user.0, "inventory:view")?;
+    let limit = query.limit.unwrap_or(200).clamp(1, 500);
+    let rows = sqlx::query_as::<_, StockMove>(&format!(
+        "SELECT {MOVE_COLUMNS} FROM inventory.stock_move \
+         WHERE company_id = $1 \
+           AND ($2::uuid IS NULL OR item_id = $2) \
+           AND ($3::uuid IS NULL OR warehouse_id = $3) \
+           AND ($4::date IS NULL OR move_date >= $4) \
+           AND ($5::date IS NULL OR move_date <= $5) \
+         ORDER BY move_date DESC, move_no DESC LIMIT $6"
+    ))
+    .bind(user.0.company_id)
+    .bind(query.item_id)
+    .bind(query.warehouse_id)
+    .bind(query.from)
+    .bind(query.to)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn on_hand(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<MoveQuery>,
+) -> AppResult<Json<Vec<OnHandRow>>> {
+    require(&user.0, "inventory:view")?;
+    let rows = sqlx::query_as::<_, OnHandRow>(
+        r#"
+        SELECT m.item_id, i.code AS item_code, i.name AS item_name, i.unit,
+               m.warehouse_id, w.code AS warehouse_code,
+               SUM(m.quantity) AS quantity,
+               COALESCE(SUM(m.value_minor), 0)::bigint AS value_minor
+        FROM inventory.stock_move m
+        JOIN inventory.item i ON i.id = m.item_id
+        JOIN inventory.warehouse w ON w.id = m.warehouse_id
+        WHERE m.company_id = $1
+          AND ($2::uuid IS NULL OR m.item_id = $2)
+          AND ($3::uuid IS NULL OR m.warehouse_id = $3)
+        GROUP BY m.item_id, i.code, i.name, i.unit, m.warehouse_id, w.code
+        HAVING SUM(m.quantity) <> 0
+        ORDER BY i.code, w.code
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(query.item_id)
+    .bind(query.warehouse_id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IssueStock {
+    pub issue_date: Option<NaiveDate>,
+    pub item_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub quantity: Decimal,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    /// Optional expense account code; otherwise the project cost role is used.
+    pub expense_account_code: Option<String>,
+    pub description: Option<String>,
+    pub idempotency_key: Option<String>,
+}
+
+pub async fn issue_stock(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<IssueStock>,
+) -> AppResult<(StatusCode, Json<StockMove>)> {
+    require(&user.0, "inventory:manage")?;
+    if payload.quantity <= Decimal::ZERO {
+        return Err(AppError::Validation("quantity must be positive".to_string()));
+    }
+    let issue_date = payload.issue_date.unwrap_or_else(|| Utc::now().date_naive());
+
+    let mut tx = state.pool.begin().await?;
+
+    if let Some(key) = payload.idempotency_key.as_deref() {
+        if let Some(existing) = sqlx::query_as::<_, StockMove>(&format!(
+            "SELECT {MOVE_COLUMNS} FROM inventory.stock_move \
+             WHERE company_id = $1 AND idempotency_key = $2"
+        ))
+        .bind(user.0.company_id)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            tx.commit().await?;
+            return Ok((StatusCode::OK, Json(existing)));
+        }
+    }
+
+    let item = item_by_id(&mut tx, user.0.company_id, payload.item_id).await?;
+    if !item.is_active {
+        return Err(AppError::Conflict("item is not active".to_string()));
+    }
+    lock_item(&mut tx, user.0.company_id, payload.item_id).await?;
+    let warehouse = warehouse_by_id(&mut tx, user.0.company_id, payload.warehouse_id).await?;
+
+    let (on_hand, on_value) = stock_balance(
+        &mut tx,
+        user.0.company_id,
+        payload.item_id,
+        payload.warehouse_id,
+    )
+    .await?;
+    if payload.quantity > on_hand {
+        return Err(AppError::Conflict(format!(
+            "insufficient stock: requested {} but on hand is {}",
+            payload.quantity, on_hand
+        )));
+    }
+    let avg_cost = if on_hand > Decimal::ZERO {
+        Decimal::from(on_value) / on_hand
+    } else {
+        Decimal::ZERO
+    };
+    let value = round_minor(payload.quantity * avg_cost)?;
+    if value <= 0 {
+        return Err(AppError::Validation(
+            "issued stock has zero value; check the item valuation".to_string(),
+        ));
+    }
+
+    let project_id = payload.project_id.or(warehouse.project_id);
+    let cost_center_id = payload.cost_center_id.or(warehouse.cost_center_id);
+    let (project_id, cost_center_id) = if project_id.is_none() && cost_center_id.is_none() {
+        (None, Some(crate::routes::wallets::default_cost_center(&mut tx, user.0.company_id).await?))
+    } else {
+        (project_id, cost_center_id)
+    };
+
+    let description = payload
+        .description
+        .clone()
+        .unwrap_or_else(|| format!("Stock issue — {}", item.name));
+    let amount = MoneyMinor(value);
+    let inventory_role = inventory_role_for_item(&item.inventory_role);
+
+    let mut lines = Vec::new();
+    if let Some(code) = payload.expense_account_code.as_deref() {
+        let account = yl_accounting::accounts::by_code(&mut tx, user.0.company_id, code).await?;
+        yl_accounting::accounts::validate_account(&account, user.0.company_id)?;
+        lines.push(
+            JournalLineCommand::debit_account(account.id, amount)
+                .with_dimensions(project_id, cost_center_id)
+                .with_description(description.clone()),
+        );
+    } else {
+        lines.push(
+            JournalLineCommand::debit(issue_account_role(&item.inventory_role), amount)
+                .with_dimensions(project_id, cost_center_id)
+                .with_description(description.clone()),
+        );
+    }
+    lines.push(
+        JournalLineCommand::credit(inventory_role, amount)
+            .with_dimensions(project_id, cost_center_id)
+            .with_description(description.clone()),
+    );
+
+    let source_id = Uuid::now_v7();
+    let cmd = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Stock,
+        posting_date: issue_date,
+        source_type: "STOCK_ISSUE".to_string(),
+        source_id,
+        reversal_of_id: None,
+        description: description.clone(),
+        currency: Currency::AFN,
+        lines,
+    };
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
+
+    let movement = insert_move(
+        &mut tx,
+        user.0.company_id,
+        NewStockMove {
+            move_date: issue_date,
+            item_id: payload.item_id,
+            warehouse_id: payload.warehouse_id,
+            movement_type: "ISSUE",
+            quantity: -payload.quantity,
+            unit_cost: Some(avg_cost),
+            value_minor: -value,
+            project_id,
+            cost_center_id,
+            journal_id: journal.entry.id,
+            source_type: "STOCK_ISSUE",
+            source_id,
+            idempotency_key: payload.idempotency_key.as_deref(),
+            description: &description,
+            created_by: user.0.user_id,
+        },
+    )
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(movement)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdjustStock {
+    pub adjustment_date: Option<NaiveDate>,
+    pub item_id: Uuid,
+    pub warehouse_id: Uuid,
+    /// GAIN increases stock, LOSS decreases it.
+    pub direction: String,
+    pub quantity: Decimal,
+    pub unit_cost: Option<Decimal>,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub reason: String,
+}
+
+pub async fn adjust_stock(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<AdjustStock>,
+) -> AppResult<(StatusCode, Json<StockMove>)> {
+    require(&user.0, "inventory:manage")?;
+    if payload.quantity <= Decimal::ZERO {
+        return Err(AppError::Validation("quantity must be positive".to_string()));
+    }
+    let direction = payload.direction.to_ascii_uppercase();
+    if !matches!(direction.as_str(), "GAIN" | "LOSS") {
+        return Err(AppError::Validation("direction must be GAIN or LOSS".to_string()));
+    }
+    let adjustment_date = payload.adjustment_date.unwrap_or_else(|| Utc::now().date_naive());
+
+    let mut tx = state.pool.begin().await?;
+    let item = item_by_id(&mut tx, user.0.company_id, payload.item_id).await?;
+    lock_item(&mut tx, user.0.company_id, payload.item_id).await?;
+    let warehouse = warehouse_by_id(&mut tx, user.0.company_id, payload.warehouse_id).await?;
+
+    let (on_hand, on_value) = stock_balance(
+        &mut tx,
+        user.0.company_id,
+        payload.item_id,
+        payload.warehouse_id,
+    )
+    .await?;
+    let avg_cost = if on_hand > Decimal::ZERO {
+        Decimal::from(on_value) / on_hand
+    } else {
+        Decimal::ZERO
+    };
+    let unit_cost = payload.unit_cost.unwrap_or(avg_cost);
+    if direction == "GAIN" && unit_cost <= Decimal::ZERO {
+        return Err(AppError::Validation(
+            "unit_cost is required for a gain adjustment with no stock value".to_string(),
+        ));
+    }
+    if direction == "LOSS" && payload.quantity > on_hand {
+        return Err(AppError::Conflict(format!(
+            "adjustment exceeds stock on hand ({})",
+            on_hand
+        )));
+    }
+    let value = round_minor(payload.quantity * unit_cost)?;
+    if value <= 0 {
+        return Err(AppError::Validation("adjustment value must be positive".to_string()));
+    }
+
+    let project_id = payload.project_id.or(warehouse.project_id);
+    let cost_center_id = payload.cost_center_id.or(warehouse.cost_center_id);
+    let (project_id, cost_center_id) = if project_id.is_none() && cost_center_id.is_none() {
+        (None, Some(crate::routes::wallets::default_cost_center(&mut tx, user.0.company_id).await?))
+    } else {
+        (project_id, cost_center_id)
+    };
+
+    let description = format!("Stock {} adjustment — {}", direction, payload.reason);
+    let amount = MoneyMinor(value);
+    let inventory_role = inventory_role_for_item(&item.inventory_role);
+    let (movement_type, quantity, signed_value, lines) = if direction == "GAIN" {
+        (
+            "ADJUSTMENT_IN",
+            payload.quantity,
+            value,
+            vec![
+                JournalLineCommand::debit(inventory_role, amount)
+                    .with_dimensions(project_id, cost_center_id)
+                    .with_description(description.clone()),
+                JournalLineCommand::credit(AccountRole::InventoryAdjustment, amount)
+                    .with_dimensions(project_id, cost_center_id)
+                    .with_description(description.clone()),
+            ],
+        )
+    } else {
+        (
+            "ADJUSTMENT_OUT",
+            -payload.quantity,
+            -value,
+            vec![
+                JournalLineCommand::debit(AccountRole::InventoryAdjustment, amount)
+                    .with_dimensions(project_id, cost_center_id)
+                    .with_description(description.clone()),
+                JournalLineCommand::credit(inventory_role, amount)
+                    .with_dimensions(project_id, cost_center_id)
+                    .with_description(description.clone()),
+            ],
+        )
+    };
+
+    let source_id = Uuid::now_v7();
+    let cmd = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Stock,
+        posting_date: adjustment_date,
+        source_type: "STOCK_ADJUSTMENT".to_string(),
+        source_id,
+        reversal_of_id: None,
+        description: description.clone(),
+        currency: Currency::AFN,
+        lines,
+    };
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
+
+    let movement = insert_move(
+        &mut tx,
+        user.0.company_id,
+        NewStockMove {
+            move_date: adjustment_date,
+            item_id: payload.item_id,
+            warehouse_id: payload.warehouse_id,
+            movement_type,
+            quantity,
+            unit_cost: Some(unit_cost),
+            value_minor: signed_value,
+            project_id,
+            cost_center_id,
+            journal_id: journal.entry.id,
+            source_type: "STOCK_ADJUSTMENT",
+            source_id,
+            idempotency_key: None,
+            description: &description,
+            created_by: user.0.user_id,
+        },
+    )
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(movement)))
+}

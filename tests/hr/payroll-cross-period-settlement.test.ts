@@ -6,6 +6,7 @@ import {
   revertPayroll,
   recordPayrollPayment,
   getEmployeeFinancialSummary,
+  recomputeOpenPayrollsForEmployee,
 } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
@@ -262,5 +263,71 @@ describe("Cross-period payroll settlement", () => {
     // June is open again: July carries it exactly once more.
     expect((await lineOf(july.id)).line.netPayMinor).toBe(toMinor(50000));
     expect((await lineOf(july.id)).payroll.status).toBe("APPROVED");
+  });
+
+  it("carries every prior payroll when periods touch on their boundary date", async () => {
+    // Payrolls generated as touching windows (one ends the day the next
+    // starts): the prior-period rule must key on periodStart, otherwise the
+    // immediately preceding payroll is dropped from the carry-forward.
+    const first = await generateAndApprove(emp.id, user.id, {
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+    });
+    const second = await generateAndApprove(emp.id, user.id, {
+      periodStart: new Date("2026-06-30"),
+      periodEnd: new Date("2026-07-30"),
+    });
+    const third = await generateAndApprove(emp.id, user.id, {
+      periodStart: new Date("2026-07-30"),
+      periodEnd: new Date("2026-08-30"),
+    });
+
+    expect(first.lines[0].netPayMinor).toBe(toMinor(25000));
+    expect(second.lines[0].netPayMinor).toBe(toMinor(50000));
+    // Third carries the full open balance of first + second, not just the
+    // first one (the touching boundary used to hide the second).
+    expect(third.lines[0].previousDebtMinor).toBe(toMinor(-50000));
+    expect(third.lines[0].netPayMinor).toBe(toMinor(75000));
+
+    // Paying the first period reprices both later touching periods.
+    await recordPayrollPayment(first.id, user.id, { paymentMethod: "CASH" });
+    expect((await lineOf(second.id)).line.netPayMinor).toBe(toMinor(25000));
+    expect((await lineOf(third.id)).line.netPayMinor).toBe(toMinor(50000));
+
+    // Paying the second period reprices the touching third one.
+    await recordPayrollPayment(second.id, user.id, { paymentMethod: "CASH" });
+    expect((await lineOf(third.id)).line.netPayMinor).toBe(toMinor(25000));
+  });
+
+  it("recomputes stale carry-forward figures on touching-period payrolls", async () => {
+    await generateAndApprove(emp.id, user.id, {
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+    });
+    await generateAndApprove(emp.id, user.id, {
+      periodStart: new Date("2026-06-30"),
+      periodEnd: new Date("2026-07-30"),
+    });
+    const third = await generateAndApprove(emp.id, user.id, {
+      periodStart: new Date("2026-07-30"),
+      periodEnd: new Date("2026-08-30"),
+    });
+
+    // Simulate a payroll saved under the old rule: the touching predecessor
+    // was skipped, so it carries only one period instead of two.
+    await db.payrollLine.updateMany({
+      where: { payrollId: third.id },
+      data: {
+        previousDebtMinor: toMinor(-25000),
+        netPayableMinor: toMinor(50000),
+        netPayMinor: toMinor(50000),
+      },
+    });
+
+    const { updated } = await recomputeOpenPayrollsForEmployee(emp.id, user.id);
+    expect(updated).toContain(third.id);
+    const { line } = await lineOf(third.id);
+    expect(line.previousDebtMinor).toBe(toMinor(-50000));
+    expect(line.netPayMinor).toBe(toMinor(75000));
   });
 });

@@ -237,6 +237,16 @@ describe("machinery supply issue", () => {
   it("rejects an issue that would drive stock negative", async () => {
     await expect(issue(10_000)).rejects.toThrow(InventoryError);
   });
+
+  it("links the ISSUE ledger row to the machinery and project reference", async () => {
+    const supply = await issue(1, { projectId: "PRJ-P3-LINK" });
+    const txn = await db.stockTransaction.findUniqueOrThrow({
+      where: { id: supply.stockTransactionId },
+    });
+    expect(txn.type).toBe("ISSUE");
+    expect(txn.machineryId).toBe(contractorMachineId);
+    expect(txn.projectId).toBe("PRJ-P3-LINK");
+  });
 });
 
 describe("machinery supply settlement → claim", () => {
@@ -571,6 +581,164 @@ describe("machinery supply installation", () => {
         adminId
       )
     ).rejects.toThrow();
+  });
+});
+
+describe("machinery supply direct-to-contractor sale", () => {
+  // A billable item sold straight to a contractor (no recipient machine).
+  let directItemId: string;
+  let otherContractorId: string;
+  let otherContractId: string;
+
+  beforeAll(async () => {
+    const uom = await db.unitOfMeasure.findFirstOrThrow({ where: { code: "UOM-L" } });
+    const category = await db.inventoryCategory.findFirstOrThrow({ where: { code: "CAT-P3-OILS" } });
+    const item = await db.inventoryItem.create({
+      data: {
+        itemCode: "ITM-P3-DIRECT",
+        name: "Hydraulic Filter (P3 direct)",
+        categoryId: category.id,
+        nature: "SPARE_PART",
+        trackingMethod: "QUANTITY",
+        accountingTreatment: "INVENTORY",
+        baseUomId: uom.id,
+        useArea: "MACHINERY",
+        isBillable: true,
+        purchasePriceMinor: UNIT_COST_MINOR,
+        salePriceMinor: toMinor(20), // charged above cost
+        defaultSettlementMethod: "DEDUCT_FROM_CONTRACTOR",
+        createdBy: adminId,
+      },
+    });
+    const other = await db.contractor.create({
+      data: {
+        contractorName: "P3 Direct Buyer Co",
+        fatherName: "Test",
+        phoneNumber: "0700000009",
+        contractorType: "LABOR_CONTRACTOR",
+        createdBy: adminId,
+      },
+    });
+    const otherContract = await db.contractorContract.create({
+      data: {
+        contractNumber: "CON-P3-DIRECT",
+        contractorId: other.id,
+        title: "P3 direct hire",
+        startDate: new Date(),
+        createdBy: adminId,
+      },
+    });
+    directItemId = item.id;
+    otherContractorId = other.id;
+    otherContractId = otherContract.id;
+
+    await postReceipt(
+      {
+        itemId: item.id,
+        warehouseId,
+        quantity: 100,
+        unitCostMinor: UNIT_COST_MINOR,
+        remarks: "P3 direct-sale opening stock",
+      },
+      adminId
+    );
+  });
+
+  it("issues a direct sale with no machinery and one PENDING settlement at the sale price", async () => {
+    const supply = await issueMachinerySupply(
+      {
+        itemId: directItemId,
+        warehouseId,
+        contractorId: otherContractorId,
+        quantity: 3,
+        supplyType: "SPARE_PART",
+        purpose: "OTHER",
+        settlementMethod: "DEDUCT_FROM_CONTRACTOR",
+      },
+      adminId
+    );
+
+    expect(supply.machineryId).toBeNull();
+    expect(supply.contractorId).toBe(otherContractorId);
+    expect(supply.settlementStatus).toBe("PENDING");
+    // Charge frozen at the sale price (20 AFN × 3), company cost at moving avg.
+    expect(supply.billingAmountMinor).toBe(3 * toMinor(20));
+
+    const settlement = await db.supplySettlement.findUnique({
+      where: { machinerySupplyId: supply.id },
+    });
+    expect(settlement?.machineryId).toBeNull();
+    expect(settlement?.contractorId).toBe(otherContractorId);
+    expect(settlement?.amountMinor).toBe(3 * toMinor(20));
+    expect(settlement?.status).toBe("PENDING");
+  });
+
+  it("applies a direct-sale settlement to that contractor's draft claim", async () => {
+    const supply = await issueMachinerySupply(
+      {
+        itemId: directItemId,
+        warehouseId,
+        contractorId: otherContractorId,
+        quantity: 2,
+        supplyType: "SPARE_PART",
+        purpose: "OTHER",
+        settlementMethod: "DEDUCT_FROM_CONTRACTOR",
+      },
+      adminId
+    );
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await db.contractorClaim.create({
+      data: {
+        claimNumber: `CLM-P3D-${Date.now()}`,
+        contractorId: otherContractorId,
+        contractId: otherContractId,
+        title: "Direct sale claim",
+        periodStart: new Date(),
+        periodEnd: new Date(),
+        grossAmount: 40,
+        netAmount: 40,
+        status: "DRAFT",
+        createdBy: adminId,
+      },
+    });
+    await db.contractorClaimLine.create({
+      data: { claimId: claim.id, description: "line", quantity: 1, rateAmount: 40, amount: 40 },
+    });
+
+    const updated = await applySettlementToClaim(settlement.id, claim.id, adminId);
+    const expected = round2(fromMinor(settlement.amountMinor));
+    expect(updated.deductionsTotal).toBe(expected);
+
+    const deduction = await db.contractorDeduction.findFirst({
+      where: { supplySettlementId: settlement.id },
+    });
+    expect(deduction?.type).toBe("MATERIALS");
+    expect(deduction?.description).toContain("Supply sale");
+  });
+
+  it("rejects an issue with neither machinery nor contractor", async () => {
+    await expect(
+      issueMachinerySupply(
+        {
+          itemId: directItemId,
+          warehouseId,
+          quantity: 1,
+          supplyType: "SPARE_PART",
+          purpose: "OTHER",
+        } as never,
+        adminId
+      )
+    ).rejects.toBeTruthy();
+  });
+
+  it("rolls up direct sales into a single consumption-report row", async () => {
+    const rows = await supplyConsumptionReport();
+    const direct = rows.find((r) => r.machineryId === "");
+    expect(direct).toBeTruthy();
+    expect(direct!.suppliesCount).toBeGreaterThan(0);
+    expect(direct!.machineryName).toBe("Direct contractor sales");
   });
 });
 

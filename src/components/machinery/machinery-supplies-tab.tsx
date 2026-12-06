@@ -44,7 +44,10 @@ import {
   type MachinerySupplyIssuePayload,
   type MachinerySupplyFilters,
 } from '@/services/inventory-api';
-import { machineryApi } from '@/services/contractor-api';
+import { machineryApi, contractorsApi } from '@/services/contractor-api';
+import { contractorFinancialsApi } from '@/services/contractor-financials-api';
+import { emitRefresh } from '@/lib/live-refresh';
+import type { ContractorClaim } from '@/types/contractor-financials';
 import type { Machinery } from '@/types/contractor';
 import { Wrench, Plus, Undo2, Cog, Receipt } from 'lucide-react';
 
@@ -94,6 +97,7 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
   const [subTab, setSubTab] = useState<'supplies' | 'installations' | 'settlements' | 'report'>('supplies');
   const [loading, setLoading] = useState(false);
   const [machineOptions, setMachineOptions] = useState<Machinery[]>([]);
+  const [contractorOptions, setContractorOptions] = useState<{ id: string; contractorName: string }[]>([]);
   const [itemOptions, setItemOptions] = useState<InventoryItem[]>([]);
 
   // Supplies list state
@@ -117,9 +121,11 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
   const [issueOpen, setIssueOpen] = useState(false);
   const [warehouses, setWarehouses] = useState<{ id: string; name: string; code: string }[]>([]);
   const [issueForm, setIssueForm] = useState({
+    recipientType: 'MACHINERY' as 'MACHINERY' | 'CONTRACTOR',
     itemId: NONE,
     warehouseId: NONE,
     machineryId: NONE,
+    contractorId: NONE,
     quantity: '',
     supplyType: 'OIL',
     purpose: 'TOPUP',
@@ -135,18 +141,28 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
   const [reverseReason, setReverseReason] = useState('');
   const [reverseOpen, setReverseOpen] = useState(false);
 
+  // Apply-to-claim dialog (from the pending-settlements tab)
+  const [applyTarget, setApplyTarget] = useState<SupplySettlement | null>(null);
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [applyClaimId, setApplyClaimId] = useState('');
+  const [applyClaims, setApplyClaims] = useState<ContractorClaim[]>([]);
+  const [applyLoading, setApplyLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
+
   const loadOptions = useCallback(async () => {
     try {
-      const [machineryRes, itemsRes, whRes] = await Promise.all([
+      const [machineryRes, itemsRes, whRes, contractorsRes] = await Promise.all([
         machineryApi.getAll(),
         inventoryItemsApi.getAll({ pageSize: 500 }),
         warehousesApi.getAll(),
+        contractorsApi.getList('ACTIVE'),
       ]);
       const m = machineryRes.data ?? [];
       setMachineOptions(Array.isArray(m) ? m : m.data ?? []);
       const items = itemsRes.data?.data ?? itemsRes.data ?? [];
       setItemOptions(Array.isArray(items) ? items : []);
       setWarehouses(whRes.data ?? []);
+      setContractorOptions(contractorsRes.data ?? []);
     } catch (e) {
       console.error('loadOptions', e);
     }
@@ -193,14 +209,17 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
   }, [load]);
 
   const submitIssue = async () => {
+    const needsMachine = issueForm.recipientType === 'MACHINERY';
+    const needsContractor = issueForm.recipientType === 'CONTRACTOR';
     if (
       issueForm.itemId === NONE ||
       issueForm.warehouseId === NONE ||
-      issueForm.machineryId === NONE ||
+      (needsMachine && issueForm.machineryId === NONE) ||
+      (needsContractor && issueForm.contractorId === NONE) ||
       !issueForm.quantity ||
       Number(issueForm.quantity) <= 0
     ) {
-      toast.error('Item, warehouse, machinery and a positive quantity are required');
+      toast.error('Item, warehouse, recipient and a positive quantity are required');
       return;
     }
     setSubmitting(true);
@@ -208,7 +227,8 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
       const payload: MachinerySupplyIssuePayload = {
         itemId: issueForm.itemId,
         warehouseId: issueForm.warehouseId,
-        machineryId: issueForm.machineryId,
+        machineryId: needsMachine ? issueForm.machineryId : null,
+        contractorId: needsContractor ? issueForm.contractorId : null,
         quantity: Number(issueForm.quantity),
         supplyType: issueForm.supplyType as MachinerySupplyIssuePayload['supplyType'],
         purpose: issueForm.purpose as MachinerySupplyIssuePayload['purpose'],
@@ -256,6 +276,48 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
     return m ? m.machineryName : id;
   };
 
+  const openApply = async (settlement: SupplySettlement) => {
+    setApplyTarget(settlement);
+    setApplyOpen(true);
+    setApplyClaimId('');
+    setApplyClaims([]);
+    setApplyLoading(true);
+    try {
+      const res = await contractorFinancialsApi.listClaims({
+        contractorId: settlement.contractorId,
+        status: 'DRAFT',
+        pageSize: '50',
+      });
+      const claims = res.data ?? [];
+      setApplyClaims(claims);
+      if (claims.length > 0) setApplyClaimId(claims[0].id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to load draft claims');
+    } finally {
+      setApplyLoading(false);
+    }
+  };
+
+  const submitApply = async () => {
+    if (!applyTarget || !applyClaimId) {
+      toast.error('Select a draft claim');
+      return;
+    }
+    setApplying(true);
+    try {
+      await machinerySuppliesApi.applyToClaim(applyClaimId, applyTarget.id);
+      toast.success('Deduction applied to the draft claim');
+      setApplyOpen(false);
+      setApplyTarget(null);
+      load();
+      emitRefresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to apply the deduction');
+    } finally {
+      setApplying(false);
+    }
+  };
+
   // Charge preview: billable items are billed at the sale price, free ones at cost.
   const selectedItem = useMemo(
     () => itemOptions.find((i) => i.id === issueForm.itemId) ?? null,
@@ -265,8 +327,11 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
     () => machineOptions.find((m) => m.id === issueForm.machineryId) ?? null,
     [machineOptions, issueForm.machineryId]
   );
-  const isCompanyOwned = selectedMachine?.ownershipType === 'COMPANY';
-  const canDeduct = Boolean(selectedItem?.isBillable) && Boolean(selectedMachine) && !isCompanyOwned;
+  const isDirectSale = issueForm.recipientType === 'CONTRACTOR';
+  const isCompanyOwned = !isDirectSale && selectedMachine?.ownershipType === 'COMPANY';
+  // A direct-to-contractor sale is always chargeable when the item is billable;
+  // a machinery issue is chargeable only for contractor-owned machines.
+  const canDeduct = Boolean(selectedItem?.isBillable) && (isDirectSale || (Boolean(selectedMachine) && !isCompanyOwned));
   const previewQty = Number(issueForm.quantity) || 0;
   const previewUnitMinor = selectedItem?.salePriceMinor ?? selectedItem?.purchasePriceMinor ?? null;
   const previewChargeMinor =
@@ -378,7 +443,10 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
                         <tr key={s.id} className={`border-b ${s.status === 'REVERSED' ? 'opacity-50' : ''}`}>
                           <td className="px-3 py-2 font-medium">{s.supplyNumber}</td>
                           <td className="px-3 py-2">{fmtDate(s.issueDate)}</td>
-                          <td className="px-3 py-2">{s.machinery?.machineryName ?? s.machineryId}</td>
+                          <td className="px-3 py-2">
+                            {s.machinery?.machineryName ?? s.contractor?.contractorName ?? s.machineryId ?? 'Direct'}
+                            {!s.machinery && <span className="ml-1 text-xs text-muted-foreground">(direct)</span>}
+                          </td>
                           <td className="px-3 py-2">{SUPPLY_TYPE_LABELS[s.supplyType] ?? s.supplyType} · {PURPOSE_LABELS[s.purpose] ?? s.purpose}</td>
                           <td className="px-3 py-2">{fmtQty(s.quantity)}</td>
                           <td className="px-3 py-2 text-right">{fmtMoney(s.totalCostMinor)}</td>
@@ -454,19 +522,35 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
                     <tr>
                       <th className="px-3 py-2">Supply</th>
                       <th className="px-3 py-2">Machinery</th>
+                      <th className="px-3 py-2">Contractor</th>
                       <th className="px-3 py-2">Issue date</th>
                       <th className="px-3 py-2 text-right">Amount (AFN)</th>
+                      {canApplySettlement && <th className="px-3 py-2 text-right">Action</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {pending.map((p) => (
-                      <tr key={p.id} className="border-b">
-                        <td className="px-3 py-2 font-medium">{p.supply?.supplyNumber ?? p.machinerySupplyId}</td>
-                        <td className="px-3 py-2">{p.supply?.machinery?.machineryName ?? suppplyName(p.machineryId)}</td>
-                        <td className="px-3 py-2">{fmtDate(p.supply?.issueDate ?? p.createdAt)}</td>
-                        <td className="px-3 py-2 text-right">{fmtMoney(p.amountMinor)}</td>
-                      </tr>
-                    ))}
+                    {pending.map((p) => {
+                      const contractorName =
+                        p.supply?.contractor?.contractorName ??
+                        contractorOptions.find((c) => c.id === p.contractorId)?.contractorName ??
+                        p.contractorId;
+                      return (
+                        <tr key={p.id} className="border-b">
+                          <td className="px-3 py-2 font-medium">{p.supply?.supplyNumber ?? p.machinerySupplyId}</td>
+                          <td className="px-3 py-2">{p.supply?.machinery?.machineryName ?? (p.machineryId ? suppplyName(p.machineryId) : 'Direct')}</td>
+                          <td className="px-3 py-2">{contractorName}</td>
+                          <td className="px-3 py-2">{fmtDate(p.supply?.issueDate ?? p.createdAt)}</td>
+                          <td className="px-3 py-2 text-right">{fmtMoney(p.amountMinor)}</td>
+                          {canApplySettlement && (
+                            <td className="px-3 py-2 text-right">
+                              <Button size="sm" variant="outline" onClick={() => openApply(p)}>
+                                Apply to claim
+                              </Button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
@@ -527,20 +611,56 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
       <Dialog open={issueOpen} onOpenChange={setIssueOpen}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><Wrench className="h-4 w-4" /> Issue supply to machinery</DialogTitle>
+            <DialogTitle className="flex items-center gap-2"><Wrench className="h-4 w-4" /> Issue supply / sell parts</DialogTitle>
           </DialogHeader>
           <div className="grid gap-3 py-2">
             <div>
-              <Label className="text-xs">Machinery *</Label>
-              <Select value={issueForm.machineryId} onValueChange={(v) => setIssueForm((f) => ({ ...f, machineryId: v }))}>
-                <SelectTrigger><SelectValue placeholder="Select machinery" /></SelectTrigger>
+              <Label className="text-xs">Recipient type *</Label>
+              <Select
+                value={issueForm.recipientType}
+                onValueChange={(v) =>
+                  setIssueForm((f) => ({
+                    ...f,
+                    recipientType: v as 'MACHINERY' | 'CONTRACTOR',
+                    // Reset the opposite recipient + settlement when switching.
+                    machineryId: NONE,
+                    contractorId: NONE,
+                    settlementMethod: 'FREE_COMPANY_SUPPLIED',
+                  }))
+                }
+              >
+                <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {machineOptions.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>{m.machineryName}</SelectItem>
-                  ))}
+                  <SelectItem value="MACHINERY">To machinery (oil / filter / part)</SelectItem>
+                  <SelectItem value="CONTRACTOR">Direct to contractor (sale)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
+            {isDirectSale ? (
+              <div>
+                <Label className="text-xs">Contractor *</Label>
+                <Select value={issueForm.contractorId} onValueChange={(v) => setIssueForm((f) => ({ ...f, contractorId: v }))}>
+                  <SelectTrigger><SelectValue placeholder="Select contractor" /></SelectTrigger>
+                  <SelectContent>
+                    {contractorOptions.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>{c.contractorName}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div>
+                <Label className="text-xs">Machinery *</Label>
+                <Select value={issueForm.machineryId} onValueChange={(v) => setIssueForm((f) => ({ ...f, machineryId: v }))}>
+                  <SelectTrigger><SelectValue placeholder="Select machinery" /></SelectTrigger>
+                  <SelectContent>
+                    {machineOptions.map((m) => (
+                      <SelectItem key={m.id} value={m.id}>{m.machineryName}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div>
               <Label className="text-xs">Item *</Label>
               <Select
@@ -618,7 +738,7 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
                 <SelectContent>
                   <SelectItem value="FREE_COMPANY_SUPPLIED">Free / company cost (no deduction)</SelectItem>
                   <SelectItem value="DEDUCT_FROM_CONTRACTOR" disabled={!canDeduct}>
-                    Deduct from contractor (pending claim deduction)
+                    {isDirectSale ? 'Sell — charge contractor (pending claim deduction)' : 'Deduct from contractor (pending claim deduction)'}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -628,7 +748,9 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
                     ? 'This item is not billable — issuance is a free company cost.'
                     : isCompanyOwned
                       ? 'Company-owned machinery cannot be charged to a contractor.'
-                      : 'Select a billable item issued to contractor-owned machinery to charge it.'}
+                      : isDirectSale
+                        ? 'Select a billable item to sell it to the contractor.'
+                        : 'Select a billable item issued to contractor-owned machinery to charge it.'}
                 </p>
               )}
               {previewChargeMinor != null && (
@@ -692,6 +814,52 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
             <Button variant="outline" onClick={() => setReverseOpen(false)} disabled={submitting}>Cancel</Button>
             <Button variant="destructive" onClick={submitReverse} disabled={submitting}>
               {submitting ? <LoadingSpinner className="h-4 w-4" /> : <Undo2 className="mr-2 h-4 w-4" />} Reverse
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Apply pending deduction to a draft claim */}
+      <Dialog open={applyOpen} onOpenChange={setApplyOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Apply deduction to a draft claim</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              {applyTarget?.supply?.supplyNumber ?? 'This charge'} — AFN{' '}
+              {fmtMoney(applyTarget?.amountMinor)}. The deduction is added to the selected draft claim and
+              posts when that claim is approved.
+            </p>
+            {applyLoading ? (
+              <div className="py-6 flex justify-center"><LoadingSpinner /></div>
+            ) : applyClaims.length === 0 ? (
+              <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+                This contractor has no DRAFT claim. Create a draft claim first, then apply the deduction.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <Label className="text-xs">Draft claim *</Label>
+                <Select value={applyClaimId} onValueChange={setApplyClaimId}>
+                  <SelectTrigger><SelectValue placeholder="Select a draft claim" /></SelectTrigger>
+                  <SelectContent>
+                    {applyClaims.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.claimNumber} — {c.title} (net {fmtMoney(Math.round(c.netAmount * 100))} AFN)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setApplyOpen(false)} disabled={applying}>Cancel</Button>
+            <Button
+              onClick={submitApply}
+              disabled={applying || applyLoading || applyClaims.length === 0 || !applyClaimId}
+            >
+              {applying ? <LoadingSpinner className="h-4 w-4" /> : 'Apply deduction'}
             </Button>
           </DialogFooter>
         </DialogContent>

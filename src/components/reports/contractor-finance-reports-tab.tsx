@@ -809,12 +809,14 @@ export function ContractorFinanceReportsTab({
                             <th className={`${th} text-right`}>Retention</th>
                             <th className={`${th} text-right`}>Paid</th>
                             <th className={`${th} text-right`}>Outstanding</th>
+                            <th className={`${th} text-right`}>Scheduled</th>
+                            <th className={`${th} text-right`}>Next due</th>
                           </tr>
                         </thead>
                         <tbody>
                           {contractSummary.rows.length === 0 && (
                             <tr>
-                              <td className={`${td} text-muted-foreground`} colSpan={8}>
+                              <td className={`${td} text-muted-foreground`} colSpan={10}>
                                 No contracts for the selected scope.
                               </td>
                             </tr>
@@ -833,6 +835,14 @@ export function ContractorFinanceReportsTab({
                               <td className={`${td} text-right font-medium ${r.outstanding > 0 ? 'text-red-600' : ''}`}>
                                 {formatCurrency(r.outstanding)}
                               </td>
+                              <td className={`${td} text-right text-muted-foreground`}>
+                                {r.paymentCycle !== 'ONE_TIME' && r.scheduledTotal > 0
+                                  ? `${formatCurrency(r.scheduledBilled)} / ${formatCurrency(r.scheduledTotal)}`
+                                  : '—'}
+                              </td>
+                              <td className={`${td} text-right text-muted-foreground`}>
+                                {r.nextDueDate ? format(new Date(r.nextDueDate), 'dd MMM yyyy') : '—'}
+                              </td>
                             </tr>
                           ))}
                           {contractSummary.rows.length > 0 && (
@@ -846,6 +856,12 @@ export function ContractorFinanceReportsTab({
                               <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.retentionBalance)}</td>
                               <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.paidAmount)}</td>
                               <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.outstanding)}</td>
+                              <td className={`${td} text-right`}>
+                                {contractSummary.totals.scheduledTotal > 0
+                                  ? `${formatCurrency(contractSummary.totals.scheduledBilled)} / ${formatCurrency(contractSummary.totals.scheduledTotal)}`
+                                  : '—'}
+                              </td>
+                              <td className={td} />
                             </tr>
                           )}
                         </tbody>

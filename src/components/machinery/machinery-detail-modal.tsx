@@ -20,6 +20,7 @@ import {
   Phone,
   CreditCard,
   ImageIcon,
+  Printer,
 } from 'lucide-react';
 import {
   MACHINERY_STATUS_LABELS,
@@ -37,6 +38,7 @@ import { AssignmentsTab } from '@/components/machinery/assignments-tab';
 import { DailyLogsTab } from '@/components/machinery/daily-logs-tab';
 import { DowntimeTab } from '@/components/machinery/downtime-tab';
 import { FuelVarianceTab } from '@/components/machinery/fuel-variance-tab';
+import { TimesheetsTab } from '@/components/machinery/timesheets-tab';
 
 interface MachineryDetailModalProps {
   open: boolean;
@@ -44,6 +46,10 @@ interface MachineryDetailModalProps {
   machinery: Machinery | null;
   canCreate?: boolean;
   canEdit?: boolean;
+  /** Gate for the "Timesheets" tab (`timesheets:view`). */
+  canViewTimesheets?: boolean;
+  /** Opens the per-machine financial report dialog (`reports:generatePdf`). */
+  onFinancialReport?: (machinery: Machinery) => void;
   /** Called when a sub-tab mutates the machine (e.g. a transfer). */
   onChanged?: () => void;
 }
@@ -76,6 +82,8 @@ export function MachineryDetailModal({
   machinery,
   canCreate = false,
   canEdit = false,
+  canViewTimesheets = false,
+  onFinancialReport,
   onChanged,
 }: MachineryDetailModalProps) {
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
@@ -122,6 +130,18 @@ export function MachineryDetailModal({
                   )}
                 </div>
               </div>
+              {onFinancialReport && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  title="Print financial report for this machine"
+                  onClick={() => onFinancialReport(machinery)}
+                >
+                  <Printer className="size-4 mr-1.5 text-emerald-600" />
+                  Financial Report
+                </Button>
+              )}
             </div>
           </DialogHeader>
 
@@ -129,6 +149,9 @@ export function MachineryDetailModal({
             <Tabs defaultValue="details" className="pr-4">
               <TabsList className="mb-4 flex-wrap h-auto">
                 <TabsTrigger value="details">Details</TabsTrigger>
+                {canViewTimesheets && (
+                  <TabsTrigger value="timesheets">Timesheets</TabsTrigger>
+                )}
                 <TabsTrigger value="assignments">Assignments</TabsTrigger>
                 <TabsTrigger value="logs">Daily Logs</TabsTrigger>
                 <TabsTrigger value="downtime">Downtime</TabsTrigger>
@@ -296,6 +319,12 @@ export function MachineryDetailModal({
                 )}
               </div>
               </TabsContent>
+
+              {canViewTimesheets && (
+                <TabsContent value="timesheets" className="mt-0">
+                  <TimesheetsTab machinery={machinery} />
+                </TabsContent>
+              )}
 
               <TabsContent value="assignments" className="mt-0">
                 <AssignmentsTab machinery={machinery} canEdit={canEdit} onChanged={onChanged} />

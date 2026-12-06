@@ -36,6 +36,7 @@ import { ContractorIdDocumentsTab } from '@/components/contractor/contractor-id-
 import { ContractorExpensesTab, ContractorTimesheetsTab, ContractorFuelTab, ContractorMachineryTab } from '@/components/contractor/contractor-ops-tabs';
 import { ContractorFinancialTab, useContractorReportPdf } from '@/components/contractor/contractor-financial-tab';
 import { ContractorContractsTab } from '@/components/contractor/contractor-contracts-tab';
+import { ContractorSuppliesTab } from '@/components/contractor/contractor-supplies-tab';
 import { ContractorClaimsTab } from '@/components/contractor/contractor-claims-tab';
 import { ContractorAdvancesTab } from '@/components/contractor/contractor-advances-tab';
 import { ContractorPaymentsTab } from '@/components/contractor/contractor-payments-tab';
@@ -59,6 +60,7 @@ import {
   Phone,
   Scale,
   ShieldCheck,
+  PackageSearch,
   Truck,
   User,
 } from 'lucide-react';
@@ -309,6 +311,11 @@ export function ContractorProfileView({
           <TabsTrigger value="machinery" className="gap-1.5">
             <Truck className="h-4 w-4" /> Machinery
           </TabsTrigger>
+          {hasPermission('machinerySupplies:view') && (
+            <TabsTrigger value="supplies" className="gap-1.5">
+              <PackageSearch className="h-4 w-4" /> Supplies
+            </TabsTrigger>
+          )}
           <TabsTrigger value="financial" className="gap-1.5">
             <Calculator className="h-4 w-4" /> Financial Summary
           </TabsTrigger>
@@ -385,6 +392,16 @@ export function ContractorProfileView({
             </Panel>
           )}
         </TabsContent>
+
+        {/* Supplies */}
+        {hasPermission('machinerySupplies:view') && (
+          <TabsContent value="supplies">
+            <ContractorSuppliesTab
+              contractorId={c.id}
+              canReverse={hasPermission('machinerySupplies:approve')}
+            />
+          </TabsContent>
+        )}
 
         {/* Contracts */}
         <TabsContent value="contracts">

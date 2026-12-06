@@ -29,7 +29,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -51,19 +51,17 @@ import {
   type InventoryCategory,
 } from '@/services/inventory-api';
 import { INVENTORY_USE_AREAS, USE_AREA_LABELS, type InventoryUseArea } from '@/lib/inventory-constants';
+import { StatTile, UseAreaPill, TintedPill, formatQty } from './inventory-ui';
 
 const NONE = '__none__';
 const ALL = '__all__';
 
-const fmtQty = (n: number) =>
-  new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 }).format(n);
-
 /** Minor units → grouped major units (currency is stated in the headers). */
 const fmtMinor = (minor: number | null | undefined) =>
-  fromMinor(minor ?? 0).toLocaleString('en-US', {
+  new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  });
+  }).format((minor ?? 0) / 100);
 
 export function ValuationTab() {
   const [data, setData] = useState<InventoryValuation | null>(null);
@@ -122,69 +120,43 @@ export function ValuationTab() {
   return (
     <div className="space-y-4">
       {/* KPI cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <Coins className="h-4 w-4 text-emerald-600" /> Stock value (cost)
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {fmtMinor(totals?.stockValueMinor ?? 0)}
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {totals?.itemCount ?? 0} item rows at moving-average cost
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <Wallet className="h-4 w-4 text-amber-600" /> Recoverable from contractors
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {fmtMinor(totals?.recoverableMinor ?? 0)}
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {fmtMinor(totals?.recoveredMinor ?? 0)} already charged
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <PiggyBank className="h-4 w-4 text-slate-600" /> Company-borne (free issues)
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {fmtMinor(totals?.companyBorneMinor ?? 0)}
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Absorbed cost, not recoverable
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <RefreshCw className="h-4 w-4 text-blue-600" /> Billed vs cost
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{fmtMinor(totals?.billedMinor ?? 0)}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Charged at sale price · cost {fmtMinor(totals?.billedCostMinor ?? 0)} · margin{' '}
-              {fmtMinor(totals?.marginMinor ?? 0)}
-            </p>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {loading && !data ? (
+          Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-[104px] rounded-xl" />)
+        ) : (
+          <>
+            <StatTile
+              label="Stock value at cost (AFN)"
+              value={fmtMinor(totals?.stockValueMinor ?? 0)}
+              hint={`${totals?.itemCount ?? 0} item rows at moving-average cost`}
+              icon={Coins}
+              tone="emerald"
+            />
+            <StatTile
+              label="Recoverable from contractors (AFN)"
+              value={fmtMinor(totals?.recoverableMinor ?? 0)}
+              hint={`${fmtMinor(totals?.recoveredMinor ?? 0)} already charged`}
+              icon={Wallet}
+              tone="amber"
+              progress={totals?.stockValueMinor ? totals.recoverableMinor / totals.stockValueMinor : undefined}
+            />
+            <StatTile
+              label="Company-borne free issues (AFN)"
+              value={fmtMinor(totals?.companyBorneMinor ?? 0)}
+              hint="Absorbed cost, not recoverable"
+              icon={PiggyBank}
+              tone="slate"
+            />
+            <StatTile
+              label="Billed vs cost (AFN)"
+              value={fmtMinor(totals?.billedMinor ?? 0)}
+              hint={`Cost ${fmtMinor(totals?.billedCostMinor ?? 0)} · margin ${fmtMinor(totals?.marginMinor ?? 0)}`}
+              icon={RefreshCw}
+              tone="sky"
+              progress={totals?.billedMinor ? Math.max(0, Math.min(1, totals.marginMinor / totals.billedMinor)) : undefined}
+            />
+          </>
+        )}
       </div>
 
       {/* Filters */}
@@ -340,20 +312,18 @@ export function ValuationTab() {
                     <TableCell className="text-xs">
                       {i.warehouseCode} — {i.warehouseName}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{i.useArea ?? '—'}</TableCell>
-                    <TableCell className="text-right">{fmtQty(i.quantity)}</TableCell>
-                    <TableCell className="text-right">{fmtMinor(i.avgUnitCostMinor)}</TableCell>
-                    <TableCell className="text-right font-medium">{fmtMinor(i.valueMinor)}</TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-xs text-muted-foreground">{i.useArea ? USE_AREA_LABELS[i.useArea as InventoryUseArea] : '—'}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatQty(i.quantity)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtMinor(i.avgUnitCostMinor)}</TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">{fmtMinor(i.valueMinor)}</TableCell>
+                    <TableCell className="text-right tabular-nums">
                       {i.salePriceMinor != null ? fmtMinor(i.salePriceMinor) : '—'}
                     </TableCell>
                     <TableCell>
                       {i.salePriceMinor != null ? (
-                        <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
-                          Billable
-                        </Badge>
+                        <TintedPill label="Billable" color="#059669" size="sm" />
                       ) : (
-                        <Badge variant="outline">Company cost</Badge>
+                        <TintedPill label="Company cost" color="#64748b" size="sm" />
                       )}
                     </TableCell>
                   </TableRow>

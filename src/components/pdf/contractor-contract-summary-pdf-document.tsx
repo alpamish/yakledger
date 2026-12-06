@@ -15,14 +15,16 @@ import {
 } from "./finance-report-shared";
 
 const COL = {
-  contract: "13%",
-  project: "15%",
-  budget: "13%",
-  variations: "11%",
-  approved: "13%",
-  retention: "11%",
-  paid: "12%",
-  outstanding: "12%",
+  contract: "12%",
+  project: "13%",
+  budget: "11%",
+  variations: "10%",
+  approved: "11%",
+  retention: "10%",
+  paid: "10%",
+  outstanding: "11%",
+  scheduled: "12%",
+  nextDue: "10%",
 } as const;
 
 export default function ContractSummaryPdfDocument({
@@ -41,6 +43,10 @@ export default function ContractSummaryPdfDocument({
     formatMoney(r.retentionBalance),
     formatMoney(r.paidAmount),
     formatMoney(r.outstanding),
+    r.paymentCycle !== "ONE_TIME" && r.scheduledTotal > 0
+      ? `${formatMoney(r.scheduledBilled)} / ${formatMoney(r.scheduledTotal)}`
+      : "—",
+    r.nextDueDate ?? "—",
   ]);
 
   const t = report.totals;
@@ -77,6 +83,8 @@ export default function ContractSummaryPdfDocument({
             { label: "Retention", width: COL.retention, align: "right" },
             { label: "Paid", width: COL.paid, align: "right" },
             { label: "Outstanding", width: COL.outstanding, align: "right" },
+            { label: "Scheduled", width: COL.scheduled, align: "right" },
+            { label: "Next due", width: COL.nextDue, align: "right" },
           ]}
           rows={rowCells}
           totals={[
@@ -88,6 +96,10 @@ export default function ContractSummaryPdfDocument({
             formatMoney(t.retentionBalance),
             formatMoney(t.paidAmount),
             formatMoney(t.outstanding),
+            t.scheduledTotal > 0
+              ? `${formatMoney(t.scheduledBilled)} / ${formatMoney(t.scheduledTotal)}`
+              : "—",
+            "",
           ]}
         />
 

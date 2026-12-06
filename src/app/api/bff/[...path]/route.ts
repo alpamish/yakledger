@@ -1,0 +1,121 @@
+import { NextRequest, NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { verifyToken } from "@/lib/auth";
+import { rustApiUrl } from "@/lib/bff-auth";
+
+/**
+ * BFF smart-routing catch-all (strangler-fig migration).
+ *
+ * Paths under a Rust-known prefix -> http://127.0.0.1:8080/api/v1*
+ * with the HttpOnly `yl_at` cookie forwarded (Rust uses cookie auth).
+ * All other paths -> legacy http://localhost:3000/api* with Bearer auth.
+ *
+ * Legacy fallback is preserved so services not yet migrated keep working.
+ * JavaScript never sees tokens; the browser sends the HttpOnly cookie to the
+ * same-origin BFF route automatically.
+ *
+ * Static routes (e.g. /api/bff/auth/login) take precedence over this
+ * catch-all and are not proxied here.
+ */
+export async function GET(request: NextRequest) {
+  return proxy(request);
+}
+export async function POST(request: NextRequest) {
+  return proxy(request);
+}
+export async function PUT(request: NextRequest) {
+  return proxy(request);
+}
+export async function PATCH(request: NextRequest) {
+  return proxy(request);
+}
+export async function DELETE(request: NextRequest) {
+  return proxy(request);
+}
+
+// Modules whose backend now lives in Rust. Anything under these prefixes is
+// smart-routed to the Rust API; everything else stays on legacy Next.js.
+const RUST_PREFIXES = [
+  "/wallets",
+  "/auth",
+  "/me",
+  "/expenses",
+  "/payroll",
+  "/inventory",
+  "/assets",
+  "/reports",
+  "/contractors",
+  "/employees",
+  "/loans",
+  "/reimbursement",
+  "/machinery",
+  "/settings",
+  "/backup",
+  "/sync",
+];
+
+async function proxy(request: NextRequest) {
+  const cookieStore = await cookies();
+  const token = cookieStore.get("yl_at")?.value;
+
+  let bearer: string | null = null;
+  if (token) {
+    const payload = verifyToken(token);
+    if (payload) bearer = token;
+  }
+
+  const url = new URL(request.url);
+  const pathSegments = url.pathname.slice("/api/bff".length);
+
+  // Route Rust-known prefixes to the Rust API (cookie auth); everything else
+  // to legacy Next.js (Bearer auth).
+  const isRust = RUST_PREFIXES.some((p) => pathSegments.startsWith(p));
+  const upstreamUrl = isRust
+    ? `${rustApiUrl(pathSegments)}${url.search}`
+    : `http://localhost:3000/api${pathSegments}${url.search}`;
+
+  const headers: Record<string, string> = {};
+  for (const [key, value] of request.headers.entries()) {
+    if (["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "cookie", "host", "content-length"].includes(key.toLowerCase())) {
+      continue;
+    }
+    headers[key] = value;
+  }
+  // Rust uses cookie auth: forward the session cookie (same-origin, automatic).
+  // Legacy uses Bearer auth.
+  if (!isRust && bearer) headers["authorization"] = `Bearer ${bearer}`;
+  if (isRust && token) headers["cookie"] = `yl_at=${token}`;
+
+  const body = request.body ? await request.arrayBuffer() : null;
+
+  let upstreamResponse: Response;
+  try {
+    upstreamResponse = await fetch(upstreamUrl, {
+      method: request.method,
+      headers,
+      body: body ? new Uint8Array(body) : undefined,
+      redirect: "manual",
+    });
+  } catch (error) {
+    console.error("BFF proxy upstream error:", error);
+    return NextResponse.json(
+      { success: false, error: "Upstream unavailable" },
+      { status: 502 }
+    );
+  }
+
+  const responseHeaders: Record<string, string> = {};
+  for (const [key, value] of upstreamResponse.headers.entries()) {
+    if (["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"].includes(key.toLowerCase())) {
+      continue;
+    }
+    responseHeaders[key] = value;
+  }
+
+  const bodyText = await upstreamResponse.text();
+  return new NextResponse(bodyText, {
+    status: upstreamResponse.status,
+    statusText: upstreamResponse.statusText,
+    headers: responseHeaders,
+  });
+}

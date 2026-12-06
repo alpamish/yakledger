@@ -39,7 +39,13 @@ import {
   type ClaimDeduction,
 } from "@/types/contractor-financials";
 import type { Timesheet as ClaimTimesheet } from "@/types/contractor";
-import type { ContractorContract } from "@/types/contract";
+import {
+  getContractTypeMeta,
+  CONTRACT_TYPE_LABELS,
+  PAYMENT_CYCLE_LABELS,
+  type ContractorContract,
+  type ContractScheduleItem,
+} from "@/types/contract";
 import { machinerySuppliesApi, type SupplySettlement } from "@/services/inventory-api";
 import { fromMinor } from "@/lib/money";
 import { format } from "date-fns";
@@ -82,6 +88,13 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
   const [selectedTs, setSelectedTs] = useState<Set<string>>(new Set());
   const [buildLoading, setBuildLoading] = useState(false);
   const [creating, setCreating] = useState(false);
+
+  // Manual/unit billing (construction works, materials, scheduled periods).
+  const [buildMode, setBuildMode] = useState<"TIMESHEET" | "MANUAL">("TIMESHEET");
+  const emptyLine = { description: "", quantity: "", unitLabel: "", unitPrice: "", amount: "" };
+  const [buildLines, setBuildLines] = useState<Array<typeof emptyLine>>([]);
+  const [buildSchedule, setBuildSchedule] = useState<ContractScheduleItem[]>([]);
+  const [selectedPeriods, setSelectedPeriods] = useState<Set<string>>(new Set());
 
   // Detail state
   const [detail, setDetail] = useState<ContractorClaim | null>(null);
@@ -186,6 +199,10 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
     setBuilderOpen(true);
     setSelectedTs(new Set());
     setBuildTimesheets([]);
+    setBuildLines([{ ...emptyLine }]);
+    setBuildSchedule([]);
+    setSelectedPeriods(new Set());
+    setBuildMode("TIMESHEET");
     try {
       const res = await contractsApi.list({ contractorId });
       const active = (res.data ?? []).filter(
@@ -197,6 +214,43 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
       toast.error(err instanceof Error ? err.message : "Failed to load contracts");
     }
   }, [contractorId]);
+
+  const buildContract = contracts.find((c) => c.id === buildContractId) ?? null;
+  const buildMeta = buildContract ? getContractTypeMeta(buildContract.contractType) : null;
+  // MANUAL/UNIT types always use manual billing; BOTH types let the user choose.
+  const effectiveMode: "TIMESHEET" | "MANUAL" =
+    buildMeta == null
+      ? "TIMESHEET"
+      : buildMeta.billing === "TIMESHEET"
+        ? "TIMESHEET"
+        : buildMeta.billing === "BOTH"
+          ? buildMode
+          : "MANUAL";
+
+  // Scheduled contracts (house/land/vehicle monthly or annual payments):
+  // fetch the contract's open payment periods for the period picker.
+  useEffect(() => {
+    if (!builderOpen || !buildContract || buildContract.paymentCycle === "ONE_TIME") {
+      setBuildSchedule([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const detail = await contractsApi.get(buildContract.id);
+        if (!cancelled) {
+          setBuildSchedule(
+            (detail.scheduleItems ?? []).filter((i) => i.claimId === null)
+          );
+        }
+      } catch {
+        if (!cancelled) setBuildSchedule([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [builderOpen, buildContractId, buildContract?.paymentCycle, buildContract?.id]);
 
   // Load approved timesheets for the chosen contract + period.
   useEffect(() => {
@@ -238,31 +292,96 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
     });
   };
 
+  const togglePeriod = (id: string) => {
+    setSelectedPeriods((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  /** Line amount: explicit amount, else quantity × unit price. */
+  const lineAmount = (l: typeof emptyLine): number => {
+    if (l.amount !== "") return Number(l.amount) || 0;
+    const qty = Number(l.quantity);
+    const price = Number(l.unitPrice);
+    if (!isNaN(qty) && !isNaN(price)) return round2(qty * price);
+    return 0;
+  };
+
+  const manualLinesValid = buildLines.filter((l) => l.description.trim() !== "");
+  const manualGross = round2(manualLinesValid.reduce((s, l) => s + lineAmount(l), 0));
+  const periodGross = round2(
+    buildSchedule
+      .filter((i) => selectedPeriods.has(i.id))
+      .reduce((s, i) => s + i.amount, 0)
+  );
+  const manualTotal = round2(manualGross + periodGross);
+
   const preview = useMemo(() => {
-    const gross = round2(
+    const tsGross = round2(
       buildTimesheets
         .filter((t) => selectedTs.has(t.id))
         .reduce((s, t) => s + t.totalHours * (t.rateAmount ?? 0), 0)
     );
+    const gross =
+      effectiveMode === "MANUAL" ? manualTotal : tsGross;
     const contract = contracts.find((c) => c.id === buildContractId);
     const retentionPercent = contract?.retentionPercent ?? 0;
     const retention = round2((gross * retentionPercent) / 100);
     return { gross, retentionPercent, retention, net: round2(gross - retention) };
-  }, [buildTimesheets, selectedTs, contracts, buildContractId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    buildTimesheets,
+    selectedTs,
+    contracts,
+    buildContractId,
+    effectiveMode,
+    manualTotal,
+  ]);
 
   const createClaim = async () => {
-    if (!buildContractId || selectedTs.size === 0) {
-      toast.error("Select a contract and at least one timesheet");
+    if (!buildContractId) {
+      toast.error("Select a contract");
       return;
     }
     try {
       setCreating(true);
-      const claim = await contractorFinancialsApi.createClaim({
+      const common = {
         contractId: buildContractId,
-        timesheetIds: Array.from(selectedTs),
         periodStart: periodStart || undefined,
         periodEnd: periodEnd || undefined,
-      });
+      };
+      let claim;
+      if (effectiveMode === "MANUAL") {
+        if (manualLinesValid.length === 0 && selectedPeriods.size === 0) {
+          toast.error("Add at least one line or select a schedule period");
+          setCreating(false);
+          return;
+        }
+        claim = await contractorFinancialsApi.createClaim({
+          ...common,
+          lines: manualLinesValid.map((l) => ({
+            description: l.description.trim(),
+            quantity: l.quantity === "" ? undefined : Number(l.quantity) || undefined,
+            unitLabel: l.unitLabel || null,
+            unitPrice: l.unitPrice === "" ? undefined : Number(l.unitPrice),
+            amount: l.amount === "" ? undefined : Number(l.amount),
+          })),
+          scheduleItemIds: selectedPeriods.size > 0 ? Array.from(selectedPeriods) : undefined,
+        });
+      } else {
+        if (selectedTs.size === 0) {
+          toast.error("Select a contract and at least one timesheet");
+          setCreating(false);
+          return;
+        }
+        claim = await contractorFinancialsApi.createClaim({
+          ...common,
+          timesheetIds: Array.from(selectedTs),
+        });
+      }
       toast.success(`Claim ${claim.claimNumber} created`);
       setBuilderOpen(false);
       loadClaims();
@@ -432,15 +551,22 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
 
       {/* ── Claim builder dialog ─────────────────────────────────────────── */}
       <Dialog open={builderOpen} onOpenChange={setBuilderOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>New Claim from Timesheets</DialogTitle>
+            <DialogTitle>New Claim</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <Label>Contract</Label>
-                <Select value={buildContractId} onValueChange={setBuildContractId}>
+                <Select
+                  value={buildContractId}
+                  onValueChange={(v) => {
+                    setBuildContractId(v);
+                    setBuildMode("TIMESHEET");
+                    setSelectedPeriods(new Set());
+                  }}
+                >
                   <SelectTrigger>
                     <SelectValue placeholder="Select contract" />
                   </SelectTrigger>
@@ -452,6 +578,13 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
                     ))}
                   </SelectContent>
                 </Select>
+                {buildContract && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {CONTRACT_TYPE_LABELS[buildContract.contractType]}
+                    {buildContract.paymentCycle !== "ONE_TIME" &&
+                      ` · ${PAYMENT_CYCLE_LABELS[buildContract.paymentCycle]}`}
+                  </p>
+                )}
               </div>
               <div>
                 <Label>Period start</Label>
@@ -463,48 +596,203 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
               </div>
             </div>
 
-            {buildLoading ? (
-              <LoadingSpinner />
-            ) : buildContractId && periodStart && periodEnd ? (
-              buildTimesheets.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No approved timesheets on this contract for the selected period.
-                </p>
-              ) : (
-                <div className="max-h-64 overflow-y-auto border rounded-md divide-y">
-                  {buildTimesheets.map((t) => (
-                    <label
-                      key={t.id}
-                      className="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-muted/50"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedTs.has(t.id)}
-                        onChange={() => toggleTs(t.id)}
-                      />
-                      <span className="w-24">{format(new Date(t.date), "yyyy-MM-dd")}</span>
-                      <span className="flex-1 text-muted-foreground">
-                        {t.machinery?.machineryName ?? "—"}
-                      </span>
-                      <span>{t.totalHours}h</span>
-                      <span className="w-20 text-right">@ {fmtMoney(t.rateAmount ?? 0)}</span>
-                    </label>
-                  ))}
-                </div>
-              )
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                Pick a contract and period to list claimable timesheets.
-              </p>
+            {/* Hybrid contracts (e.g. vehicle hire, mixed): choose billing path */}
+            {buildMeta?.billing === "BOTH" && (
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant={effectiveMode === "TIMESHEET" ? "default" : "outline"}
+                  onClick={() => setBuildMode("TIMESHEET")}
+                >
+                  From timesheets
+                </Button>
+                <Button
+                  size="sm"
+                  variant={effectiveMode === "MANUAL" ? "default" : "outline"}
+                  onClick={() => setBuildMode("MANUAL")}
+                >
+                  Manual lines
+                </Button>
+              </div>
             )}
 
-            {selectedTs.size > 0 && (
+            {effectiveMode === "TIMESHEET" ? (
+              <>
+                {buildLoading ? (
+                  <LoadingSpinner />
+                ) : buildContractId && periodStart && periodEnd ? (
+                  buildTimesheets.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No approved timesheets on this contract for the selected period.
+                    </p>
+                  ) : (
+                    <div className="max-h-64 overflow-y-auto border rounded-md divide-y">
+                      {buildTimesheets.map((t) => (
+                        <label
+                          key={t.id}
+                          className="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-muted/50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedTs.has(t.id)}
+                            onChange={() => toggleTs(t.id)}
+                          />
+                          <span className="w-24">{format(new Date(t.date), "yyyy-MM-dd")}</span>
+                          <span className="flex-1 text-muted-foreground">
+                            {t.machinery?.machineryName ?? "—"}
+                          </span>
+                          <span>{t.totalHours}h</span>
+                          <span className="w-20 text-right">@ {fmtMoney(t.rateAmount ?? 0)}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Pick a contract and period to list claimable timesheets.
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                {/* open payment-schedule periods */}
+                {buildSchedule.length > 0 && (
+                  <div>
+                    <Label className="text-xs">Scheduled payments (open periods)</Label>
+                    <div className="mt-1 max-h-40 overflow-y-auto border rounded-md divide-y">
+                      {buildSchedule.map((i) => (
+                        <label
+                          key={i.id}
+                          className="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-muted/50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedPeriods.has(i.id)}
+                            onChange={() => togglePeriod(i.id)}
+                          />
+                          <span className="font-mono text-xs">{i.periodLabel}</span>
+                          <span className="flex-1 text-muted-foreground">
+                            due {format(new Date(i.dueDate), "MMM d, yyyy")}
+                          </span>
+                          <span className="text-right font-medium">{fmtMoney(i.amount)}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* manual / unit lines */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">
+                      Lines{buildMeta?.billing === "UNIT" ? " (quantity × unit price)" : ""}
+                    </Label>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7"
+                      onClick={() => setBuildLines([...buildLines, { ...emptyLine }])}
+                    >
+                      Add line
+                    </Button>
+                  </div>
+                  {buildLines.length === 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      No lines yet — add a description, or bill scheduled periods above.
+                    </p>
+                  )}
+                  {buildLines.map((l, idx) => (
+                    <div key={idx} className="flex flex-wrap items-end gap-2">
+                      <div className="flex-1 min-w-40">
+                        <Input
+                          className="h-8"
+                          value={l.description}
+                          onChange={(e) =>
+                            setBuildLines(
+                              buildLines.map((x, i) =>
+                                i === idx ? { ...x, description: e.target.value } : x
+                              )
+                            )
+                          }
+                          placeholder={
+                            buildMeta?.billing === "UNIT"
+                              ? "e.g. Concrete C25 poured"
+                              : "e.g. Milestone 1 — foundation"
+                          }
+                        />
+                      </div>
+                      <Input
+                        className="h-8 w-20"
+                        type="number"
+                        value={l.quantity}
+                        onChange={(e) =>
+                          setBuildLines(
+                            buildLines.map((x, i) => (i === idx ? { ...x, quantity: e.target.value } : x))
+                          )
+                        }
+                        placeholder="Qty"
+                      />
+                      <Input
+                        className="h-8 w-20"
+                        value={l.unitLabel}
+                        onChange={(e) =>
+                          setBuildLines(
+                            buildLines.map((x, i) => (i === idx ? { ...x, unitLabel: e.target.value } : x))
+                          )
+                        }
+                        placeholder="m³"
+                      />
+                      <Input
+                        className="h-8 w-24"
+                        type="number"
+                        value={l.unitPrice}
+                        onChange={(e) =>
+                          setBuildLines(
+                            buildLines.map((x, i) => (i === idx ? { ...x, unitPrice: e.target.value } : x))
+                          )
+                        }
+                        placeholder="Unit price"
+                      />
+                      <Input
+                        className="h-8 w-24"
+                        type="number"
+                        value={l.amount}
+                        onChange={(e) =>
+                          setBuildLines(
+                            buildLines.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x))
+                          )
+                        }
+                        placeholder={String(lineAmount(l))}
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 text-destructive"
+                        onClick={() => setBuildLines(buildLines.filter((_, i) => i !== idx))}
+                      >
+                        ✕
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {(effectiveMode === "MANUAL"
+              ? manualLinesValid.length > 0 || selectedPeriods.size > 0
+              : selectedTs.size > 0) && (
               <>
                 <Separator />
                 <div className="grid grid-cols-4 gap-3 text-sm">
                   <div>
-                    <span className="text-muted-foreground">Selected</span>
-                    <p className="font-medium">{selectedTs.size} timesheet(s)</p>
+                    <span className="text-muted-foreground">
+                      {effectiveMode === "MANUAL" ? "Lines" : "Selected"}
+                    </span>
+                    <p className="font-medium">
+                      {effectiveMode === "MANUAL"
+                        ? `${manualLinesValid.length + selectedPeriods.size} line(s)`
+                        : `${selectedTs.size} timesheet(s)`}
+                    </p>
                   </div>
                   <div>
                     <span className="text-muted-foreground">Gross</span>
@@ -528,7 +816,16 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
             <Button variant="outline" onClick={() => setBuilderOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={createClaim} disabled={creating || selectedTs.size === 0}>
+            <Button
+              onClick={createClaim}
+              disabled={
+                creating ||
+                !buildContractId ||
+                (effectiveMode === "MANUAL"
+                  ? manualLinesValid.length === 0 && selectedPeriods.size === 0
+                  : selectedTs.size === 0)
+              }
+            >
               {creating ? "Creating…" : "Create Draft Claim"}
             </Button>
           </DialogFooter>
@@ -607,7 +904,11 @@ export function ContractorClaimsTab({ contractorId, canCreate, canEdit, canAppro
                       {(detail.lines ?? []).map((line) => (
                         <tr key={line.id} className="border-b last:border-0">
                           <td className="py-1 pr-2 text-muted-foreground">
-                            {line.sourceType === "TIMESHEET" ? "Timesheet" : line.sourceType}
+                            {line.sourceType === "TIMESHEET"
+                              ? "Timesheet"
+                              : line.sourceType === "MANUAL"
+                                ? "Manual"
+                                : line.sourceType}
                           </td>
                           <td className="py-1 pr-2">{line.description}</td>
                           <td className="py-1 pr-2 text-right">{line.quantity}</td>

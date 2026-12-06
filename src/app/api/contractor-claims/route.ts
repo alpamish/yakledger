@@ -2,12 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
-import { createClaimFromTimesheets, ClaimError } from "@/services/contractor-claim.service";
+import { createClaimFromTimesheets, createManualClaim, ClaimError } from "@/services/contractor-claim.service";
 import { z } from "zod";
 
+// Two billing paths share this endpoint:
+//   timesheetIds — classic machinery/transport/labor claims from approved timesheets
+//   lines / scheduleItemIds — manual (lump-sum / unit) lines for construction
+//   works, materials, and scheduled period payments
 const createClaimSchema = z.object({
   contractId: z.string().min(1, "Contract is required"),
-  timesheetIds: z.array(z.string().min(1)).min(1, "Select at least one timesheet"),
+  timesheetIds: z.array(z.string().min(1)).optional(),
+  lines: z
+    .array(
+      z.object({
+        description: z.string().min(1, "Line description is required").max(500),
+        quantity: z.number().positive().optional(),
+        unitLabel: z.string().max(50).nullish(),
+        unitPrice: z.number().min(0).optional(),
+        amount: z.number().min(0).optional(),
+      })
+    )
+    .optional(),
+  scheduleItemIds: z.array(z.string().min(1)).optional(),
   title: z.string().max(200).optional(),
   periodStart: z.string().optional(),
   periodEnd: z.string().optional(),
@@ -101,15 +117,35 @@ export async function POST(request: NextRequest) {
     }
     const data = parsed.data;
 
-    const claim = await createClaimFromTimesheets({
-      contractId: data.contractId,
-      timesheetIds: data.timesheetIds,
-      title: data.title,
-      periodStart: data.periodStart ? new Date(data.periodStart) : undefined,
-      periodEnd: data.periodEnd ? new Date(data.periodEnd) : undefined,
-      notes: data.notes ?? null,
-      userId: user.id,
-    });
+    // Dispatch: manual/unit lines or scheduled periods vs. timesheets.
+    const isManual = (data.lines?.length ?? 0) > 0 || (data.scheduleItemIds?.length ?? 0) > 0;
+    if (isManual && data.timesheetIds?.length) {
+      return NextResponse.json(
+        { success: false, error: "Send either timesheetIds or lines, not both" },
+        { status: 400 }
+      );
+    }
+
+    const claim = isManual
+      ? await createManualClaim({
+          contractId: data.contractId,
+          lines: data.lines ?? [],
+          scheduleItemIds: data.scheduleItemIds,
+          title: data.title,
+          periodStart: data.periodStart ? new Date(data.periodStart) : undefined,
+          periodEnd: data.periodEnd ? new Date(data.periodEnd) : undefined,
+          notes: data.notes ?? null,
+          userId: user.id,
+        })
+      : await createClaimFromTimesheets({
+          contractId: data.contractId,
+          timesheetIds: data.timesheetIds ?? [],
+          title: data.title,
+          periodStart: data.periodStart ? new Date(data.periodStart) : undefined,
+          periodEnd: data.periodEnd ? new Date(data.periodEnd) : undefined,
+          notes: data.notes ?? null,
+          userId: user.id,
+        });
 
     return NextResponse.json({ success: true, data: claim }, { status: 201 });
   } catch (error) {

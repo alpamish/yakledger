@@ -572,7 +572,7 @@ export async function getContractSummaryReport(
 ): Promise<ContractSummaryReport> {
   const { from, to, fromDate, toDate } = windowOf(opts.from, opts.to);
 
-  const [contracts, variations, claims, releases] = await Promise.all([
+  const [contracts, variations, claims, releases, scheduleItems] = await Promise.all([
     db.contractorContract.findMany({
       where: { contractor: contractorWhere },
       select: {
@@ -582,6 +582,7 @@ export async function getContractSummaryReport(
         projectName: true,
         status: true,
         value: true,
+        paymentCycle: true,
         contractorId: true,
         contractor: { select: { contractorName: true } },
       },
@@ -629,6 +630,16 @@ export async function getContractSummaryReport(
       },
       select: { amount: true, claim: { select: { contractId: true } } },
     }),
+    db.contractScheduleItem.findMany({
+      where: { contract: { contractor: contractorWhere } },
+      select: {
+        contractId: true,
+        amount: true,
+        dueDate: true,
+        claim: { select: { status: true } },
+      },
+      orderBy: { dueDate: "asc" },
+    }),
   ]);
 
   const byContract = new Map<string, ContractSummaryRow>();
@@ -655,6 +666,10 @@ export async function getContractSummaryReport(
       advanceRecovered: 0,
       paidAmount: 0,
       outstanding: 0,
+      paymentCycle: c.paymentCycle,
+      scheduledTotal: 0,
+      scheduledBilled: 0,
+      nextDueDate: null,
     });
   }
 
@@ -693,11 +708,28 @@ export async function getContractSummaryReport(
     row.retentionBalance = round2(row.retentionHeld - row.retentionReleased);
   }
 
+  // Scheduled recurring payments (MONTHLY/ANNUAL contracts). "Billed" means
+  // the linked claim has posted (approved); rejected/voided claims release
+  // their periods back to PENDING, so claimId alone is not proof of billing.
+  const BILLED_CLAIM_STATUSES = ["POSTED", "PARTIALLY_PAID", "PAID"];
+  for (const item of scheduleItems) {
+    const row = byContract.get(item.contractId);
+    if (!row) continue;
+    row.scheduledTotal = round2(row.scheduledTotal + item.amount);
+    const billed = item.claim != null && BILLED_CLAIM_STATUSES.includes(item.claim.status);
+    if (billed) {
+      row.scheduledBilled = round2(row.scheduledBilled + item.amount);
+    } else {
+      const due = item.dueDate.toISOString().slice(0, 10);
+      if (!row.nextDueDate || due < row.nextDueDate) row.nextDueDate = due;
+    }
+  }
+
   const rows: ContractSummaryRow[] = [...byContract.values()].sort((a, b) =>
     a.contractNumber.localeCompare(b.contractNumber)
   );
 
-  const sum = (k: keyof Omit<ContractSummaryRow, "contractId" | "contractNumber" | "title" | "projectName" | "status" | "contractorId" | "contractorName">) =>
+  const sum = (k: keyof Omit<ContractSummaryRow, "contractId" | "contractNumber" | "title" | "projectName" | "status" | "contractorId" | "contractorName" | "paymentCycle" | "nextDueDate">) =>
     round2(rows.reduce((s, r) => s + (r[k] as number), 0));
 
   return {
@@ -719,6 +751,8 @@ export async function getContractSummaryReport(
       advanceRecovered: sum("advanceRecovered"),
       paidAmount: sum("paidAmount"),
       outstanding: sum("outstanding"),
+      scheduledTotal: sum("scheduledTotal"),
+      scheduledBilled: sum("scheduledBilled"),
     },
   };
 }

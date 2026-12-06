@@ -175,7 +175,17 @@ export interface ClaimListResponse {
 
 export interface ClaimFormData {
   contractId: string;
-  timesheetIds: string[];
+  timesheetIds?: string[];
+  /** Manual/unit billing lines (construction works, materials, lump sums). */
+  lines?: Array<{
+    description: string;
+    quantity?: number;
+    unitLabel?: string | null;
+    unitPrice?: number;
+    amount?: number;
+  }>;
+  /** Open payment-schedule periods to bill (MONTHLY/ANNUAL contracts). */
+  scheduleItemIds?: string[];
   title?: string;
   periodStart?: string;
   periodEnd?: string;

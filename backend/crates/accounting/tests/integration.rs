@@ -1,0 +1,508 @@
+//! Integration tests for the accounting engine against a live PostgreSQL.
+//!
+//! The `yl` database role can create schemas but not databases, and no
+//! superuser / disposable cluster is available, so an
+//! ephemeral-database-per-test approach is not possible. Instead every test
+//! opens a single connection, begins a transaction, seeds an isolated company
+//! (chart of accounts, user, project, cost center, fiscal year) and exercises
+//! the posting pipeline and financial statements — then **rolls the
+//! transaction back**. Nothing is persisted, so the tests are safe to run
+//! against a shared development database and need no cleanup or extra
+//! privileges.
+//!
+//! Connection resolution order:
+//!   1. `YL_TEST_DATABASE_URL` (explicit opt-in, must be reachable)
+//!   2. `DATABASE_URL` from the environment
+//!   3. `DATABASE_URL` in `backend/.env`
+//!
+//! If no reachable database is configured the tests print a `SKIP` notice and
+//! return successfully, so `cargo test` still passes on machines without
+//! PostgreSQL. Provide a database to run them for real.
+
+use chrono::NaiveDate;
+use sqlx::{Connection, PgConnection};
+use uuid::Uuid;
+
+use yl_accounting::{accounts, periods, posting, reconciliation, reports};
+use yl_core::account_role::AccountRole;
+use yl_core::errors::AppError;
+use yl_core::money::Currency;
+use yl_core::MoneyMinor;
+use yl_domain::{JournalCommand, JournalLineCommand, JournalType};
+
+const PERIOD_FROM: (i32, u32, u32) = (2026, 1, 1);
+const PERIOD_TO: (i32, u32, u32) = (2026, 1, 31);
+/// Posting date used by the tests (inside the seeded January 2026 period).
+const POSTING_DATE: (i32, u32, u32) = (2026, 1, 15);
+
+fn from_dmy((y, m, d): (i32, u32, u32)) -> NaiveDate {
+    NaiveDate::from_ymd_opt(y, m, d).expect("valid date")
+}
+
+fn database_url() -> Option<String> {
+    for key in ["YL_TEST_DATABASE_URL", "DATABASE_URL"] {
+        if let Ok(url) = std::env::var(key) {
+            if !url.trim().is_empty() {
+                return Some(url);
+            }
+        }
+    }
+    let env_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env");
+    let text = std::fs::read_to_string(env_path).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("DATABASE_URL=") {
+            return Some(rest.trim().trim_matches('"').to_string());
+        }
+    }
+    None
+}
+
+/// Connect to the configured database, or return `None` (skip) when no
+/// database is configured/reachable.
+async fn maybe_connect() -> Option<PgConnection> {
+    let url = match database_url() {
+        Some(url) => url,
+        None => {
+            eprintln!("SKIP: no DATABASE_URL / YL_TEST_DATABASE_URL configured");
+            return None;
+        }
+    };
+    match PgConnection::connect(&url).await {
+        Ok(conn) => Some(conn),
+        Err(err) => {
+            eprintln!("SKIP: could not connect to database: {err}");
+            None
+        }
+    }
+}
+
+/// An isolated company seeded inside the caller's transaction.
+struct Fixture {
+    company_id: Uuid,
+    user_id: Uuid,
+    project_id: Uuid,
+    cost_center_id: Uuid,
+}
+
+/// Seed a fresh, uniquely-identified company plus the chart, a user, a project,
+/// a cost center, and the 2026 fiscal year (12 OPEN periods).
+async fn seed(conn: &mut PgConnection) -> Fixture {
+    let tag = &Uuid::new_v4().simple().to_string()[..12];
+
+    let company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("T-{tag}"))
+    .bind(format!("Integration Test {tag}"))
+    .fetch_one(&mut *conn)
+    .await
+    .expect("insert company");
+
+    let user_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO core.app_user (company_id, email, password_hash, full_name)
+        VALUES ($1, $2, 'x', 'Integration Tester')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(format!("tester-{tag}@integration.test"))
+    .fetch_one(&mut *conn)
+    .await
+    .expect("insert user");
+
+    let cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("CC-{tag}"))
+    .bind("Test Cost Center")
+    .fetch_one(&mut *conn)
+    .await
+    .expect("insert cost center");
+
+    let project_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO projects.project (company_id, code, name, currency)
+        VALUES ($1, $2, $3, 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(format!("P-{tag}"))
+    .bind("Test Project")
+    .fetch_one(&mut *conn)
+    .await
+    .expect("insert project");
+
+    accounts::seed_chart(&mut *conn, company_id)
+        .await
+        .expect("seed chart");
+    periods::ensure_year(&mut *conn, company_id, 2026)
+        .await
+        .expect("ensure fiscal year");
+
+    Fixture {
+        company_id,
+        user_id,
+        project_id,
+        cost_center_id,
+    }
+}
+
+fn command(
+    fx: &Fixture,
+    journal_type: JournalType,
+    source_type: &str,
+    description: &str,
+    lines: Vec<JournalLineCommand>,
+) -> JournalCommand {
+    JournalCommand {
+        company_id: fx.company_id,
+        journal_type,
+        posting_date: from_dmy(POSTING_DATE),
+        source_type: source_type.to_string(),
+        source_id: Uuid::new_v4(),
+        reversal_of_id: None,
+        description: description.to_string(),
+        currency: Currency::AFN,
+        lines,
+    }
+}
+
+/// Debit an expense role, credit a payable role, both dimensioned to the test
+/// project + cost center.
+fn expense_lines(fx: &Fixture, amount: i64, debit: AccountRole, credit: AccountRole) -> Vec<JournalLineCommand> {
+    vec![
+        JournalLineCommand::debit(debit, MoneyMinor::new(amount))
+            .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+        JournalLineCommand::credit(credit, MoneyMinor::new(amount))
+            .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+    ]
+}
+
+#[tokio::test]
+async fn posting_keeps_statements_balanced() {
+    let Some(mut conn) = maybe_connect().await else { return };
+
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    // Expense: Dr Construction cost / Cr Expense payable.
+    let expense = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Material purchase",
+        expense_lines(&fx, 150_000, AccountRole::ConstructionCostMaterials, AccountRole::ExpensePayable),
+    );
+    let posted = posting::post(&mut *tx, fx.user_id, &expense).await.expect("post expense");
+    assert_eq!(posted.entry.total_debit_minor, 150_000);
+    assert_eq!(posted.entry.total_credit_minor, 150_000);
+    assert_eq!(posted.lines.len(), 2);
+
+    // Payment: Dr Expense payable / Cr Cash.
+    let payment = command(
+        &fx,
+        JournalType::Payment,
+        "expense_payment",
+        "Settle material payable",
+        expense_lines(&fx, 150_000, AccountRole::ExpensePayable, AccountRole::Cash),
+    );
+    posting::post(&mut *tx, fx.user_id, &payment).await.expect("post payment");
+
+    let from = from_dmy(PERIOD_FROM);
+    let to = from_dmy(PERIOD_TO);
+
+    let tb = reports::trial_balance(&mut *tx, fx.company_id, from, to).await.expect("trial balance");
+    assert!(tb.balanced, "trial balance must balance: {:?}", tb);
+    assert_eq!(tb.total_debit_minor, tb.total_credit_minor);
+
+    let is = reports::income_statement(&mut *tx, fx.company_id, from, to).await.expect("income statement");
+    assert_eq!(is.total_income_minor, 0);
+    assert_eq!(is.total_expense_minor, 150_000);
+    assert_eq!(is.net_income_minor, -150_000);
+
+    let bs = reports::balance_sheet(&mut *tx, fx.company_id, to).await.expect("balance sheet");
+    assert!(bs.balanced, "balance sheet must balance: {:?}", bs);
+    assert_eq!(
+        bs.total_assets_minor,
+        bs.total_liabilities_minor + bs.total_equity_and_earnings_minor
+    );
+
+    // General ledger shows exactly the four posted lines.
+    let gl = reports::general_ledger(&mut *tx, fx.company_id, from, to, None)
+        .await
+        .expect("general ledger");
+    assert_eq!(gl.len(), 4);
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
+async fn unbalanced_journal_is_rejected() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let mut cmd = command(
+        &fx,
+        JournalType::Manual,
+        "manual",
+        "Unbalanced",
+        vec![
+            JournalLineCommand::debit(AccountRole::Cash, MoneyMinor::new(100))
+                .with_dimensions(Some(fx.project_id), None),
+            JournalLineCommand::credit(AccountRole::ExpensePayable, MoneyMinor::new(90))
+                .with_dimensions(Some(fx.project_id), None),
+        ],
+    );
+    // Ensure a unique source even though we expect rejection.
+    cmd.source_id = Uuid::new_v4();
+
+    let err = posting::post(&mut *tx, fx.user_id, &cmd).await.expect_err("must reject");
+    assert!(
+        matches!(err, AppError::Unbalanced { .. }),
+        "expected Unbalanced, got {err:?}"
+    );
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
+async fn source_document_posts_exactly_once() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let mut cmd = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Once only",
+        expense_lines(&fx, 10_000, AccountRole::ConstructionCostMaterials, AccountRole::ExpensePayable),
+    );
+    let source_id = Uuid::new_v4();
+    cmd.source_id = source_id;
+
+    let first = posting::post(&mut *tx, fx.user_id, &cmd).await.expect("first post");
+    // Reposting the same source returns the existing journal, not a new one.
+    let second = posting::post(&mut *tx, fx.user_id, &cmd).await.expect("repeat post");
+    assert_eq!(first.entry.id, second.entry.id, "same source must map to one journal");
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM accounting.journal_entry WHERE company_id = $1 AND source_id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(source_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("count journals");
+    assert_eq!(count, 1, "exactly one journal per source");
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
+async fn reversal_nets_to_zero() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let cmd = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "To be reversed",
+        expense_lines(&fx, 40_000, AccountRole::ConstructionCostMaterials, AccountRole::ExpensePayable),
+    );
+    let posted = posting::post(&mut *tx, fx.user_id, &cmd).await.expect("post");
+
+    let reversal = posting::reverse(
+        &mut *tx,
+        fx.company_id,
+        fx.user_id,
+        posted.entry.id,
+        from_dmy(POSTING_DATE),
+        "integration test reversal",
+    )
+    .await
+    .expect("reverse");
+    assert_eq!(reversal.entry.reversal_of_id, Some(posted.entry.id));
+    assert!(reversal.entry.journal_no.starts_with("RV-"));
+
+    let from = from_dmy(PERIOD_FROM);
+    let to = from_dmy(PERIOD_TO);
+    let is = reports::income_statement(&mut *tx, fx.company_id, from, to).await.expect("income statement");
+    assert_eq!(is.total_expense_minor, 0, "reversal must net the expense to zero");
+
+    // Reversing twice is rejected.
+    let again = posting::reverse(
+        &mut *tx,
+        fx.company_id,
+        fx.user_id,
+        posted.entry.id,
+        from_dmy(POSTING_DATE),
+        "double reverse",
+    )
+    .await;
+    assert!(matches!(again, Err(AppError::AlreadyReversed(_))));
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
+async fn dashboard_kpis_match_the_statements() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    // Income: Dr Cash / Cr Contract revenue.
+    let income = command(
+        &fx,
+        JournalType::Manual,
+        "invoice",
+        "Bill client",
+        expense_lines(&fx, 80_000, AccountRole::Cash, AccountRole::ContractRevenue),
+    );
+    posting::post(&mut *tx, fx.user_id, &income).await.expect("post income");
+
+    // Expense.
+    let expense = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Labour",
+        expense_lines(&fx, 30_000, AccountRole::ConstructionCostLabour, AccountRole::ExpensePayable),
+    );
+    posting::post(&mut *tx, fx.user_id, &expense).await.expect("post expense");
+
+    let from = from_dmy(PERIOD_FROM);
+    let to = from_dmy(PERIOD_TO);
+
+    let is = reports::income_statement(&mut *tx, fx.company_id, from, to).await.expect("income statement");
+    let kpi = reports::dashboard_kpis(&mut *tx, fx.company_id, from, to).await.expect("kpis");
+
+    assert_eq!(kpi.total_income_minor, is.total_income_minor);
+    assert_eq!(kpi.total_expense_minor, is.total_expense_minor);
+    assert_eq!(kpi.net_income_minor, is.net_income_minor);
+    assert_eq!(kpi.total_income_minor, 80_000);
+    assert_eq!(kpi.total_expense_minor, 30_000);
+    assert_eq!(kpi.net_income_minor, 50_000);
+
+    let bs = reports::balance_sheet(&mut *tx, fx.company_id, to).await.expect("balance sheet");
+    assert_eq!(kpi.total_assets_minor, bs.total_assets_minor);
+    assert_eq!(kpi.total_liabilities_minor, bs.total_liabilities_minor);
+    assert_eq!(kpi.total_equity_minor, bs.total_equity_minor);
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
+async fn budget_stop_blocks_over_budget_expense() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let expense_account = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::ConstructionCostMaterials)
+        .await
+        .expect("resolve expense account")
+        .id;
+
+    let budget_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO projects.project_budget
+            (company_id, project_id, version_no, status, period_start, period_end, approved_by, approved_at)
+        VALUES ($1, $2, 1, 'APPROVED', $3, $4, $5, now())
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(fx.project_id)
+    .bind(from_dmy(PERIOD_FROM))
+    .bind(from_dmy(PERIOD_TO))
+    .bind(fx.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert budget");
+
+    sqlx::query(
+        r#"
+        INSERT INTO projects.budget_line (budget_id, account_id, cost_center_id, amount_minor, control_action)
+        VALUES ($1, $2, $3, $4, 'STOP')
+        "#,
+    )
+    .bind(budget_id)
+    .bind(expense_account)
+    .bind(fx.cost_center_id)
+    .bind(50_000_i64)
+    .execute(&mut *tx)
+    .await
+    .expect("insert budget line");
+
+    // Within budget: allowed.
+    let ok_cmd = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Within budget",
+        expense_lines(&fx, 40_000, AccountRole::ConstructionCostMaterials, AccountRole::ExpensePayable),
+    );
+    posting::post(&mut *tx, fx.user_id, &ok_cmd).await.expect("within budget should post");
+
+    // Over budget: rejected.
+    let over_cmd = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Over budget",
+        expense_lines(&fx, 20_000, AccountRole::ConstructionCostMaterials, AccountRole::ExpensePayable),
+    );
+    let err = posting::post(&mut *tx, fx.user_id, &over_cmd).await.expect_err("over budget must be rejected");
+    assert!(
+        matches!(err, AppError::BudgetExceeded(_)),
+        "expected BudgetExceeded, got {err:?}"
+    );
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
+async fn reconciliation_is_consistent_and_exports_csv() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    // An expense settled immediately from cash: it touches only the expense and
+    // cash accounts, so every reconcilable subledger/GL pair stays at zero.
+    let cmd = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Materials paid in cash",
+        expense_lines(&fx, 25_000, AccountRole::ConstructionCostMaterials, AccountRole::Cash),
+    );
+    posting::post(&mut *tx, fx.user_id, &cmd).await.expect("post");
+
+    let report = reconciliation::full_reconciliation(&mut *tx, fx.company_id, from_dmy(PERIOD_TO))
+        .await
+        .expect("reconciliation");
+    // No subledger activity that would diverge from the GL, so everything
+    // reported must be reconciled.
+    for line in &report.lines {
+        assert_eq!(
+            line.difference_minor, 0,
+            "subledger {} diverged from GL: {line:?}",
+            line.subledger
+        );
+        assert!(line.reconciled, "subledger {} not reconciled: {line:?}", line.subledger);
+    }
+    assert!(report.reconciled);
+
+    let csv = report.to_csv();
+    assert!(csv.starts_with("subledger,subledger_name"), "unexpected CSV header: {csv}");
+    assert_eq!(csv.lines().count(), report.lines.len() + 1, "one header + one row per subledger");
+
+    tx.rollback().await.expect("rollback");
+}

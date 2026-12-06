@@ -17,7 +17,12 @@ export async function GET(
     const item = await db.inventoryItem.findUnique({
       where: { id },
       include: {
-        category: { select: { id: true, code: true, name: true, parentId: true, defaultNature: true } },
+        category: {
+          select: {
+            id: true, code: true, name: true, parentId: true, defaultNature: true,
+            parent: { select: { name: true } },
+          },
+        },
         baseUom: { select: { id: true, code: true, name: true, precision: true } },
         compatibilities: {
           include: { machinery: { select: { id: true, machineryName: true, machineryType: true } } },

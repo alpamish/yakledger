@@ -1,0 +1,309 @@
+//! Authentication handlers: login, logout, me.
+//!
+//! Cookies are HttpOnly + Secure + SameSite=Lax. Tokens are never exposed to
+//! JavaScript.
+
+use axum::{
+    extract::{State, Json, Extension},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use axum::body::Body;
+use blake3;
+use chrono::{Duration as ChronoDuration, Utc};
+use hex;
+use http::HeaderValue;
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
+use sqlx;
+use tracing::{debug, warn};
+use uuid::Uuid;
+
+use crate::app::AppState;
+use yl_core::errors::{AppError, AppResult};
+use yl_core::session;
+
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LoginResponse {
+    pub user_id: String,
+    pub email: String,
+    pub company_id: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MeResponse {
+    pub user_id: String,
+    pub email: String,
+    pub company_id: String,
+    pub is_super_admin: bool,
+    pub permissions: Vec<String>,
+    pub projects_all: bool,
+    pub project_ids: Vec<String>,
+}
+
+/// Build a JSON response carrying multiple `Set-Cookie` headers.
+///
+/// axum collapses duplicate header names in its response tuples, so every
+/// cookie is emitted via `headers_mut().append()` to guarantee each cookie
+/// lands as its own `Set-Cookie` line.
+fn cookie_json_response(
+    status: StatusCode,
+    cookies: &[String],
+    json: &impl serde::Serialize,
+) -> AppResult<Response> {
+    let body = Body::from(
+        serde_json::to_string(json).map_err(|e| AppError::Internal(e.into()))?,
+    );
+    let mut response = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .map_err(|e| AppError::Internal(e.into()))?;
+    for cookie in cookies {
+        response
+            .headers_mut()
+            .append(header::SET_COOKIE, HeaderValue::from_str(cookie).expect("cookie value"));
+    }
+    Ok(response)
+}
+
+/// POST /api/v1/auth/login
+pub async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<LoginRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let user = sqlx::query(
+        r#"
+        SELECT u.id, u.company_id, u.email, u.password_hash, u.status
+        FROM core.app_user u
+        WHERE u.email = $1
+        "#,
+    )
+    .bind(&payload.email)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
+
+    let user_id: uuid::Uuid = user.try_get("id")?;
+    let company_id: uuid::Uuid = user.try_get("company_id")?;
+    let email: String = user.try_get("email")?;
+    let status: String = user.try_get("status").unwrap_or_default();
+    if status != "ACTIVE" {
+        warn!(user_id = %user_id, "login: user not active");
+        return Err(AppError::Unauthorized);
+    }
+
+    let password_hash: String = user.try_get("password_hash").unwrap_or_default();
+    let valid = session::verify_password(&payload.password, &password_hash)?;
+
+    if !valid {
+        warn!(user_id = %user_id, "login: invalid password");
+        return Err(AppError::Unauthorized);
+    }
+
+    sqlx::query("UPDATE core.app_user SET last_login_at = now() WHERE id = $1")
+        .bind(user_id)
+        .execute(&state.pool)
+        .await?;
+
+    let ip = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok());
+    let user_agent = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    let (_session_id, token) = session::create_session(
+        &state.pool,
+        user_id,
+        company_id,
+        ChronoDuration::from_std(state.config.refresh_token_ttl).unwrap(),
+        None,
+        ip,
+        user_agent,
+    )
+    .await?;
+
+    debug!(user_id = %user_id, company_id = %company_id, "login success");
+
+    let secure = if state.config.cookie_secure { "Secure; " } else { "" };
+    let access_cookie = format!(
+        "{}={}; HttpOnly; {}SameSite=Lax; Path=/; Max-Age={}",
+        state.config.session_cookie_name,
+        token,
+        secure,
+        state.config.session_ttl.as_secs()
+    );
+    let refresh_cookie = format!(
+        "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/v1/auth; Max-Age={}",
+        token,
+        secure,
+        state.config.refresh_token_ttl.as_secs()
+    );
+
+    cookie_json_response(
+        StatusCode::OK,
+        &[access_cookie, refresh_cookie],
+        &LoginResponse {
+            user_id: user_id.to_string(),
+            email,
+            company_id: company_id.to_string(),
+        },
+    )
+}
+
+/// POST /api/v1/auth/logout
+pub async fn logout(
+    State(state): State<AppState>,
+    auth_user: Option<Extension<crate::middleware::AuthUser>>,
+) -> impl IntoResponse {
+    if let Some(Extension(user)) = auth_user {
+        let _ = session::revoke_session(&state.pool, user.session_id).await;
+    }
+
+    let clear_access = format!(
+        "{}={}; HttpOnly; {}SameSite=Lax; Path=/; Max-Age=0",
+        state.config.session_cookie_name,
+        "",
+        if state.config.cookie_secure { "Secure; " } else { "" }
+    );
+    let clear_refresh = "yl_rt=; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=0";
+
+    cookie_json_response(
+        StatusCode::NO_CONTENT,
+        &[clear_access, clear_refresh.to_string()],
+        &(),
+    )
+}
+
+/// GET /api/v1/auth/me
+pub async fn me(user: crate::auth_ext::CurrentUser) -> axum::Json<MeResponse> {
+    let auth_user = user.0;
+    axum::Json(MeResponse {
+        user_id: auth_user.user_id.to_string(),
+        email: auth_user.email,
+        company_id: auth_user.company_id.to_string(),
+        is_super_admin: auth_user.is_super_admin,
+        permissions: auth_user.permissions.0.clone(),
+        projects_all: auth_user.project_scope.all,
+        project_ids: auth_user.project_scope.ids.iter().map(|id| id.to_string()).collect(),
+    })
+}
+
+/// POST /api/v1/auth/refresh — rotate the refresh token and issue a new
+/// access + refresh cookie pair. The presented refresh token (`yl_rt`) must
+/// belong to a non-revoked, non-expired session. On success the old session is
+/// revoked and a new session is created in the same refresh family (rotation).
+/// Reuse of an already-revoked refresh token revokes the entire family.
+pub async fn refresh(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, AppError> {
+    let refresh_token = extract_refresh_token(&headers).ok_or(AppError::Unauthorized)?;
+
+    let token_bytes = hex::decode(&refresh_token).map_err(|_| AppError::Unauthorized)?;
+    let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+
+    let row = sqlx::query(
+        r#"
+        SELECT s.id, s.user_id, s.company_id, s.family_id, s.expires_at, s.revoked_at,
+               u.status
+        FROM core.session s
+        JOIN core.app_user u ON u.id = s.user_id
+        WHERE s.token_hash = $1
+        "#,
+    )
+    .bind(&token_hash)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
+
+    // Refresh-token reuse: the presented token's session was already revoked.
+    let revoked_at: Option<chrono::DateTime<Utc>> = row.try_get("revoked_at")?;
+    if revoked_at.is_some() {
+        let family_id: Uuid = row.try_get("family_id")?;
+        let _ = session::revoke_family(&state.pool, family_id).await;
+        warn!(family_id = %family_id, "refresh: token reuse detected, family revoked");
+        return Err(AppError::Unauthorized);
+    }
+
+    let expires_at: chrono::DateTime<Utc> = row.try_get("expires_at")?;
+    if expires_at <= Utc::now() {
+        return Err(AppError::Unauthorized);
+    }
+    let status: String = row.try_get("status").unwrap_or_default();
+    if status != "ACTIVE" {
+        return Err(AppError::Unauthorized);
+    }
+
+    let family_id: Uuid = row.try_get("family_id")?;
+    let user_id: Uuid = row.try_get("user_id")?;
+    let company_id: Uuid = row.try_get("company_id")?;
+    let old_session_id: Uuid = row.try_get("id")?;
+
+    // Rotate: revoke the old session, then issue a new one in the same family.
+    let _ = session::revoke_session(&state.pool, old_session_id).await;
+    let (_new_session_id, new_token) = session::create_session(
+        &state.pool,
+        user_id,
+        company_id,
+        ChronoDuration::from_std(state.config.refresh_token_ttl).unwrap(),
+        Some(family_id),
+        None,
+        None,
+    )
+    .await?;
+
+    let secure = if state.config.cookie_secure { "Secure; " } else { "" };
+    let access_cookie = format!(
+        "{}={}; HttpOnly; {}SameSite=Lax; Path=/; Max-Age={}",
+        state.config.session_cookie_name,
+        new_token,
+        secure,
+        state.config.session_ttl.as_secs()
+    );
+    let refresh_cookie = format!(
+        "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/v1/auth; Max-Age={}",
+        new_token,
+        secure,
+        state.config.refresh_token_ttl.as_secs()
+    );
+
+    debug!(user_id = %user_id, "refresh: token rotated");
+
+    cookie_json_response(
+        StatusCode::OK,
+        &[access_cookie, refresh_cookie],
+        &RefreshResponse {
+            user_id: user_id.to_string(),
+            company_id: company_id.to_string(),
+        },
+    )
+}
+
+#[derive(Debug, Serialize)]
+pub struct RefreshResponse {
+    pub user_id: String,
+    pub company_id: String,
+}
+
+/// Extract the `yl_rt` refresh token from the `Cookie` header.
+fn extract_refresh_token(headers: &HeaderMap) -> Option<String> {
+    let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
+    for part in cookie.split(';') {
+        let part = part.trim();
+        if let Some(rest) = part.strip_prefix("yl_rt=") {
+            return Some(rest.to_string());
+        }
+    }
+    None
+}

@@ -19,6 +19,7 @@ import type {
   MachineryByContractor,
   MachineryFuelPerMachinery,
   MachineryWorkHours,
+  MachineryFinancialReport,
   BulkFuelUsageRecord,
   BulkFuelUsageRequest,
   BulkFuelUsageResponse,
@@ -514,6 +515,23 @@ export const machineryApi = {
     if (params?.pageSize) searchParams.set("pageSize", String(params.pageSize));
     const qs = searchParams.toString();
     return request<ApiResponse<PaginatedResponse<MachineryWorkHours>>>(`/machinery/work-hours-summary${qs ? `?${qs}` : ""}`);
+  },
+
+  /**
+   * Financial report for a single machine (monthly hours × rate revenue,
+   * timesheet and fuel detail rows, totals). Aggregated server-side.
+   */
+  getFinancialReport: async (
+    machineryId: string,
+    params?: { dateFrom?: string; dateTo?: string }
+  ): Promise<ApiResponse<MachineryFinancialReport>> => {
+    const searchParams = new URLSearchParams();
+    if (params?.dateFrom) searchParams.set("dateFrom", params.dateFrom);
+    if (params?.dateTo) searchParams.set("dateTo", params.dateTo);
+    const qs = searchParams.toString();
+    return request<ApiResponse<MachineryFinancialReport>>(
+      `/machinery/${machineryId}/financial-report${qs ? `?${qs}` : ""}`
+    );
   },
 
    getList: async (

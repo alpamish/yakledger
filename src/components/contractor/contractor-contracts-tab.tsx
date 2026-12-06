@@ -19,15 +19,24 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
+import { Checkbox } from "@/components/ui/checkbox";
 import { contractsApi } from "@/services/contract-api";
 import {
   CONTRACT_TYPE_VALUES,
   CONTRACT_TYPE_LABELS,
+  CONTRACT_TYPE_META,
+  CONTRACT_TYPE_GROUPS,
+  CONTRACT_TYPE_GROUP_LABELS,
+  PAYMENT_CYCLES,
+  PAYMENT_CYCLE_LABELS,
+  getContractTypeMeta,
   CONTRACT_STATUS_LABELS,
   CONTRACT_STATUS_COLORS,
   CONTRACT_RATE_TYPES,
@@ -37,6 +46,7 @@ import {
   type ContractVariation,
   type ContractType,
   type ContractRateType,
+  type PaymentCycleValue,
 } from "@/types/contract";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -61,6 +71,8 @@ const emptyForm = (contractorId: string) => ({
   startDate: "",
   endDate: "",
   paymentTerms: "",
+  paymentCycle: "ONE_TIME" as PaymentCycleValue,
+  cycleAmount: "",
   retentionPercent: 0,
   advanceAllowed: true,
   workHoursPerDay: 9,
@@ -162,6 +174,8 @@ export function ContractorContractsTab({
       startDate: c.startDate.slice(0, 10),
       endDate: c.endDate ? c.endDate.slice(0, 10) : "",
       paymentTerms: c.paymentTerms ?? "",
+      paymentCycle: c.paymentCycle ?? "ONE_TIME",
+      cycleAmount: c.cycleAmount != null ? String(c.cycleAmount) : "",
       retentionPercent: c.retentionPercent,
       advanceAllowed: c.advanceAllowed,
       workHoursPerDay: c.workHoursPerDay,
@@ -173,6 +187,22 @@ export function ContractorContractsTab({
       notes: c.notes ?? "",
     });
     setFormOpen(true);
+  };
+
+  /** Type switch: hide machinery-only sections for works types and preset the
+   * payment cadence (land leases bill monthly). Hidden values stay in form
+   * state so switching back doesn't lose them. */
+  const onTypeChange = (t: string) => {
+    const meta = getContractTypeMeta(t);
+    setForm((f) => ({
+      ...f,
+      contractType: t as ContractType,
+      paymentCycle: !meta.usesPaymentCycle
+        ? "ONE_TIME"
+        : t === "GROUND"
+          ? "MONTHLY"
+          : f.paymentCycle,
+    }));
   };
 
   const saveContract = async () => {
@@ -187,6 +217,8 @@ export function ContractorContractsTab({
         projectName: form.projectName || null,
         paymentTerms: form.paymentTerms || null,
         endDate: form.endDate || null,
+        paymentCycle: form.paymentCycle,
+        cycleAmount: form.cycleAmount === "" ? null : Number(form.cycleAmount),
         notes: form.notes || null,
       };
       if (editing) {
@@ -434,7 +466,8 @@ export function ContractorContractsTab({
               <LoadingSpinner />
             ) : (
               <>
-                {/* commercial terms */}
+                {/* commercial terms — machinery-specific rows only render for
+                    types that declare them (registry-gated) */}
                 <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm md:grid-cols-4">
                   <div>
                     <span className="text-muted-foreground">Project: </span>
@@ -452,24 +485,92 @@ export function ContractorContractsTab({
                     <span className="text-muted-foreground">Retention: </span>
                     {detail.retentionPercent}%
                   </div>
-                  <div>
-                    <span className="text-muted-foreground">Work day: </span>
-                    {detail.workHoursPerDay}h × {detail.contractDaysPerMonth}d/month
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Fuel: </span>
-                    {detail.companyProvidesFuel ? "Company" : "Contractor"}
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Operator: </span>
-                    {detail.contractorProvidesOperator ? "Contractor" : "Company"}
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Maintenance: </span>
-                    {detail.companyHandlesMaintenance ? "Company" : "Contractor"}
-                  </div>
+                  {detail.paymentCycle !== "ONE_TIME" && (
+                    <>
+                      <div>
+                        <span className="text-muted-foreground">Cycle: </span>
+                        {PAYMENT_CYCLE_LABELS[detail.paymentCycle] ?? detail.paymentCycle}
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Cycle amount: </span>
+                        {detail.cycleAmount != null ? `AFN ${fmtMoney(detail.cycleAmount)}` : "—"}
+                      </div>
+                    </>
+                  )}
+                  {getContractTypeMeta(detail.contractType).usesHours && (
+                    <div>
+                      <span className="text-muted-foreground">Work day: </span>
+                      {detail.workHoursPerDay}h × {detail.contractDaysPerMonth}d/month
+                    </div>
+                  )}
+                  {getContractTypeMeta(detail.contractType).usesResponsibility && (
+                    <>
+                      <div>
+                        <span className="text-muted-foreground">Fuel: </span>
+                        {detail.companyProvidesFuel ? "Company" : "Contractor"}
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Operator: </span>
+                        {detail.contractorProvidesOperator ? "Contractor" : "Company"}
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Maintenance: </span>
+                        {detail.companyHandlesMaintenance ? "Company" : "Contractor"}
+                      </div>
+                    </>
+                  )}
                 </div>
                 {detail.notes && <p className="text-sm text-muted-foreground">{detail.notes}</p>}
+
+                {/* payment schedule (MONTHLY/ANNUAL contracts) */}
+                {detail.paymentCycle !== "ONE_TIME" && (
+                  <>
+                    <Separator />
+                    <div>
+                      <h4 className="mb-2 text-sm font-semibold">Payment Schedule</h4>
+                      {!detail.scheduleItems || detail.scheduleItems.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">
+                          No schedule generated yet — activate the contract to generate periods.
+                        </p>
+                      ) : (
+                        <div className="max-h-56 overflow-y-auto">
+                          <table className="w-full text-sm">
+                            <thead>
+                              <tr className="text-left text-muted-foreground">
+                                <th className="py-1">Due</th>
+                                <th className="py-1">Period</th>
+                                <th className="py-1 text-right">Amount</th>
+                                <th className="py-1">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {detail.scheduleItems.map((item) => (
+                                <tr key={item.id} className="border-t">
+                                  <td className="py-1.5">
+                                    {format(new Date(item.dueDate), "MMM d, yyyy")}
+                                  </td>
+                                  <td className="py-1.5 font-mono text-xs">{item.periodLabel}</td>
+                                  <td className="py-1.5 text-right">{fmtMoney(item.amount)}</td>
+                                  <td className="py-1.5">
+                                    {item.claimId ? (
+                                      <Badge variant="outline" className="text-[10px] text-emerald-600">
+                                        billed
+                                      </Badge>
+                                    ) : (
+                                      <Badge variant="outline" className="text-[10px] text-slate-500">
+                                        pending
+                                      </Badge>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
 
                 <Separator />
 
@@ -643,18 +744,22 @@ export function ContractorContractsTab({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label>Type</Label>
-                <Select
-                  value={form.contractType}
-                  onValueChange={(v) => setForm({ ...form, contractType: v as ContractType })}
-                >
+                <Select value={form.contractType} onValueChange={onTypeChange}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {CONTRACT_TYPE_VALUES.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {CONTRACT_TYPE_LABELS[t]}
-                      </SelectItem>
+                    {CONTRACT_TYPE_GROUPS.map((group) => (
+                      <SelectGroup key={group}>
+                        <SelectLabel>{CONTRACT_TYPE_GROUP_LABELS[group]}</SelectLabel>
+                        {CONTRACT_TYPE_VALUES.filter(
+                          (t) => CONTRACT_TYPE_META[t].group === group
+                        ).map((t) => (
+                          <SelectItem key={t} value={t}>
+                            {CONTRACT_TYPE_LABELS[t]}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     ))}
                   </SelectContent>
                 </Select>
@@ -686,25 +791,68 @@ export function ContractorContractsTab({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <Label>Hours/day</Label>
-                <Input
-                  type="number"
-                  value={form.workHoursPerDay}
-                  onChange={(e) => setForm({ ...form, workHoursPerDay: Number(e.target.value) })}
-                />
+            {getContractTypeMeta(form.contractType).usesPaymentCycle && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Payment cycle</Label>
+                  <Select
+                    value={form.paymentCycle}
+                    onValueChange={(v) => setForm({ ...form, paymentCycle: v as PaymentCycleValue })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PAYMENT_CYCLES.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {PAYMENT_CYCLE_LABELS[c]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>Cycle amount (AFN)</Label>
+                  <Input
+                    type="number"
+                    value={form.cycleAmount}
+                    onChange={(e) => setForm({ ...form, cycleAmount: e.target.value })}
+                    placeholder="Optional — recurring amount"
+                  />
+                </div>
               </div>
-              <div>
-                <Label>Days/month</Label>
-                <Input
-                  type="number"
-                  value={form.contractDaysPerMonth}
-                  onChange={(e) =>
-                    setForm({ ...form, contractDaysPerMonth: Number(e.target.value) })
-                  }
-                />
+            )}
+            {getContractTypeMeta(form.contractType).usesHours && (
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <Label>Hours/day</Label>
+                  <Input
+                    type="number"
+                    value={form.workHoursPerDay}
+                    onChange={(e) => setForm({ ...form, workHoursPerDay: Number(e.target.value) })}
+                  />
+                </div>
+                <div>
+                  <Label>Days/month</Label>
+                  <Input
+                    type="number"
+                    value={form.contractDaysPerMonth}
+                    onChange={(e) =>
+                      setForm({ ...form, contractDaysPerMonth: Number(e.target.value) })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>Retention %</Label>
+                  <Input
+                    type="number"
+                    value={form.retentionPercent}
+                    onChange={(e) => setForm({ ...form, retentionPercent: Number(e.target.value) })}
+                  />
+                </div>
               </div>
+            )}
+            {!getContractTypeMeta(form.contractType).usesHours && (
               <div>
                 <Label>Retention %</Label>
                 <Input
@@ -713,7 +861,43 @@ export function ContractorContractsTab({
                   onChange={(e) => setForm({ ...form, retentionPercent: Number(e.target.value) })}
                 />
               </div>
-            </div>
+            )}
+            {getContractTypeMeta(form.contractType).usesResponsibility && (
+              <div className="grid grid-cols-2 gap-2 rounded-md border p-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={form.companyProvidesFuel}
+                    onCheckedChange={(v) => setForm({ ...form, companyProvidesFuel: v === true })}
+                  />
+                  Company provides fuel
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={form.contractorProvidesOperator}
+                    onCheckedChange={(v) =>
+                      setForm({ ...form, contractorProvidesOperator: v === true })
+                    }
+                  />
+                  Contractor provides operator
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={form.companyHandlesMaintenance}
+                    onCheckedChange={(v) =>
+                      setForm({ ...form, companyHandlesMaintenance: v === true })
+                    }
+                  />
+                  Company handles maintenance
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={form.downtimeChargeable}
+                    onCheckedChange={(v) => setForm({ ...form, downtimeChargeable: v === true })}
+                  />
+                  Downtime chargeable
+                </label>
+              </div>
+            )}
             <div>
               <Label>Payment terms</Label>
               <Input

@@ -29,6 +29,20 @@ import PayrollSummaryPDFDocument from "@/components/pdf/payroll-summary-pdf-docu
 interface ExportDropdownProps {
   /** Active list filters; the export mirrors what is on screen. */
   filters?: PayrollListParams;
+  /** Employee name for a single-employee export (also used in file names). */
+  employeeName?: string;
+  /** Employee number for a single-employee export (also used in file names). */
+  employeeNumber?: string | null;
+  /** Trigger button size; defaults to the regular button size. */
+  size?: "sm" | "default";
+}
+
+/** Filesystem-safe token for the employee part of an export file name. */
+function sanitizeFilePart(value: string) {
+  return value
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 function buildExcel(rows: any[]) {
@@ -96,12 +110,27 @@ function buildExcel(rows: any[]) {
   return wb;
 }
 
-export function PayrollExportDropdown({ filters }: ExportDropdownProps) {
+export function PayrollExportDropdown({
+  filters,
+  employeeName,
+  employeeNumber,
+  size = "default",
+}: ExportDropdownProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [companyName, setCompanyName] = useState("YakhshiLedger");
   const { hasPermission } = usePermissions();
   const canPdf = hasPermission("reports:generatePdf");
   const status = filters?.status;
+
+  // "payroll-report" for the whole payroll, otherwise the employee-specific
+  // prefix so per-employee downloads stay distinguishable.
+  const employeeTag = [employeeNumber, employeeName]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .map(sanitizeFilePart)
+    .filter(Boolean)
+    .join("-");
+  const filePrefix = employeeTag ? `payroll-${employeeTag}` : "payroll-report";
+  const dateStamp = format(new Date(), "yyyy-MM-dd");
 
   useEffect(() => {
     settingsApi
@@ -135,7 +164,7 @@ export function PayrollExportDropdown({ filters }: ExportDropdownProps) {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `payroll-report-${format(new Date(), "yyyy-MM-dd")}.csv`;
+      a.download = `${filePrefix}-${dateStamp}.csv`;
       a.click();
       window.URL.revokeObjectURL(url);
       toast.success("Payroll CSV downloaded");
@@ -144,33 +173,39 @@ export function PayrollExportDropdown({ filters }: ExportDropdownProps) {
     } finally {
       setBusy(null);
     }
-  }, [filters]);
+  }, [filters, filePrefix, dateStamp]);
 
   const handleExcel = useCallback(async () => {
     setBusy("excel");
     try {
       const rows = await fetchJson();
       const wb = buildExcel(rows);
-      XLSX.writeFile(wb, `payroll-report-${format(new Date(), "yyyy-MM-dd")}.xlsx`);
+      XLSX.writeFile(wb, `${filePrefix}-${dateStamp}.xlsx`);
       toast.success("Payroll Excel report downloaded");
     } catch (e: any) {
       toast.error(e?.message || "Excel export failed");
     } finally {
       setBusy(null);
     }
-  }, [fetchJson]);
+  }, [fetchJson, filePrefix, dateStamp]);
 
   const handlePdf = useCallback(async () => {
     setBusy("pdf");
     try {
       const rows = await fetchJson();
       const blob = await pdf(
-        <PayrollPDFDocument rows={rows} status={status} companyName={companyName} />
+        <PayrollPDFDocument
+          rows={rows}
+          status={status}
+          companyName={companyName}
+          employeeName={employeeName}
+          employeeNumber={employeeNumber}
+        />
       ).toBlob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `payroll-report-${format(new Date(), "yyyy-MM-dd")}.pdf`;
+      a.download = `${filePrefix}-full-${dateStamp}.pdf`;
       a.click();
       window.URL.revokeObjectURL(url);
       toast.success("Payroll PDF report downloaded");
@@ -179,19 +214,25 @@ export function PayrollExportDropdown({ filters }: ExportDropdownProps) {
     } finally {
       setBusy(null);
     }
-  }, [fetchJson, status, companyName]);
+  }, [fetchJson, status, companyName, employeeName, employeeNumber, filePrefix, dateStamp]);
 
   const handleSummaryPdf = useCallback(async () => {
     setBusy("pdf-summary");
     try {
       const rows = await fetchJson();
       const blob = await pdf(
-        <PayrollSummaryPDFDocument rows={rows} status={status} companyName={companyName} />
+        <PayrollSummaryPDFDocument
+          rows={rows}
+          status={status}
+          companyName={companyName}
+          employeeName={employeeName}
+          employeeNumber={employeeNumber}
+        />
       ).toBlob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `payroll-summary-${format(new Date(), "yyyy-MM-dd")}.pdf`;
+      a.download = `${filePrefix}-summary-${dateStamp}.pdf`;
       a.click();
       window.URL.revokeObjectURL(url);
       toast.success("Payroll Summary PDF downloaded");
@@ -200,12 +241,12 @@ export function PayrollExportDropdown({ filters }: ExportDropdownProps) {
     } finally {
       setBusy(null);
     }
-  }, [fetchJson, status, companyName]);
+  }, [fetchJson, status, companyName, employeeName, employeeNumber, filePrefix, dateStamp]);
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" disabled={busy !== null}>
+        <Button variant="outline" size={size} disabled={busy !== null}>
           {busy ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           ) : (

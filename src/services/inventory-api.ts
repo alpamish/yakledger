@@ -63,7 +63,7 @@ export interface InventoryItem {
   name: string;
   description?: string | null;
   categoryId: string;
-  category: Pick<InventoryCategory, "id" | "code" | "name" | "defaultNature"> & { parentId?: string | null };
+  category: Pick<InventoryCategory, "id" | "code" | "name" | "defaultNature"> & { parentId?: string | null; parent?: { name: string } | null };
   nature: InventoryNature;
   trackingMethod: InventoryTrackingMethod;
   accountingTreatment: InventoryAccountingTreatment;
@@ -124,6 +124,18 @@ export interface WarehouseFormData {
   location?: string | null;
   projectName?: string | null;
   isActive: boolean;
+}
+
+/** Machinery a spare part / consumable is compatible with (item detail view). */
+export interface MachineryCompatibility {
+  id: string;
+  itemId: string;
+  machineryId: string | null;
+  machinery?: { id: string; machineryName: string; machineryType: string } | null;
+  machineryModel?: string | null;
+  notes?: string | null;
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
 }
 
 export interface InventoryItemFilters {
@@ -197,7 +209,7 @@ export const inventoryItemsApi = {
           }
         : {},
     }),
-  getById: (id: string) => request<ApiResponse<InventoryItem>>(`/inventory/items/${id}`),
+  getById: (id: string) => request<ApiResponse<InventoryItem & { compatibilities?: MachineryCompatibility[] }>>(`/inventory/items/${id}`),
   create: (data: InventoryItemFormData) =>
     request<ApiResponse<InventoryItem>>("/inventory/items", { method: "POST", body: JSON.stringify(data) }),
   update: (id: string, data: Partial<InventoryItemFormData>) =>
@@ -307,6 +319,9 @@ export interface StockTransactionFilters {
   type?: StockTransactionTypeValue;
   status?: StockTransactionStatusValue;
   search?: string;
+  /** ISO date (YYYY-MM-DD) range on postedAt. */
+  from?: string;
+  to?: string;
   page?: number;
   pageSize?: number;
 }
@@ -364,6 +379,8 @@ export const stockApi = {
             type: params.type,
             status: params.status,
             search: params.search,
+            from: params.from,
+            to: params.to,
             page: params.page,
             pageSize: params.pageSize,
           }
@@ -488,19 +505,22 @@ export interface InventoryValuation {
 export interface MachinerySupply {
   id: string;
   supplyNumber: string;
-  machineryId: string;
-  machinery: {
+  machineryId: string | null;
+  machinery?: {
     machineryName: string;
     machineryType: string;
     ownershipType: string;
     assignedContractor?: { id: string; contractorName: string } | null;
-  };
+  } | null;
   contractorId?: string | null;
+  contractor?: { id: string; contractorName: string } | null;
   itemId: string;
   warehouseId: string;
   quantity: number;
   unitCostMinor: number;
   totalCostMinor: number;
+  billingUnitPriceMinor?: number | null;
+  billingAmountMinor?: number | null;
   supplyType: MachinerySupplyTypeValue;
   purpose: MachinerySupplyPurposeValue;
   settlementMethod: SupplySettlementMethodValue;
@@ -532,7 +552,10 @@ export interface MachinerySupplyListResponse {
 export interface MachinerySupplyIssuePayload {
   itemId: string;
   warehouseId: string;
-  machineryId: string;
+  // Recipient: exactly one of machineryId (issue to a machine) or contractorId
+  // (direct sale/issue to a contractor).
+  machineryId?: string | null;
+  contractorId?: string | null;
   quantity: number;
   supplyType: MachinerySupplyTypeValue;
   purpose: MachinerySupplyPurposeValue;
@@ -541,6 +564,8 @@ export interface MachinerySupplyIssuePayload {
   projectId?: string | null;
   workOrderRef?: string | null;
   notes?: string | null;
+  /** Retry-safe key: the same key returns the already-created supply. */
+  idempotencyKey?: string | null;
 }
 
 export interface MachinerySupplyFilters {
@@ -586,7 +611,7 @@ export interface SupplySettlement {
   sourceType?: "SUPPLY" | "FUEL";
   machinerySupplyId?: string | null;
   fuelTransactionId?: string | null;
-  machineryId: string;
+  machineryId?: string | null;
   contractorId: string;
   amountMinor: number;
   /** Charge snapshot at issue time (supplies) — falls back to company cost. */
@@ -604,7 +629,9 @@ export interface SupplySettlement {
     quantity: number;
     itemId: string;
     issueDate: string;
-    machinery: { machineryName: string; machineryType: string };
+    machineryId?: string | null;
+    machinery?: { machineryName: string; machineryType: string } | null;
+    contractor?: { contractorName: string } | null;
   };
 }
 
@@ -698,4 +725,53 @@ export const inventoryValuationApi = {
     request<ApiResponse<InventoryValuation>>("/inventory/valuation", {
       params: params ?? {},
     }),
+};
+
+// ── Stock-health alerts (Overview screen) ────────────────────────────────────
+
+export interface LowStockRow {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  nature: string;
+  useArea: string | null;
+  uomCode: string | null;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  quantity: number;
+  reorderLevel: number;
+  shortfall: number;
+  avgUnitCostMinor: number;
+  lastMovementAt: string | null;
+}
+
+export interface DeadStockRow {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  uomCode: string | null;
+  warehouseId: string;
+  warehouseCode: string;
+  quantity: number;
+  valueMinor: number;
+  lastMovementAt: string;
+  daysIdle: number;
+}
+
+export interface StockAlerts {
+  summary: {
+    stockValueMinor: number;
+    itemsBelowReorder: number;
+    pendingAdjustments: number;
+    movementsThisMonth: number;
+    totalItems: number;
+    deadStockValueMinor: number;
+  };
+  lowStock: LowStockRow[];
+  deadStock: DeadStockRow[];
+}
+
+export const inventoryAlertsApi = {
+  get: () => request<ApiResponse<StockAlerts>>("/inventory/alerts"),
 };

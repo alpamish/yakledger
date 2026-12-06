@@ -17,7 +17,12 @@ import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
 import { APPROVED as FRAMEWORK_APPROVED } from "@/lib/access-control";
 import { generateBusinessNumber, CLAIM_NUMBER } from "@/lib/business-number";
+import { allowsManualClaimLines } from "@/lib/contract-types";
 import { writeLedgerEntry, recomputeBalance } from "@/services/contractor-ledger.service";
+import {
+  extendScheduleWindow,
+  releaseClaimedScheduleItems,
+} from "@/services/contract-schedule.service";
 
 /** Claim workflow states (stored as strings for SQLite/PG parity). */
 export const CLAIM_STATUSES = [
@@ -212,6 +217,196 @@ export async function createClaimFromTimesheets(input: {
         entity: "ContractorClaim",
         entityId: claim.id,
         details: `Created claim ${claimNumber} (gross ${grossAmount}, retention ${retentionAmount}, net ${netAmount})`,
+        userId,
+      },
+    });
+
+    return claim;
+  });
+}
+
+/**
+ * Build a claim from MANUAL/UNIT lines (no timesheets) — the billing path for
+ * construction works (building, road, civil), unit-based works (concrete m³,
+ * rebar tons, material supply), and scheduled period payments.
+ *
+ * - The contract's type must allow manual billing (see contract-types registry).
+ * - Unit lines: amount = quantity × unitPrice when quantity is given, else a
+ *   lump-sum line with quantity 1.
+ * - scheduleItemIds: bill open payment-schedule periods — each becomes a
+ *   MANUAL line at the item's snapshotted amount and links the item to this
+ *   claim (the unique (contract, period) constraint prevents double-billing).
+ * - Same lifecycle guarantees as timesheet claims: retention snapshot,
+ *   single ledger post, FIFO advance recovery.
+ */
+export async function createManualClaim(input: {
+  contractId: string;
+  lines: Array<{
+    description: string;
+    quantity?: number;
+    unitLabel?: string | null;
+    unitPrice?: number;
+    amount?: number;
+  }>;
+  scheduleItemIds?: string[];
+  title?: string;
+  periodStart?: Date;
+  periodEnd?: Date;
+  notes?: string | null;
+  userId: string;
+}) {
+  const { contractId, lines: rawLines, scheduleItemIds, userId } = input;
+  if (rawLines.length === 0 && (scheduleItemIds ?? []).length === 0) {
+    throw new ClaimError("At least one line or schedule period is required");
+  }
+
+  const contract = await db.contractorContract.findUnique({
+    where: { id: contractId },
+    select: {
+      id: true,
+      contractorId: true,
+      contractNumber: true,
+      contractType: true,
+      status: true,
+      retentionPercent: true,
+    },
+  });
+  if (!contract) throw new ClaimError("Contract not found", 404);
+  if (!allowsManualClaimLines(contract.contractType)) {
+    throw new ClaimError(
+      `Contract type ${contract.contractType} is billed from timesheets and cannot be billed with manual lines`,
+      400
+    );
+  }
+
+  // Resolve scheduled periods first — they contribute their own lines.
+  const scheduleItems = (scheduleItemIds ?? []).length
+    ? await db.contractScheduleItem.findMany({
+        where: { id: { in: scheduleItemIds! }, contractId },
+      })
+    : [];
+  if (scheduleItems.length !== (scheduleItemIds ?? []).length) {
+    throw new ClaimError("One or more schedule periods not found on this contract", 404);
+  }
+  const alreadyBilled = scheduleItems.filter((i) => i.claimId !== null);
+  if (alreadyBilled.length > 0) {
+    throw new ClaimError(
+      `Period ${alreadyBilled.map((i) => i.periodLabel).join(", ")} already billed`,
+      409
+    );
+  }
+
+  // Validate + normalize manual lines into claim-line inputs.
+  const lines: ClaimLineInput[] = rawLines.map((l) => {
+    const description = l.description?.trim();
+    if (!description) throw new ClaimError("Every line needs a description");
+    const quantity = l.quantity ?? 1;
+    if (quantity <= 0) throw new ClaimError("Line quantity must be positive");
+    const unitPrice = l.unitPrice;
+    if (unitPrice !== undefined && unitPrice < 0) {
+      throw new ClaimError("Line unit price must be >= 0");
+    }
+    const amount =
+      l.amount !== undefined
+        ? round2(l.amount)
+        : unitPrice !== undefined
+          ? round2(quantity * unitPrice)
+          : 0;
+    if (amount < 0) throw new ClaimError("Line amount must be >= 0");
+    if (l.amount !== undefined && unitPrice !== undefined) {
+      const expected = round2(quantity * unitPrice);
+      if (Math.abs(expected - amount) > 0.01) {
+        throw new ClaimError(
+          `Line "${description}": amount ${amount} does not match quantity × unit price (${expected})`
+        );
+      }
+    }
+    return {
+      sourceType: "MANUAL" as const,
+      description,
+      quantity,
+      unitLabel: l.unitLabel ?? null,
+      rateLabel: null,
+      rateAmount: unitPrice ?? amount,
+      amount,
+    };
+  });
+
+  for (const item of scheduleItems) {
+    lines.push({
+      sourceType: "MANUAL" as const,
+      description: `Scheduled payment — period ${item.periodLabel}`,
+      quantity: 1,
+      unitLabel: null,
+      rateLabel: item.periodLabel,
+      rateAmount: item.amount,
+      amount: item.amount,
+    });
+  }
+
+  const grossAmount = round2(lines.reduce((s, l) => s + (l.amount ?? 0), 0));
+  const retentionPercent = contract.retentionPercent;
+  const retentionAmount = round2((grossAmount * retentionPercent) / 100);
+
+  const now = new Date();
+  const periodStart = input.periodStart ?? scheduleItems[0]?.dueDate ?? now;
+  const periodEnd =
+    input.periodEnd ??
+    (scheduleItems.length > 0
+      ? scheduleItems[scheduleItems.length - 1].dueDate
+      : input.periodStart ?? now);
+
+  return db.$transaction(async (tx) => {
+    const claimNumber = await generateBusinessNumber(tx, CLAIM_NUMBER);
+    const netAmount = round2(grossAmount - retentionAmount);
+
+    const claim = await tx.contractorClaim.create({
+      data: {
+        claimNumber,
+        contractorId: contract.contractorId,
+        contractId,
+        title: input.title ?? `Claim ${claimNumber}`,
+        periodStart,
+        periodEnd,
+        grossAmount,
+        retentionPercent,
+        retentionAmount,
+        deductionsTotal: 0,
+        advanceRecoveryTotal: 0,
+        netAmount,
+        status: "DRAFT",
+        notes: input.notes ?? null,
+        createdBy: userId,
+        lines: {
+          create: lines.map((l) => ({
+            sourceType: l.sourceType ?? "MANUAL",
+            timesheetId: null,
+            description: l.description,
+            quantity: l.quantity,
+            unitLabel: l.unitLabel ?? null,
+            rateLabel: l.rateLabel ?? null,
+            rateAmount: l.rateAmount,
+            amount: l.amount ?? round2(l.quantity * l.rateAmount),
+          })),
+        },
+      },
+      include: { lines: true },
+    });
+
+    // Link the billed schedule periods to this claim.
+    if (scheduleItems.length > 0) {
+      await tx.contractScheduleItem.updateMany({
+        where: { id: { in: scheduleItems.map((i) => i.id) }, claimId: null },
+        data: { claimId: claim.id },
+      });
+    }
+
+    await tx.auditLog.create({
+      data: {
+        action: "CREATE",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        details: `Created manual claim ${claimNumber} (gross ${grossAmount}, retention ${retentionAmount}, net ${netAmount})`,
         userId,
       },
     });
@@ -435,6 +630,8 @@ export const rejectClaim = (claimId: string, userId: string, note?: string) =>
         approvalNote: note ?? null,
       },
     });
+    // A rejected claim releases any payment-schedule periods it had claimed.
+    await releaseClaimedScheduleItems(tx, claimId);
     await tx.auditLog.create({
       data: {
         action: "REJECT",
@@ -468,6 +665,8 @@ export const voidClaim = (claimId: string, userId: string) =>
       where: { id: claimId },
       data: { status: "VOID", voidedAt: new Date() },
     });
+    // A voided claim releases any payment-schedule periods it had claimed.
+    await releaseClaimedScheduleItems(tx, claimId);
     await tx.auditLog.create({
       data: {
         action: "UPDATE",
@@ -617,6 +816,20 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
       data: { settlementStatus: "POSTED" },
     });
 
+    // 6. Open-ended scheduled contracts: keep the rolling window of upcoming
+    // periods stocked (a period was just consumed by this claim).
+    const scheduledContract = await tx.contractorContract.findUnique({
+      where: { id: claim.contractId },
+      select: {
+        id: true,
+        startDate: true,
+        endDate: true,
+        paymentCycle: true,
+        cycleAmount: true,
+      },
+    });
+    if (scheduledContract) await extendScheduleWindow(tx, scheduledContract);
+
     await tx.auditLog.create({
       data: {
         action: "APPROVE",
@@ -696,6 +909,9 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
       where: { id: claimId },
       data: { status: "VOID", voidedAt: now, advanceRecoveryTotal: 0 },
     });
+    // A reversed claim releases any payment-schedule periods it had claimed —
+    // the periods fall back to PENDING so a corrected claim can bill them.
+    await releaseClaimedScheduleItems(tx, claimId);
 
     // Machinery-supply settlements (Phase 3): the voided claim no longer
     // reduces the contractor payable — settlements fall back to PENDING so

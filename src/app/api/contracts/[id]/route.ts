@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requirePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { updateContractSchema } from "@/lib/validation/contract";
+import { syncContractSchedule } from "@/services/contract-schedule.service";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -16,11 +17,12 @@ async function findContract(user: AuthUser, id: string) {
       },
       rates: { orderBy: [{ label: "asc" }, { effectiveFrom: "desc" }] },
       variations: { orderBy: { createdAt: "desc" } },
+      scheduleItems: { orderBy: { dueDate: "asc" } },
     },
   });
 }
 
-// GET /api/contracts/[id] - full contract detail (rates + variations)
+// GET /api/contracts/[id] - full contract detail (rates + variations + schedule)
 export async function GET(request: NextRequest, { params }: Params) {
   try {
     const result = await requirePermission(request, "contracts:view");
@@ -79,8 +81,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
       );
     }
 
-    const { contractorId: _ignored, ...updateData } = data;
-    void _ignored;
+    // Update schema has no contractorId (contracts never move contractors),
+    // and zod strips any unknown keys from the body.
+    const updateData = data;
 
     const contract = await db.$transaction(async (tx) => {
       const updated = await tx.contractorContract.update({
@@ -101,6 +104,18 @@ export async function PUT(request: NextRequest, { params }: Params) {
           userId: user.id,
         },
       });
+
+      // Keep the recurring payment schedule in step with activation, cadence,
+      // amount, and date changes. Idempotent — safe on every edit.
+      const scheduleRelevant =
+        updateData.status !== undefined ||
+        updateData.paymentCycle !== undefined ||
+        updateData.cycleAmount !== undefined ||
+        updateData.startDate !== undefined ||
+        updateData.endDate !== undefined;
+      if (scheduleRelevant) {
+        await syncContractSchedule(tx, updated);
+      }
 
       return updated;
     });

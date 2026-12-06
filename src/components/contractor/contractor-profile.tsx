@@ -39,6 +39,7 @@ import { ContractorAdvancesTab } from '@/components/contractor/contractor-advanc
 import { ContractorPaymentsTab } from '@/components/contractor/contractor-payments-tab';
 import { ContractorLedgerTab } from '@/components/contractor/contractor-ledger-tab';
 import { ContractorComplianceTab } from '@/components/contractor/contractor-compliance-tab';
+import { ContractorSuppliesTab } from '@/components/contractor/contractor-supplies-tab';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -95,6 +96,7 @@ import {
   Banknote,
   Scale,
   ShieldCheck,
+  PackageSearch,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -813,6 +815,11 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
           <TabsTrigger value="machinery" className="gap-1.5">
             <Truck className="h-4 w-4" /> Machinery
           </TabsTrigger>
+          {hasPermission('machinerySupplies:view') && (
+            <TabsTrigger value="supplies" className="gap-1.5">
+              <PackageSearch className="h-4 w-4" /> Supplies
+            </TabsTrigger>
+          )}
           <TabsTrigger value="contracts" className="gap-1.5">
             <FileText className="h-4 w-4" /> Contracts
           </TabsTrigger>
@@ -1688,6 +1695,16 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
             </Card>
           )}
         </TabsContent>
+
+        {/* ─── Supplies Tab (parts / oils / filters issued or sold) ── */}
+        {hasPermission('machinerySupplies:view') && (
+          <TabsContent value="supplies">
+            <ContractorSuppliesTab
+              contractorId={selectedContractor.id}
+              canReverse={hasPermission('machinerySupplies:approve')}
+            />
+          </TabsContent>
+        )}
 
         {/* ─── Contracts Tab ─────────────────────────────────── */}
         <TabsContent value="contracts">

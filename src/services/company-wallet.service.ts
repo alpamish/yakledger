@@ -462,6 +462,90 @@ export const companyWalletService = {
   },
 
   /**
+   * Pre-flight check for a batch of company-wallet deductions: each wallet
+   * must be active and hold enough balance for its batch total. Throws with a
+   * per-wallet message so a large batch fails fast before any writes. The
+   * authoritative check still happens inside the transaction.
+   */
+  async assertBatchBalance(
+    items: { walletId: string; total: number }[]
+  ): Promise<void> {
+    for (const { walletId, total } of items) {
+      const wallet = await db.wallet.findUnique({ where: { id: walletId } });
+      if (!wallet) throw new Error("Selected wallet not found");
+      if (!wallet.isActive) {
+        throw new Error(`Wallet "${wallet.name}" is inactive`);
+      }
+      const agg = await db.walletTransaction.aggregate({
+        _sum: { amount: true },
+        where: { walletId },
+      });
+      const balance = agg._sum.amount ?? 0;
+      if (balance < total) {
+        throw new Error(
+          `Insufficient balance in wallet "${wallet.name}" (${formatMajor(balance, wallet.currency)}). This batch needs ${formatMajor(total, wallet.currency)} — fund it before saving.`
+        );
+      }
+    }
+  },
+
+  /**
+   * Deduct several approved expenses from ONE wallet in a single pass. Call
+   * inside the bulk-create transaction: the wallet is validated and the ledger
+   * aggregated once (not per row), one signed EXPENSE transaction is created
+   * per item (each still linked to its expenseId), and the stored balance is
+   * synced once. Semantics match deductForExpense applied cumulatively —
+   * the whole batch is rejected when the total exceeds the balance.
+   */
+  async deductForExpenses(
+    tx: Tx,
+    walletId: string,
+    items: { amount: number; expenseId: string; note?: string }[],
+    createdBy: string
+  ): Promise<void> {
+    if (items.length === 0) return;
+    if (items.some((i) => i.amount <= 0)) throw new Error("Amount must be positive");
+    const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
+    if (!wallet) throw new Error("Selected wallet not found");
+    if (!wallet.isActive) {
+      throw new Error(`Wallet "${wallet.name}" is inactive`);
+    }
+    // Recompute balance from the ledger instead of relying on the cached
+    // field, which may be stale under concurrent writes.
+    const agg = await tx.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId },
+    });
+    const currentBalance = agg._sum.amount ?? 0;
+    const batchTotal = items.reduce((sum, i) => sum + i.amount, 0);
+    if (currentBalance < batchTotal) {
+      throw new Error(
+        `Insufficient balance in wallet "${wallet.name}" (${formatMajor(currentBalance, wallet.currency)}). Fund it before deducting these expenses.`
+      );
+    }
+    await tx.walletTransaction.createMany({
+      data: items.map((i) => ({
+        walletId,
+        type: "EXPENSE",
+        amount: -i.amount,
+        note: i.note ?? "Expense payment",
+        payrollId: null,
+        expenseId: i.expenseId,
+        createdBy,
+      })),
+    });
+    // Keep the stored balance in sync with the ledger — once per batch.
+    const updated = await tx.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId },
+    });
+    await tx.wallet.update({
+      where: { id: walletId },
+      data: { balance: updated._sum.amount ?? 0 },
+    });
+  },
+
+  /**
    * Credit a wallet back for an expense that was previously deducted (e.g.
    * the expense was edited or deleted). Call inside the expense update/delete
    * transaction so it stays atomic with the expense mutation.

@@ -47,6 +47,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { toast } from 'sonner';
+import { useDebounce } from '@/hooks/use-debounce';
+import { emitRefresh, subscribeRefresh } from '@/lib/live-refresh';
 import {
   stockApi,
   inventoryItemsApi,
@@ -65,6 +67,8 @@ import {
 import { fromMinor } from '@/lib/money';
 import { MovementFormDialog } from './movement-form-dialog';
 import { StockCardPanel } from './stock-card-panel';
+import { ConfirmDialog } from '@/components/common/confirm-dialog';
+import { SignedQty, TxnTypePill, formatMinor, formatQty } from './inventory-ui';
 
 const NONE = '__all__';
 
@@ -72,9 +76,15 @@ interface Props {
   canPost: boolean; // inventory:receive / issue / transfer holders
   canAdjust: boolean; // inventory:adjust
   canApprove: boolean; // inventory:approve
+  /** Open a movement dialog owned by the parent page instead of locally. */
+  onRequestMovement?: (kind: StockMovementKind, itemId?: string | null) => void;
+  /** Hide the local movement bar/dialog (parent owns them). */
+  externalMovement?: boolean;
+  /** Navigate to the Item Profile from balance/ledger rows. */
+  onOpenItem?: (itemId: string) => void;
 }
 
-export function StockTab({ canPost, canAdjust, canApprove }: Props) {
+export function StockTab({ canPost, canAdjust, canApprove, onRequestMovement, externalMovement, onOpenItem }: Props) {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [movementOpen, setMovementOpen] = useState(false);
@@ -104,7 +114,28 @@ export function StockTab({ canPost, canAdjust, canApprove }: Props) {
 
   return (
     <div className="space-y-4">
-      {canPost && (
+      {canPost && externalMovement && onRequestMovement && (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => onRequestMovement('RECEIPT')} className="flex items-center gap-2">
+            <Plus className="h-4 w-4" /> Receipt
+          </Button>
+          <Button variant="outline" onClick={() => onRequestMovement('ISSUE')} className="flex items-center gap-2">
+            <PackageSearch className="h-4 w-4" /> Issue
+          </Button>
+          <Button variant="outline" onClick={() => onRequestMovement('CONSUMPTION')} className="flex items-center gap-2">
+            <DollarSign className="h-4 w-4" /> Consumption
+          </Button>
+          <Button variant="outline" onClick={() => onRequestMovement('TRANSFER')} className="flex items-center gap-2">
+            <ArrowLeftRight className="h-4 w-4" /> Transfer
+          </Button>
+          {canAdjust && (
+            <Button variant="outline" onClick={requestAdjustmentDialog}>
+              <ClipboardCheck className="h-4 w-4" /> Request adjustment
+            </Button>
+          )}
+        </div>
+      )}
+      {canPost && !externalMovement && (
         <div className="flex flex-wrap gap-2">
           <Button
             onClick={() => { setDefaultKind('RECEIPT'); setMovementOpen(true); }}
@@ -149,10 +180,10 @@ export function StockTab({ canPost, canAdjust, canApprove }: Props) {
           <TabsTrigger value="card">Stock Card</TabsTrigger>
         </TabsList>
         <TabsContent value="balances" className="mt-4">
-          <BalancesPanel warehouses={warehouses} canApprove={canApprove} />
+          <BalancesPanel warehouses={warehouses} canApprove={canApprove} onOpenItem={onOpenItem} />
         </TabsContent>
         <TabsContent value="ledger" className="mt-4">
-          <LedgerPanel canApprove={canApprove} />
+          <LedgerPanel canApprove={canApprove} onOpenItem={onOpenItem} />
         </TabsContent>
         <TabsContent value="adjustments" className="mt-4">
           <AdjustmentsPanel
@@ -164,38 +195,47 @@ export function StockTab({ canPost, canAdjust, canApprove }: Props) {
           />
         </TabsContent>
         <TabsContent value="card" className="mt-4">
-          <StockCardPanel items={items} />
+          <StockCardPanel items={items} onOpenItem={onOpenItem} />
         </TabsContent>
       </Tabs>
 
-      <MovementFormDialog
-        open={movementOpen}
-        onClose={() => setMovementOpen(false)}
-        items={items}
-        warehouses={warehouses}
-        defaultKind={defaultKind}
-        onPosted={() => {
-          // Daughter panels refetch on mount — force remount via key trick:
-          window.dispatchEvent(new Event('inventory-stocks-changed'));
-        }}
-      />
+      {!externalMovement && (
+        <MovementFormDialog
+          open={movementOpen}
+          onClose={() => setMovementOpen(false)}
+          items={items}
+          warehouses={warehouses}
+          defaultKind={defaultKind}
+          onPosted={() => {
+            emitRefresh();
+          }}
+        />
+      )}
     </div>
   );
 }
 
 // ── Balances ─────────────────────────────────────────────────────────────────
 
-function BalancesPanel({ warehouses, canApprove }: { warehouses: Warehouse[]; canApprove: boolean }) {
+function BalancesPanel({
+  warehouses,
+  canApprove,
+  onOpenItem,
+}: {
+  warehouses: Warehouse[];
+  canApprove: boolean;
+  onOpenItem?: (itemId: string) => void;
+}) {
   const [balances, setBalances] = useState<InventoryBalance[]>([]);
   const [warehouseFilter, setWarehouseFilter] = useState<string>(NONE);
   const [loading, setLoading] = useState(true);
   const [reconciling, setReconciling] = useState(false);
   const [tick, setTick] = useState(0);
+  const [reconcileConfirm, setReconcileConfirm] = useState(false);
 
   useEffect(() => {
     const onChange = () => setTick((t) => t + 1);
-    window.addEventListener('inventory-stocks-changed', onChange);
-    return () => window.removeEventListener('inventory-stocks-changed', onChange);
+    return subscribeRefresh(onChange);
   }, []);
 
   useEffect(() => {
@@ -215,21 +255,18 @@ function BalancesPanel({ warehouses, canApprove }: { warehouses: Warehouse[]; ca
   }, [warehouseFilter, tick]);
 
   const reconcile = async () => {
-    if (!window.confirm('Recompute ALL balances from the ledger? This fixes any drift in derived stock.')) return;
     setReconciling(true);
     try {
       const res = await stockApi.reconcile();
       toast.success(res.message ?? 'Balances reconciled');
       setTick((t) => t + 1);
+      emitRefresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Reconcile failed');
     } finally {
       setReconciling(false);
     }
   };
-
-  const formatMoney = (minor: number) =>
-    fromMinor(minor).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   return (
     <div className="space-y-4">
@@ -244,7 +281,7 @@ function BalancesPanel({ warehouses, canApprove }: { warehouses: Warehouse[]; ca
           </SelectContent>
         </Select>
         {canApprove && (
-          <Button variant="outline" onClick={reconcile} disabled={reconciling} className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setReconcileConfirm(true)} disabled={reconciling} className="flex items-center gap-2">
             {reconciling ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardCheck className="h-4 w-4" />}
             Reconcile from ledger
           </Button>
@@ -279,18 +316,22 @@ function BalancesPanel({ warehouses, canApprove }: { warehouses: Warehouse[]; ca
                 </TableRow>
               ) : (
                 balances.map((b) => (
-                  <TableRow key={b.id}>
+                  <TableRow
+                    key={b.id}
+                    className={onOpenItem ? 'cursor-pointer' : undefined}
+                    {...(onOpenItem ? { onClick: () => onOpenItem(b.itemId) } : {})}
+                  >
                     <TableCell>
                       <span className="font-mono text-xs mr-2">{b.item.itemCode}</span>
                       <span className="font-medium">{b.item.name}</span>
                     </TableCell>
                     <TableCell>{b.warehouse.code} — {b.warehouse.name}</TableCell>
-                    <TableCell className={`text-right font-medium ${b.quantity <= 0 ? 'text-muted-foreground' : ''}`}>
-                      {b.quantity}
+                    <TableCell className={`text-right font-semibold tabular-nums ${b.quantity <= 0 ? 'text-muted-foreground' : ''}`}>
+                      {formatQty(b.quantity)}
                     </TableCell>
                     <TableCell className="text-xs">{b.item.baseUom?.code ?? '—'}</TableCell>
-                    <TableCell className="text-right">{b.avgUnitCostMinor > 0 ? formatMoney(b.avgUnitCostMinor) : '—'}</TableCell>
-                    <TableCell className="text-right">{formatMoney(b.avgUnitCostMinor * b.quantity)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{b.avgUnitCostMinor > 0 ? formatMinor(b.avgUnitCostMinor) : '—'}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatMinor(Math.round(b.avgUnitCostMinor * b.quantity))}</TableCell>
                     <TableCell className="text-xs">
                       {b.lastMovementAt ? new Date(b.lastMovementAt).toLocaleDateString() : '—'}
                     </TableCell>
@@ -301,21 +342,35 @@ function BalancesPanel({ warehouses, canApprove }: { warehouses: Warehouse[]; ca
           </Table>
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={reconcileConfirm}
+        onOpenChange={setReconcileConfirm}
+        title="Reconcile all balances"
+        description="This recomputes every stock balance from the transaction ledger and fixes any drift in derived stock. The ledger itself is never modified."
+        confirmText="Reconcile"
+        variant="destructive"
+        onConfirm={() => { setReconcileConfirm(false); void reconcile(); }}
+      />
     </div>
   );
 }
 
 // ── Ledger ───────────────────────────────────────────────────────────────────
 
-function LedgerPanel({ canApprove }: { canApprove: boolean }) {
+function LedgerPanel({ canApprove, onOpenItem }: { canApprove: boolean; onOpenItem?: (itemId: string) => void }) {
   const [rows, setRows] = useState<StockTransaction[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [searchRaw, setSearchRaw] = useState('');
+  const search = useDebounce(searchRaw, 200);
   const [typeFilter, setTypeFilter] = useState<string>(NONE);
   const [statusFilter, setStatusFilter] = useState<string>(NONE);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [reversing, setReversing] = useState<string | null>(null);
+  const [reverseTarget, setReverseTarget] = useState<StockTransaction | null>(null);
   const pageSize = 25;
 
   const fetchRows = useCallback(async () => {
@@ -325,6 +380,8 @@ function LedgerPanel({ canApprove }: { canApprove: boolean }) {
         search: search || undefined,
         type: typeFilter === NONE ? undefined : (typeFilter as StockTransactionTypeValue),
         status: statusFilter === NONE ? undefined : (statusFilter as 'DRAFT' | 'POSTED' | 'REVERSED'),
+        from: fromDate || undefined,
+        to: toDate || undefined,
         page,
         pageSize,
       });
@@ -335,7 +392,7 @@ function LedgerPanel({ canApprove }: { canApprove: boolean }) {
     } finally {
       setLoading(false);
     }
-  }, [search, typeFilter, statusFilter, page]);
+  }, [search, typeFilter, statusFilter, fromDate, toDate, page]);
 
   useEffect(() => {
     fetchRows();
@@ -346,18 +403,18 @@ function LedgerPanel({ canApprove }: { canApprove: boolean }) {
       setPage(1);
       fetchRows();
     };
-    window.addEventListener('inventory-stocks-changed', onChange);
-    return () => window.removeEventListener('inventory-stocks-changed', onChange);
+    return subscribeRefresh(onChange);
   }, [fetchRows]);
 
-  const reverse = async (txn: StockTransaction) => {
-    const reason = window.prompt(`Reason for reversing ${txn.txnNumber}?`);
+  const reverse = async (txn: StockTransaction, reason?: string) => {
     if (!reason) return;
+    setReverseTarget(null);
     setReversing(txn.id);
     try {
       await stockApi.reverse(txn.id, reason);
       toast.success(`${txn.txnNumber} reversed`);
       fetchRows();
+      emitRefresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Reversal failed');
     } finally {
@@ -373,12 +430,13 @@ function LedgerPanel({ canApprove }: { canApprove: boolean }) {
         <div className="flex-1 min-w-[180px]">
           <Input
             placeholder="Search # / remarks / reference…"
-            value={search}
-            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            aria-label="Search ledger"
+            value={searchRaw}
+            onChange={(e) => { setSearchRaw(e.target.value); setPage(1); }}
           />
         </div>
         <Select value={typeFilter} onValueChange={(v) => { setTypeFilter(v); setPage(1); }}>
-          <SelectTrigger className="w-[170px]"><SelectValue placeholder="Type" /></SelectTrigger>
+          <SelectTrigger className="w-[170px]" aria-label="Filter by type"><SelectValue placeholder="Type" /></SelectTrigger>
           <SelectContent>
             <SelectItem value={NONE}>All types</SelectItem>
             {STOCK_TRANSACTION_TYPES.map((t) => (
@@ -387,13 +445,32 @@ function LedgerPanel({ canApprove }: { canApprove: boolean }) {
           </SelectContent>
         </Select>
         <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(1); }}>
-          <SelectTrigger className="w-[140px]"><SelectValue placeholder="Status" /></SelectTrigger>
+          <SelectTrigger className="w-[140px]" aria-label="Filter by status"><SelectValue placeholder="Status" /></SelectTrigger>
           <SelectContent>
             <SelectItem value={NONE}>Any status</SelectItem>
             <SelectItem value="POSTED">Posted</SelectItem>
             <SelectItem value="REVERSED">Reversed</SelectItem>
           </SelectContent>
         </Select>
+        <div className="flex items-end gap-2">
+          <Input
+            type="date"
+            aria-label="From date"
+            className="w-[150px]"
+            value={fromDate}
+            max={toDate || undefined}
+            onChange={(e) => { setFromDate(e.target.value); setPage(1); }}
+          />
+          <span className="pb-2.5 text-xs text-muted-foreground">→</span>
+          <Input
+            type="date"
+            aria-label="To date"
+            className="w-[150px]"
+            value={toDate}
+            min={fromDate || undefined}
+            onChange={(e) => { setToDate(e.target.value); setPage(1); }}
+          />
+        </div>
         <Button variant="outline" onClick={fetchRows} className="flex items-center gap-2">
           <History className="h-4 w-4" /> Refresh
         </Button>
@@ -436,20 +513,24 @@ function LedgerPanel({ canApprove }: { canApprove: boolean }) {
                       {new Date(r.postedAt).toLocaleDateString()}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={r.direction === 1 ? 'secondary' : 'outline'}>
-                        {TRANSACTION_TYPE_LABELS[r.type as StockTransactionTypeValue] ?? r.type}
-                      </Badge>
+                      <TxnTypePill type={r.type} size="sm" />
                     </TableCell>
                     <TableCell>
-                      <span className="font-mono text-xs mr-2">{r.item.itemCode}</span>
-                      <span className="font-medium">{r.item.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenItem?.(r.itemId)}
+                        className={onOpenItem ? 'text-left hover:underline' : undefined}
+                      >
+                        <span className="font-mono text-xs mr-2">{r.item.itemCode}</span>
+                        <span className="font-medium">{r.item.name}</span>
+                      </button>
                     </TableCell>
                     <TableCell className="text-xs">{r.warehouse.code}</TableCell>
-                    <TableCell className={`text-right ${r.direction === 1 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                      {r.direction === 1 ? '+' : '−'}{r.quantity}
-                    </TableCell>
                     <TableCell className="text-right">
-                      {r.totalCostMinor == null ? '—' : fromMinor(r.totalCostMinor).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                      <SignedQty quantity={r.quantity} direction={r.direction} uom={r.item.baseUom?.code} />
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {r.totalCostMinor == null ? '—' : formatMinor(r.totalCostMinor)}
                     </TableCell>
                     <TableCell>
                       <Badge variant={r.status === 'POSTED' ? 'secondary' : 'outline'}>
@@ -463,7 +544,7 @@ function LedgerPanel({ canApprove }: { canApprove: boolean }) {
                           size="icon"
                           title="Reverse"
                           disabled={reversing === r.id}
-                          onClick={() => void reverse(r)}
+                          onClick={() => setReverseTarget(r)}
                         >
                           {reversing === r.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Undo2 className="h-4 w-4" />}
                         </Button>
@@ -485,6 +566,19 @@ function LedgerPanel({ canApprove }: { canApprove: boolean }) {
           <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Next</Button>
         </div>
       </div>
+
+      {reverseTarget && (
+        <ConfirmDialog
+          open
+          onOpenChange={(v) => { if (!v) setReverseTarget(null); }}
+          title={`Reverse ${reverseTarget.txnNumber}`}
+          description={`${reverseTarget.item.name} — ${reverseTarget.direction === 1 ? '+' : '−'}${reverseTarget.quantity} at ${reverseTarget.warehouse.code}. A reversal posts an offsetting movement; the original row is never edited.`}
+          confirmText="Post reversal"
+          variant="destructive"
+          requireReason={{ placeholder: 'Why is this movement being reversed? (required for audit)' }}
+          onConfirm={(reason) => void reverse(reverseTarget, reason)}
+        />
+      )}
     </div>
   );
 }
@@ -513,6 +607,7 @@ function AdjustmentsPanel({
   const [reqQuantity, setReqQuantity] = useState('');
   const [reqRemarks, setReqRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [approveTarget, setApproveTarget] = useState<StockTransaction | null>(null);
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
@@ -528,9 +623,7 @@ function AdjustmentsPanel({
 
   useEffect(() => {
     fetchRows();
-    const onChange = () => fetchRows();
-    window.addEventListener('inventory-stocks-changed', onChange);
-    return () => window.removeEventListener('inventory-stocks-changed', onChange);
+    return subscribeRefresh(fetchRows);
   }, [fetchRows]);
 
   // Top-bar "Request adjustment" button raises the signal → open the dialog.
@@ -567,11 +660,12 @@ function AdjustmentsPanel({
   };
 
   const approve = async (txn: StockTransaction) => {
-    if (!window.confirm(`Apply adjustment ${txn.txnNumber} (${txn.direction === 1 ? '+' : '−'}${txn.quantity})? This changes stock immediately.`)) return;
+    setApproveTarget(null);
     try {
       await stockApi.approveAdjustment(txn.id);
       toast.success(`${txn.txnNumber} approved and applied`);
       fetchRows();
+      emitRefresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Approval failed');
     }
@@ -627,8 +721,8 @@ function AdjustmentsPanel({
                       {r.item.name}
                     </TableCell>
                     <TableCell className="text-xs">{r.warehouse.code}</TableCell>
-                    <TableCell className={`text-right ${r.direction === 1 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                      {r.direction === 1 ? '+' : '−'}{r.quantity}
+                    <TableCell className="text-right">
+                      <SignedQty quantity={r.quantity} direction={r.direction} />
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">{r.remarks ?? '—'}</TableCell>
                     <TableCell>
@@ -640,7 +734,7 @@ function AdjustmentsPanel({
                     </TableCell>
                     <TableCell>
                       {canApprove && r.status === 'DRAFT' && (
-                        <Button variant="ghost" size="icon" title="Approve" onClick={() => void approve(r)}>
+                        <Button variant="ghost" size="icon" title="Approve" onClick={() => setApproveTarget(r)}>
                           <CheckCircle2 className="h-4 w-4" />
                         </Button>
                       )}
@@ -652,6 +746,17 @@ function AdjustmentsPanel({
           </Table>
         </CardContent>
       </Card>
+
+      {approveTarget && (
+        <ConfirmDialog
+          open
+          onOpenChange={(v) => { if (!v) setApproveTarget(null); }}
+          title={`Apply adjustment ${approveTarget.txnNumber}`}
+          description={`${approveTarget.item.name} — ${approveTarget.direction === 1 ? '+' : '−'}${approveTarget.quantity} at ${approveTarget.warehouse.code}. This changes stock immediately.`}
+          confirmText="Approve & apply"
+          onConfirm={() => void approve(approveTarget)}
+        />
+      )}
 
       <Dialog open={requestOpen} onOpenChange={(v) => (!v ? setRequestOpen(false) : undefined)}>
         <DialogContent className="max-w-md">

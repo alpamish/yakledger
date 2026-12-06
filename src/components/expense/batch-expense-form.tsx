@@ -172,12 +172,111 @@ const EditTextCell = memo(function EditTextCell({
   );
 });
 
+interface EditNumberCellProps {
+  value: number;
+  rowIndex: number;
+  field: 'amount';
+  placeholder?: string;
+  className?: string;
+  onUpdate: (index: number, field: keyof BatchExpenseRow, value: string | number | boolean | undefined) => void;
+}
+
+/** Draft-on-blur numeric cell: typing never re-renders the grid; the value
+ * commits on blur or Enter (mirrors EditTextCell). */
+const EditNumberCell = memo(function EditNumberCell({
+  value,
+  rowIndex,
+  field,
+  placeholder = '0.00',
+  className = 'h-8 border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs text-right font-mono',
+  onUpdate,
+}: EditNumberCellProps) {
+  const [draft, setDraft] = useState(value ? String(value) : '');
+
+  useEffect(() => {
+    setDraft(value ? String(value) : '');
+  }, [value]);
+
+  const commit = useCallback(() => {
+    const parsed = parseFloat(draft);
+    const next = isNaN(parsed) ? 0 : Math.max(0, parsed);
+    if (next !== value) {
+      onUpdate(rowIndex, field, next);
+    }
+  }, [draft, value, rowIndex, field, onUpdate]);
+
+  return (
+    <Input
+      type="number"
+      step="0.01"
+      min="0"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      placeholder={placeholder}
+      className={className}
+    />
+  );
+});
+
+/** Draft-on-blur date cell: the date only commits to the row on blur/Enter,
+ * so opening the picker does not re-render the whole grid. */
+const EditDateCell = memo(function EditDateCell({
+  value,
+  rowIndex,
+  className = 'h-8 border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs',
+  onUpdate,
+}: {
+  value: string;
+  rowIndex: number;
+  className?: string;
+  onUpdate: (index: number, field: keyof BatchExpenseRow, value: string | number | boolean | undefined) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  const commit = useCallback(() => {
+    if (draft && draft !== value) {
+      onUpdate(rowIndex, 'expenseDate', draft);
+    }
+  }, [draft, value, rowIndex, onUpdate]);
+
+  return (
+    <Input
+      type="date"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      className={className}
+    />
+  );
+});
+
 interface PaidByCellProps {
   value: string;
   paidById?: string;
   rowIndex: number;
   employeeList: ReturnType<typeof useEmployeeStore.getState>['employeeList'];
   onUpdate: (index: number, field: keyof BatchExpenseRow, value: string | number | boolean | undefined) => void;
+  /** Extra classes for the trigger, e.g. invalid highlighting. */
+  className?: string;
 }
 
 interface PaidToCellProps {
@@ -188,9 +287,11 @@ interface PaidToCellProps {
   employeeList: AllEmployeeOption[];
   contractorList: AllContractorOption[];
   onUpdate: (index: number, field: keyof BatchExpenseRow, value: string | number | boolean | undefined) => void;
+  /** Extra classes for the trigger, e.g. invalid highlighting. */
+  className?: string;
 }
 
-function PaidToCell({
+const PaidToCell = memo(function PaidToCell({
   value,
   paidToId,
   paidToContractorId,
@@ -198,6 +299,7 @@ function PaidToCell({
   employeeList,
   contractorList,
   onUpdate,
+  className = '',
 }: PaidToCellProps) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<PaidToMode>('employee');
@@ -245,7 +347,7 @@ function PaidToCell({
         <Button
           variant="outline"
           role="combobox"
-          className="h-8 w-full justify-between border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs font-normal"
+          className={`h-8 w-full justify-between border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs font-normal ${className}`}
         >
           <span className="truncate">{display || 'Recipient...'}</span>
           <ChevronDown className="ml-1 h-3 w-3 shrink-0 opacity-50" />
@@ -347,9 +449,16 @@ function PaidToCell({
       </PopoverContent>
     </Popover>
   );
-}
+});
 
-function PaidByCell({ value, paidById, rowIndex, employeeList, onUpdate }: PaidByCellProps) {
+const PaidByCell = memo(function PaidByCell({
+  value,
+  paidById,
+  rowIndex,
+  employeeList,
+  onUpdate,
+  className = '',
+}: PaidByCellProps) {
   const [open, setOpen] = useState(false);
   const [customDraft, setCustomDraft] = useState('');
   const selected = paidById ? employeeList.find((e) => e.id === paidById) : undefined;
@@ -361,7 +470,7 @@ function PaidByCell({ value, paidById, rowIndex, employeeList, onUpdate }: PaidB
         <Button
           variant="outline"
           role="combobox"
-          className="h-8 w-full justify-between border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs font-normal"
+          className={`h-8 w-full justify-between border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs font-normal ${className}`}
         >
           <span className="truncate">{display || 'Payer...'}</span>
           <ChevronDown className="ml-1 h-3 w-3 shrink-0 opacity-50" />
@@ -426,7 +535,7 @@ function PaidByCell({ value, paidById, rowIndex, employeeList, onUpdate }: PaidB
       </PopoverContent>
     </Popover>
   );
-}
+});
 
 let idCounter = 0;
 function generateId() {
@@ -460,6 +569,49 @@ function createEmptyRow(
   };
 }
 
+/** A row can be saved only when every required field is filled. */
+function rowIsComplete(r: BatchExpenseRow): boolean {
+  return !!(
+    r.title &&
+    r.category &&
+    r.amount > 0 &&
+    r.paymentMethod &&
+    r.paidTo &&
+    r.paidBy &&
+    r.expenseDate &&
+    (r.paidById || r.walletId)
+  );
+}
+
+/** Is this specific required cell of the row missing? (drives the red
+ * highlighting so HR sees exactly which fields block the save). */
+function missingField(r: BatchExpenseRow, field: string): boolean {
+  switch (field) {
+    case 'title':
+      return !r.title;
+    case 'category':
+      return !r.category;
+    case 'amount':
+      return !(r.amount > 0);
+    case 'paymentMethod':
+      return !r.paymentMethod;
+    case 'paidTo':
+      return !r.paidTo;
+    case 'paidBy':
+      return !r.paidBy;
+    case 'expenseDate':
+      return !r.expenseDate;
+    // Payer and company wallet are jointly required — highlight whichever
+    // cell the user still has to fill.
+    case 'walletId':
+      return !r.walletId && !r.paidById;
+    default:
+      return false;
+  }
+}
+
+const INVALID_CELL_CLASS = 'text-destructive bg-destructive/5 ring-1 ring-inset ring-destructive/40 rounded-sm';
+
 export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpenseFormProps) {
   const [rows, setRows] = useState<BatchExpenseRow[]>([]);
   const [globalDate, setGlobalDate] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -477,6 +629,10 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
   const [globalDeductFromWallet, setGlobalDeductFromWallet] = useState(true);
   const [globalNotes, setGlobalNotes] = useState('');
   const [globalTags, setGlobalTags] = useState('');
+  // Global Notes/Tags draft locally and propagate to all rows on blur —
+  // per-keystroke propagation rebuilds every row object.
+  const [globalNotesDraft, setGlobalNotesDraft] = useState('');
+  const [globalTagsDraft, setGlobalTagsDraft] = useState('');
   const [itemsModalOpen, setItemsModalOpen] = useState(false);
   const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
   const [employeeList, setEmployeeList] = useState<
@@ -493,13 +649,21 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
   const [paidToCustomDraft, setPaidToCustomDraft] = useState('');
   const cellRefs = useRef<Map<string, HTMLTableCellElement>>(new Map());
   const focusAfterRender = useRef<{ row: number; col: string } | null>(null);
+  // Employee ids that hold a cash-advance wallet (fetched once per open, so
+  // store updates can re-filter without refetching the wallets).
+  const withWalletIdsRef = useRef<Set<string>>(new Set());
+  const cancelledRef = useRef(false);
+  // Current row count for closures that must not invalidate the columns memo.
+  const rowsLengthRef = useRef(0);
 
   const storeEmployeeList = useEmployeeStore((s) => s.employeeList);
   const fetchEmployeeList = useEmployeeStore((s) => s.fetchEmployeeList);
   const bulkCreateExpenses = useBulkCreateExpenses();
+  rowsLengthRef.current = rows.length;
 
   useEffect(() => {
     if (open) {
+      cancelledRef.current = false;
       idCounter = 0;
       const today = format(new Date(), 'yyyy-MM-dd');
       setGlobalDate(today);
@@ -516,61 +680,69 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
       setGlobalWalletId('');
       setGlobalDeductFromWallet(true);
       setGlobalNotes('');
+      setGlobalNotesDraft('');
+      setGlobalTagsDraft('');
       setIsLoadingData(true);
 
-      fetchEmployeeList();
-      employeesApi
-        .getList()
-        .then((res) => {
-          if (res.data) setAllEmployees(res.data as AllEmployeeOption[]);
-        })
-        .catch(() => {});
-      contractorsApi
-        .getList()
-        .then((res) => {
-          if (res.data) setAllContractors(res.data as AllContractorOption[]);
-        })
-        .catch(() => {});
-      cashAdvanceApi
-        .getEmployeeWallets()
-        .then((res) => {
-          if (res.data) {
-            const withWallet = new Set(res.data.map((a) => a.employeeId));
-            setEmployeeList(
-              useEmployeeStore.getState().employeeList.filter((e) => withWallet.has(e.id))
-            );
-          }
-        })
-        .catch(() => {});
-
-      walletApi
-        .list()
-        .then((res) => {
-          if (res.data) {
-            setCompanyWallets(
-              (res.data as CompanyWalletOption[]).filter((w) => w.isActive)
-            );
-          }
-        })
-        .catch(() => {})
-        .finally(() => setIsLoadingData(false));
+      // All lookups run concurrently; the loading spinner clears when every
+      // one of them settles (not just the last-started fetch).
+      const walletAccountIds = new Set<string>();
+      const tasks: Promise<unknown>[] = [
+        Promise.resolve(fetchEmployeeList()),
+        employeesApi
+          .getList()
+          .then((res) => {
+            if (res.data) setAllEmployees(res.data as AllEmployeeOption[]);
+          })
+          .catch(() => {}),
+        contractorsApi
+          .getList()
+          .then((res) => {
+            if (res.data) setAllContractors(res.data as AllContractorOption[]);
+          })
+          .catch(() => {}),
+        cashAdvanceApi
+          .getEmployeeWallets()
+          .then((res) => {
+            if (res.data) {
+              for (const a of res.data) walletAccountIds.add(a.employeeId);
+              withWalletIdsRef.current = walletAccountIds;
+              setEmployeeList(
+                useEmployeeStore.getState().employeeList.filter((e) => walletAccountIds.has(e.id))
+              );
+            }
+          })
+          .catch(() => {}),
+        walletApi
+          .list()
+          .then((res) => {
+            if (res.data) {
+              setCompanyWallets(
+                (res.data as CompanyWalletOption[]).filter((w) => w.isActive)
+              );
+            }
+          })
+          .catch(() => {}),
+      ];
+      Promise.allSettled(tasks).finally(() => {
+        if (!cancelledRef.current) setIsLoadingData(false);
+      });
 
       setRows([createEmptyRow(today)]);
     }
+    return () => {
+      cancelledRef.current = true;
+    };
   }, [open, fetchEmployeeList]);
 
-  // Keep the employee list in sync after the store fetches.
+  // Keep the employee list in sync when the store fetch lands — re-filter
+  // with the cached wallet-account ids instead of refetching the wallets.
   useEffect(() => {
     if (!open) return;
-    cashAdvanceApi
-      .getEmployeeWallets()
-      .then((res) => {
-        if (res.data) {
-          const withWallet = new Set(res.data.map((a) => a.employeeId));
-          setEmployeeList(storeEmployeeList.filter((e) => withWallet.has(e.id)));
-        }
-      })
-      .catch(() => {});
+    if (withWalletIdsRef.current.size === 0) return;
+    setEmployeeList(
+      storeEmployeeList.filter((e) => withWalletIdsRef.current.has(e.id))
+    );
   }, [storeEmployeeList, open]);
 
   const handleToggleShamsi = useCallback(() => {
@@ -680,12 +852,18 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
 
   const handleGlobalNotesChange = useCallback((value: string) => {
     setGlobalNotes(value);
-    setRows((prev) => prev.map((r) => ({ ...r, notes: value })));
+    setRows((prev) => {
+      if (prev.every((r) => r.notes === value)) return prev;
+      return prev.map((r) => ({ ...r, notes: value }));
+    });
   }, []);
 
   const handleGlobalTagsChange = useCallback((value: string) => {
     setGlobalTags(value);
-    setRows((prev) => prev.map((r) => ({ ...r, tags: value })));
+    setRows((prev) => {
+      if (prev.every((r) => r.tags === value)) return prev;
+      return prev.map((r) => ({ ...r, tags: value }));
+    });
   }, []);
 
   const updateItem = useCallback(
@@ -801,6 +979,9 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
             value={row.original.title}
             rowIndex={row.index}
             field="title"
+            className={`h-8 border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs ${
+              missingField(row.original, 'title') ? INVALID_CELL_CLASS : ''
+            }`}
             onUpdate={updateItem}
           />
         ),
@@ -814,7 +995,11 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
             value={row.original.category}
             onValueChange={(v) => updateItem(row.index, 'category', v)}
           >
-            <SelectTrigger className="h-8 w-full border-0 shadow-none bg-transparent px-1 text-xs">
+            <SelectTrigger
+              className={`h-8 w-full border-0 shadow-none bg-transparent px-1 text-xs ${
+                missingField(row.original, 'category') ? INVALID_CELL_CLASS : ''
+              }`}
+            >
               <SelectValue placeholder="Select" />
             </SelectTrigger>
             <SelectContent>
@@ -832,14 +1017,14 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
         id: 'amount',
         header: 'Amount *',
         cell: ({ row }) => (
-          <Input
-            type="number"
-            step="0.01"
-            min="0"
-            value={row.original.amount || ''}
-            onChange={(e) => updateItem(row.index, 'amount', e.target.value)}
-            placeholder="0.00"
-            className="h-8 border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs text-right font-mono"
+          <EditNumberCell
+            value={row.original.amount}
+            rowIndex={row.index}
+            field="amount"
+            className={`h-8 border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs text-right font-mono ${
+              missingField(row.original, 'amount') ? INVALID_CELL_CLASS : ''
+            }`}
+            onUpdate={updateItem}
           />
         ),
         size: 110,
@@ -852,7 +1037,11 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
             value={row.original.paymentMethod}
             onValueChange={(v) => updateItem(row.index, 'paymentMethod', v)}
           >
-            <SelectTrigger className="h-8 w-full border-0 shadow-none bg-transparent px-1 text-xs">
+            <SelectTrigger
+              className={`h-8 w-full border-0 shadow-none bg-transparent px-1 text-xs ${
+                missingField(row.original, 'paymentMethod') ? INVALID_CELL_CLASS : ''
+              }`}
+            >
               <SelectValue placeholder="Select" />
             </SelectTrigger>
             <SelectContent>
@@ -877,6 +1066,7 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
             rowIndex={row.index}
             employeeList={allEmployees}
             contractorList={allContractors}
+            className={missingField(row.original, 'paidTo') ? INVALID_CELL_CLASS : ''}
             onUpdate={updateItem}
           />
         ),
@@ -891,6 +1081,7 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
             paidById={row.original.paidById}
             rowIndex={row.index}
             employeeList={employeeList}
+            className={missingField(row.original, 'paidBy') ? INVALID_CELL_CLASS : ''}
             onUpdate={updateItem}
           />
         ),
@@ -900,11 +1091,13 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
         id: 'expenseDate',
         header: 'Date *',
         cell: ({ row }) => (
-          <Input
-            type="date"
+          <EditDateCell
             value={row.original.expenseDate}
-            onChange={(e) => updateItem(row.index, 'expenseDate', e.target.value)}
-            className="h-8 border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs"
+            rowIndex={row.index}
+            className={`h-8 border-0 shadow-none focus-visible:ring-1 bg-transparent px-1 text-xs ${
+              missingField(row.original, 'expenseDate') ? INVALID_CELL_CLASS : ''
+            }`}
+            onUpdate={updateItem}
           />
         ),
         size: 130,
@@ -919,7 +1112,11 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
               updateItem(row.index, 'walletId', v === '__none__' ? '' : v)
             }
           >
-            <SelectTrigger className="h-8 w-full border-0 shadow-none bg-transparent px-1 text-xs">
+            <SelectTrigger
+              className={`h-8 w-full border-0 shadow-none bg-transparent px-1 text-xs ${
+                missingField(row.original, 'walletId') ? INVALID_CELL_CLASS : ''
+              }`}
+            >
               <SelectValue placeholder="None" />
             </SelectTrigger>
             <SelectContent>
@@ -1020,7 +1217,9 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
             size="icon"
             className="h-8 w-8 text-muted-foreground hover:text-destructive"
             onClick={() => removeRow(row.index)}
-            disabled={rows.length <= 1}
+            // Read the live count from the ref so the columns memo does not
+            // depend on rows.length (which would rebuild every cell).
+            disabled={rowsLengthRef.current <= 1}
           >
             <Trash2 className="h-4 w-4" />
           </Button>
@@ -1029,7 +1228,7 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
         enableResizing: false,
       },
     ],
-    [updateItem, removeRow, rows.length, employeeList, allEmployees, allContractors, companyWallets]
+    [updateItem, removeRow, employeeList, allEmployees, allContractors, companyWallets]
   );
 
   const table = useReactTable({
@@ -1125,21 +1324,7 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
     [rows.length, addRow]
   );
 
-  const validRows = useMemo(
-    () =>
-      rows.filter(
-        (r) =>
-          r.title &&
-          r.category &&
-          r.amount > 0 &&
-          r.paymentMethod &&
-          r.paidTo &&
-          r.paidBy &&
-          r.expenseDate &&
-          (r.paidById || r.walletId)
-      ),
-    [rows]
-  );
+  const validRows = useMemo(() => rows.filter(rowIsComplete), [rows]);
 
   const totalAmount = useMemo(
     () => rows.reduce((sum, r) => sum + (r.amount || 0), 0),
@@ -1154,6 +1339,26 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
     setActiveRowIndex(null);
   }, [activeRowIndex, updateItem]);
 
+  // Pre-submit guard: each referenced company wallet must cover its share of
+  // the batch. Mirrors the server's fail-fast check so the user learns about
+  // a shortfall before waiting on a doomed request.
+  const walletShortfalls = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const r of validRows) {
+      if (r.walletId) {
+        totals.set(r.walletId, (totals.get(r.walletId) ?? 0) + (r.amount || 0));
+      }
+    }
+    const shortfalls: { name: string; needed: number; balance: number }[] = [];
+    for (const [walletId, needed] of totals) {
+      const wallet = companyWallets.find((w) => w.id === walletId);
+      if (wallet && wallet.balance < needed) {
+        shortfalls.push({ name: wallet.name, needed, balance: wallet.balance });
+      }
+    }
+    return shortfalls;
+  }, [validRows, companyWallets]);
+
   const handleSubmit = useCallback(async () => {
     if (useShamsi) {
       const g = shamsiToGregorian(globalShamsiDate);
@@ -1163,20 +1368,19 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
       }
     }
 
-    const valid = rows.filter(
-      (r) =>
-        r.title &&
-        r.category &&
-        r.amount > 0 &&
-        r.paymentMethod &&
-        r.paidTo &&
-        r.paidBy &&
-        r.expenseDate &&
-        (r.paidById || r.walletId)
-    );
+    // Reuse the memoized valid rows (same predicate as the summary bar).
+    const valid = validRows;
 
     if (valid.length === 0) {
       toast.error('No valid rows to save. Complete all required fields for at least one row.');
+      return;
+    }
+
+    if (walletShortfalls.length > 0) {
+      const first = walletShortfalls[0];
+      toast.error(
+        `Insufficient balance in wallet "${first.name}" (Afs ${first.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}). This batch needs Afs ${first.needed.toLocaleString('en-US', { minimumFractionDigits: 2 })} — fund it or reduce the amounts.`
+      );
       return;
     }
 
@@ -1215,12 +1419,21 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
     } finally {
       setIsSubmitting(false);
     }
-  }, [rows, useShamsi, globalShamsiDate, bulkCreateExpenses, onSuccess, onOpenChange]);
+  }, [rows, validRows, walletShortfalls, useShamsi, globalShamsiDate, bulkCreateExpenses, onSuccess, onOpenChange]);
 
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[98vw] max-h-[90vh] flex flex-col">
+      <DialogContent
+        onKeyDown={(e) => {
+          // Ctrl/Cmd+Enter submits the batch from anywhere in the dialog.
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            if (!isSubmitting) handleSubmit();
+          }
+        }}
+        className="sm:max-w-[98vw] max-h-[90vh] flex flex-col"
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Receipt className="size-5 text-emerald-600" />
@@ -1526,8 +1739,15 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
           <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground whitespace-nowrap">Notes:</span>
             <Input
-              value={globalNotes}
-              onChange={(e) => handleGlobalNotesChange(e.target.value)}
+              value={globalNotesDraft}
+              onChange={(e) => setGlobalNotesDraft(e.target.value)}
+              onBlur={() => handleGlobalNotesChange(globalNotesDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleGlobalNotesChange(globalNotesDraft);
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
               className="h-8 w-[140px] text-xs"
               placeholder="—"
             />
@@ -1536,8 +1756,15 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
           <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground whitespace-nowrap">Tags:</span>
             <Input
-              value={globalTags}
-              onChange={(e) => handleGlobalTagsChange(e.target.value)}
+              value={globalTagsDraft}
+              onChange={(e) => setGlobalTagsDraft(e.target.value)}
+              onBlur={() => handleGlobalTagsChange(globalTagsDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleGlobalTagsChange(globalTagsDraft);
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
               className="h-8 w-[140px] text-xs"
               placeholder="tag1, tag2"
             />
@@ -1639,6 +1866,18 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
               {rows.length - validRows.length} row(s) need required fields
             </span>
           )}
+          {walletShortfalls.length > 0 && (
+            <span className="text-xs text-destructive">
+              {walletShortfalls
+                .map(
+                  (s) =>
+                    `Wallet "${s.name}" is short by Afs ${(
+                      s.needed - s.balance
+                    ).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                )
+                .join(' · ')}
+            </span>
+          )}
         </div>
 
         {/* Footer */}
@@ -1655,6 +1894,7 @@ export function BatchExpenseForm({ open, onOpenChange, onSuccess }: BatchExpense
             type="button"
             onClick={handleSubmit}
             disabled={isSubmitting || validRows.length === 0}
+            title="Ctrl/Cmd+Enter"
             className="bg-emerald-600 hover:bg-emerald-700 text-white"
           >
             {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

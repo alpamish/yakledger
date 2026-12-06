@@ -1,0 +1,35 @@
+[package]
+name = "yl-api"
+description = "YakhshiLedger HTTP API binary (Axum)"
+publish = false
+edition = "2024"
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+tower-http = { workspace = true }
+http = { workspace = true }
+hyper = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+yl-core = { path = "../core" }
+yl-db = { path = "../db" }
+yl-domain = { path = "../domain" }
+yl-accounting = { path = "../accounting" }
+sqlx = { workspace = true, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "macros"] }
+rust_decimal = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+chrono = { workspace = true, features = ["serde"] }
+tower = "0.5"
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+thiserror = { workspace = true }
+argon2 = { workspace = true }
+anyhow = { workspace = true }
+blake3 = { workspace = true }
+hex = { workspace = true }
+
+# OpenAPI / Swagger UI
+utoipa-swagger-ui = { version = "9.0.2", features = ["axum"] }
+
+[dev-dependencies]

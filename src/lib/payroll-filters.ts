@@ -29,6 +29,8 @@ export interface ParsedPayrollQuery {
   status?: string;
   paymentState?: string;
   search?: string;
+  /** Restrict to a single employee (e.g. the employee-profile payroll tab). */
+  employeeId?: string;
   periodStart?: string;
   periodEnd?: string;
   department?: string;
@@ -67,6 +69,7 @@ export function parsePayrollQuery(searchParams: URLSearchParams): ParsedPayrollQ
     status,
     paymentState,
     search: searchParams.get("search")?.trim() || undefined,
+    employeeId: searchParams.get("employeeId")?.trim() || undefined,
     periodStart: searchParams.get("periodStart") || undefined,
     periodEnd: searchParams.get("periodEnd") || undefined,
     department: searchParams.get("department") || undefined,
@@ -93,6 +96,7 @@ export function buildPayrollWhere(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const and: any[] = [];
   if (q.status) and.push({ status: q.status });
+  if (q.employeeId) and.push({ employeeId: q.employeeId });
   if (q.paymentState)
     and.push({ status: PAYROLL_PAYMENT_STATE_STATUS[q.paymentState] });
   if (q.periodStart) and.push({ periodEnd: { gte: new Date(q.periodStart) } });

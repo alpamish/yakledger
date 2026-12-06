@@ -4,6 +4,7 @@ import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { createContractSchema } from "@/lib/validation/contract";
 import { generateContractNumber } from "@/lib/contract-number";
+import { syncContractSchedule } from "@/services/contract-schedule.service";
 
 // GET /api/contracts - list contracts (scoped, filterable)
 export async function GET(request: NextRequest) {
@@ -15,6 +16,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const contractorId = searchParams.get("contractorId");
     const status = searchParams.get("status");
+    const contractType = searchParams.get("contractType");
     const search = searchParams.get("search");
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
     const pageSize = Math.min(200, Math.max(1, parseInt(searchParams.get("pageSize") || "50", 10) || 50));
@@ -24,6 +26,7 @@ export async function GET(request: NextRequest) {
     const where: Record<string, unknown> = {};
     if (contractorId) where.contractorId = contractorId;
     if (status) where.status = status;
+    if (contractType) where.contractType = contractType;
     if (search) {
       where.OR = [
         { contractNumber: { contains: search } },
@@ -114,6 +117,8 @@ export async function POST(request: NextRequest) {
           startDate: data.startDate,
           endDate: data.endDate ?? null,
           paymentTerms: data.paymentTerms ?? null,
+          paymentCycle: data.paymentCycle,
+          cycleAmount: data.cycleAmount ?? null,
           retentionPercent: data.retentionPercent,
           advanceAllowed: data.advanceAllowed,
           workHoursPerDay: data.workHoursPerDay,
@@ -139,6 +144,12 @@ export async function POST(request: NextRequest) {
           userId: user.id,
         },
       });
+
+      // Recurring payment schedule for scheduled contracts that activate
+      // immediately (approver-created). Drafts get theirs on activation.
+      if (created.status === "ACTIVE") {
+        await syncContractSchedule(tx, created);
+      }
 
       return created;
     });

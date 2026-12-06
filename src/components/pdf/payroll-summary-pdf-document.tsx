@@ -58,6 +58,9 @@ interface PayrollPDFDocumentProps {
   rows: PayrollRecord[];
   status?: string;
   companyName?: string;
+  /** Shown in the header when the report covers a single employee. */
+  employeeName?: string;
+  employeeNumber?: string | null;
 }
 
 const formatCurrency = (amountMinor: number, currency = "AFN") =>
@@ -125,6 +128,11 @@ const styles = StyleSheet.create({
     fontFamily: "Vazirmatn",
     color: "#334155",
     marginBottom: 4,
+  },
+  employeeLine: {
+    fontSize: 10,
+    color: "#0f172a",
+    marginBottom: 2,
   },
   generatedDate: {
     fontSize: 9,
@@ -418,7 +426,13 @@ function ReportFooter({ count, totals, companyName, currency }: {
   );
 }
 
-function PayrollSummaryPDFDocument({ rows, status, companyName = "YakhshiLedger" }: PayrollPDFDocumentProps) {
+function PayrollSummaryPDFDocument({
+  rows,
+  status,
+  companyName = "YakhshiLedger",
+  employeeName,
+  employeeNumber,
+}: PayrollPDFDocumentProps) {
   const validRows = (Array.isArray(rows) ? rows : []).filter(
     (r): r is PayrollRecord => Boolean(r && r.id && Array.isArray(r.lines))
   );
@@ -481,6 +495,12 @@ function PayrollSummaryPDFDocument({ rows, status, companyName = "YakhshiLedger"
               <View style={{ marginBottom: 10 }}>
                 <Text style={styles.companyName}>{companyName}</Text>
                 <Text style={styles.reportTitle}>Payroll Summary Report</Text>
+                {employeeName && (
+                  <Text style={styles.employeeLine}>
+                    Employee: {employeeName}
+                    {employeeNumber ? ` (${employeeNumber})` : ""}
+                  </Text>
+                )}
                 <Text style={styles.generatedDate}>Generated on: {generatedDate}</Text>
                 <View style={styles.divider} />
                 {status && (

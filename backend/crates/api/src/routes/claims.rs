@@ -1,0 +1,903 @@
+//! Contractor claims: lifecycle DRAFT→SUBMITTED→VERIFIED→FINANCE_REVIEW→POSTED,
+//! retention, advance recovery, deductions, and wallet/cash settlement.
+//! Posting follows docs/architecture/09_ACCOUNTING_ENGINE_DESIGN.md section 6.3.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use yl_core::account_role::AccountRole;
+use yl_core::errors::{AppError, AppResult};
+use yl_core::{percent_of_minor, Currency, MoneyMinor};
+use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
+
+use crate::app::AppState;
+use crate::auth_ext::{require, CurrentUser};
+use crate::routes::contractors::{compliance_blockers, fetch_contractor};
+use crate::routes::journals::ReverseJournal;
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Claim {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub claim_no: String,
+    pub contract_id: Uuid,
+    pub contractor_id: Uuid,
+    pub project_id: Uuid,
+    pub cost_center_id: Option<Uuid>,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub status: String,
+    pub gross_minor: i64,
+    pub retention_percent: rust_decimal::Decimal,
+    pub retention_minor: i64,
+    pub advance_recovery_minor: i64,
+    pub deductions_minor: i64,
+    pub net_minor: i64,
+    pub paid_minor: i64,
+    pub retention_released_minor: i64,
+    pub journal_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ClaimLine {
+    pub id: Uuid,
+    pub claim_id: Uuid,
+    pub line_no: i32,
+    pub account_id: Uuid,
+    pub account_code: String,
+    pub account_name: String,
+    pub description: Option<String>,
+    pub amount_minor: i64,
+    pub cost_center_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ClaimDeduction {
+    pub id: Uuid,
+    pub claim_id: Uuid,
+    pub line_no: i32,
+    pub account_id: Uuid,
+    pub account_code: String,
+    pub account_name: String,
+    pub description: Option<String>,
+    pub amount_minor: i64,
+    pub cost_center_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClaimLineRequest {
+    pub line_no: i32,
+    pub account_id: Uuid,
+    pub description: Option<String>,
+    pub amount_minor: i64,
+    pub cost_center_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClaimDeductionRequest {
+    pub line_no: i32,
+    pub account_id: Uuid,
+    pub description: Option<String>,
+    pub amount_minor: i64,
+    pub cost_center_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateClaim {
+    pub contract_id: Uuid,
+    pub project_id: Uuid,
+    pub cost_center_id: Option<Uuid>,
+    pub claim_no: Option<String>,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub retention_percent: Option<rust_decimal::Decimal>,
+    pub retention_minor: Option<i64>,
+    pub advance_recovery_percent: Option<rust_decimal::Decimal>,
+    pub lines: Vec<ClaimLineRequest>,
+    pub deductions: Vec<ClaimDeductionRequest>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClaimQuery {
+    pub status: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub project_id: Option<Uuid>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClaimAction {
+    pub action_date: Option<NaiveDate>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PayClaim {
+    pub claim_id: Uuid,
+    pub payment_date: Option<NaiveDate>,
+    /// Amount to settle now. Defaults to the outstanding balance.
+    pub amount_minor: Option<i64>,
+    /// Exactly one funding source for the payment.
+    pub cash_account_code: Option<String>,
+    pub wallet_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReleaseRetention {
+    pub release_date: Option<NaiveDate>,
+    pub amount_minor: i64,
+    pub reason: Option<String>,
+}
+
+async fn claim_by_id(
+    conn: &mut sqlx::PgConnection,
+    company_id: Uuid,
+    id: Uuid,
+) -> AppResult<Claim> {
+    sqlx::query_as::<_, Claim>(
+        "SELECT * FROM contractors.claim WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("claim {id}")))
+}
+
+/// Serialize claim state transitions for a single claim row.
+async fn lock_claim(
+    conn: &mut sqlx::PgConnection,
+    company_id: Uuid,
+    id: Uuid,
+) -> AppResult<()> {
+    sqlx::query("SELECT 1 FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE")
+        .bind(company_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("claim {id}")))?;
+    Ok(())
+}
+
+async fn claim_lines(conn: &mut sqlx::PgConnection, claim_id: Uuid) -> AppResult<Vec<ClaimLine>> {
+    let rows = sqlx::query_as::<_, ClaimLine>(
+        r#"
+        SELECT jl.id, jl.claim_id, jl.line_no, jl.account_id,
+               a.code AS account_code, a.name AS account_name,
+               jl.description, jl.amount_minor, jl.cost_center_id
+        FROM contractors.claim_line jl
+        JOIN accounting.account a ON a.id = jl.account_id
+        WHERE jl.claim_id = $1
+        ORDER BY jl.line_no
+        "#,
+    )
+    .bind(claim_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows)
+}
+
+async fn claim_deductions(
+    conn: &mut sqlx::PgConnection,
+    claim_id: Uuid,
+) -> AppResult<Vec<ClaimDeduction>> {
+    let rows = sqlx::query_as::<_, ClaimDeduction>(
+        r#"
+        SELECT jd.id, jd.claim_id, jd.line_no, jd.account_id,
+               a.code AS account_code, a.name AS account_name,
+               jd.description, jd.amount_minor, jd.cost_center_id
+        FROM contractors.claim_deduction jd
+        JOIN accounting.account a ON a.id = jd.account_id
+        WHERE jd.claim_id = $1
+        ORDER BY jd.line_no
+        "#,
+    )
+    .bind(claim_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn create_claim(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateClaim>,
+) -> AppResult<(StatusCode, Json<Claim>)> {
+    require(&user.0, "contractors.claim.create")?;
+
+    if payload.period_end < payload.period_start {
+        return Err(AppError::Validation("period_end must be >= period_start".into()));
+    }
+    if payload.lines.is_empty() {
+        return Err(AppError::Validation("claim requires at least one line".into()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+
+    #[derive(sqlx::FromRow)]
+    struct ContractRow {
+        contractor_id: Uuid,
+        retention_percent: rust_decimal::Decimal,
+    }
+
+    let contract = sqlx::query_as::<_, ContractRow>(
+        "SELECT contractor_id, retention_percent FROM contractors.contract WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(payload.contract_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("contract {}", payload.contract_id)))?;
+
+    let contractor_id = contract.contractor_id;
+    let _contractor = fetch_contractor(&mut tx, user.0.company_id, contractor_id).await?;
+
+    let claim_no = match payload.claim_no.as_deref() {
+        Some(n) => n.to_string(),
+        None => {
+            yl_accounting::posting::next_sequence(
+                &mut *tx,
+                user.0.company_id,
+                "claim",
+                "CLM-",
+                6,
+            )
+            .await?
+        }
+    };
+
+    let retention_percent = payload.retention_percent.unwrap_or(contract.retention_percent);
+    let retention_minor = payload
+        .retention_minor
+        .unwrap_or_else(|| percent_of_minor(payload.gross_from_lines(), retention_percent).unwrap_or(0));
+
+    let claim = sqlx::query_as::<_, Claim>(
+        r#"
+        INSERT INTO contractors.claim
+            (company_id, claim_no, contract_id, contractor_id, project_id,
+             cost_center_id, period_start, period_end, status, gross_minor,
+             retention_percent, retention_minor, advance_recovery_minor,
+             deductions_minor, net_minor, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'DRAFT', $9, $10, $11, 0, 0, 0, $12)
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(&claim_no)
+    .bind(payload.contract_id)
+    .bind(contractor_id)
+    .bind(payload.project_id)
+    .bind(payload.cost_center_id)
+    .bind(payload.period_start)
+    .bind(payload.period_end)
+    .bind(payload.gross_from_lines())
+    .bind(retention_percent)
+    .bind(retention_minor)
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for line in payload.lines {
+        yl_accounting::accounts::by_id(&mut *tx, user.0.company_id, line.account_id).await?;
+        sqlx::query(
+            r#"
+            INSERT INTO contractors.claim_line
+                (claim_id, line_no, account_id, description, amount_minor, cost_center_id)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            "#,
+        )
+        .bind(claim.id)
+        .bind(line.line_no)
+        .bind(line.account_id)
+        .bind(&line.description)
+        .bind(line.amount_minor)
+        .bind(line.cost_center_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    for deduction in payload.deductions {
+        yl_accounting::accounts::by_id(&mut *tx, user.0.company_id, deduction.account_id).await?;
+        sqlx::query(
+            r#"
+            INSERT INTO contractors.claim_deduction
+                (claim_id, line_no, account_id, description, amount_minor, cost_center_id)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            "#,
+        )
+        .bind(claim.id)
+        .bind(deduction.line_no)
+        .bind(deduction.account_id)
+        .bind(&deduction.description)
+        .bind(deduction.amount_minor)
+        .bind(deduction.cost_center_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let _ = claim_lines(&mut tx, claim.id).await?;
+    tx.commit().await?;
+
+    let mut conn = state.pool.acquire().await?;
+    let claim = claim_by_id(&mut conn, user.0.company_id, claim.id).await?;
+    Ok((StatusCode::CREATED, Json(claim)))
+}
+
+pub async fn list_claims(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<ClaimQuery>,
+) -> AppResult<Json<Vec<Claim>>> {
+    require(&user.0, "contractors.claim.view")?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let rows = sqlx::query_as::<_, Claim>(
+        r#"
+        SELECT * FROM contractors.claim
+        WHERE company_id = $1
+          AND ($2::text IS NULL OR status = $3)
+          AND ($4::uuid IS NULL OR contractor_id = $5)
+          AND ($6::uuid IS NULL OR project_id = $7)
+          AND ($8::date IS NULL OR period_end >= $9)
+          AND ($10::date IS NULL OR period_start <= $11)
+        ORDER BY period_end DESC, claim_no DESC LIMIT $12
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(query.status.clone())
+    .bind(query.status.clone())
+    .bind(query.contractor_id)
+    .bind(query.contractor_id)
+    .bind(query.project_id)
+    .bind(query.project_id)
+    .bind(query.from)
+    .bind(query.from)
+    .bind(query.to)
+    .bind(query.to)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn get_claim(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<serde_json::Value>> {
+    require(&user.0, "contractors.claim.view")?;
+    let mut conn = state.pool.acquire().await?;
+    let claim = claim_by_id(&mut conn, user.0.company_id, id).await?;
+    let lines = claim_lines(&mut conn, id).await?;
+    let deductions = claim_deductions(&mut conn, id).await?;
+    Ok(Json(serde_json::json!({
+        "claim": claim,
+        "lines": lines,
+        "deductions": deductions,
+    })))
+}
+
+pub async fn submit_claim(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ClaimAction>,
+) -> AppResult<Json<Claim>> {
+    require(&user.0, "contractors.claim.submit")?;
+    claim_action(&state, user, id, "SUBMITTED", payload.action_date, payload.reason).await
+}
+
+pub async fn verify_claim(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ClaimAction>,
+) -> AppResult<Json<Claim>> {
+    require(&user.0, "contractors.claim.verify")?;
+    claim_action(&state, user, id, "VERIFIED", payload.action_date, payload.reason).await
+}
+
+pub async fn finance_review_claim(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ClaimAction>,
+) -> AppResult<Json<Claim>> {
+    require(&user.0, "contractors.claim.finance_review")?;
+    claim_action(&state, user, id, "FINANCE_REVIEW", payload.action_date, payload.reason).await
+}
+
+async fn claim_action(
+    state: &AppState,
+    user: CurrentUser,
+    id: Uuid,
+    target_status: &'static str,
+    action_date: Option<NaiveDate>,
+    _reason: Option<String>,
+) -> AppResult<Json<Claim>> {
+    let date = action_date.unwrap_or_else(|| Utc::now().date_naive());
+    let mut tx = state.pool.begin().await?;
+
+    let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    let allowed = match claim.status.as_str() {
+        "DRAFT" => target_status == "SUBMITTED",
+        "SUBMITTED" => target_status == "VERIFIED",
+        "VERIFIED" => target_status == "FINANCE_REVIEW",
+        "FINANCE_REVIEW" => target_status == "FINANCE_REVIEW",
+        _ => false,
+    };
+    if !allowed {
+        return Err(AppError::Conflict(format!(
+            "claim {} cannot move from {} to {}",
+            claim.claim_no, claim.status, target_status
+        )));
+    }
+
+    let timestamp_col = match target_status {
+        "SUBMITTED" => "submitted_at",
+        "VERIFIED" => "verified_at",
+        "FINANCE_REVIEW" => "finance_reviewed_at",
+        _ => "updated_at",
+    };
+
+    let claim = sqlx::query_as::<_, Claim>(
+        &format!(
+            "UPDATE contractors.claim SET status = $3, {ts} = $4, updated_at = now(), version = version + 1 \
+             WHERE company_id = $1 AND id = $2 RETURNING *",
+            ts = timestamp_col
+        ),
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .bind(target_status)
+    .bind(date)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(claim))
+}
+
+pub async fn post_claim(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ClaimAction>,
+) -> AppResult<Json<Claim>> {
+    require(&user.0, "contractors.claim.post")?;
+
+    let date = payload.action_date.unwrap_or_else(|| Utc::now().date_naive());
+    let currency = Currency::AFN;
+
+    let mut tx = state.pool.begin().await?;
+
+    lock_claim(&mut tx, user.0.company_id, id).await?;
+    let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    if claim.status != "FINANCE_REVIEW" {
+        return Err(AppError::Conflict(format!(
+            "claim {} must be in FINANCE_REVIEW before posting (current {})",
+            claim.claim_no, claim.status
+        )));
+    }
+    let contractor = fetch_contractor(&mut tx, user.0.company_id, claim.contractor_id).await?;
+    if contractor.status != "ACTIVE" {
+        return Err(AppError::Conflict(format!(
+            "contractor {} is {}",
+            contractor.name, contractor.status
+        )));
+    }
+    let blockers = compliance_blockers(&mut tx, user.0.company_id, claim.contractor_id, date).await?;
+    if !blockers.is_empty() {
+        let types: Vec<&str> = blockers.iter().map(|d| d.doc_type.as_str()).collect();
+        return Err(AppError::Conflict(format!(
+            "compliance blocked: expired {} documents",
+            types.join(", ")
+        )));
+    }
+
+    let lines = claim_lines(&mut tx, claim.id).await?;
+    let deductions = claim_deductions(&mut tx, claim.id).await?;
+
+    let gross: i64 = lines.iter().map(|l| l.amount_minor).sum();
+    let deductions_total: i64 = deductions.iter().map(|d| d.amount_minor).sum();
+    let retention = claim.retention_minor;
+
+    // Advance recovery: FIFO against open advances for this contractor.
+    #[derive(sqlx::FromRow)]
+    struct AdvanceRow {
+        id: Uuid,
+        amount_minor: i64,
+        recovered_minor: i64,
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct ContractRow2 {
+        advance_recovery_percent: rust_decimal::Decimal,
+    }
+
+    let contract2 = sqlx::query_as::<_, ContractRow2>(
+        "SELECT advance_recovery_percent FROM contractors.contract WHERE id = $1",
+    )
+    .bind(claim.contract_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("contract {}", claim.contract_id)))?;
+    let recovery_limit = percent_of_minor(gross, contract2.advance_recovery_percent).unwrap_or(0);
+
+    // Recompute from advances actually open.
+    let mut open_recovery: i64 = 0;
+    let advances = sqlx::query_as::<_, AdvanceRow>(
+        r#"
+        SELECT id, amount_minor, recovered_minor FROM contractors.contractor_advance
+        WHERE company_id = $1 AND contractor_id = $2 AND status IN ('OPEN','PARTIALLY_RECOVERED')
+        ORDER BY advance_date ASC
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.contractor_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut recoveries: Vec<(Uuid, i64)> = Vec::new();
+    let mut remaining = recovery_limit;
+    for adv in advances {
+        let outstanding = adv.amount_minor - adv.recovered_minor;
+        if outstanding <= 0 {
+            continue;
+        }
+        let take = remaining.min(outstanding);
+        if take > 0 {
+            recoveries.push((adv.id, take));
+            remaining -= take;
+            open_recovery += take;
+        }
+    }
+    let net = gross - retention - open_recovery - deductions_total;
+
+    // Claim journal per design doc 6.3.
+    let mut journal_lines: Vec<yl_domain::JournalLineCommand> = Vec::new();
+    let dims = (Some(claim.project_id), claim.cost_center_id);
+    let contractor_party = PartyRef::Contractor(contractor.id);
+
+    // 1 Dr construction cost gross / Cr contractor payable gross
+    for line in &lines {
+        let acct = yl_accounting::accounts::by_id(&mut tx, user.0.company_id, line.account_id).await?;
+        journal_lines.push(
+            JournalLineCommand::debit_account(acct.id, MoneyMinor(line.amount_minor))
+                .with_dimensions(Some(claim.project_id), line.cost_center_id)
+                .with_party(Some(contractor_party.clone()))
+                .with_description(format!("Claim {} — {}", claim.claim_no, line.description.as_deref().unwrap_or(""))),
+        );
+    }
+    journal_lines.push(
+        JournalLineCommand::credit(AccountRole::AccountsPayableContractor, MoneyMinor(gross))
+            .with_dimensions(dims.0, dims.1)
+            .with_party(Some(contractor_party.clone()))
+            .with_description(format!("Claim {} payable", claim.claim_no)),
+    );
+    // 3 Dr contractor payable retention / Cr retention payable
+    if retention > 0 {
+        journal_lines.push(
+            JournalLineCommand::debit_account(
+                yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::AccountsPayableContractor).await?.id,
+                MoneyMinor(retention),
+            )
+            .with_dimensions(dims.0, dims.1)
+            .with_party(Some(contractor_party.clone()))
+            .with_description(format!("Claim {} retention held", claim.claim_no)),
+        );
+        journal_lines.push(
+            JournalLineCommand::credit(AccountRole::RetentionPayable, MoneyMinor(retention))
+                .with_dimensions(dims.0, dims.1)
+                .with_party(Some(contractor_party.clone()))
+                .with_description(format!("Claim {} retention payable", claim.claim_no)),
+        );
+    }
+    // 5 Dr contractor payable recovery / Cr contractor advance
+    if open_recovery > 0 {
+        journal_lines.push(
+            JournalLineCommand::debit_account(
+                yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::AccountsPayableContractor).await?.id,
+                MoneyMinor(open_recovery),
+            )
+            .with_dimensions(dims.0, dims.1)
+            .with_party(Some(contractor_party.clone()))
+            .with_description(format!("Claim {} advance recovery", claim.claim_no)),
+        );
+        journal_lines.push(
+            JournalLineCommand::credit(AccountRole::ContractorAdvance, MoneyMinor(open_recovery))
+                .with_dimensions(dims.0, dims.1)
+                .with_party(Some(contractor_party.clone()))
+                .with_description(format!("Claim {} advance recovered", claim.claim_no)),
+        );
+    }
+    // 7 Dr contractor payable deductions / Cr deduction accounts
+    for deduction in &deductions {
+        let acct = yl_accounting::accounts::by_id(&mut tx, user.0.company_id, deduction.account_id).await?;
+        journal_lines.push(
+            JournalLineCommand::debit_account(
+                yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::AccountsPayableContractor).await?.id,
+                MoneyMinor(deduction.amount_minor),
+            )
+            .with_dimensions(Some(claim.project_id), deduction.cost_center_id)
+            .with_party(Some(contractor_party.clone()))
+            .with_description(format!("Claim {} deduction", claim.claim_no)),
+        );
+        journal_lines.push(
+            JournalLineCommand::credit_account(acct.id, MoneyMinor(deduction.amount_minor))
+                .with_dimensions(Some(claim.project_id), deduction.cost_center_id)
+                .with_party(Some(contractor_party.clone()))
+                .with_description(format!("Claim {} deduction recovery", claim.claim_no)),
+        );
+    }
+
+    let cmd = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Claim,
+        posting_date: date,
+        source_type: "CLAIM".to_string(),
+        source_id: claim.id,
+        reversal_of_id: None,
+        description: payload.reason.clone().unwrap_or_else(|| format!("Claim {} posting", claim.claim_no)),
+        currency,
+        lines: journal_lines,
+    };
+
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
+
+    // Record recoveries against advances.
+    for (advance_id, amount) in &recoveries {
+        sqlx::query(
+            r#"
+            INSERT INTO contractors.claim_advance_recovery
+                (company_id, claim_id, advance_id, amount_minor)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (claim_id, advance_id) DO NOTHING
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(claim.id)
+        .bind(advance_id)
+        .bind(amount)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            r#"
+            UPDATE contractors.contractor_advance
+            SET recovered_minor = recovered_minor + $1,
+                status = CASE
+                    WHEN recovered_minor + $1 >= amount_minor THEN 'RECOVERED'
+                    ELSE 'PARTIALLY_RECOVERED'
+                END
+            WHERE id = $2
+            "#,
+        )
+        .bind(amount)
+        .bind(advance_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let claim = sqlx::query_as::<_, Claim>(
+        r#"
+        UPDATE contractors.claim
+        SET status = 'POSTED', gross_minor = $2, retention_minor = $3,
+            advance_recovery_minor = $4, deductions_minor = $5, net_minor = $6,
+            journal_id = $7, posted_at = now(), posted_by = $8,
+            updated_at = now(), version = version + 1
+        WHERE company_id = $1 AND id = $9
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(gross)
+    .bind(retention)
+    .bind(open_recovery)
+    .bind(deductions_total)
+    .bind(net)
+    .bind(journal.entry.id)
+    .bind(user.0.user_id)
+    .bind(claim.id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(claim))
+}
+
+pub async fn release_retention(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReleaseRetention>,
+) -> AppResult<Json<Claim>> {
+    require(&user.0, "contractors.claim.post")?;
+
+    let date = payload.release_date.unwrap_or_else(|| Utc::now().date_naive());
+    let currency = Currency::AFN;
+    let amount = MoneyMinor(payload.amount_minor);
+
+    if amount.is_zero() || amount.0 < 0 {
+        return Err(AppError::Validation("amount_minor must be positive".into()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+
+    lock_claim(&mut tx, user.0.company_id, id).await?;
+    let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    if claim.status != "POSTED" {
+        return Err(AppError::Conflict("claim must be posted before retention release".into()));
+    }
+    let held = claim.retention_minor - claim.retention_released_minor;
+    if amount.0 > held {
+        return Err(AppError::Validation("release amount exceeds retained amount".into()));
+    }
+
+    let contractor = fetch_contractor(&mut tx, user.0.company_id, claim.contractor_id).await?;
+
+    // Dr retention payable / Cr contractor payable (design doc 6.6 first form).
+    let ap_account = yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::AccountsPayableContractor).await?;
+    let dims = (Some(claim.project_id), claim.cost_center_id);
+    let contractor_party = PartyRef::Contractor(contractor.id);
+
+    let lines = vec![
+        JournalLineCommand::credit(AccountRole::RetentionPayable, amount)
+            .with_dimensions(dims.0, dims.1)
+            .with_party(Some(contractor_party.clone()))
+            .with_description(format!("Claim {} retention release", claim.claim_no)),
+        JournalLineCommand::debit_account(ap_account.id, amount)
+            .with_dimensions(dims.0, dims.1)
+            .with_party(Some(contractor_party.clone()))
+            .with_description(format!("Claim {} payable increased", claim.claim_no)),
+    ];
+
+    let cmd = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Retention,
+        posting_date: date,
+        source_type: "RETENTION_RELEASE".to_string(),
+        source_id: claim.id,
+        reversal_of_id: None,
+        description: format!("Retention release for claim {}", claim.claim_no),
+        currency,
+        lines,
+    };
+
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO contractors.retention_release
+            (company_id, claim_id, release_date, amount_minor, journal_id, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .bind(date)
+    .bind(amount.0)
+    .bind(journal.entry.id)
+    .bind(user.0.user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let claim = sqlx::query_as::<_, Claim>(
+        r#"
+        UPDATE contractors.claim
+        SET retention_released_minor = retention_released_minor + $2,
+            updated_at = now(), version = version + 1
+        WHERE company_id = $1 AND id = $3
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(amount.0)
+    .bind(claim.id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(claim))
+}
+
+pub async fn reverse_claim(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<Claim>> {
+    require(&user.0, "contractors.claim.reverse")?;
+
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+
+    let mut tx = state.pool.begin().await?;
+
+    lock_claim(&mut tx, user.0.company_id, id).await?;
+    let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    if claim.status != "POSTED" {
+        return Err(AppError::Conflict("only posted claims can be reversed".into()));
+    }
+    if claim.paid_minor > 0 {
+        return Err(AppError::Conflict("claim has payments; reverse payments first".into()));
+    }
+
+    let journal_id = claim
+        .journal_id
+        .ok_or_else(|| AppError::Conflict("claim has no journal".into()))?;
+
+    yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        &reason,
+    )
+    .await?;
+
+    // Undo advance recoveries recorded against this claim.
+    #[derive(sqlx::FromRow)]
+    struct RecoveryRow {
+        advance_id: Uuid,
+        amount_minor: i64,
+    }
+    let recoveries = sqlx::query_as::<_, RecoveryRow>(
+        "SELECT advance_id, amount_minor FROM contractors.claim_advance_recovery WHERE claim_id = $1",
+    )
+    .bind(claim.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for rec in recoveries {
+        let aid = rec.advance_id;
+        let amt = rec.amount_minor;
+        sqlx::query(
+            "UPDATE contractors.contractor_advance SET recovered_minor = GREATEST(0, recovered_minor - $1) WHERE id = $2",
+        )
+        .bind(amt)
+        .bind(aid)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "DELETE FROM contractors.claim_advance_recovery WHERE claim_id = $1",
+    )
+    .bind(claim.id)
+    .execute(&mut *tx)
+    .await?;
+
+    let claim = sqlx::query_as::<_, Claim>(
+        r#"
+        UPDATE contractors.claim
+        SET status = 'REVERSED', gross_minor = 0, retention_minor = 0,
+            advance_recovery_minor = 0, deductions_minor = 0, net_minor = 0,
+            updated_at = now(), version = version + 1
+        WHERE company_id = $1 AND id = $2
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(claim))
+}
+
+impl CreateClaim {
+    fn gross_from_lines(&self) -> i64 {
+        self.lines.iter().map(|l| l.amount_minor).sum()
+    }
+}
+
+

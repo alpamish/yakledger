@@ -1,0 +1,255 @@
+//! Session and authentication primitives.
+//!
+//! - `AuthUser` is the authenticated actor extracted from the session cookie.
+//!   It carries permissions and project scope.
+//! - Password hashing uses Argon2id.
+//! - Sessions are server-side rows; the browser only holds an HttpOnly cookie.
+
+use crate::errors::AppResult;
+use argon2::{
+    self, Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString,
+};
+use chrono::{Utc, Duration};
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Row};
+use tracing::debug;
+use uuid::Uuid;
+
+/// Authenticated user extracted from a valid session.
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub user_id: Uuid,
+    pub company_id: Uuid,
+    pub email: String,
+    pub session_id: Uuid,
+    pub is_super_admin: bool,
+    pub permissions: PermissionSet,
+    pub project_scope: ProjectScope,
+}
+
+impl AuthUser {
+    /// Returns true when the user holds `permission`. Super admins hold all.
+    pub fn has_permission(&self, permission: &str) -> bool {
+        self.is_super_admin
+            || self.permissions.contains(permission)
+            || self.permissions.contains("*")
+    }
+}
+
+/// Set of permissions held by the user (union of roles + direct grants/denies).
+#[derive(Debug, Clone, Default)]
+pub struct PermissionSet(pub Vec<String>);
+
+impl PermissionSet {
+    pub fn empty() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn contains(&self, permission: &str) -> bool {
+        self.0.iter().any(|p| p == permission)
+    }
+}
+
+/// Project access scope. `all = true` means every project in the company.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectScope {
+    pub all: bool,
+    pub ids: Vec<Uuid>,
+}
+
+impl ProjectScope {
+    pub fn allows(&self, project_id: Uuid) -> bool {
+        self.all || self.ids.contains(&project_id)
+    }
+}
+
+/// Password hash output stored in the database.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PasswordHashStored(pub String);
+
+/// Hash a plaintext password with Argon2id.
+pub fn hash_password(password: &str) -> AppResult<String> {
+    let argon2 = Argon2::default();
+    let salt = SaltString::generate(&mut rand::thread_rng());
+    let hash = argon2.hash_password(password.as_bytes(), &salt)?;
+    Ok(hash.to_string())
+}
+
+/// Verify a plaintext password against a stored Argon2 hash.
+pub fn verify_password(password: &str, stored_hash: &str) -> AppResult<bool> {
+    let parsed = PasswordHash::new(stored_hash)?;
+    Ok(Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+}
+
+/// Generate a random 256-bit session token (raw bytes).
+pub fn generate_session_token() -> [u8; 32] {
+    let mut token = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut token);
+    token
+}
+
+/// Create a session row and return the raw token (to be set as an HttpOnly cookie).
+///
+/// When `family_id` is `None` (login) a new refresh family is created. When
+/// `Some` (refresh rotation) the new session joins the existing family so the
+/// refresh-token rotation chain is preserved.
+pub async fn create_session(
+    pool: &PgPool,
+    user_id: Uuid,
+    company_id: Uuid,
+    ttl: Duration,
+    family_id: Option<Uuid>,
+    ip_address: Option<std::net::IpAddr>,
+    user_agent: Option<String>,
+) -> AppResult<(Uuid, String)> {
+    let session_id = Uuid::now_v7();
+    let token_bytes = generate_session_token();
+    let token_hex = hex::encode(token_bytes);
+    // Store the raw BLAKE3 digest (32 bytes) in the BYTEA column. Validation
+    // hashes the decoded token bytes, so the two sides always agree.
+    let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+    let family_id = family_id.unwrap_or_else(Uuid::now_v7);
+    let now = Utc::now();
+    let expires_at = now + ttl;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.session (id, user_id, company_id, token_hash, family_id, created_at, expires_at, ip_address, user_agent)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        "#,
+    )
+    .bind(session_id)
+    .bind(user_id)
+    .bind(company_id)
+    .bind(token_hash)
+    .bind(family_id)
+    .bind(now)
+    .bind(expires_at)
+    .bind(ip_address.map(|ip| ip.to_string()))
+    .bind(user_agent)
+    .execute(pool)
+    .await?;
+
+    debug!(session_id = %session_id, user_id = %user_id, "session created");
+    Ok((session_id, token_hex))
+}
+
+/// Validate a session token hash and return the AuthUser if active and not expired.
+pub async fn validate_session(
+    pool: &PgPool,
+    token: &str,
+) -> AppResult<Option<(AuthUser, Uuid)>> {
+    let token_bytes = hex::decode(token).map_err(|_| crate::errors::AppError::Unauthorized)?;
+    let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+
+    let row = sqlx::query(
+        r#"
+        SELECT s.id, s.user_id, s.company_id, s.expires_at, s.revoked_at,
+               u.email, u.is_super_admin
+        FROM core.session s
+        JOIN core.app_user u ON u.id = s.user_id
+        WHERE s.token_hash = $1
+          AND s.revoked_at IS NULL
+          AND s.expires_at > $2
+        "#,
+    )
+    .bind(token_hash)
+    .bind(Utc::now())
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    let expires_at: chrono::DateTime<Utc> = row.try_get("expires_at")?;
+    if expires_at <= Utc::now() {
+        return Ok(None);
+    }
+
+    let user_id: Uuid = row.try_get("user_id")?;
+    let is_super_admin: bool = row.try_get("is_super_admin")?;
+
+    // Effective permissions = role grants + direct grants - direct denies.
+    let permission_rows = sqlx::query_scalar::<_, String>(
+        r#"
+        (SELECT rp.permission_code
+           FROM core.user_role ur
+           JOIN core.role_permission rp ON rp.role_id = ur.role_id
+          WHERE ur.user_id = $1
+         UNION
+         SELECT permission_code
+           FROM core.user_permission_override
+          WHERE user_id = $1 AND effect = 'GRANT')
+        EXCEPT
+        SELECT permission_code
+          FROM core.user_permission_override
+         WHERE user_id = $1 AND effect = 'DENY'
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+
+    let permissions = PermissionSet(permission_rows);
+
+    // Project scope: super admins and holders of a global view permission see
+    // every project; everyone else sees only projects they are a member of.
+    let project_scope = if is_super_admin || permissions.contains("*") {
+        ProjectScope { all: true, ids: Vec::new() }
+    } else {
+        let ids = sqlx::query_scalar::<_, Uuid>(
+            "SELECT project_id FROM projects.project_member WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+        ProjectScope { all: false, ids }
+    };
+
+    let auth_user = AuthUser {
+        user_id,
+        company_id: row.try_get("company_id")?,
+        email: row.try_get("email")?,
+        session_id: row.try_get("id")?,
+        is_super_admin,
+        permissions,
+        project_scope,
+    };
+
+    Ok(Some((auth_user, row.try_get("id")?)))
+}
+
+/// Revoke a session (logout).
+pub async fn revoke_session(pool: &PgPool, session_id: Uuid) -> AppResult<()> {
+    sqlx::query(
+        r#"
+        UPDATE core.session
+        SET revoked_at = $1
+        WHERE id = $2 AND revoked_at IS NULL
+        "#,
+    )
+    .bind(Utc::now())
+    .bind(session_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Revoke an entire refresh family (used on refresh-token reuse detection).
+pub async fn revoke_family(pool: &PgPool, family_id: Uuid) -> AppResult<()> {
+    sqlx::query(
+        r#"
+        UPDATE core.session
+        SET revoked_at = $1
+        WHERE family_id = $2 AND revoked_at IS NULL
+        "#,
+    )
+    .bind(Utc::now())
+    .bind(family_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}

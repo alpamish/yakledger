@@ -356,6 +356,15 @@ export interface ContractSummaryRow {
   paidAmount: number;
   /** approvedNet − advanceRecovered − paidAmount (the claim engine's formula). */
   outstanding: number;
+  // Recurring payment schedule (MONTHLY/ANNUAL contracts; empty for one-off).
+  /** Contract's payment cadence. */
+  paymentCycle: string;
+  /** Σ amounts of all generated schedule periods (generation horizon). */
+  scheduledTotal: number;
+  /** Σ amounts of periods whose linked claim is POSTED/PARTIALLY_PAID/PAID. */
+  scheduledBilled: number;
+  /** Earliest unbilled period due date (ISO date), null when fully billed. */
+  nextDueDate: string | null;
 }
 
 export interface ContractSummaryReport {
@@ -364,7 +373,7 @@ export interface ContractSummaryReport {
   rows: ContractSummaryRow[];
   totals: Omit<
     ContractSummaryRow,
-    "contractId" | "contractNumber" | "title" | "projectName" | "status" | "contractorId" | "contractorName"
+    "contractId" | "contractNumber" | "title" | "projectName" | "status" | "contractorId" | "contractorName" | "paymentCycle" | "nextDueDate"
   >;
 }
 
@@ -925,6 +934,82 @@ export interface MachineryFuelPerMachinery {
   totalFuelCost: number;
   totalHours: number;
   litersPerHour: number;
+}
+
+// ── Per-machinery financial report (server-aggregated) ──────────────────────
+// Payload of GET /api/machinery/[id]/financial-report. All money math happens
+// in the route; the PDF document renders this payload as-is.
+
+export interface MachineryFinancialReportMonthRow {
+  monthKey: string;
+  monthLabel: string;
+  totalHours: number;
+  /** Weighted rate for the month — a single tier's rate unless rates changed mid-month. */
+  pricePerHour: number;
+  totalPrice: number;
+}
+
+export interface MachineryFinancialReportTimesheetRow {
+  id: string;
+  date: string;
+  operatorName: string | null;
+  workSite: string | null;
+  totalHours: number;
+  overtimeHours: number;
+  rateName: string | null;
+  revenue: number;
+  approvalStatus?: import("@/types/expense").ApprovalStatus;
+  approverName: string | null;
+}
+
+export interface MachineryFinancialReportFuelRow {
+  id: string;
+  date: string;
+  fuelType: FuelType;
+  quantity: number;
+  unitPrice: number;
+  totalCost: number;
+  fuelStation: string | null;
+}
+
+export interface MachineryFinancialReport {
+  machinery: {
+    id: string;
+    machineryName: string;
+    machineryType: string;
+    plateNumber: string | null;
+    driverName: string | null;
+    status: MachineryStatus;
+    ownershipType: MachineryOwnershipType;
+    hourlyRate: number;
+    dailyRate: number;
+    monthlyRate: number;
+    workHoursPerDay: number;
+    contractDaysPerMonth: number;
+    contractStartDate: string | null;
+    contractEndDate: string | null;
+  };
+  contractor: { id: string; contractorName: string; contractorType: ContractorType } | null;
+  period: { dateFrom?: string; dateTo?: string };
+  rates: {
+    rateName: string;
+    hourlyRate: number;
+    dailyRate: number;
+    monthlyRate: number;
+    isDefault: boolean;
+  }[];
+  monthlyRows: MachineryFinancialReportMonthRow[];
+  timesheetRows: MachineryFinancialReportTimesheetRow[];
+  fuelRows: MachineryFinancialReportFuelRow[];
+  totals: {
+    timesheetCount: number;
+    totalHours: number;
+    totalRevenue: number;
+    totalFuelQuantity: number;
+    totalFuelCost: number;
+    net: number;
+    effectiveHourlyRate: number;
+  };
 }
 
 export interface MachinerySummaryStats {

@@ -114,6 +114,8 @@ export async function GET(
       }),
     ]);
 
+    // groupBy returns one row per category, so these totals are plain numbers —
+    // the response block below must not re-read `._sum` off them.
     const totalExpensesPaidTo = paidToByCategory.reduce((sum, row) => sum + (row._sum.amount ?? 0), 0);
     const totalSalaryPaid = paidToByCategory
       .filter((row) => row.category === "SALARY")
@@ -137,9 +139,9 @@ export async function GET(
     let responseData: Record<string, any> = {
       ...employee,
       totalExpensesPaidBy: totalExpensesPaidBy._sum.amount ?? 0,
-      totalExpensesPaidTo: totalExpensesPaidTo._sum.amount ?? 0,
-      totalSalaryPaid: totalSalaryPaid._sum.amount ?? 0,
-      totalRewards: totalRewards._sum.amount ?? 0,
+      totalExpensesPaidTo,
+      totalSalaryPaid,
+      totalRewards,
       totalOvertimeHours,
       overtimePay,
     };

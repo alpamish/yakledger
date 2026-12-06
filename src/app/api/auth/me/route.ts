@@ -1,38 +1,63 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedUser } from "@/lib/auth-middleware";
-import { getEffectivePermissions } from "@/lib/permissions";
+import { cookies } from "next/headers";
+import { rustApiUrl } from "@/lib/bff-auth";
 
+/**
+ * Auth me — proxies to the Rust API (`GET /api/v1/auth/me`), forwarding the
+ * HttpOnly `yl_at` session cookie. The token never touches JavaScript; only
+ * the server reads it and forwards it to Rust.
+ *
+ * Returns the shape the client store expects: { data: { user, permissions } }.
+ */
 export async function GET(request: NextRequest) {
-  try {
-    const user = await getAuthenticatedUser(request);
+  const cookieStore = await cookies();
+  const accessToken = cookieStore.get("yl_at")?.value;
 
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized" },
-        { status: 401 }
-      );
-    }
+  const headers: Record<string, string> = {};
+  if (accessToken) headers["cookie"] = `yl_at=${accessToken}`;
 
-    // Resolve effective permissions in the same request so the client boot
-    // needs a single roundtrip instead of two (me + permissions).
-    const permissions = await getEffectivePermissions(user.id, user.role);
+  const rustResponse = await fetch(rustApiUrl("/api/v1/auth/me"), {
+    headers,
+    cache: "no-store",
+  });
 
+  if (rustResponse.status === 401) {
     return NextResponse.json(
-      {
-        success: true,
-        data: { user, permissions },
-      },
-      {
-        headers: {
-          "Cache-Control": "private, max-age=30, stale-while-revalidate=60",
-        },
-      }
-    );
-  } catch (error) {
-    console.error("Get current user error:", error);
-    return NextResponse.json(
-      { success: false, error: "Failed to get user info" },
-      { status: 500 }
+      { success: false, error: "Not authenticated" },
+      { status: 401 }
     );
   }
+  if (!rustResponse.ok) {
+    return NextResponse.json(
+      { success: false, error: "Invalid or expired session" },
+      { status: 401 }
+    );
+  }
+
+  const body = (await rustResponse.json()) as {
+    user_id: string;
+    email: string;
+    company_id: string;
+    is_super_admin: boolean;
+    permissions: string[];
+    projects_all: boolean;
+    project_ids: string[];
+  };
+
+  const permissions: Record<string, boolean> = {};
+  for (const p of body.permissions) permissions[p] = true;
+
+  return NextResponse.json({
+    success: true,
+    data: {
+      user: {
+        id: body.user_id,
+        email: body.email,
+        name: body.email,
+        role: body.is_super_admin ? "super_admin" : "user",
+        company_id: body.company_id,
+      },
+      permissions,
+    },
+  });
 }

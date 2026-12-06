@@ -1,0 +1,19 @@
+[package]
+name = "yl-worker"
+description = "YakhshiLedger background worker: outbox, reports, exports"
+publish = false
+edition = "2024"
+
+[dependencies]
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+yl-core = { path = "../core" }
+yl-db = { path = "../db" }
+sqlx = { workspace = true, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono"] }
+uuid = { workspace = true, features = ["v4"] }
+chrono = { workspace = true, features = ["serde"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]

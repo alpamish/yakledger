@@ -51,21 +51,29 @@ function audit(
 
 // ── validation ───────────────────────────────────────────────────────────────
 
-export const supplyIssueSchema = z.object({
-  itemId: z.string().min(1, "Item is required"),
-  warehouseId: z.string().min(1, "Warehouse is required"),
-  machineryId: z.string().min(1, "Machinery is required"),
-  quantity: z.number().positive("Quantity must be greater than zero").max(1_000_000_000),
-  supplyType: z.enum(SUPPLY_TYPES),
-  purpose: z.enum(SUPPLY_PURPOSES).default("TOPUP"),
-  // Optional: defaults to the item's configured settlement policy.
-  settlementMethod: z.enum(SETTLEMENT_METHODS).optional(),
-  idempotencyKey: z.string().min(8).max(120).nullish(),
-  issueDate: z.string().nullish(), // ISO date; defaults to now
-  projectId: z.string().max(120).nullish(),
-  workOrderRef: z.string().max(120).nullish(),
-  notes: z.string().max(1000).nullish(),
-});
+export const supplyIssueSchema = z
+  .object({
+    itemId: z.string().min(1, "Item is required"),
+    warehouseId: z.string().min(1, "Warehouse is required"),
+    // Recipient: exactly one of machineryId (issue to a machine) or contractorId
+    // (direct sale/issue to a contractor) must be provided.
+    machineryId: z.string().min(1).nullish(),
+    contractorId: z.string().min(1).nullish(),
+    quantity: z.number().positive("Quantity must be greater than zero").max(1_000_000_000),
+    supplyType: z.enum(SUPPLY_TYPES),
+    purpose: z.enum(SUPPLY_PURPOSES).default("TOPUP"),
+    // Optional: defaults to the item's configured settlement policy.
+    settlementMethod: z.enum(SETTLEMENT_METHODS).optional(),
+    idempotencyKey: z.string().min(8).max(120).nullish(),
+    issueDate: z.string().nullish(), // ISO date; defaults to now
+    projectId: z.string().max(120).nullish(),
+    workOrderRef: z.string().max(120).nullish(),
+    notes: z.string().max(1000).nullish(),
+  })
+  .refine((d) => Boolean(d.machineryId) !== Boolean(d.contractorId), {
+    message: "Provide either a machinery or a contractor recipient (exactly one)",
+    path: ["machineryId"],
+  });
 export type SupplyIssueInput = z.infer<typeof supplyIssueSchema>;
 
 export const installationSchema = z.object({
@@ -116,16 +124,47 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
   }
 
   return db.$transaction(async (tx) => {
-    const machine = await tx.machinery.findUnique({
-      where: { id: input.machineryId },
-      select: { id: true, machineryName: true, ownershipType: true, assignedContractorId: true, status: true },
-    });
-    if (!machine) throw new InventoryError("Machinery not found", 404);
-    if (machine.status === "ARCHIVED") throw new InventoryError("Machinery is archived", 400);
+    // Recipient resolution: a machinery issue OR a direct-to-contractor sale.
+    let machine: { id: string; machineryName: string } | null = null;
+    let contractorId: string | null = null;
+    let isDirectSale = false;
 
-    // Company-owned machinery: no contractor settlement possible (plan §5.5).
-    const isCompanyMachine = machine.ownershipType === "COMPANY";
-    let contractorId: string | null = machine.assignedContractorId;
+    if (input.machineryId) {
+      const m = await tx.machinery.findUnique({
+        where: { id: input.machineryId },
+        select: { id: true, machineryName: true, ownershipType: true, assignedContractorId: true, status: true },
+      });
+      if (!m) throw new InventoryError("Machinery not found", 404);
+      if (m.status === "ARCHIVED") throw new InventoryError("Machinery is archived", 400);
+      machine = { id: m.id, machineryName: m.machineryName };
+
+      // Company-owned machinery: no contractor settlement possible (plan §5.5).
+      const isCompanyMachine = m.ownershipType === "COMPANY";
+      contractorId = m.assignedContractorId;
+
+      if (isCompanyMachine) {
+        if (input.settlementMethod === "DEDUCT_FROM_CONTRACTOR") {
+          throw new InventoryError(
+            "Deduct-from-contractor is not applicable to company-owned machinery — record it as free company supplied",
+            400
+          );
+        }
+        contractorId = null;
+      } else if (!m.assignedContractorId) {
+        throw new InventoryError("Machinery has no assigned contractor", 400);
+      }
+    } else if (input.contractorId) {
+      const c = await tx.contractor.findUnique({
+        where: { id: input.contractorId },
+        select: { id: true, contractorName: true, status: true },
+      });
+      if (!c) throw new InventoryError("Contractor not found", 404);
+      if (c.status === "ARCHIVED") throw new InventoryError("Contractor is archived", 400);
+      contractorId = c.id;
+      isDirectSale = true;
+    } else {
+      throw new InventoryError("Provide either a machinery or a contractor recipient", 400);
+    }
 
     const item = await tx.inventoryItem.findUnique({
       where: { id: input.itemId },
@@ -139,30 +178,25 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
     });
     if (!item) throw new InventoryError("Item not found", 404);
 
-    // Settlement resolution: explicit choice → item default. Company-owned
-    // machinery always falls back to a free company-supplied charge.
+    // Settlement resolution: explicit choice → item default. A machinery issue
+    // with no chargeable contractor (company-owned) stays free.
     let settlementMethod: SettlementMethod =
       input.settlementMethod ??
       (item.isBillable
         ? (item.defaultSettlementMethod as SettlementMethod)
         : "FREE_COMPANY_SUPPLIED");
 
-    if (isCompanyMachine) {
-      if (settlementMethod === "DEDUCT_FROM_CONTRACTOR") {
-        throw new InventoryError(
-          "Deduct-from-contractor is not applicable to company-owned machinery — record it as free company supplied",
-          400
-        );
-      }
-      contractorId = null;
-    } else if (!machine.assignedContractorId) {
-      throw new InventoryError("Machinery has no assigned contractor", 400);
-    }
-
     // Only billable items may be charged to a contractor.
     if (settlementMethod === "DEDUCT_FROM_CONTRACTOR" && !item.isBillable) {
       throw new InventoryError(
         `${item.itemCode} is not marked billable — record this issue as free company supplied`,
+        400
+      );
+    }
+    // A deductible issue must have a contractor to charge.
+    if (settlementMethod === "DEDUCT_FROM_CONTRACTOR" && !contractorId) {
+      throw new InventoryError(
+        "No contractor to charge — assign the machinery to a contractor or record this issue as free company supplied",
         400
       );
     }
@@ -173,14 +207,18 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
     });
     const issueDate = input.issueDate ? new Date(input.issueDate) : new Date();
 
+    const recipientLabel = machine ? `for ${machine.machineryName}` : "direct to contractor";
     // 1. Stock leaves the store (no cost signal — moving average preserved).
     const txnNumber = await generateBusinessNumber(tx, STOCK_NUMBER);
     const stockTxn = await applyMovement(tx, {
       itemId: input.itemId,
       warehouseId: input.warehouseId,
       quantity: input.quantity,
-      remarks: `Machinery supply for ${machine.machineryName}: ${input.notes ?? ""}`.trim(),
+      remarks: `Machinery supply ${recipientLabel}: ${input.notes ?? ""}`.trim(),
       referenceDoc: input.workOrderRef ?? null,
+      // Keep the ledger row linked to the machine/project it was issued against.
+      machineryId: machine?.id ?? null,
+      projectId: input.projectId ?? null,
       type: "ISSUE",
       direction: -1,
       createdBy: userId,
@@ -191,7 +229,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
     // billable issue additionally freezes the sale-price charge.
     const unitCostMinor = balance?.avgUnitCostMinor ?? 0;
     const totalCostMinor = Math.round(input.quantity * unitCostMinor);
-    const chargeable = !isCompanyMachine && settlementMethod === "DEDUCT_FROM_CONTRACTOR";
+    const chargeable = settlementMethod === "DEDUCT_FROM_CONTRACTOR" && Boolean(contractorId);
     const billingUnitPriceMinor = chargeable ? item.salePriceMinor ?? unitCostMinor : null;
     const billingAmountMinor =
       billingUnitPriceMinor != null ? Math.round(input.quantity * billingUnitPriceMinor) : null;
@@ -202,7 +240,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
       data: {
         supplyNumber,
         stockTransactionId: stockTxn.id,
-        machineryId: machine.id,
+        machineryId: machine?.id ?? null,
         contractorId,
         itemId: input.itemId,
         warehouseId: input.warehouseId,
@@ -229,7 +267,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
         data: {
           sourceType: "SUPPLY",
           machinerySupplyId: supply.id,
-          machineryId: machine.id,
+          machineryId: machine?.id ?? null,
           contractorId,
           amountMinor: supply.billingAmountMinor ?? supply.totalCostMinor,
           status: "PENDING",
@@ -244,7 +282,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
       "CREATE",
       "MachinerySupply",
       supply.id,
-      `Issued ${supply.supplyNumber}: ${input.quantity} × ${item.itemCode} → ${machine.machineryName}` +
+      `Issued ${supply.supplyNumber}: ${input.quantity} × ${item.itemCode} → ${recipientLabel}` +
         ` (${settlementMethod}); stock ${txnNumber}`
     );
 
@@ -399,6 +437,11 @@ async function finalizeMachinerySupplyReversal(supplyId: string, reason: string,
 
 // ── settlement lifecycle ─────────────────────────────────────────────────────
 
+/** True for a direct-to-contractor supply (no recipient machine). */
+function isDirect(machineryId: string | null): boolean {
+  return machineryId == null;
+}
+
 /**
  * Settlement flow per plan §13(5): the PENDING adjustment exists from the
  * moment of issue; a single act — applying it to a DRAFT claim — is the
@@ -447,16 +490,19 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
       const ft = settlement.fuelTransaction;
       if (!ft) throw new InventoryError("Fuel settlement has no source transaction", 400);
       type = "FUEL";
-      const machineryName = (await tx.machinery.findUnique({
-        where: { id: settlement.machineryId },
-        select: { machineryName: true },
-      }))?.machineryName ?? "unknown";
+      const machineryName = settlement.machineryId
+        ? (await tx.machinery.findUnique({
+            where: { id: settlement.machineryId },
+            select: { machineryName: true },
+          }))?.machineryName ?? "unknown"
+        : "direct";
       description = `Fuel ${ft.fuelType}: ${ft.quantity}L → ${machineryName} (${ft.date.toDateString()})`;
     } else {
       const supply = settlement.supply;
       if (!supply) throw new InventoryError("Supply settlement has no source", 400);
       type = "MATERIALS";
-      description = `Machinery supply ${supply.supplyNumber}: ${supply.quantity} × ${supply.itemId} → ${supply.machinery.machineryName}`;
+      const recipient = supply.machinery?.machineryName ?? "contractor";
+      description = `${isDirect(supply.machineryId) ? "Supply sale" : "Machinery supply"} ${supply.supplyNumber}: ${supply.quantity} × ${supply.itemId} → ${recipient}`;
     }
 
     await tx.contractorDeduction.create({
@@ -650,6 +696,7 @@ export async function listSupplies(filters: SupplyFilters) {
         machinery: {
           select: { machineryName: true, machineryType: true, ownershipType: true, assignedContractor: { select: { id: true, contractorName: true } } },
         },
+        contractor: { select: { id: true, contractorName: true } },
       },
       orderBy: { issueDate: "desc" },
       skip: (page - 1) * pageSize,
@@ -705,8 +752,10 @@ export async function listPendingSettlements(contractorsId?: string) {
     include: {
       supply: {
         select: {
-          supplyNumber: true, quantity: true, itemId: true, issueDate: true,
+          supplyNumber: true, quantity: true, itemId: true, issueDate: true, totalCostMinor: true,
+          machineryId: true,
           machinery: { select: { machineryName: true, machineryType: true } },
+          contractor: { select: { contractorName: true } },
           billingUnitPriceMinor: true, billingAmountMinor: true, settlementMethod: true,
         },
       },
@@ -718,6 +767,18 @@ export async function listPendingSettlements(contractorsId?: string) {
     take: 500,
   });
 
+  // Fuel settlements have no direct machinery relation; resolve names in bulk.
+  const fuelMachineIds = rows
+    .filter((r) => r.sourceType === "FUEL" && r.machineryId)
+    .map((r) => r.machineryId as string);
+  const fuelMachines = fuelMachineIds.length
+    ? await db.machinery.findMany({
+        where: { id: { in: fuelMachineIds } },
+        select: { id: true, machineryName: true },
+      })
+    : [];
+  const fuelMachineName = new Map(fuelMachines.map((m) => [m.id, m.machineryName]));
+
   return rows.map((r) => {
     if (r.sourceType === "FUEL") {
       const ft = r.fuelTransaction!;
@@ -725,7 +786,7 @@ export async function listPendingSettlements(contractorsId?: string) {
         id: r.id,
         sourceType: "FUEL" as const,
         status: r.status,
-        label: `Fuel ${ft.fuelType}: ${ft.quantity}L → ${r.machinery.machineryName} (${ft.date.toDateString()})`,
+        label: `Fuel ${ft.fuelType}: ${ft.quantity}L → ${(r.machineryId && fuelMachineName.get(r.machineryId)) || "direct"} (${ft.date.toDateString()})`,
         machineryId: r.machineryId,
         contractorId: r.contractorId,
         amountMinor: r.amountMinor,
@@ -738,7 +799,7 @@ export async function listPendingSettlements(contractorsId?: string) {
       id: r.id,
       sourceType: "SUPPLY" as const,
       status: r.status,
-      label: `Machinery supply ${supply.supplyNumber}: ${supply.quantity} × ${supply.itemId} → ${supply.machinery.machineryName}`,
+      label: `${isDirect(supply.machineryId) ? "Supply sale" : "Machinery supply"} ${supply.supplyNumber}: ${supply.quantity} × ${supply.itemId} → ${supply.machinery?.machineryName ?? supply.contractor?.contractorName ?? "contractor"}`,
       machineryId: r.machineryId,
       contractorId: r.contractorId,
       amountMinor: r.amountMinor,
@@ -759,6 +820,7 @@ export async function getSupply(supplyId: string) {
           assignedContractor: { select: { id: true, contractorName: true } },
         },
       },
+      contractor: { select: { id: true, contractorName: true } },
       settlements: true,
       installations: true,
     },
@@ -785,14 +847,17 @@ export async function supplyConsumptionReport(filters: { machineryId?: string; f
     _sum: { totalCostMinor: true, billingAmountMinor: true, quantity: true },
     _count: true,
   });
+  const machineIds = rows.map((r) => r.machineryId).filter((id): id is string => id != null);
   const machines = await db.machinery.findMany({
-    where: { id: { in: rows.map((r) => r.machineryId) } },
+    where: { id: { in: machineIds } },
     select: { id: true, machineryName: true, machineryType: true },
   });
   const nameById = new Map<string, { machineryName: string; machineryType: string }>(
     machines.map((m) => [m.id, { machineryName: m.machineryName, machineryType: m.machineryType }])
   );
-  return rows
+  // Direct-to-contractor sales (no machine) roll up into a single labelled row.
+  const machineRows = rows
+    .filter((r): r is typeof r & { machineryId: string } => r.machineryId != null)
     .map((r) => ({
       machineryId: r.machineryId,
       machineryName: nameById.get(r.machineryId)?.machineryName ?? r.machineryId,
@@ -801,6 +866,18 @@ export async function supplyConsumptionReport(filters: { machineryId?: string; f
       totalQuantity: r._sum.quantity ?? 0,
       billedMinor: r._sum.billingAmountMinor ?? 0,
       suppliesCount: r._count,
-    }))
-    .sort((a, b) => b.totalCostMinor - a.totalCostMinor);
+    }));
+  const directRow = rows.find((r) => r.machineryId == null);
+  if (directRow) {
+    machineRows.push({
+      machineryId: "",
+      machineryName: "Direct contractor sales",
+      machineryType: null,
+      totalCostMinor: directRow._sum.totalCostMinor ?? 0,
+      totalQuantity: directRow._sum.quantity ?? 0,
+      billedMinor: directRow._sum.billingAmountMinor ?? 0,
+      suppliesCount: directRow._count,
+    });
+  }
+  return machineRows.sort((a, b) => b.totalCostMinor - a.totalCostMinor);
 }

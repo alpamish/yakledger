@@ -153,6 +153,20 @@ describe("GET /api/payroll filters", () => {
     expect(body.data.data[0].employee.fullName).toBe("Alice Filter");
   });
 
+  it("filters by employee", async () => {
+    const { body } = await list(`?employeeId=${empLabor}`);
+    expect(body.data.total).toBe(1);
+    expect(body.data.data[0].employee.fullName).toBe("Bob Filter");
+
+    const combined = await list(`?employeeId=${empFinance}&department=FINANCE`);
+    expect(combined.body.data.total).toBe(1);
+    expect(combined.body.data.data[0].employee.fullName).toBe("Alice Filter");
+
+    // A mismatched employee + department combination matches nothing.
+    const mismatched = await list(`?employeeId=${empLabor}&department=FINANCE`);
+    expect(mismatched.body.data.total).toBe(0);
+  });
+
   it("filters by wallet, including payrolls with none", async () => {
     const none = await list("?walletId=none");
     expect(none.body.data.total).toBe(1);

@@ -1,7 +1,7 @@
 import { POST } from "@/app/api/expenses/bulk/route";
 import { db } from "@/lib/db";
 import { companyWalletService } from "@/services/company-wallet.service";
-import { seedUsers, TEST_ADMIN, buildRequest } from "../helpers";
+import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 
@@ -195,5 +195,112 @@ describe("/api/expenses/bulk — create", () => {
       where: { entity: "Expense", details: { in: ["Created expense: Audit One ($10)", "Created expense: Audit Two ($20)"] } },
     });
     expect(logs).toHaveLength(2);
+  });
+});
+
+describe("/api/expenses/bulk — batch wallet efficiency & access scope", () => {
+  it("fails fast when the company wallet cannot cover the batch total (nothing created)", async () => {
+    const wallet = await companyWalletService.create({
+      name: `Short Wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 100,
+      createdBy: TEST_ADMIN.id,
+    });
+    const res = await POST(
+      B({
+        records: [
+          record({ title: "Short Rec 1", amount: 80, walletId: wallet!.id, deductFromWallet: false }),
+          record({ title: "Short Rec 2", amount: 80, walletId: wallet!.id, deductFromWallet: false }),
+        ],
+      })
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.success).toBe(false);
+    expect(body.error).toMatch(/Insufficient balance in wallet/);
+    // Fail fast: no expense rows were written at all.
+    const remaining = await db.expense.count({
+      where: { title: { in: ["Short Rec 1", "Short Rec 2"] } },
+    });
+    expect(remaining).toBe(0);
+  });
+
+  it("rejects referenced employees outside the caller's access scope", async () => {
+    // tokens.employee is owned by the admin; the plain USER cannot see it.
+    const res = await POST(
+      buildRequest("/api/expenses/bulk", {
+        token: tokens.userToken,
+        method: "POST",
+        body: { records: [record({ paidById: tokens.employee.id })] },
+      })
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.success).toBe(false);
+    expect(body.error).toMatch(/access scope/);
+  });
+
+  it("accepts referenced employees the caller can see", async () => {
+    const owned = await db.employee.create({
+      data: {
+        fullName: "Scoped Payer",
+        fatherName: "S",
+        phoneNumber: "0700000001",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        hireDate: new Date(),
+        createdBy: TEST_USER.id,
+      },
+    });
+    const res = await POST(
+      buildRequest("/api/expenses/bulk", {
+        token: tokens.userToken,
+        method: "POST",
+        body: {
+          records: [
+            record({ title: "Scoped Rec", amount: 10, paidById: owned.id, deductFromWallet: false }),
+          ],
+        },
+      })
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.created).toBe(1);
+  });
+
+  it("rejects nonexistent referenced employees before writing anything", async () => {
+    const owned = await db.employee.create({
+      data: {
+        fullName: "Scoped Payer C",
+        fatherName: "S",
+        phoneNumber: "0700000002",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        hireDate: new Date(),
+        createdBy: TEST_USER.id,
+      },
+    });
+    const res = await POST(
+      buildRequest("/api/expenses/bulk", {
+        token: tokens.userToken,
+        method: "POST",
+        body: {
+          records: [
+            record({
+              title: "Bad Ref",
+              amount: 10,
+              paidById: owned.id,
+              paidToId: "nonexistent-employee",
+            }),
+          ],
+        },
+      })
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/access scope/);
+    const written = await db.expense.count({ where: { title: "Bad Ref" } });
+    expect(written).toBe(0);
   });
 });

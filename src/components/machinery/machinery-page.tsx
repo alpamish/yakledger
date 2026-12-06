@@ -11,6 +11,7 @@ import { MachineryDetailModal } from '@/components/machinery/machinery-detail-mo
 import { MachinerySummary } from '@/components/machinery/machinery-summary';
 import { MachineryTimesheetTemplate } from '@/components/machinery/machinery-timesheet-template';
 import { TimesheetFormDialog } from '@/components/machinery/timesheet-form-dialog';
+import { MachineryFinancialReportDialog } from '@/components/machinery/machinery-financial-report-dialog';
 import { MachinerySuppliesTab } from '@/components/machinery/machinery-supplies-tab';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { contractorsApi, machineryApi } from '@/services/contractor-api';
@@ -49,6 +50,9 @@ export function MachineryPage() {
   const [timesheetMachinery, setTimesheetMachinery] = useState<Machinery | null>(null);
   const [timesheetContractor, setTimesheetContractor] = useState<Contractor | null>(null);
   const [timesheetLoading, setTimesheetLoading] = useState(false);
+
+  // Per-machine financial report dialog
+  const [reportMachinery, setReportMachinery] = useState<Machinery | null>(null);
 
   // Timesheet templates
   const [farsiTemplateOpen, setFarsiTemplateOpen] = useState(false);
@@ -139,6 +143,11 @@ export function MachineryPage() {
     setTimesheetDialogOpen(true);
   }, []);
 
+  const handleFinancialReport = useCallback((m: Machinery) => {
+    if (!hasPermission('reports:generatePdf')) return;
+    setReportMachinery(m);
+  }, [hasPermission]);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -189,6 +198,9 @@ export function MachineryPage() {
               <MachineryTable
                 onViewDetail={handleViewDetail}
                 onTimesheet={handleTimesheetForm}
+                onFinancialReport={
+                  hasPermission('reports:generatePdf') ? handleFinancialReport : undefined
+                }
                 onEdit={handleEdit}
                 onDelete={handleDelete}
                 onBulkFarsiTimesheet={handleBulkFarsiTimesheet}
@@ -266,6 +278,10 @@ export function MachineryPage() {
         machinery={detailMachinery}
         canCreate={canCreate('machinery')}
         canEdit={canEdit('machinery')}
+        canViewTimesheets={hasPermission('timesheets:view')}
+        onFinancialReport={
+          hasPermission('reports:generatePdf') ? handleFinancialReport : undefined
+        }
         onChanged={handleDetailChanged}
       />
 
@@ -290,6 +306,13 @@ export function MachineryPage() {
         onOpenChange={setTimesheetDialogOpen}
         machinery={timesheetMachinery}
         contractor={timesheetContractor}
+      />
+
+      {/* Per-machine Financial Report Dialog */}
+      <MachineryFinancialReportDialog
+        open={!!reportMachinery}
+        onOpenChange={(open) => { if (!open) setReportMachinery(null); }}
+        machinery={reportMachinery}
       />
     </div>
   );

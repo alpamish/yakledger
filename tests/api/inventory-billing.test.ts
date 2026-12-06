@@ -17,6 +17,7 @@ import { toMinor } from "@/lib/money";
  */
 
 let adminToken = "";
+let userToken = "";
 let adminId = "";
 let categoryId = "";
 let uomId = "";
@@ -109,6 +110,7 @@ async function issue(
 beforeAll(async () => {
   const seeded = await seedUsers();
   adminToken = seeded.adminToken;
+  userToken = seeded.userToken;
   adminId = seeded.admin.id;
 
   const uom = await db.unitOfMeasure.create({
@@ -424,5 +426,67 @@ describe("GET /api/inventory/valuation", () => {
   it("requires authentication", async () => {
     const res = await GET_VALUATION(buildRequest("/api/inventory/valuation"));
     expect(res.status).toBe(401);
+  });
+});
+
+describe("machinery supplies — direct contractor recipient", () => {
+  it("issues directly to a contractor and queues a pending settlement", async () => {
+    const item = await createItemDirect({
+      isBillable: true,
+      purchasePriceMinor: toMinor(10),
+      salePriceMinor: toMinor(18),
+      defaultSettlementMethod: "DEDUCT_FROM_CONTRACTOR",
+    });
+    const wh = await createWarehouse("Direct sale store");
+    await stock(item.id, wh.id, 10, toMinor(10));
+
+    const res = await issue(item.id, wh.id, 2, {
+      machineryId: null,
+      contractorId,
+    });
+    expect(res.status).toBe(201);
+    const { data } = await res.json();
+
+    expect(data.machineryId).toBeNull();
+    expect(data.contractorId).toBe(contractorId);
+    expect(data.settlementStatus).toBe("PENDING");
+    // Charged at the sale price, frozen at issue time.
+    expect(data.billingAmountMinor).toBe(2 * toMinor(18));
+
+    const settlement = await db.supplySettlement.findUnique({
+      where: { machinerySupplyId: data.id },
+    });
+    expect(settlement?.contractorId).toBe(contractorId);
+    expect(settlement?.machineryId).toBeNull();
+    expect(settlement?.amountMinor).toBe(2 * toMinor(18));
+  });
+
+  it("requires machinerySupplies:create (inventory issue alone is not enough)", async () => {
+    const item = await createItemDirect({
+      isBillable: true,
+      purchasePriceMinor: toMinor(10),
+      salePriceMinor: toMinor(18),
+      defaultSettlementMethod: "DEDUCT_FROM_CONTRACTOR",
+    });
+    const wh = await createWarehouse("Permission store");
+    await stock(item.id, wh.id, 5, toMinor(10));
+
+    // USER holds inventory:issue + machinerySupplies:view, but not create.
+    const res = await CREATE_SUPPLY(
+      buildRequest("/api/machinery-supplies", {
+        token: userToken,
+        method: "POST",
+        body: {
+          itemId: item.id,
+          warehouseId: wh.id,
+          machineryId: machineId,
+          quantity: 1,
+          supplyType: "OIL",
+          purpose: "TOPUP",
+        },
+      })
+    );
+    expect(res.status).toBe(403);
+    expect(await db.machinerySupply.count({ where: { itemId: item.id } })).toBe(0);
   });
 });

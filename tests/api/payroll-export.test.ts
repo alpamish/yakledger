@@ -4,9 +4,39 @@ import { seedUsers, buildRequest, TEST_ADMIN } from "../helpers";
 import { toMinor } from "@/lib/money";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
+let otherEmployeeId: string;
 
 beforeAll(async () => {
   tokens = await seedUsers();
+  const other = await db.employee.create({
+    data: {
+      fullName: "Other Employee",
+      fatherName: "Other",
+      phoneNumber: "0700000099",
+      jobTitle: "Accountant",
+      department: "FINANCE",
+      hireDate: new Date("2026-01-01"),
+      createdBy: TEST_ADMIN.id,
+    },
+  });
+  otherEmployeeId = other.id;
+  await db.payroll.create({
+    data: {
+      employeeId: otherEmployeeId,
+      periodStart: new Date("2026-05-01"),
+      periodEnd: new Date("2026-05-31"),
+      status: "APPROVED",
+      createdById: TEST_ADMIN.id,
+      lines: {
+        create: {
+          employeeId: otherEmployeeId,
+          grossPayMinor: toMinor(40000),
+          netPayableMinor: toMinor(40000),
+          paymentStatus: "UNPAID",
+        },
+      },
+    },
+  });
   await db.payroll.create({
     data: {
       employeeId: tokens.employee.id,
@@ -56,7 +86,7 @@ describe("GET /api/payroll/export", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.success).toBe(true);
-    expect(json.data).toHaveLength(2);
+    expect(json.data).toHaveLength(3);
     expect(json.data[0].employee.fullName).toBe("Test Employee");
     expect(json.data[0].lines[0].grossPayMinor).toBe(toMinor(25000));
   });
@@ -69,8 +99,34 @@ describe("GET /api/payroll/export", () => {
     );
     const json = await res.json();
     expect(json.success).toBe(true);
-    expect(json.data).toHaveLength(1);
-    expect(json.data[0].status).toBe("APPROVED");
+    expect(json.data).toHaveLength(2);
+    expect(json.data.every((p: any) => p.status === "APPROVED")).toBe(true);
+  });
+
+  it("filters JSON to a single employee", async () => {
+    const res = await GET(
+      buildRequest(`/api/payroll/export?format=json&employeeId=${tokens.employee.id}`, {
+        token: tokens.adminToken,
+      })
+    );
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.data).toHaveLength(2);
+    expect(
+      json.data.every((p: any) => p.employee.id === tokens.employee.id)
+    ).toBe(true);
+  });
+
+  it("filters CSV to a single employee", async () => {
+    const res = await GET(
+      buildRequest(`/api/payroll/export?employeeId=${tokens.employee.id}`, {
+        token: tokens.adminToken,
+      })
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain("Test Employee");
+    expect(text).not.toContain("Other Employee");
   });
 
   it("respects department and type filters in JSON mode", async () => {

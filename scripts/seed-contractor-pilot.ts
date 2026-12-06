@@ -31,8 +31,9 @@ const PILOT_NAME = "Pilot Contractor (Demo)";
 async function seed() {
   const existing = await db.contractor.findFirst({ where: { contractorName: PILOT_NAME } });
   if (existing) {
-    console.log(`Pilot contractor already exists (${existing.contractorNumber ?? existing.id}) — nothing to do.`);
-    return;
+    console.log(
+      `Pilot contractor already exists (${existing.contractorNumber ?? existing.id}) — adding any missing demo contracts.`
+    );
   }
 
   const admin =
@@ -47,7 +48,9 @@ async function seed() {
     }));
 
   // Contractor + machinery (plain reference rows — no derived money here).
-  const contractor = await db.contractor.create({
+  const contractor =
+    existing ??
+    (await db.contractor.create({
     data: {
       contractorName: PILOT_NAME,
       fatherName: "Pilot",
@@ -64,10 +67,74 @@ async function seed() {
         },
       },
     },
-  });
+  }));
   const machinery = await db.machinery.findFirstOrThrow({
     where: { assignedContractorId: contractor.id },
   });
+
+  // Demo contracts that only rely on the contractor (idempotent per type —
+  // these run even when the pilot contractor already exists).
+  // BUILDING: monthly progress schedule.
+  const existingBuilding = await db.contractorContract.findFirst({
+    where: { contractorId: contractor.id, contractType: "BUILDING" },
+  });
+  if (!existingBuilding) {
+    await db.$transaction(async (tx) => {
+      const contractNumber = await generateContractNumber(tx);
+      const building = await tx.contractorContract.create({
+        data: {
+          contractNumber,
+          contractorId: contractor.id,
+          title: "Pilot house construction contract",
+          projectName: "Pilot Staff Housing",
+          contractType: "BUILDING",
+          value: 600000,
+          startDate: new Date("2026-03-01"),
+          endDate: new Date("2026-08-31"),
+          paymentCycle: "MONTHLY",
+          cycleAmount: 100000,
+          retentionPercent: 5,
+          status: "ACTIVE",
+          createdBy: admin.id,
+        },
+      });
+      const { syncContractSchedule } = await import("../src/services/contract-schedule.service");
+      await syncContractSchedule(tx, building);
+    });
+  }
+
+  // CAR_LEASE: monthly rent, open-ended with a rolling 12-period schedule.
+  const existingLease = await db.contractorContract.findFirst({
+    where: { contractorId: contractor.id, contractType: "CAR_LEASE" },
+  });
+  if (!existingLease) {
+    await db.$transaction(async (tx) => {
+      const contractNumber = await generateContractNumber(tx);
+      const lease = await tx.contractorContract.create({
+        data: {
+          contractNumber,
+          contractorId: contractor.id,
+          title: "Pilot staff car lease",
+          projectName: "Pilot Fleet",
+          contractType: "CAR_LEASE",
+          value: 300000,
+          startDate: new Date("2026-01-01"),
+          paymentCycle: "MONTHLY",
+          cycleAmount: 25000,
+          retentionPercent: 0,
+          status: "ACTIVE",
+          createdBy: admin.id,
+        },
+      });
+      const { syncContractSchedule } = await import("../src/services/contract-schedule.service");
+      await syncContractSchedule(tx, lease);
+    });
+  }
+
+  // The machinery money trail below (rates, timesheets, claim, advance,
+  // payment, variation) is created exactly once — skip it when the pilot
+  // contractor already exists.
+  if (existing) return;
 
   // Contract with a sequential CON- number (same Sequence table as the API).
   const contract = await db.$transaction(async (tx) => {

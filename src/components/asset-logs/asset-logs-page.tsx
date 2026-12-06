@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { LIVE_REFRESH_POLL_MS } from "@/lib/live-refresh";
 import { useAssetStore } from '@/hooks/use-asset-store';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useLiveRefresh } from '@/hooks/use-live-refresh';
@@ -103,7 +104,7 @@ export function AssetLogsPage() {
     fetchLogStats();
   }, [fetchAssetLogs, fetchLogStats]);
 
-  useLiveRefresh(loadData, 15_000);
+  useLiveRefresh(loadData, LIVE_REFRESH_POLL_MS);
 
   useEffect(() => {
     loadData();

@@ -1,0 +1,299 @@
+//! Expense accrual documents. Creating an expense posts a balanced journal:
+//! Dr expense account / Cr expense payable.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use yl_core::account_role::AccountRole;
+use yl_core::errors::{AppError, AppResult};
+use yl_core::{Currency, MoneyMinor};
+use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
+
+use crate::app::AppState;
+use crate::auth_ext::{require, CurrentUser};
+use crate::routes::journals::ReverseJournal;
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Expense {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub expense_no: String,
+    pub expense_date: NaiveDate,
+    pub expense_account_id: Uuid,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub payee_type: Option<String>,
+    pub payee_id: Option<Uuid>,
+    pub description: String,
+    pub status: String,
+    pub journal_id: Option<Uuid>,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub posted_at: Option<DateTime<Utc>>,
+    pub version: i32,
+}
+
+const EXPENSE_COLUMNS: &str = "id, company_id, expense_no, expense_date, expense_account_id, \
+    amount_minor, currency, project_id, cost_center_id, payee_type, payee_id, description, \
+    status, journal_id, created_by, created_at, posted_at, version";
+
+#[derive(Debug, Deserialize)]
+pub struct CreateExpense {
+    pub expense_date: Option<NaiveDate>,
+    pub account_code: Option<String>,
+    pub account_id: Option<Uuid>,
+    pub amount_minor: i64,
+    pub currency: Option<String>,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub payee_type: Option<String>,
+    pub payee_id: Option<Uuid>,
+    pub description: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExpenseQuery {
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub project_id: Option<Uuid>,
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+}
+
+fn parse_party(party_type: Option<String>, party_id: Option<Uuid>) -> AppResult<Option<PartyRef>> {
+    let Some(kind) = party_type.filter(|k| !k.trim().is_empty()) else {
+        return Ok(None);
+    };
+    // Suppliers/employees are not yet first-class tables in Phase 3. A payee
+    // type without an id is stored on the document but cannot tag GL lines.
+    let Some(id) = party_id else {
+        return Ok(None);
+    };
+    Ok(Some(match kind.trim().to_ascii_uppercase().as_str() {
+        "CONTRACTOR" => PartyRef::Contractor(id),
+        "EMPLOYEE" => PartyRef::Employee(id),
+        "SUPPLIER" => PartyRef::Supplier(id),
+        "CLIENT" => PartyRef::Client(id),
+        "OTHER" => PartyRef::Other(id),
+        other => return Err(AppError::Validation(format!("unknown payee_type {other}"))),
+    }))
+}
+
+pub async fn create_expense(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateExpense>,
+) -> AppResult<(StatusCode, Json<Expense>)> {
+    require(&user.0, "expenses:manage")?;
+
+    if payload.amount_minor <= 0 {
+        return Err(AppError::Validation("amount_minor must be positive".to_string()));
+    }
+    if payload.project_id.is_none() && payload.cost_center_id.is_none() {
+        return Err(AppError::MissingDimension);
+    }
+
+    let party = parse_party(payload.payee_type.clone(), payload.payee_id)?;
+    let currency = payload
+        .currency
+        .as_deref()
+        .and_then(Currency::from_code)
+        .unwrap_or(Currency::AFN);
+    let expense_date = payload.expense_date.unwrap_or_else(|| Utc::now().date_naive());
+
+    let mut tx = state.pool.begin().await?;
+
+    let account = match (payload.account_code.as_deref(), payload.account_id) {
+        (Some(code), None) => {
+            yl_accounting::accounts::by_code(&mut tx, user.0.company_id, code).await?
+        }
+        (None, Some(id)) => yl_accounting::accounts::by_id(&mut tx, user.0.company_id, id).await?,
+        _ => {
+            return Err(AppError::Validation(
+                "provide exactly one of account_code or account_id".to_string(),
+            ));
+        }
+    };
+    yl_accounting::accounts::validate_account(&account, user.0.company_id)?;
+
+    let expense_no =
+        yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "expense", "EXP-", 6)
+            .await?;
+
+    let expense = sqlx::query_as::<_, Expense>(&format!(
+        "INSERT INTO expenses.expense \
+            (company_id, expense_no, expense_date, expense_account_id, amount_minor, \
+             currency, project_id, cost_center_id, payee_type, payee_id, description, \
+             status, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'DRAFT', $12) \
+         RETURNING {EXPENSE_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(&expense_no)
+    .bind(expense_date)
+    .bind(account.id)
+    .bind(payload.amount_minor)
+    .bind(currency.code())
+    .bind(payload.project_id)
+    .bind(payload.cost_center_id)
+    .bind(payload.payee_type.as_deref().map(|s| s.to_ascii_uppercase()))
+    .bind(payload.payee_id)
+    .bind(&payload.description)
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let amount = MoneyMinor(payload.amount_minor);
+    let dimensions = (payload.project_id, payload.cost_center_id);
+    let lines = vec![
+        JournalLineCommand::debit_account(account.id, amount)
+            .with_dimensions(dimensions.0, dimensions.1)
+            .with_party(party.clone())
+            .with_description(payload.description.clone()),
+        JournalLineCommand::credit(AccountRole::ExpensePayable, amount)
+            .with_dimensions(dimensions.0, dimensions.1)
+            .with_party(party)
+            .with_description(payload.description.clone()),
+    ];
+
+    let cmd = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Expense,
+        posting_date: expense_date,
+        source_type: "EXPENSE".to_string(),
+        source_id: expense.id,
+        reversal_of_id: None,
+        description: format!("Expense {} — {}", expense.expense_no, payload.description),
+        currency,
+        lines,
+    };
+
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
+
+    let expense = sqlx::query_as::<_, Expense>(&format!(
+        "UPDATE expenses.expense \
+         SET status = 'POSTED', journal_id = $3, posted_at = now(), version = version + 1 \
+         WHERE company_id = $1 AND id = $2 \
+         RETURNING {EXPENSE_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(expense.id)
+    .bind(journal.entry.id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(expense)))
+}
+
+pub async fn list_expenses(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<ExpenseQuery>,
+) -> AppResult<Json<Vec<Expense>>> {
+    require(&user.0, "expenses:view")?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+
+    let rows = sqlx::query_as::<_, Expense>(&format!(
+        "SELECT {EXPENSE_COLUMNS} FROM expenses.expense \
+         WHERE company_id = $1 \
+           AND ($2::date IS NULL OR expense_date >= $2) \
+           AND ($3::date IS NULL OR expense_date <= $3) \
+           AND ($4::uuid IS NULL OR project_id = $4) \
+           AND ($5::text IS NULL OR status = $5) \
+         ORDER BY expense_date DESC, expense_no DESC \
+         LIMIT $6"
+    ))
+    .bind(user.0.company_id)
+    .bind(query.from)
+    .bind(query.to)
+    .bind(query.project_id)
+    .bind(query.status)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(rows))
+}
+
+pub async fn get_expense(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(expense_id): Path<Uuid>,
+) -> AppResult<Json<Expense>> {
+    require(&user.0, "expenses:view")?;
+    let expense = sqlx::query_as::<_, Expense>(&format!(
+        "SELECT {EXPENSE_COLUMNS} FROM expenses.expense WHERE company_id = $1 AND id = $2"
+    ))
+    .bind(user.0.company_id)
+    .bind(expense_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("expense {expense_id}")))?;
+    Ok(Json(expense))
+}
+
+pub async fn reverse_expense(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(expense_id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<Expense>> {
+    require(&user.0, "expenses:manage")?;
+
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+
+    let mut tx = state.pool.begin().await?;
+
+    let expense = sqlx::query_as::<_, Expense>(&format!(
+        "SELECT {EXPENSE_COLUMNS} FROM expenses.expense \
+         WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(expense_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("expense {expense_id}")))?;
+
+    if expense.status != "POSTED" {
+        return Err(AppError::Conflict(format!(
+            "expense {} is {} and cannot be reversed",
+            expense.expense_no, expense.status
+        )));
+    }
+    let journal_id = expense
+        .journal_id
+        .ok_or_else(|| AppError::Conflict("expense has no journal".to_string()))?;
+
+    yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        &reason,
+    )
+    .await?;
+
+    let expense = sqlx::query_as::<_, Expense>(&format!(
+        "UPDATE expenses.expense \
+         SET status = 'REVERSED', version = version + 1 \
+         WHERE company_id = $1 AND id = $2 \
+         RETURNING {EXPENSE_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(expense_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(expense))
+}

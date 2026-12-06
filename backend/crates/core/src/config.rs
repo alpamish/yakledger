@@ -1,0 +1,159 @@
+//! Application configuration. Loaded from environment at startup.
+//! Missing required secrets cause a fail-fast error — no fallback secrets.
+
+use serde::Deserialize;
+use std::env;
+use std::time::Duration;
+use tracing::info;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Config {
+    pub environment: Environment,
+    pub database_url: String,
+    pub database_max_connections: u32,
+    pub bind_addr: String,
+    pub public_base_url: String,
+    pub session_cookie_name: String,
+    pub session_ttl: Duration,
+    pub refresh_token_ttl: Duration,
+    pub cookie_secure: bool,
+    pub jwt_access_ttl: Duration,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub enum Environment {
+    Development,
+    Staging,
+    Production,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self::Development
+    }
+}
+
+impl Config {
+    pub fn load() -> anyhow::Result<Self> {
+        // Load a local `.env` if present, without overriding real env vars.
+        // Production injects real env vars; this exists for developer ergonomics.
+        load_dotenv();
+
+        let environment = match env::var("YL_ENV").unwrap_or_default().as_str() {
+            "staging" => Environment::Staging,
+            "prod" | "production" => Environment::Production,
+            _ => Environment::Development,
+        };
+
+        let database_url =
+            env::var("DATABASE_URL").unwrap_or_else(|_| "postgresql://yl:yl@localhost:5432/yl".to_string());
+        let database_max_connections: u32 = env::var("YL_DB_MAX_CONNECTIONS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10);
+        let bind_addr = env::var("YL_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+        let public_base_url = env::var("PUBLIC_BASE_URL")
+            .unwrap_or_else(|_| "http://localhost:8080".to_string());
+        let session_cookie_name =
+            env::var("YL_SESSION_COOKIE").unwrap_or_else(|_| "yl_at".to_string());
+        let session_ttl = parse_secs(env::var("YL_SESSION_TTL").ok().as_deref(), 15 * 60);
+        let refresh_token_ttl =
+            parse_secs(env::var("YL_REFRESH_TTL").ok().as_deref(), 30 * 24 * 60 * 60);
+        let cookie_secure =
+            env::var("YL_COOKIE_SECURE").map(|v| v == "1" || v == "true").unwrap_or(false);
+        let jwt_access_ttl = parse_secs(env::var("YL_JWT_ACCESS_TTL").ok().as_deref(), 15 * 60);
+
+        let config = Self {
+            environment,
+            database_url,
+            database_max_connections,
+            bind_addr,
+            public_base_url,
+            session_cookie_name,
+            session_ttl,
+            refresh_token_ttl,
+            cookie_secure,
+            jwt_access_ttl,
+        };
+
+        config.validate()?;
+        info!(
+            "configuration loaded: env={:?} bind={} database_pooled={}",
+            config.environment,
+            config.bind_addr,
+            config.database_max_connections > 0
+        );
+        Ok(config)
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        if self.database_url.is_empty() {
+            anyhow::bail!("DATABASE_URL is required");
+        }
+        if self.public_base_url.is_empty() {
+            anyhow::bail!("PUBLIC_BASE_URL is required");
+        }
+        if self.session_ttl == Duration::ZERO {
+            anyhow::bail!("YL_SESSION_TTL must be > 0");
+        }
+        if self.jwt_access_ttl == Duration::ZERO {
+            anyhow::bail!("YL_JWT_ACCESS_TTL must be > 0");
+        }
+        Ok(())
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            environment: Environment::Development,
+            database_url: "postgresql://yl:yl@localhost:5432/yl".to_string(),
+            database_max_connections: 10,
+            bind_addr: "0.0.0.0:8080".to_string(),
+            public_base_url: "http://localhost:8080".to_string(),
+            session_cookie_name: "yl_at".to_string(),
+            session_ttl: Duration::from_secs(15 * 60),
+            refresh_token_ttl: Duration::from_secs(30 * 24 * 60 * 60),
+            cookie_secure: false,
+            jwt_access_ttl: Duration::from_secs(15 * 60),
+        }
+    }
+}
+
+fn parse_secs(value: Option<&str>, default_secs: u64) -> Duration {
+    value
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(Duration::from_secs)
+        .unwrap_or(Duration::from_secs(default_secs))
+}
+
+/// Minimal `.env` loader (no external crate). Looks in the current directory
+/// and the workspace's `backend/` directory. Existing env vars win.
+fn load_dotenv() {
+    let candidates = [".env", "../.env", "backend/.env", "../../.env"];
+    for path in candidates {
+        let Ok(contents) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        for raw in contents.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            let value = value
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'');
+            if !key.is_empty() && std::env::var_os(key).is_none() {
+                // SAFETY: called once during single-threaded startup, before
+                // any worker threads read the environment.
+                unsafe { std::env::set_var(key, value) };
+            }
+        }
+        break;
+    }
+}

@@ -113,13 +113,19 @@ export async function GET(request: NextRequest) {
         { status: 400 }
       );
     }
-    const { itemId, warehouseId, type, status, search, page, pageSize } = filter.data;
+    const { itemId, warehouseId, type, status, search, from, to, page, pageSize } = filter.data;
 
     const where: Prisma.StockTransactionWhereInput = {};
     if (itemId) where.itemId = itemId;
     if (warehouseId) where.warehouseId = warehouseId;
     if (type) where.type = type;
     if (status) where.status = status;
+    if (from || to) {
+      where.postedAt = {
+        ...(from ? { gte: new Date(from.length === 10 ? `${from}T00:00:00` : from) } : {}),
+        ...(to ? { lte: new Date(to.length === 10 ? `${to}T23:59:59.999` : to) } : {}),
+      };
+    }
     if (search) {
       where.OR = [
         { txnNumber: { contains: search } },

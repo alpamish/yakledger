@@ -1,21 +1,42 @@
 // Client-side types for the contract subsystem (mirror the API payloads).
+// The type taxonomy lives in @/lib/contract-types (single source of truth
+// shared with the server-side Zod validation) — re-exported here.
 import type { PaginatedResponse } from "@/types/expense";
+import {
+  CONTRACT_TYPE_VALUES,
+  CONTRACT_TYPE_LABELS,
+  CONTRACT_TYPE_META,
+  CONTRACT_TYPE_GROUPS,
+  CONTRACT_TYPE_GROUP_LABELS,
+  PAYMENT_CYCLES,
+  PAYMENT_CYCLE_LABELS,
+  type ContractTypeValue,
+  type ContractTypeGroup,
+  type ContractBillingMode,
+  type PaymentCycleValue,
+  type ContractTypeMeta,
+} from "@/lib/contract-types";
 
-export const CONTRACT_TYPE_VALUES = [
-  "MACHINERY_HIRE",
-  "TRANSPORTATION",
-  "LABOR",
-  "MATERIAL_SUPPLY",
-  "MIXED",
-] as const;
-export type ContractType = (typeof CONTRACT_TYPE_VALUES)[number];
+export {
+  CONTRACT_TYPE_VALUES,
+  CONTRACT_TYPE_LABELS,
+  CONTRACT_TYPE_META,
+  CONTRACT_TYPE_GROUPS,
+  CONTRACT_TYPE_GROUP_LABELS,
+  PAYMENT_CYCLES,
+  PAYMENT_CYCLE_LABELS,
+  getContractTypeMeta,
+  allowsManualClaimLines,
+  contractTypesInGroup,
+} from "@/lib/contract-types";
 
-export const CONTRACT_TYPE_LABELS: Record<ContractType, string> = {
-  MACHINERY_HIRE: "Machinery Hire",
-  TRANSPORTATION: "Transportation",
-  LABOR: "Labor",
-  MATERIAL_SUPPLY: "Material Supply",
-  MIXED: "Mixed",
+export type ContractType = ContractTypeValue;
+export type {
+  ContractTypeValue,
+  ContractTypeGroup,
+  ContractBillingMode,
+  PaymentCycleValue,
+  ContractTypeMeta,
 };
 
 export const CONTRACT_STATUSES = [
@@ -101,6 +122,8 @@ export interface ContractorContract {
   startDate: string;
   endDate: string | null;
   paymentTerms: string | null;
+  paymentCycle: PaymentCycleValue;
+  cycleAmount: number | null;
   retentionPercent: number;
   advanceAllowed: boolean;
   workHoursPerDay: number;
@@ -124,7 +147,19 @@ export interface ContractorContract {
   };
   rates?: ContractRate[];
   variations?: ContractVariation[];
-  _count?: { rates: number; variations: number; timesheets: number };
+  scheduleItems?: ContractScheduleItem[];
+  _count?: { rates: number; variations: number; timesheets: number; scheduleItems?: number };
+}
+
+export interface ContractScheduleItem {
+  id: string;
+  contractId: string;
+  dueDate: string;
+  periodLabel: string;
+  amount: number;
+  claimId: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ContractFormData {
@@ -136,6 +171,8 @@ export interface ContractFormData {
   startDate: string;
   endDate?: string | null;
   paymentTerms?: string | null;
+  paymentCycle?: PaymentCycleValue;
+  cycleAmount?: number | null;
   retentionPercent: number;
   advanceAllowed: boolean;
   workHoursPerDay: number;

@@ -73,17 +73,19 @@ import {
   CheckSquare,
   Square,
   FileText,
+  Printer,
 } from 'lucide-react';
 
 interface MachineryTableProps {
   onViewDetail: (machinery: Machinery) => void;
   onTimesheet: (machinery: Machinery) => void;
+  onFinancialReport?: (machinery: Machinery) => void;
   onEdit: (machinery: Machinery) => void;
   onDelete: (machinery: Machinery) => void;
   onBulkFarsiTimesheet?: (ids: string[]) => void;
 }
 
-export function MachineryTable({ onViewDetail, onTimesheet, onEdit, onDelete, onBulkFarsiTimesheet }: MachineryTableProps) {
+export function MachineryTable({ onViewDetail, onTimesheet, onFinancialReport, onEdit, onDelete, onBulkFarsiTimesheet }: MachineryTableProps) {
   const { canEdit, canDelete } = usePermissions();
   const machinery = useMachineryStore((s) => s.machinery);
   const selectedIds = useMachineryStore((s) => s.selectedIds);
@@ -296,6 +298,12 @@ export function MachineryTable({ onViewDetail, onTimesheet, onEdit, onDelete, on
                 <FileText className="mr-2 h-4 w-4 text-emerald-600" />
                 Timesheet Form
               </DropdownMenuItem>
+              {onFinancialReport && (
+                <DropdownMenuItem onClick={() => onFinancialReport(row.original)}>
+                  <Printer className="mr-2 h-4 w-4 text-emerald-600" />
+                  Financial Report
+                </DropdownMenuItem>
+              )}
               {canEdit('machinery') && (
                 <DropdownMenuItem onClick={() => onEdit(row.original)}>
                   <Pencil className="mr-2 h-4 w-4" />
@@ -321,7 +329,7 @@ export function MachineryTable({ onViewDetail, onTimesheet, onEdit, onDelete, on
         size: 50,
       },
     ],
-    [machinery, selectedIds, toggleSelect, selectAll, clearSelection, onViewDetail, onTimesheet, onEdit, onDelete, canEdit, canDelete]
+    [machinery, selectedIds, toggleSelect, selectAll, clearSelection, onViewDetail, onTimesheet, onFinancialReport, onEdit, onDelete, canEdit, canDelete]
   );
 
   const table = useReactTable({

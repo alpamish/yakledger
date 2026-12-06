@@ -1,0 +1,768 @@
+//! Payments: cash/bank/wallet movements that settle expense payables, contractor
+//! claims, and other targets. Each posted payment produces exactly one journal.
+//!
+//! A payment may be funded from cash/bank (`cash_account_code`) or from a
+//! company wallet (`wallet_id`). Wallet payments credit the wallet's GL
+//! account; a `PERSONAL` wallet is a liability, so paying from it increases the
+//! amount the company owes the holder until it is reimbursed.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use yl_core::account_role::AccountRole;
+use yl_core::errors::{AppError, AppResult};
+use yl_core::{Currency, MoneyMinor};
+use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
+
+use crate::app::AppState;
+use crate::auth_ext::{require, CurrentUser};
+use crate::routes::journals::ReverseJournal;
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Payment {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub payment_no: String,
+    pub direction: String,
+    pub party_type: Option<String>,
+    pub party_id: Option<Uuid>,
+    pub payment_date: NaiveDate,
+    pub cash_account_id: Uuid,
+    pub wallet_id: Option<Uuid>,
+    pub total_minor: i64,
+    pub unallocated_minor: i64,
+    pub currency: String,
+    pub method: String,
+    pub reference: Option<String>,
+    pub status: String,
+    pub journal_id: Option<Uuid>,
+    pub idempotency_key: Option<String>,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub posted_at: Option<DateTime<Utc>>,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct PaymentAllocation {
+    pub id: Uuid,
+    pub payment_id: Uuid,
+    pub target_type: String,
+    pub target_id: Uuid,
+    pub amount_minor: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PaymentWithAllocations {
+    #[serde(flatten)]
+    pub payment: Payment,
+    pub allocations: Vec<PaymentAllocation>,
+}
+
+const PAYMENT_COLUMNS: &str = "id, company_id, payment_no, direction, party_type, party_id, \
+    payment_date, cash_account_id, wallet_id, total_minor, unallocated_minor, currency, method, \
+    reference, status, journal_id, idempotency_key, created_by, created_at, posted_at, version";
+
+#[derive(Debug, Deserialize)]
+pub struct AllocationRequest {
+    pub target_type: String,
+    pub target_id: Uuid,
+    pub amount_minor: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreatePayment {
+    pub direction: Option<String>,
+    pub party_type: Option<String>,
+    pub party_id: Option<Uuid>,
+    pub payment_date: Option<NaiveDate>,
+    pub cash_account_code: Option<String>,
+    /// When set, the payment is funded from this wallet instead of cash/bank.
+    pub wallet_id: Option<Uuid>,
+    pub total_minor: i64,
+    pub unallocated_minor: Option<i64>,
+    pub currency: Option<String>,
+    pub method: Option<String>,
+    pub reference: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub description: Option<String>,
+    pub allocations: Vec<AllocationRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PaymentQuery {
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub party_type: Option<String>,
+    pub party_id: Option<Uuid>,
+    pub status: Option<String>,
+    pub wallet_id: Option<Uuid>,
+    pub limit: Option<i64>,
+}
+
+fn parse_party(party_type: Option<&str>, party_id: Option<Uuid>) -> AppResult<Option<PartyRef>> {
+    let Some(kind) = party_type.filter(|k| !k.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let id = party_id
+        .ok_or_else(|| AppError::Validation("party_id is required when party_type is set".into()))?;
+    Ok(Some(match kind.trim().to_ascii_uppercase().as_str() {
+        "CONTRACTOR" => PartyRef::Contractor(id),
+        "EMPLOYEE" => PartyRef::Employee(id),
+        "SUPPLIER" => PartyRef::Supplier(id),
+        "CLIENT" => PartyRef::Client(id),
+        "OTHER" => PartyRef::Other(id),
+        other => return Err(AppError::Validation(format!("unknown party_type {other}"))),
+    }))
+}
+
+fn payment_debit_role(party_type: Option<&str>) -> AccountRole {
+    match party_type.map(|p| p.to_ascii_uppercase()).as_deref() {
+        Some("CONTRACTOR") => AccountRole::AccountsPayableContractor,
+        Some("SUPPLIER") => AccountRole::AccountsPayableSupplier,
+        _ => AccountRole::ExpensePayable,
+    }
+}
+
+async fn allocations_for(
+    conn: &mut PgConnection,
+    payment_id: Uuid,
+) -> AppResult<Vec<PaymentAllocation>> {
+    let rows = sqlx::query_as::<_, PaymentAllocation>(
+        r#"
+        SELECT id, payment_id, target_type, target_id, amount_minor
+        FROM payments.payment_allocation
+        WHERE payment_id = $1
+        ORDER BY id
+        "#,
+    )
+    .bind(payment_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows)
+}
+
+async fn payment_with_allocations(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    payment_id: Uuid,
+) -> AppResult<PaymentWithAllocations> {
+    let payment = sqlx::query_as::<_, Payment>(&format!(
+        "SELECT {PAYMENT_COLUMNS} FROM payments.payment WHERE company_id = $1 AND id = $2"
+    ))
+    .bind(company_id)
+    .bind(payment_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("payment {payment_id}")))?;
+    let allocations = allocations_for(conn, payment_id).await?;
+    Ok(PaymentWithAllocations { payment, allocations })
+}
+
+/// Wallet GL account balance (debit − credit) as of now.
+async fn wallet_balance(conn: &mut PgConnection, account_id: Uuid) -> AppResult<i64> {
+    let value = sqlx::query_scalar::<_, Option<i64>>(
+        r#"
+        SELECT COALESCE(SUM(CASE WHEN a.normal_balance = 'CREDIT'
+                                 THEN jl.credit_minor - jl.debit_minor
+                                 ELSE jl.debit_minor - jl.credit_minor END), 0)::bigint
+        FROM accounting.journal_line jl
+        JOIN accounting.journal_entry je ON je.id = jl.journal_id
+        JOIN accounting.account a ON a.id = jl.account_id
+        WHERE jl.account_id = $1 AND je.status IN ('POSTED','REVERSED')
+        "#,
+    )
+    .bind(account_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(value.unwrap_or(0))
+}
+
+/// Resolve the payment's funding account. Returns
+/// `(account_id, wallet_type_option, wallet_name_option)`.
+async fn resolve_funding(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    wallet_id: Option<Uuid>,
+    cash_code: &str,
+) -> AppResult<(Uuid, Option<String>, Option<String>)> {
+    if let Some(wallet_id) = wallet_id {
+        let wallet = sqlx::query_as::<_, (Uuid, String, String, String)>(
+            "SELECT account_id, wallet_type, status, name FROM wallets.wallet \
+             WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(company_id)
+        .bind(wallet_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("wallet {wallet_id}")))?;
+        if wallet.2 != "ACTIVE" {
+            return Err(AppError::Conflict(format!("wallet {} is {}", wallet.3, wallet.2)));
+        }
+        Ok((wallet.0, Some(wallet.1), Some(wallet.3)))
+    } else {
+        let account = yl_accounting::accounts::by_code(&mut *conn, company_id, cash_code).await?;
+        yl_accounting::accounts::validate_account(&account, company_id)?;
+        Ok((account.id, None, None))
+    }
+}
+
+pub async fn create_payment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreatePayment>,
+) -> AppResult<(StatusCode, Json<PaymentWithAllocations>)> {
+    require(&user.0, "payments:manage")?;
+
+    if payload.total_minor <= 0 {
+        return Err(AppError::Validation("total_minor must be positive".to_string()));
+    }
+    let unallocated = payload.unallocated_minor.unwrap_or(0);
+    if unallocated < 0 || unallocated > payload.total_minor {
+        return Err(AppError::Validation("invalid unallocated_minor".to_string()));
+    }
+    let allocation_total = payload
+        .allocations
+        .iter()
+        .try_fold(0i64, |acc, a| acc.checked_add(a.amount_minor))
+        .ok_or_else(|| AppError::Validation("allocation total overflow".to_string()))?;
+    if allocation_total + unallocated != payload.total_minor {
+        return Err(AppError::Validation(
+            "allocations + unallocated_minor must equal total_minor".to_string(),
+        ));
+    }
+    for allocation in &payload.allocations {
+        if allocation.amount_minor <= 0 {
+            return Err(AppError::Validation(
+                "allocation amounts must be positive".to_string(),
+            ));
+        }
+    }
+
+    let direction = payload
+        .direction
+        .clone()
+        .unwrap_or_else(|| "PAY".to_string())
+        .to_ascii_uppercase();
+    if !matches!(direction.as_str(), "PAY" | "RECEIVE" | "TRANSFER") {
+        return Err(AppError::Validation(format!("unknown direction {direction}")));
+    }
+
+    let mut party = parse_party(payload.party_type.as_deref(), payload.party_id)?;
+    let mut debit_role = payment_debit_role(payload.party_type.as_deref());
+    let currency = payload
+        .currency
+        .as_deref()
+        .and_then(Currency::from_code)
+        .unwrap_or(Currency::AFN);
+    let payment_date = payload.payment_date.unwrap_or_else(|| Utc::now().date_naive());
+    let cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
+    let amount = MoneyMinor(payload.total_minor);
+
+    let mut tx = state.pool.begin().await?;
+
+    // Idempotent replay: return the already-created payment.
+    if let Some(key) = payload.idempotency_key.as_deref() {
+        if let Some(existing_id) = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM payments.payment WHERE company_id = $1 AND idempotency_key = $2",
+        )
+        .bind(user.0.company_id)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            let existing =
+                payment_with_allocations(&mut tx, user.0.company_id, existing_id).await?;
+            tx.commit().await?;
+            return Ok((StatusCode::OK, Json(existing)));
+        }
+    }
+
+    let (funding_account_id, wallet_type, wallet_name) =
+        resolve_funding(&mut tx, user.0.company_id, payload.wallet_id, cash_code).await?;
+
+    if wallet_type.as_deref() == Some("CUSTODIAL") {
+        let balance = wallet_balance(&mut tx, funding_account_id).await?;
+        if balance < amount.0 {
+            return Err(AppError::Conflict(format!(
+                "wallet {} has insufficient funds ({} < {})",
+                wallet_name.unwrap_or_default(),
+                balance,
+                amount.0
+            )));
+        }
+    }
+
+    // Validate allocation targets and infer dimensions when not supplied.
+    let mut dimensions = (payload.project_id, payload.cost_center_id);
+    for allocation in &payload.allocations {
+        let target = allocation.target_type.trim().to_ascii_uppercase();
+        match target.as_str() {
+            "EXPENSE" => {
+                let (project_id, cost_center_id, status) = sqlx::query_as::<
+                    _,
+                    (Option<Uuid>, Option<Uuid>, String),
+                >(
+                    r#"
+                    SELECT project_id, cost_center_id, status
+                    FROM expenses.expense
+                    WHERE company_id = $1 AND id = $2
+                    "#,
+                )
+                .bind(user.0.company_id)
+                .bind(allocation.target_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("expense {}", allocation.target_id)))?;
+                if status != "POSTED" {
+                    return Err(AppError::Conflict(format!(
+                        "expense {} is not posted",
+                        allocation.target_id
+                    )));
+                }
+                if dimensions.0.is_none() && dimensions.1.is_none() {
+                    dimensions = (project_id, cost_center_id);
+                }
+            }
+            "CLAIM" => {
+                let (status, contractor_id, project_id, cost_center_id, net_minor, paid_minor) =
+                    sqlx::query_as::<_, (String, Uuid, Uuid, Option<Uuid>, i64, i64)>(
+                        r#"
+                        SELECT status, contractor_id, project_id, cost_center_id,
+                               net_minor, paid_minor
+                        FROM contractors.claim
+                        WHERE company_id = $1 AND id = $2
+                        FOR UPDATE
+                        "#,
+                    )
+                    .bind(user.0.company_id)
+                    .bind(allocation.target_id)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound(format!("claim {}", allocation.target_id)))?;
+                if status != "POSTED" {
+                    return Err(AppError::Conflict(format!(
+                        "claim {} is not posted",
+                        allocation.target_id
+                    )));
+                }
+                let outstanding = net_minor - paid_minor;
+                if allocation.amount_minor > outstanding {
+                    return Err(AppError::Validation(format!(
+                        "claim {} payment exceeds outstanding ({})",
+                        allocation.target_id, outstanding
+                    )));
+                }
+                if dimensions.0.is_none() && dimensions.1.is_none() {
+                    dimensions = (Some(project_id), cost_center_id);
+                }
+                // Claim payments settle contractor payable.
+                debit_role = AccountRole::AccountsPayableContractor;
+                if party.is_none() {
+                    party = Some(PartyRef::Contractor(contractor_id));
+                }
+            }
+            "PAYROLL" => {
+                let status = sqlx::query_scalar::<_, String>(
+                    "SELECT status FROM payroll.payroll_run WHERE company_id = $1 AND id = $2 FOR UPDATE",
+                )
+                .bind(user.0.company_id)
+                .bind(allocation.target_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("payroll run {}", allocation.target_id)))?;
+                if status != "POSTED" {
+                    return Err(AppError::Conflict(format!(
+                        "payroll run {} is not posted",
+                        allocation.target_id
+                    )));
+                }
+                debit_role = AccountRole::SalaryPayable;
+            }
+            "INVOICE" => {
+                let (status, supplier_id, total_minor, paid_minor) =
+                    sqlx::query_as::<_, (String, Uuid, i64, i64)>(
+                        r#"
+                        SELECT status, supplier_id, total_minor, paid_minor
+                        FROM procurement.supplier_invoice
+                        WHERE company_id = $1 AND id = $2
+                        FOR UPDATE
+                        "#,
+                    )
+                    .bind(user.0.company_id)
+                    .bind(allocation.target_id)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::NotFound(format!("supplier invoice {}", allocation.target_id))
+                    })?;
+                if status != "POSTED" {
+                    return Err(AppError::Conflict(format!(
+                        "supplier invoice {} is not posted",
+                        allocation.target_id
+                    )));
+                }
+                let outstanding = total_minor - paid_minor;
+                if allocation.amount_minor > outstanding {
+                    return Err(AppError::Validation(format!(
+                        "supplier invoice {} payment exceeds outstanding ({})",
+                        allocation.target_id, outstanding
+                    )));
+                }
+                debit_role = AccountRole::AccountsPayableSupplier;
+                if party.is_none() {
+                    party = Some(PartyRef::Supplier(supplier_id));
+                }
+            }
+            _ => {}
+        }
+    }
+    if dimensions.0.is_none() && dimensions.1.is_none() {
+        dimensions = (
+            None,
+            Some(
+                crate::routes::wallets::default_cost_center(&mut tx, user.0.company_id).await?,
+            ),
+        );
+    }
+
+    let payment_no =
+        yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "payment", "PAY-", 6)
+            .await?;
+
+    let payment = sqlx::query_as::<_, Payment>(&format!(
+        "INSERT INTO payments.payment \
+            (company_id, payment_no, direction, party_type, party_id, payment_date, \
+             cash_account_id, wallet_id, total_minor, unallocated_minor, currency, method, \
+             reference, status, idempotency_key, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'DRAFT', $14, $15) \
+         RETURNING {PAYMENT_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(&payment_no)
+    .bind(&direction)
+    .bind(payload.party_type.as_deref().map(|s| s.to_ascii_uppercase()))
+    .bind(payload.party_id)
+    .bind(payment_date)
+    .bind(funding_account_id)
+    .bind(payload.wallet_id)
+    .bind(payload.total_minor)
+    .bind(unallocated)
+    .bind(currency.code())
+    .bind(payload.method.as_deref().unwrap_or("CASH"))
+    .bind(&payload.reference)
+    .bind(&payload.idempotency_key)
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for allocation in &payload.allocations {
+        sqlx::query(
+            r#"
+            INSERT INTO payments.payment_allocation
+                (payment_id, target_type, target_id, amount_minor)
+            VALUES ($1, $2, $3, $4)
+            "#,
+        )
+        .bind(payment.id)
+        .bind(allocation.target_type.trim().to_ascii_uppercase())
+        .bind(allocation.target_id)
+        .bind(allocation.amount_minor)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let description = payload
+        .description
+        .clone()
+        .unwrap_or_else(|| format!("Payment {payment_no}"));
+
+    let lines = vec![
+        JournalLineCommand::debit(debit_role, amount)
+            .with_dimensions(dimensions.0, dimensions.1)
+            .with_party(party.clone())
+            .with_description(description.clone()),
+        JournalLineCommand::credit_account(funding_account_id, amount)
+            .with_dimensions(dimensions.0, dimensions.1)
+            .with_party(party)
+            .with_description(description.clone()),
+    ];
+
+    let cmd = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Payment,
+        posting_date: payment_date,
+        source_type: "PAYMENT".to_string(),
+        source_id: payment.id,
+        reversal_of_id: None,
+        description: description.clone(),
+        currency,
+        lines,
+    };
+
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
+
+    // Wallet subledger mirror. PERSONAL wallets are liabilities: paying from
+    // them increases what the company owes the holder. CUSTODIAL wallets hold
+    // company cash: paying from them reduces the balance.
+    if let Some(wallet_id) = payload.wallet_id {
+        let signed = if wallet_type.as_deref() == Some("PERSONAL") {
+            amount.0
+        } else {
+            -amount.0
+        };
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id,
+                 created_by)
+            VALUES ($1, $2, 'PAYMENT', $3, $4, $5, $6, $7, 'PAYMENT', $8, $9)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(signed)
+        .bind(journal.entry.id)
+        .bind(dimensions.0)
+        .bind(dimensions.1)
+        .bind(&description)
+        .bind(payment.id)
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    // Advance claim paid amounts.
+    for allocation in &payload.allocations {
+        if allocation.target_type.eq_ignore_ascii_case("CLAIM") {
+            sqlx::query(
+                "UPDATE contractors.claim SET paid_minor = paid_minor + $1, \
+                 updated_at = now(), version = version + 1 WHERE id = $2",
+            )
+            .bind(allocation.amount_minor)
+            .bind(allocation.target_id)
+            .execute(&mut *tx)
+            .await?;
+        } else if allocation.target_type.eq_ignore_ascii_case("INVOICE") {
+            sqlx::query(
+                "UPDATE procurement.supplier_invoice \
+                 SET paid_minor = paid_minor + $1, version = version + 1 \
+                 WHERE company_id = $2 AND id = $3",
+            )
+            .bind(allocation.amount_minor)
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    sqlx::query(&format!(
+        "UPDATE payments.payment \
+         SET status = 'POSTED', journal_id = $3, posted_at = now(), version = version + 1 \
+         WHERE company_id = $1 AND id = $2 \
+         RETURNING {PAYMENT_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(payment.id)
+    .bind(journal.entry.id)
+    .execute(&mut *tx)
+    .await?;
+
+    let result = payment_with_allocations(&mut tx, user.0.company_id, payment.id).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(result)))
+}
+
+pub async fn list_payments(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<PaymentQuery>,
+) -> AppResult<Json<Vec<Payment>>> {
+    require(&user.0, "payments:view")?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+
+    let rows = sqlx::query_as::<_, Payment>(&format!(
+        "SELECT {PAYMENT_COLUMNS} FROM payments.payment \
+         WHERE company_id = $1 \
+           AND ($2::date IS NULL OR payment_date >= $2) \
+           AND ($3::date IS NULL OR payment_date <= $3) \
+           AND ($4::text IS NULL OR party_type = $4) \
+           AND ($5::uuid IS NULL OR party_id = $5) \
+           AND ($6::text IS NULL OR status = $6) \
+           AND ($7::uuid IS NULL OR wallet_id = $7) \
+         ORDER BY payment_date DESC, payment_no DESC \
+         LIMIT $8"
+    ))
+    .bind(user.0.company_id)
+    .bind(query.from)
+    .bind(query.to)
+    .bind(query.party_type)
+    .bind(query.party_id)
+    .bind(query.status)
+    .bind(query.wallet_id)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(rows))
+}
+
+pub async fn get_payment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(payment_id): Path<Uuid>,
+) -> AppResult<Json<PaymentWithAllocations>> {
+    require(&user.0, "payments:view")?;
+    let mut conn = state.pool.acquire().await?;
+    let payment = payment_with_allocations(&mut conn, user.0.company_id, payment_id).await?;
+    Ok(Json(payment))
+}
+
+pub async fn reverse_payment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(payment_id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<PaymentWithAllocations>> {
+    require(&user.0, "payments:manage")?;
+
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+
+    let mut tx = state.pool.begin().await?;
+
+    let payment = sqlx::query_as::<_, Payment>(&format!(
+        "SELECT {PAYMENT_COLUMNS} FROM payments.payment \
+         WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(payment_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("payment {payment_id}")))?;
+
+    if payment.status != "POSTED" {
+        return Err(AppError::Conflict(format!(
+            "payment {} is {} and cannot be reversed",
+            payment.payment_no, payment.status
+        )));
+    }
+    let journal_id = payment
+        .journal_id
+        .ok_or_else(|| AppError::Conflict("payment has no journal".to_string()))?;
+
+    yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        &reason,
+    )
+    .await?;
+
+    // Mirror the reversal in the wallet subledger.
+    if let Some(wallet_id) = payment.wallet_id {
+        #[derive(sqlx::FromRow)]
+        struct WalletTx {
+            amount_minor: i64,
+            project_id: Option<Uuid>,
+            cost_center_id: Option<Uuid>,
+            description: String,
+            source_id: Uuid,
+        }
+
+        let original = sqlx::query_as::<_, WalletTx>(
+            "SELECT amount_minor, project_id, cost_center_id, description, source_id \
+             FROM wallets.wallet_transaction \
+             WHERE company_id = $1 AND wallet_id = $2 AND transaction_type = 'PAYMENT' \
+               AND source_id = $3 \
+             ORDER BY occurred_at DESC LIMIT 1",
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(payment.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some(original) = original {
+            sqlx::query(
+                r#"
+                INSERT INTO wallets.wallet_transaction
+                    (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                     project_id, cost_center_id, description, source_type, source_id,
+                     created_by)
+                VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'PAYMENT_REVERSAL', $8, $9)
+                "#,
+            )
+            .bind(user.0.company_id)
+            .bind(wallet_id)
+            .bind(-original.amount_minor)
+            .bind(journal_id)
+            .bind(original.project_id)
+            .bind(original.cost_center_id)
+            .bind(&format!("Reversal of {} — {}", original.description, reason))
+            .bind(original.source_id)
+            .bind(user.0.user_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    // Undo claim and supplier-invoice paid amounts.
+    let paid_allocations = sqlx::query_as::<_, PaymentAllocation>(
+        "SELECT id, payment_id, target_type, target_id, amount_minor \
+         FROM payments.payment_allocation \
+         WHERE payment_id = $1 AND target_type IN ('CLAIM','INVOICE')",
+    )
+    .bind(payment.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for allocation in paid_allocations {
+        if allocation.target_type == "CLAIM" {
+            sqlx::query(
+                "UPDATE contractors.claim \
+                 SET paid_minor = GREATEST(0, paid_minor - $1), updated_at = now(), version = version + 1 \
+                 WHERE company_id = $2 AND id = $3",
+            )
+            .bind(allocation.amount_minor)
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .execute(&mut *tx)
+            .await?;
+        } else if allocation.target_type == "INVOICE" {
+            sqlx::query(
+                "UPDATE procurement.supplier_invoice \
+                 SET paid_minor = GREATEST(0, paid_minor - $1), version = version + 1 \
+                 WHERE company_id = $2 AND id = $3",
+            )
+            .bind(allocation.amount_minor)
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    sqlx::query(
+        "UPDATE payments.payment SET status = 'REVERSED', version = version + 1 \
+         WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(payment_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let result = payment_with_allocations(&mut tx, user.0.company_id, payment_id).await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}

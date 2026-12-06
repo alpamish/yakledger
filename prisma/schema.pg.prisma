@@ -1150,6 +1150,7 @@ model Contractor {
   bankAccounts          ContractorBankAccount[]
   documents             ContractorDocument[]
   paymentAuthorizations PaymentAuthorization[]
+  machinerySupplies     MachinerySupply[]      @relation("ContractorSupplies")
 
   @@index([phoneNumber])
   @@index([nationalId])
@@ -2424,11 +2425,13 @@ model MachinerySupply {
   id                 String                  @id @default(cuid())
   supplyNumber       String                  @unique // SUP-#####
   stockTransactionId String                  @unique // the ISSUE StockTransaction that took the items from the store
-  machineryId        String
-  machinery          Machinery               @relation(fields: [machineryId], references: [id], onDelete: Restrict)
-  // Snapshot of machinery.assignedContractorId at issue time; null for
-  // company-owned machinery (settlement NOT_APPLICABLE).
+  machineryId        String?
+  machinery          Machinery?              @relation(fields: [machineryId], references: [id], onDelete: Restrict)
+  // The contractor this supply was issued to / sold to. For a machinery issue it
+  // is the snapshot of machinery.assignedContractorId at issue time (null for
+  // company-owned machinery); for a direct sale it is the chosen buyer.
   contractorId       String?
+  contractor         Contractor?             @relation("ContractorSupplies", fields: [contractorId], references: [id], onDelete: Restrict)
 
   itemId             String
   warehouseId        String
@@ -2482,7 +2485,7 @@ model SupplySettlement {
   supply            MachinerySupply?       @relation(fields: [machinerySupplyId], references: [id], onDelete: Restrict)
   fuelTransactionId String?                @unique
   fuelTransaction   FuelTransaction?       @relation(fields: [fuelTransactionId], references: [id], onDelete: Restrict)
-  machineryId       String
+  machineryId       String?
   contractorId      String
   amountMinor       Int
   claimId           String?
