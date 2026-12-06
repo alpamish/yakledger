@@ -1,7 +1,7 @@
 # Phase 1B.6 — Refresh-token rotation and session lifetime hardening
 
 **Branch:** `phase1b/auth-security-audit`  
-**Status:** Implemented; substantive Rust and PostgreSQL regression suite passed. A final import-only cleanup validation run is also in progress.  
+**Status:** Implemented and validated by Rust CI and frontend CI.  
 **Scope:** YakLedger only. No YakAssist changes. No Docker or production deployment changes.
 
 ## Changes
@@ -62,7 +62,7 @@ The suite uses the isolated PostgreSQL test database configured by Rust CI.
   - https://github.com/alpamish/yakledger/actions/runs/47685653996
 - Frontend CI run **47684800838** passed application typecheck, test typecheck, and the full Vitest suite after the BFF cookie changes.
   - https://github.com/alpamish/yakledger/actions/runs/47684800838
-- A later Rust CI run for the import-only cleanup at commit `70e05c2b7549c0b67a3b0b6220fa120491e7bd7d` is being rerun:
+- The final Rust CI run after the import-only cleanup also passed:
   - https://github.com/alpamish/yakledger/actions/runs/47686118830
 
 ## Deployment notes
