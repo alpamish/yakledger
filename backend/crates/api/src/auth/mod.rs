@@ -147,7 +147,7 @@ pub async fn login(
         state.config.session_ttl.as_secs()
     );
     let refresh_cookie = format!(
-        "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/v1/auth; Max-Age={}",
+        "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/bff; Max-Age={}",
         token,
         secure,
         state.config.refresh_token_ttl.as_secs()
@@ -197,7 +197,7 @@ pub async fn logout(
         if state.config.cookie_secure { "Secure; " } else { "" }
     );
     let clear_refresh = format!(
-        "yl_rt=; HttpOnly; {}SameSite=Lax; Path=/api/v1/auth; Max-Age=0",
+        "yl_rt=; HttpOnly; {}SameSite=Lax; Path=/api/bff; Max-Age=0",
         if state.config.cookie_secure { "Secure; " } else { "" }
     );
 
@@ -352,7 +352,7 @@ pub async fn refresh(
         state.config.session_ttl.as_secs()
     );
     let refresh_cookie = format!(
-        "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/v1/auth; Max-Age={}",
+        "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/bff; Max-Age={}",
         new_token,
         secure,
         state.config.refresh_token_ttl.as_secs()
