@@ -96,6 +96,9 @@ impl Config {
         if self.session_ttl == Duration::ZERO {
             anyhow::bail!("YL_SESSION_TTL must be > 0");
         }
+        if self.session_ttl > self.refresh_token_ttl {
+            anyhow::bail!("YL_SESSION_TTL must not exceed YL_REFRESH_TTL");
+        }
         if self.jwt_access_ttl == Duration::ZERO {
             anyhow::bail!("YL_JWT_ACCESS_TTL must be > 0");
         }
