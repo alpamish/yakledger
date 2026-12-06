@@ -27,8 +27,13 @@ export const LEGACY_TOKEN_COOKIE = "auth_token";
 const RUST_API_URL =
   process.env.NEXT_PUBLIC_RUST_API_URL || "http://127.0.0.1:8080";
 
-const ACCESS_MAX_AGE = Number.parseInt(process.env.YL_SESSION_TTL || "900", 10) || 900; // seconds; must match Rust server-side access expiry
-const REFRESH_MAX_AGE = Number.parseInt(process.env.YL_REFRESH_TTL || "2592000", 10) || 2592000; // seconds
+function positiveSeconds(value: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(value || "", 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const ACCESS_MAX_AGE = positiveSeconds(process.env.YL_SESSION_TTL, 900); // must match Rust server-side access expiry
+const REFRESH_MAX_AGE = positiveSeconds(process.env.YL_REFRESH_TTL, 2_592_000);
 const LEGACY_MAX_AGE = 60 * 15; // 15 minutes legacy JWT (transition only)
 
 /** Base URL of the Rust YakhshiLedger API. */
