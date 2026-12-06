@@ -16,7 +16,7 @@ use yl_domain::{
 };
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_optional_project_scope, CurrentUser};
 
 #[derive(Debug, Deserialize)]
 pub struct JournalLineRequest {
@@ -146,6 +146,7 @@ pub async fn create_journal(
 
     let mut lines = Vec::with_capacity(payload.lines.len());
     for line in payload.lines {
+        require_optional_project_scope(&user.0, line.project_id)?;
         lines.push(line_command(line)?);
     }
 
@@ -192,6 +193,11 @@ pub async fn list_journals(
                 SELECT 1 FROM accounting.journal_line jl
                 WHERE jl.journal_id = je.id AND jl.project_id = $6
               ))
+          AND ($8::boolean OR NOT EXISTS (
+                SELECT 1 FROM accounting.journal_line jl
+                WHERE jl.journal_id = je.id
+                  AND (jl.project_id IS NULL OR NOT (jl.project_id = ANY($9)))
+              ))
         ORDER BY je.posting_date DESC, je.journal_no DESC
         LIMIT $7
         "#,
@@ -203,6 +209,8 @@ pub async fn list_journals(
     .bind(query.status)
     .bind(query.project_id)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
 
@@ -217,6 +225,9 @@ pub async fn get_journal(
     require(&user.0, "accounting:view")?;
     let mut conn = state.pool.acquire().await?;
     let journal = yl_accounting::posting::load(&mut conn, user.0.company_id, journal_id).await?;
+    for line in &journal.lines {
+        require_optional_project_scope(&user.0, line.project_id)?;
+    }
     Ok(Json(journal))
 }
 
@@ -232,6 +243,10 @@ pub async fn reverse_journal(
     let reason = payload.reason.unwrap_or_default();
 
     let mut tx = state.pool.begin().await?;
+    let original = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
+    for line in &original.lines {
+        require_optional_project_scope(&user.0, line.project_id)?;
+    }
     let journal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
