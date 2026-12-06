@@ -258,6 +258,12 @@ pub async fn create_claim(
 
     let mut tx = state.pool.begin().await?;
     require_project_dimensions(&mut tx, &user.0, Some(payload.project_id), payload.cost_center_id).await?;
+    for line in &payload.lines {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(payload.project_id), line.cost_center_id).await?;
+    }
+    for deduction in &payload.deductions {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(payload.project_id), deduction.cost_center_id).await?;
+    }
 
     #[derive(sqlx::FromRow)]
     struct ContractRow {
@@ -430,6 +436,12 @@ pub async fn get_claim(
     require_project_dimensions(&mut conn, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let lines = claim_lines(&mut conn, id).await?;
     let deductions = claim_deductions(&mut conn, id).await?;
+    for line in &lines {
+        validate_project_dimensions_in_company(&mut conn, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
+    }
+    for deduction in &deductions {
+        validate_project_dimensions_in_company(&mut conn, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
+    }
     Ok(Json(serde_json::json!({
         "claim": claim,
         "lines": lines,
@@ -783,6 +795,14 @@ pub async fn release_retention(
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
     require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
+    let lines = claim_lines(&mut tx, claim.id).await?;
+    let deductions = claim_deductions(&mut tx, claim.id).await?;
+    for line in &lines {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
+    }
+    for deduction in &deductions {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
+    }
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("claim must be posted before retention release".into()));
     }
