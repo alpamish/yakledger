@@ -160,3 +160,46 @@ pub fn auth_user_from_extensions(
 ) -> Option<AuthUser> {
     extensions.get::<AuthUser>().cloned()
 }
+
+
+#[cfg(test)]
+mod access_cookie_tests {
+    use super::extract_access_token;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn extracts_the_configured_cookie_name() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_static("other=value; custom_session=opaque-token; tail=value"),
+        );
+
+        assert_eq!(
+            extract_access_token(&headers, "custom_session").as_deref(),
+            Some("opaque-token")
+        );
+    }
+
+    #[test]
+    fn does_not_fall_back_to_the_default_cookie_when_custom_name_is_configured() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_static("yl_at=legacy-token"),
+        );
+
+        assert_eq!(extract_access_token(&headers, "custom_session"), None);
+    }
+
+    #[test]
+    fn rejects_cookie_name_prefix_lookalikes() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_static("custom_session_extra=wrong"),
+        );
+
+        assert_eq!(extract_access_token(&headers, "custom_session"), None);
+    }
+}
