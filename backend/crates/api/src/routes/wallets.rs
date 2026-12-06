@@ -24,7 +24,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -202,6 +202,7 @@ pub async fn create_wallet(
     Json(payload): Json<CreateWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
     require(&user.0, "wallets:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let wallet_type = payload.wallet_type.trim().to_ascii_uppercase();
     if !matches!(wallet_type.as_str(), "CUSTODIAL" | "PERSONAL") {
@@ -322,6 +323,7 @@ pub async fn list_wallets(
     Query(query): Query<WalletQuery>,
 ) -> AppResult<Json<Vec<Wallet>>> {
     require(&user.0, "wallets:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
 
     let mut conn = state.pool.acquire().await?;
@@ -359,6 +361,7 @@ pub async fn get_wallet(
     Path(wallet_id): Path<Uuid>,
 ) -> AppResult<Json<Wallet>> {
     require(&user.0, "wallets:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let wallet = fetch_wallet(&mut conn, user.0.company_id, wallet_id).await?;
     Ok(Json(wallet))
@@ -370,6 +373,7 @@ pub async fn list_wallet_transactions(
     Path(wallet_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<WalletTransaction>>> {
     require(&user.0, "wallets:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     fetch_wallet(&mut conn, user.0.company_id, wallet_id).await?;
     let rows = sqlx::query_as::<_, WalletTransaction>(
@@ -394,6 +398,7 @@ pub async fn fund_wallet(
     Json(payload): Json<FundWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
     require(&user.0, "wallets:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
@@ -515,6 +520,7 @@ pub async fn reimburse_wallet(
     Json(payload): Json<ReimburseWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
     require(&user.0, "wallets:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
@@ -648,6 +654,7 @@ pub async fn reverse_wallet_transaction(
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
     require(&user.0, "wallets:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
@@ -719,6 +726,7 @@ pub async fn update_wallet(
     Json(payload): Json<UpdateWallet>,
 ) -> AppResult<Json<Wallet>> {
     require(&user.0, "wallets:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
 
@@ -777,6 +785,7 @@ pub async fn deactivate_wallet(
     Path(wallet_id): Path<Uuid>,
 ) -> AppResult<Json<Wallet>> {
     require(&user.0, "wallets:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
 
@@ -823,6 +832,7 @@ pub async fn adjust_wallet(
     Json(payload): Json<AdjustWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
     require(&user.0, "wallets:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor == 0 {
         return Err(AppError::Validation("amount_minor must be non-zero".into()));
@@ -954,6 +964,7 @@ pub async fn transfer_wallet(
     Json(payload): Json<TransferWallet>,
 ) -> AppResult<(StatusCode, Json<Vec<Wallet>>)> {
     require(&user.0, "wallets:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
