@@ -155,7 +155,7 @@ async fn open_advances_for_claim(
     contractor_id: Uuid,
     project_id: Uuid,
 ) -> AppResult<Vec<AdvanceRow>> {
-    sqlx::query_as::<_, AdvanceRow>(
+    Ok(sqlx::query_as::<_, AdvanceRow>(
         r#"
         SELECT id, amount_minor, recovered_minor
         FROM contractors.contractor_advance
@@ -170,7 +170,7 @@ async fn open_advances_for_claim(
     .bind(contractor_id)
     .bind(project_id)
     .fetch_all(&mut *conn)
-    .await?
+    .await?)
 }
 
 async fn claim_by_id(
