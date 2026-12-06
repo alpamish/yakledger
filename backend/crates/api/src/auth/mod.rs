@@ -10,14 +10,13 @@ use axum::{
 };
 use axum::body::Body;
 use blake3;
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::Utc;
 use hex;
 use http::HeaderValue;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use sqlx;
 use tracing::{debug, warn};
-use uuid::Uuid;
 
 use crate::app::AppState;
 use yl_core::errors::{AppError, AppResult};
@@ -222,154 +221,44 @@ pub async fn me(user: crate::auth_ext::CurrentUser) -> axum::Json<MeResponse> {
     })
 }
 
-/// POST /api/v1/auth/refresh — rotate the refresh token and issue a new
-/// access + refresh cookie pair. The presented refresh token (`yl_rt`) must
-/// belong to a non-revoked, non-expired session. On success the old session is
-/// revoked and a new session is created in the same refresh family (rotation).
-/// Reuse of an already-revoked refresh token revokes the entire family.
+/// POST /api/v1/auth/refresh — rotate the refresh credential and issue
+/// a new independent access + refresh cookie pair.
 pub async fn refresh(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
     let refresh_token = extract_refresh_token(&headers).ok_or(AppError::Unauthorized)?;
-
-    let token_bytes = hex::decode(&refresh_token).map_err(|_| AppError::Unauthorized)?;
-    let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
-
-    // Serialize refresh attempts for this token. A concurrent request waits
-    // here and then observes the revoked row, triggering family-wide reuse
-    // revocation instead of creating a second active child token.
-    let mut tx = state.pool.begin().await?;
-    // Discover the immutable family identifier, then serialize all rotations
-    // and reuse handling within that family before locking the session row.
-    let family_id: Uuid = sqlx::query_scalar(
-        "SELECT family_id FROM core.session WHERE token_hash = $1",
+    let rotated = session::rotate_refresh_session(
+        &state.pool,
+        &refresh_token,
+        state.config.session_ttl,
+        state.config.refresh_token_ttl,
     )
-    .bind(&token_hash)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(AppError::Unauthorized)?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(family_id.to_string())
-        .execute(&mut *tx)
-        .await?;
-
-    let row = sqlx::query(
-        r#"
-        SELECT s.id, s.user_id, s.company_id, s.family_id, s.expires_at, s.revoked_at,
-               u.status
-        FROM core.session s
-        JOIN core.app_user u ON u.id = s.user_id
-        WHERE s.token_hash = $1
-        FOR UPDATE OF s
-        "#,
-    )
-    .bind(&token_hash)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(AppError::Unauthorized)?;
-
-    let row_family_id: Uuid = row.try_get("family_id")?;
-    if row_family_id != family_id {
-        return Err(AppError::Unauthorized);
-    }
-    let revoked_at: Option<chrono::DateTime<Utc>> = row.try_get("revoked_at")?;
-    if revoked_at.is_some() {
-        // The row lock makes reuse detection and family revocation atomic
-        // with respect to other refresh attempts for this token.
-        sqlx::query(
-            "UPDATE core.session SET revoked_at = $1 WHERE family_id = $2 AND revoked_at IS NULL",
-        )
-        .bind(Utc::now())
-        .bind(family_id)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        warn!(family_id = %family_id, "refresh: token reuse detected, family revoked");
-        return Err(AppError::Unauthorized);
-    }
-
-    let expires_at: chrono::DateTime<Utc> = row.try_get("expires_at")?;
-    if expires_at <= Utc::now() {
-        return Err(AppError::Unauthorized);
-    }
-    let status: String = row.try_get("status").unwrap_or_default();
-    if status != "ACTIVE" {
-        return Err(AppError::Unauthorized);
-    }
-
-    let user_id: Uuid = row.try_get("user_id")?;
-    let company_id: Uuid = row.try_get("company_id")?;
-    let old_session_id: Uuid = row.try_get("id")?;
-
-    let revoked = sqlx::query(
-        "UPDATE core.session SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL",
-    )
-    .bind(Utc::now())
-    .bind(old_session_id)
-    .execute(&mut *tx)
     .await?;
-    if revoked.rows_affected() != 1 {
-        return Err(AppError::Unauthorized);
-    }
-
-    // Create the replacement session in the same transaction as revocation.
-    let access_token_bytes = session::generate_session_token();
-    let refresh_token_bytes = session::generate_session_token();
-    let new_access_token = hex::encode(access_token_bytes);
-    let new_refresh_token = hex::encode(refresh_token_bytes);
-    let new_access_token_hash = blake3::hash(&access_token_bytes).as_bytes().to_vec();
-    let new_token_hash = blake3::hash(&refresh_token_bytes).as_bytes().to_vec();
-    let new_session_id = Uuid::now_v7();
-    let access_ttl = ChronoDuration::from_std(state.config.session_ttl)
-        .map_err(|e| AppError::Internal(e.into()))?;
-    let refresh_ttl = ChronoDuration::from_std(state.config.refresh_token_ttl)
-        .map_err(|e| AppError::Internal(e.into()))?;
-    let now = Utc::now();
-    sqlx::query(
-        r#"
-        INSERT INTO core.session
-            (id, user_id, company_id, token_hash, access_token_hash, family_id, created_at, access_expires_at, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        "#,
-    )
-    .bind(new_session_id)
-    .bind(user_id)
-    .bind(company_id)
-    .bind(new_token_hash)
-    .bind(new_access_token_hash)
-    .bind(family_id)
-    .bind(now)
-    .bind(now + access_ttl)
-    .bind(now + refresh_ttl)
-    .execute(&mut *tx)
-    .await?;
-
-    tx.commit().await?;
 
     let secure = if state.config.cookie_secure { "Secure; " } else { "" };
     let access_cookie = format!(
         "{}={}; HttpOnly; {}SameSite=Lax; Path=/; Max-Age={}",
         state.config.session_cookie_name,
-        new_access_token,
+        rotated.access_token,
         secure,
         state.config.session_ttl.as_secs()
     );
     let refresh_cookie = format!(
         "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/bff; Max-Age={}",
-        new_refresh_token,
+        rotated.refresh_token,
         secure,
         state.config.refresh_token_ttl.as_secs()
     );
 
-    debug!(user_id = %user_id, "refresh: token rotated");
+    debug!(user_id = %rotated.user_id, "refresh: token rotated");
 
     cookie_json_response(
         StatusCode::OK,
         &[access_cookie, refresh_cookie],
         &RefreshResponse {
-            user_id: user_id.to_string(),
-            company_id: company_id.to_string(),
+            user_id: rotated.user_id.to_string(),
+            company_id: rotated.company_id.to_string(),
         },
     )
 }
