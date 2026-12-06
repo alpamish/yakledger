@@ -12,7 +12,7 @@ use yl_core::errors::{AppError, AppResult};
 use yl_core::session::AuthUser;
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
 
 // ── Models ──────────────────────────────────────────────────────────────
 
@@ -235,6 +235,7 @@ pub async fn create_project(
     Json(payload): Json<CreateProject>,
 ) -> AppResult<(StatusCode, Json<Project>)> {
     require(&user.0, "projects:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.name.trim().is_empty() {
         return Err(AppError::Validation("name is required".to_string()));
@@ -352,6 +353,7 @@ pub async fn create_cost_center(
     Json(payload): Json<CreateCostCenter>,
 ) -> AppResult<(StatusCode, Json<CostCenter>)> {
     require(&user.0, "projects:manage")?;
+    require_company_wide_project_scope(&user.0)?;
     if payload.name.trim().is_empty() {
         return Err(AppError::Validation("name is required".to_string()));
     }
