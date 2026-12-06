@@ -98,7 +98,8 @@ pub async fn create_session(
     pool: &PgPool,
     user_id: Uuid,
     company_id: Uuid,
-    ttl: Duration,
+    access_ttl: Duration,
+    refresh_ttl: Duration,
     family_id: Option<Uuid>,
     ip_address: Option<std::net::IpAddr>,
     user_agent: Option<String>,
@@ -111,12 +112,13 @@ pub async fn create_session(
     let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
     let family_id = family_id.unwrap_or_else(Uuid::now_v7);
     let now = Utc::now();
-    let expires_at = now + ttl;
+    let access_expires_at = now + access_ttl;
+    let expires_at = now + refresh_ttl;
 
     sqlx::query(
         r#"
-        INSERT INTO core.session (id, user_id, company_id, token_hash, family_id, created_at, expires_at, ip_address, user_agent)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        INSERT INTO core.session (id, user_id, company_id, token_hash, family_id, created_at, access_expires_at, expires_at, ip_address, user_agent)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(session_id)
@@ -125,6 +127,7 @@ pub async fn create_session(
     .bind(token_hash)
     .bind(family_id)
     .bind(now)
+    .bind(access_expires_at)
     .bind(expires_at)
     .bind(ip_address.map(|ip| ip.to_string()))
     .bind(user_agent)
@@ -145,13 +148,13 @@ pub async fn validate_session(
 
     let row = sqlx::query(
         r#"
-        SELECT s.id, s.user_id, s.company_id, s.expires_at, s.revoked_at,
+        SELECT s.id, s.user_id, s.company_id, s.access_expires_at, s.revoked_at,
                u.email, u.is_super_admin
         FROM core.session s
         JOIN core.app_user u ON u.id = s.user_id
         WHERE s.token_hash = $1
           AND s.revoked_at IS NULL
-          AND s.expires_at > $2
+          AND s.access_expires_at > $2
         "#,
     )
     .bind(token_hash)
@@ -163,8 +166,8 @@ pub async fn validate_session(
         return Ok(None);
     };
 
-    let expires_at: chrono::DateTime<Utc> = row.try_get("expires_at")?;
-    if expires_at <= Utc::now() {
+    let access_expires_at: chrono::DateTime<Utc> = row.try_get("access_expires_at")?;
+    if access_expires_at <= Utc::now() {
         return Ok(None);
     }
 
