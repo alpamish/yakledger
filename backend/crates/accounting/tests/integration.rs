@@ -64,6 +64,12 @@ async fn maybe_connect() -> Option<PgConnection> {
     let url = match database_url() {
         Some(url) => url,
         None => {
+            let required = std::env::var("YL_TEST_DATABASE_REQUIRED")
+                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            if required {
+                panic!("YL_TEST_DATABASE_REQUIRED is set, but no YL_TEST_DATABASE_URL / DATABASE_URL is configured");
+            }
             eprintln!("SKIP: no DATABASE_URL / YL_TEST_DATABASE_URL configured");
             return None;
         }
@@ -71,6 +77,12 @@ async fn maybe_connect() -> Option<PgConnection> {
     match PgConnection::connect(&url).await {
         Ok(conn) => Some(conn),
         Err(err) => {
+            let required = std::env::var("YL_TEST_DATABASE_REQUIRED")
+                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            if required {
+                panic!("YL_TEST_DATABASE_REQUIRED is set, but PostgreSQL connection failed: {err}");
+            }
             eprintln!("SKIP: could not connect to database: {err}");
             None
         }
