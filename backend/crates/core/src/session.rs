@@ -265,3 +265,28 @@ pub async fn revoke_family(pool: &PgPool, family_id: Uuid) -> AppResult<()> {
     .await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod project_scope_tests {
+    use super::ProjectScope;
+    use uuid::Uuid;
+
+    #[test]
+    fn project_scope_allows_only_member_projects_unless_global() {
+        let allowed = Uuid::new_v4();
+        let denied = Uuid::new_v4();
+        let scoped = ProjectScope { all: false, ids: vec![allowed] };
+        assert!(scoped.allows(allowed));
+        assert!(!scoped.allows(denied));
+
+        let global = ProjectScope { all: true, ids: Vec::new() };
+        assert!(global.allows(allowed));
+        assert!(global.allows(denied));
+    }
+
+    #[test]
+    fn empty_project_scope_denies_every_project() {
+        let scope = ProjectScope { all: false, ids: Vec::new() };
+        assert!(!scope.allows(Uuid::new_v4()));
+    }
+}
