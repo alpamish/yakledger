@@ -20,7 +20,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -220,6 +220,7 @@ pub async fn create_payment(
     Json(payload): Json<CreatePayment>,
 ) -> AppResult<(StatusCode, Json<PaymentWithAllocations>)> {
     require(&user.0, "payments:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.total_minor <= 0 {
         return Err(AppError::Validation("total_minor must be positive".to_string()));
@@ -588,6 +589,7 @@ pub async fn list_payments(
     Query(query): Query<PaymentQuery>,
 ) -> AppResult<Json<Vec<Payment>>> {
     require(&user.0, "payments:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
 
     let rows = sqlx::query_as::<_, Payment>(&format!(
@@ -622,6 +624,7 @@ pub async fn get_payment(
     Path(payment_id): Path<Uuid>,
 ) -> AppResult<Json<PaymentWithAllocations>> {
     require(&user.0, "payments:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let payment = payment_with_allocations(&mut conn, user.0.company_id, payment_id).await?;
     Ok(Json(payment))
@@ -634,6 +637,7 @@ pub async fn reverse_payment(
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<PaymentWithAllocations>> {
     require(&user.0, "payments:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
