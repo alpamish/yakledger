@@ -1,53 +1,44 @@
 # Phase 1A.2 — Reproducible Native Rust Build
 
-**Status:** Validation workflow created; first native CI run in progress  
+**Status:** COMPLETE — native Rust workspace validation passed and `backend/Cargo.lock` is committed  
 **Branch:** `phase1a/engineering-foundations`  
-**Scope:** Native Rust tooling only. Docker, containers, Compose, and container services are excluded.
+**Scope:** Native Rust tooling only. Docker, containers, Compose, and container services remain excluded.
 
 ## 1. Changes committed
 
-1. Updated `backend/.gitignore` to stop ignoring `/Cargo.lock`. Rust application lockfiles can now be tracked.
+1. Updated `backend/.gitignore` to stop ignoring `/Cargo.lock`.
 2. Added `.github/workflows/rust-validation.yml`:
-   - Runs on pushes to `phase1a/**` when backend files or this workflow change.
-   - Runs for pull requests targeting `main-branch` when backend files or this workflow change.
-   - Supports manual dispatch.
-   - Uses GitHub-hosted `ubuntu-latest` directly; no container/service definitions.
-   - Installs stable Rust, generates the workspace lockfile, runs Cargo metadata, workspace check, and workspace tests.
-   - Uploads the generated lockfile as a short-lived artifact so it can be reviewed and committed after the build is validated.
+   - Pushes to `phase1a/**` when backend files or this workflow change.
+   - Pull requests targeting `main-branch` with the same path filters.
+   - Manual dispatch.
+   - GitHub-hosted `ubuntu-latest` runner; no container/service definitions.
+   - Stable Rust, lockfile generation, Cargo metadata, workspace check, and workspace tests.
+3. Added workflow-side lockfile commit handling for the dedicated engineering branch.
 
-## 2. First workflow execution
+## 2. Successful validation
 
-- Workflow: [Rust validation](https://github.com/alpamish/yakledger/actions/runs/47658678833)
-- Run ID: `47658678833`
-- Trigger: push to `phase1a/engineering-foundations`
-- Observed status at report creation: `in_progress`
-- Confirmed completed steps:
-  - Checkout
-  - Stable Rust toolchain installation
-  - Toolchain version output
+- Successful Rust workflow: [run 47660040093](https://github.com/alpamish/yakledger/actions/runs/47660040093)
+- Confirmed successful steps:
   - `cargo generate-lockfile`
   - `cargo metadata --format-version 1 --locked --no-deps`
-- `cargo check --workspace --locked` had started and was still running.
-- `cargo test --workspace --locked` and lockfile artifact upload had not started yet.
+  - `cargo check --workspace --locked`
+  - `cargo test --workspace --locked`
+  - Commit generated `backend/Cargo.lock`
+  - Upload generated lockfile artifact
+- Read-back verification confirms `backend/Cargo.lock` exists on this branch (76,763 bytes at inspection time).
 
-Therefore no build or test success is claimed in this report. The generated lockfile is not yet committed; it will be retrieved from the workflow artifact after successful completion, inspected, and committed.
+The earlier run `47658678833` was an initial in-progress attempt and is not used as the completion evidence.
 
-## 3. Integration-test caveat
+## 3. PostgreSQL integration-test caveat — addressed in Phase 1A.4
 
-The accounting integration tests are designed to skip when no database URL is configured or when a configured database cannot be reached. They use transaction rollback for test isolation when PostgreSQL is available. The current native workflow does not provision PostgreSQL, because Docker and container services are out of scope. Consequently, a green `cargo test` run without a configured PostgreSQL URL would validate compilation and non-database tests, but would **not** prove that the accounting integration tests executed.
+The original accounting integration tests skipped when PostgreSQL was absent or unreachable. The successful run above therefore established Rust build and workspace test success, but by itself did not prove that those database tests executed.
 
-A separate native PostgreSQL test strategy is still required if CI is to execute those tests rather than report a skip.
+Phase 1A.4 now adds a native PostgreSQL CI setup, applies SQLx migrations, and sets `YL_TEST_DATABASE_REQUIRED=1` so the accounting integration tests fail instead of silently skipping when the database is unavailable. Its validation result is tracked separately in the Phase 1A.4 report.
 
-## 4. Not yet done
+## 4. Scope and limitations
 
-- Wait for the first workflow to finish and inspect the actual check/test results.
-- Retrieve and review the generated `backend/Cargo.lock` artifact, then commit it.
-- Resolve any real compiler/test failures found by the run.
-- Add frontend/Bun/TypeScript validation in a separate CI checkpoint.
-- Define native PostgreSQL integration-test provisioning and make skipped integration tests visible in CI.
+- No Docker, containers, Compose, Kubernetes, or container CI were added.
+- No production database was accessed.
+- GitHub Actions performed the validation; no claim is made that these commands were run on the user's local machine.
 
-## 5. Next action
-
-Resume by checking run `47658678833`. If successful, download and inspect the lockfile artifact and commit it. If failed, inspect the failing step and fix only evidenced issues. Do not mark Phase 1A.2 complete until the workflow result and lockfile are verified.
-
-**Phase 1A remains in progress.** This is an interim execution record, not a completed build-validation certificate.
+**Phase 1A.2 is complete. Phase 1A remains in progress.**
