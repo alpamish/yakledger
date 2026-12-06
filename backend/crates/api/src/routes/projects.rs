@@ -12,7 +12,7 @@ use yl_core::errors::{AppError, AppResult};
 use yl_core::session::AuthUser;
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, require_cost_center_in_company, CurrentUser};
 
 // ── Models ──────────────────────────────────────────────────────────────
 
@@ -247,6 +247,7 @@ pub async fn create_project(
     }
 
     let mut tx = state.pool.begin().await?;
+    require_cost_center_in_company(&mut tx, user.0.company_id, payload.default_cost_center_id).await?;
 
     let code = match payload.code.filter(|c| !c.trim().is_empty()) {
         Some(code) => code,
@@ -293,6 +294,7 @@ pub async fn update_project(
 
     let mut tx = state.pool.begin().await?;
     scoped_project(&mut tx, &user.0, project_id).await?;
+    require_cost_center_in_company(&mut tx, user.0.company_id, payload.default_cost_center_id).await?;
 
     let project = sqlx::query_as::<_, Project>(&format!(
         "UPDATE projects.project SET \
@@ -359,6 +361,7 @@ pub async fn create_cost_center(
     }
 
     let mut tx = state.pool.begin().await?;
+    require_cost_center_in_company(&mut tx, user.0.company_id, payload.parent_id).await?;
     let code = match payload.code.filter(|c| !c.trim().is_empty()) {
         Some(code) => code,
         None => {
@@ -480,6 +483,7 @@ pub async fn create_budget(
     scoped_project(&mut tx, &user.0, project_id).await?;
 
     for line in &payload.lines {
+        require_cost_center_in_company(&mut tx, user.0.company_id, line.cost_center_id).await?;
         if line.amount_minor < 0 {
             return Err(AppError::Validation("budget amounts cannot be negative".to_string()));
         }
