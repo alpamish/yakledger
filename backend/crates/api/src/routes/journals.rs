@@ -16,7 +16,7 @@ use yl_domain::{
 };
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_optional_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_optional_project_scope, require_project_dimensions, CurrentUser};
 
 #[derive(Debug, Deserialize)]
 pub struct JournalLineRequest {
@@ -144,9 +144,10 @@ pub async fn create_journal(
         .unwrap_or(Currency::AFN);
     let posting_date = payload.posting_date.unwrap_or_else(|| Utc::now().date_naive());
 
+    let mut tx = state.pool.begin().await?;
     let mut lines = Vec::with_capacity(payload.lines.len());
     for line in payload.lines {
-        require_optional_project_scope(&user.0, line.project_id)?;
+        require_project_dimensions(&mut tx, &user.0, line.project_id, line.cost_center_id).await?;
         lines.push(line_command(line)?);
     }
 
@@ -162,7 +163,6 @@ pub async fn create_journal(
         lines,
     };
 
-    let mut tx = state.pool.begin().await?;
     let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
     tx.commit().await?;
 
