@@ -242,7 +242,7 @@ fn scoped_user(company_id: Uuid, user_id: Uuid, project_id: Uuid, permissions: &
 async fn cleanup_finance_fixture(
     pool: &PgPool,
     company_ids: &[Uuid],
-    user_id: Uuid,
+    user_ids: &[Uuid],
 ) {
     sqlx::query("DELETE FROM accounting.journal_line WHERE journal_id IN (SELECT id FROM accounting.journal_entry WHERE company_id = ANY($1))")
         .bind(company_ids)
@@ -284,11 +284,11 @@ async fn cleanup_finance_fixture(
         .execute(pool)
         .await
         .expect("delete test cost centers");
-    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
-        .bind(user_id)
+    sqlx::query("DELETE FROM core.app_user WHERE id = ANY($1)")
+        .bind(user_ids)
         .execute(pool)
         .await
-        .expect("delete test user");
+        .expect("delete test users");
     sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
         .bind(company_ids)
         .execute(pool)
@@ -302,6 +302,7 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
     let company_a = insert_company(&pool, "SCOPE-A").await;
     let company_b = insert_company(&pool, "SCOPE-B").await;
     let user_id = insert_user(&pool, company_a).await;
+    let user_b = insert_user(&pool, company_b).await;
     let project_a = insert_project(&pool, company_a, "A-ONLY").await;
     let project_b = insert_project(&pool, company_a, "A-OTHER").await;
     let project_other_company = insert_project(&pool, company_b, "B-OTHER").await;
@@ -318,7 +319,7 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
     let expense_other_company = insert_expense(
         &pool,
         company_b,
-        user_id,
+        user_b,
         account_b,
         Some(project_other_company),
         None,
@@ -358,7 +359,7 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
     let _journal_other_company = insert_journal(
         &pool,
         company_b,
-        user_id,
+        user_b,
         account_b,
         period_b,
         "SCOPE-JE-OTHER-COMPANY",
@@ -464,7 +465,7 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
         ));
     }
 
-    cleanup_finance_fixture(&pool, &[company_a, company_b], user_id).await;
+    cleanup_finance_fixture(&pool, &[company_a, company_b], &[user_id, user_b]).await;
     pool.close().await;
 }
 
@@ -612,12 +613,6 @@ async fn contractor_contracts_claims_and_claim_transitions_are_project_scoped() 
     .expect("list scoped claims");
     assert_eq!(claims_list.iter().map(|row| row.id).collect::<Vec<_>>(), vec![claim_a]);
 
-    for action in [
-        claims::submit_claim as fn(_, _, _, _) -> _,
-    ] {
-        let _ = action;
-    }
-
     let action = claims::ClaimAction {
         action_date: None,
         reason: Some("scope regression test".to_string()),
@@ -657,6 +652,23 @@ async fn contractor_contracts_claims_and_claim_transitions_are_project_scoped() 
                 action_date: None,
                 reason: None,
             }),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+
+    let claim_b_status: String = sqlx::query_scalar("SELECT status FROM contractors.claim WHERE id = $1")
+        .bind(claim_b)
+        .fetch_one(&pool)
+        .await
+        .expect("read out-of-scope claim status");
+    assert_eq!(claim_b_status, "DRAFT", "blocked transitions must not mutate the claim");
+
+    assert!(matches!(
+        claims::get_claim(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(claim_b),
         )
         .await,
         Err(AppError::NotFound(_))
