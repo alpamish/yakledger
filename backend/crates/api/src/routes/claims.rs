@@ -383,6 +383,14 @@ pub async fn list_claims(
         r#"
         SELECT * FROM contractors.claim
         WHERE company_id = $1
+          AND EXISTS (
+                SELECT 1 FROM projects.project p
+                WHERE p.company_id = contractors.claim.company_id AND p.id = contractors.claim.project_id
+          )
+          AND (cost_center_id IS NULL OR EXISTS (
+                SELECT 1 FROM projects.cost_center cc
+                WHERE cc.company_id = contractors.claim.company_id AND cc.id = contractors.claim.cost_center_id
+          ))
           AND ($2::text IS NULL OR status = $3)
           AND ($4::uuid IS NULL OR contractor_id = $5)
           AND ($6::uuid IS NULL OR project_id = $7)
