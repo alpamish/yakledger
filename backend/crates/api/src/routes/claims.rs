@@ -16,7 +16,7 @@ use yl_core::{percent_of_minor, Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_project_dimensions, require_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, require_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::contractors::{compliance_blockers, fetch_contractor};
 use crate::routes::journals::ReverseJournal;
 
@@ -419,7 +419,7 @@ pub async fn get_claim(
     require(&user.0, "contractors.claim.view")?;
     let mut conn = state.pool.acquire().await?;
     let claim = claim_by_id(&mut conn, user.0.company_id, id).await?;
-    require_project_scope(&user.0, claim.project_id)?;
+    require_project_dimensions(&mut conn, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let lines = claim_lines(&mut conn, id).await?;
     let deductions = claim_deductions(&mut conn, id).await?;
     Ok(Json(serde_json::json!({
@@ -471,7 +471,7 @@ async fn claim_action(
     let mut tx = state.pool.begin().await?;
 
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
-    require_project_scope(&user.0, claim.project_id)?;
+    require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let allowed = match claim.status.as_str() {
         "DRAFT" => target_status == "SUBMITTED",
         "SUBMITTED" => target_status == "VERIFIED",
@@ -526,7 +526,7 @@ pub async fn post_claim(
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
-    require_project_scope(&user.0, claim.project_id)?;
+    require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     if claim.status != "FINANCE_REVIEW" {
         return Err(AppError::Conflict(format!(
             "claim {} must be in FINANCE_REVIEW before posting (current {})",
@@ -551,6 +551,12 @@ pub async fn post_claim(
 
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
+    for line in &lines {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
+    }
+    for deduction in &deductions {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
+    }
 
     let gross: i64 = lines.iter().map(|l| l.amount_minor).sum();
     let deductions_total: i64 = deductions.iter().map(|d| d.amount_minor).sum();
@@ -768,7 +774,7 @@ pub async fn release_retention(
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
-    require_project_scope(&user.0, claim.project_id)?;
+    require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("claim must be posted before retention release".into()));
     }
