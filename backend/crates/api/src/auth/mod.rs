@@ -174,6 +174,9 @@ pub async fn logout(
     // extension. This still logs out correctly after the access lifetime has
     // elapsed, when middleware intentionally no longer authenticates it.
     let refresh_token = extract_refresh_token(&headers);
+    if let Some(Extension(user)) = auth_user {
+        let _ = session::revoke_session(&state.pool, user.session_id).await;
+    }
     if let Some(token) = refresh_token {
         if let Ok(token_bytes) = hex::decode(token) {
             let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
@@ -185,8 +188,6 @@ pub async fn logout(
             .execute(&state.pool)
             .await;
         }
-    } else if let Some(Extension(user)) = auth_user {
-        let _ = session::revoke_session(&state.pool, user.session_id).await;
     }
 
     let clear_access = format!(
