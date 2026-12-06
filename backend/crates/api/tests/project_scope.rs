@@ -378,8 +378,44 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
         company_a,
         user_id,
         project_a,
-        &["projects:view", "expenses:view", "accounting:view"],
+        &["projects:view", "projects:manage", "expenses:view", "accounting:view"],
     );
+
+    assert!(matches!(
+        projects::create_project(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Json(projects::CreateProject {
+                code: Some("SCOPED-CREATE-DENIED".to_string()),
+                name: "Should not be created".to_string(),
+                client_id: None,
+                status: None,
+                start_date: None,
+                end_date: None,
+                manager_id: None,
+                contract_value_minor: None,
+                currency: None,
+                default_cost_center_id: None,
+                description: None,
+            }),
+        )
+        .await,
+        Err(AppError::Forbidden)
+    ));
+    assert!(matches!(
+        projects::create_cost_center(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Json(projects::CreateCostCenter {
+                code: Some("SCOPED-CC-DENIED".to_string()),
+                name: "Should not be created".to_string(),
+                parent_id: None,
+                is_group: None,
+            }),
+        )
+        .await,
+        Err(AppError::Forbidden)
+    ));
 
     let Json(projects) = projects::list_projects(
         State(state.clone()),
