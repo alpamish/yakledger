@@ -569,14 +569,6 @@ pub async fn post_claim(
         )));
     }
 
-    let lines = claim_lines(&mut tx, claim.id).await?;
-    let deductions = claim_deductions(&mut tx, claim.id).await?;
-    for line in &lines {
-        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
-    }
-    for deduction in &deductions {
-        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
-    }
 
     let gross: i64 = lines.iter().map(|l| l.amount_minor).sum();
     let deductions_total: i64 = deductions.iter().map(|d| d.amount_minor).sum();
@@ -894,6 +886,14 @@ pub async fn reverse_claim(
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
     require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
+    let lines = claim_lines(&mut tx, claim.id).await?;
+    let deductions = claim_deductions(&mut tx, claim.id).await?;
+    for line in &lines {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
+    }
+    for deduction in &deductions {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
+    }
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("only posted claims can be reversed".into()));
     }
