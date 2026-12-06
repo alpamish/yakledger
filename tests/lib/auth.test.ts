@@ -1,3 +1,4 @@
+import jwt from "jsonwebtoken";
 import { hashPassword, verifyPassword, generateToken, verifyToken, getTokenFromHeaders } from "@/lib/auth";
 
 describe("auth.hashPassword / verifyPassword", () => {
@@ -12,10 +13,15 @@ describe("auth.hashPassword / verifyPassword", () => {
 describe("auth.generateToken / verifyToken", () => {
   const payload = { userId: "u_123", email: "admin@local", role: "ADMIN" };
 
-  it("signs a token that verifies with the original payload", () => {
+  it("signs a token that verifies with the configured secret", () => {
     const token = generateToken(payload);
     const verified = verifyToken(token);
     expect(verified).toMatchObject(payload);
+  });
+
+  it("returns null for a token signed with the historical hard-coded fallback", () => {
+    const token = jwt.sign(payload, "yakhshi-ledger-secret-key-2024");
+    expect(verifyToken(token)).toBeNull();
   });
 
   it("returns null for a tampered token", () => {
@@ -27,6 +33,29 @@ describe("auth.generateToken / verifyToken", () => {
   it("returns null for a garbage string", () => {
     expect(verifyToken("not.a.jwt")).toBeNull();
     expect(verifyToken("")).toBeNull();
+  });
+
+  it("fails closed when JWT_SECRET is missing", () => {
+    const original = process.env.JWT_SECRET;
+    delete process.env.JWT_SECRET;
+    try {
+      expect(() => generateToken(payload)).toThrow(/JWT_SECRET must be configured/);
+      expect(() => verifyToken("not.a.jwt")).toThrow(/JWT_SECRET must be configured/);
+    } finally {
+      if (original === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = original;
+    }
+  });
+
+  it("fails closed when JWT_SECRET is too short", () => {
+    const original = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = "short-secret";
+    try {
+      expect(() => generateToken(payload)).toThrow(/at least 32 characters/);
+    } finally {
+      if (original === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = original;
+    }
   });
 });
 
