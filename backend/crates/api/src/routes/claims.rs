@@ -16,7 +16,7 @@ use yl_core::{percent_of_minor, Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_project_dimensions, require_project_scope, validate_project_dimensions_in_company, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::contractors::{compliance_blockers, fetch_contractor};
 use crate::routes::journals::ReverseJournal;
 
@@ -865,7 +865,7 @@ pub async fn reverse_claim(
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
-    require_project_scope(&user.0, claim.project_id)?;
+    require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("only posted claims can be reversed".into()));
     }
