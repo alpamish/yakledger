@@ -24,7 +24,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Warehouse {
@@ -299,6 +299,8 @@ pub async fn list_items(
     Query(query): Query<ItemQuery>,
 ) -> AppResult<Json<Vec<Item>>> {
     require(&user.0, "inventory:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let rows = sqlx::query_as::<_, Item>(&format!(
         "SELECT {ITEM_COLUMNS} FROM inventory.item \
@@ -335,6 +337,8 @@ pub async fn list_warehouses(
     Query(query): Query<WarehouseQuery>,
 ) -> AppResult<Json<Vec<Warehouse>>> {
     require(&user.0, "inventory:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let rows = sqlx::query_as::<_, Warehouse>(&format!(
         "SELECT {WAREHOUSE_COLUMNS} FROM inventory.warehouse \
          WHERE company_id = $1 AND ($2::bool IS NULL OR is_active = $2) \
@@ -353,6 +357,8 @@ pub async fn create_warehouse(
     Json(payload): Json<CreateWarehouse>,
 ) -> AppResult<(StatusCode, Json<Warehouse>)> {
     require(&user.0, "inventory:manage")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut tx = state.pool.begin().await?;
     let code = match payload.code {
         Some(code) => code,
@@ -388,6 +394,8 @@ pub async fn create_item(
     Json(payload): Json<CreateItem>,
 ) -> AppResult<(StatusCode, Json<Item>)> {
     require(&user.0, "inventory:manage")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.name.trim().is_empty() {
         return Err(AppError::Validation("name is required".to_string()));
     }
@@ -444,6 +452,8 @@ pub async fn get_item(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "inventory:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let item = item_by_id(&mut conn, user.0.company_id, id).await?;
     let balances = sqlx::query_as::<_, ItemBalance>(
@@ -471,6 +481,8 @@ pub async fn update_item(
     Json(payload): Json<UpdateItem>,
 ) -> AppResult<Json<Item>> {
     require(&user.0, "inventory:manage")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let item = sqlx::query_as::<_, Item>(&format!(
         "UPDATE inventory.item SET \
             name = COALESCE($3, name), \
@@ -515,6 +527,8 @@ pub async fn list_moves(
     Query(query): Query<MoveQuery>,
 ) -> AppResult<Json<Vec<StockMove>>> {
     require(&user.0, "inventory:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let rows = sqlx::query_as::<_, StockMove>(&format!(
         "SELECT {MOVE_COLUMNS} FROM inventory.stock_move \
@@ -542,6 +556,8 @@ pub async fn on_hand(
     Query(query): Query<MoveQuery>,
 ) -> AppResult<Json<Vec<OnHandRow>>> {
     require(&user.0, "inventory:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let rows = sqlx::query_as::<_, OnHandRow>(
         r#"
         SELECT m.item_id, i.code AS item_code, i.name AS item_name, i.unit,
@@ -587,6 +603,8 @@ pub async fn issue_stock(
     Json(payload): Json<IssueStock>,
 ) -> AppResult<(StatusCode, Json<StockMove>)> {
     require(&user.0, "inventory:manage")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.quantity <= Decimal::ZERO {
         return Err(AppError::Validation("quantity must be positive".to_string()));
     }
@@ -739,6 +757,8 @@ pub async fn adjust_stock(
     Json(payload): Json<AdjustStock>,
 ) -> AppResult<(StatusCode, Json<StockMove>)> {
     require(&user.0, "inventory:manage")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.quantity <= Decimal::ZERO {
         return Err(AppError::Validation("quantity must be positive".to_string()));
     }
