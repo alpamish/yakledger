@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { z } from "zod";
 import {
   rustApiUrl,
   setLegacyTokenCookie,
-  clearAuthCookies,
+  getSetCookieHeaders,
 } from "@/lib/bff-auth";
 import { generateToken } from "@/lib/auth";
 
@@ -69,7 +68,7 @@ export async function POST(request: NextRequest) {
     };
 
     // Forward the Rust HttpOnly cookies (yl_at, yl_rt).
-    const rustSetCookie = rustResponse.headers.get("set-cookie");
+    const rustSetCookies = getSetCookieHeaders(rustResponse.headers);
 
     // Mint a short-lived legacy JWT for transition-era clients.
     const legacyToken = generateToken({
@@ -92,8 +91,8 @@ export async function POST(request: NextRequest) {
       message: "Login successful",
     });
 
-    if (rustSetCookie) {
-      response.headers.append("set-cookie", rustSetCookie);
+    for (const cookie of rustSetCookies) {
+      response.headers.append("set-cookie", cookie);
     }
     response.headers.append(
       "set-cookie",
