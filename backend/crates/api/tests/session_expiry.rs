@@ -255,7 +255,7 @@ async fn sequential_refresh_token_reuse_revokes_the_family() {
 }
 
 #[tokio::test]
-async fn failed_refresh_rolls_back_old_token_revocation() {
+async fn failed_replacement_insert_rolls_back_old_token_revocation() {
     let Some(pool) = test_pool().await else { return };
     let (company_id, user_id) = seed_user(&pool).await;
     let (session_id, _access_token, refresh_token) =
@@ -264,11 +264,11 @@ async fn failed_refresh_rolls_back_old_token_revocation() {
     let result = session::rotate_refresh_session(
         &pool,
         &refresh_token,
-        std::time::Duration::from_secs(900),
-        std::time::Duration::MAX,
+        std::time::Duration::from_secs(8 * 24 * 60 * 60),
+        std::time::Duration::from_secs(7 * 24 * 60 * 60),
     )
     .await;
-    assert!(result.is_err(), "unrepresentable refresh lifetime must fail rotation");
+    assert!(result.is_err(), "access lifetime beyond refresh expiry must fail the replacement insert");
 
     let old_token_still_active: bool = sqlx::query_scalar(
         "SELECT revoked_at IS NULL AND expires_at > now() FROM core.session WHERE id = $1",
