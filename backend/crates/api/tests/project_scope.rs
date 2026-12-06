@@ -604,12 +604,35 @@ async fn contractor_contracts_claims_and_claim_transitions_are_project_scoped() 
         project_a,
         &[
             "contractors:view",
+            "contractors:manage",
             "contractors.claim.view",
             "contractors.claim.submit",
             "contractors.claim.verify",
             "contractors.claim.finance_review",
         ],
     );
+
+    assert!(matches!(
+        contractors::list_contractors(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Query(contractors::ContractorQuery {
+                status: None,
+                limit: Some(100),
+            }),
+        )
+        .await,
+        Err(AppError::Forbidden)
+    ));
+    assert!(matches!(
+        contractors::get_contractor(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(contractor_id),
+        )
+        .await,
+        Err(AppError::Forbidden)
+    ));
 
     let Json(contracts) = contractors::list_contracts(
         State(state.clone()),
