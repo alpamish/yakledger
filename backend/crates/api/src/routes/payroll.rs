@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -209,6 +209,8 @@ pub async fn create_employee(
 ) -> AppResult<(StatusCode, Json<Employee>)> {
     require(&user.0, "payroll:manage")?;
 
+    require_company_wide_project_scope(&user.0)?;
+
     if payload.salary_minor < 0 {
         return Err(AppError::Validation("salary_minor must be non-negative".into()));
     }
@@ -266,6 +268,8 @@ pub async fn list_employees(
     Query(query): Query<crate::routes::contractors::ContractorQuery>,
 ) -> AppResult<Json<Vec<Employee>>> {
     require(&user.0, "payroll:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, Employee>(
         "SELECT * FROM payroll.employee \
@@ -287,6 +291,8 @@ pub async fn get_employee(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Employee>> {
     require(&user.0, "payroll:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let row = sqlx::query_as::<_, Employee>(
         "SELECT * FROM payroll.employee WHERE company_id = $1 AND id = $2",
     )
@@ -306,6 +312,8 @@ pub async fn create_payroll_run(
     Json(payload): Json<CreatePayrollRun>,
 ) -> AppResult<(StatusCode, Json<PayrollRun>)> {
     require(&user.0, "payroll:manage")?;
+
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.period_end < payload.period_start {
         return Err(AppError::Validation("period_end must be >= period_start".into()));
@@ -438,6 +446,8 @@ pub async fn generate_payroll_run(
     Json(payload): Json<GeneratePayrollRun>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
     require(&user.0, "payroll:manage")?;
+
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.period_end < payload.period_start {
         return Err(AppError::Validation("period_end must be >= period_start".into()));
@@ -694,6 +704,8 @@ pub async fn list_payroll_runs(
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "payroll:view")?;
 
+    require_company_wide_project_scope(&user.0)?;
+
     let page = query.page.unwrap_or(1).max(1);
     let page_size = query.page_size.unwrap_or(50).clamp(1, 500);
     let offset = (page - 1) * page_size;
@@ -768,6 +780,8 @@ pub async fn patch_payroll_line(
     Json(payload): Json<PatchPayrollLine>,
 ) -> AppResult<Json<PayrollLine>> {
     require(&user.0, "payroll:manage")?;
+
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
 
@@ -894,6 +908,8 @@ pub async fn get_payroll_summary(
     user: CurrentUser,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "payroll:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let (outstanding, unpaid): (i64, i64) = sqlx::query_as::<_, (i64, i64)>(
         r#"
         SELECT COALESCE(SUM(net_minor - paid_minor), 0)::bigint,
@@ -917,6 +933,8 @@ pub async fn get_payroll_run(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "payroll:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let run = sqlx::query_as::<_, PayrollRun>(
         "SELECT * FROM payroll.payroll_run WHERE company_id = $1 AND id = $2",
@@ -953,6 +971,8 @@ pub async fn approve_payroll_run(
     Json(_payload): Json<PayrollAction>,
 ) -> AppResult<Json<PayrollRun>> {
     require(&user.0, "payroll.run.approve")?;
+
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
 
@@ -995,6 +1015,8 @@ pub async fn post_payroll_run(
     Json(payload): Json<PayrollAction>,
 ) -> AppResult<Json<PayrollRun>> {
     require(&user.0, "payroll.payment.post")?;
+
+    require_company_wide_project_scope(&user.0)?;
 
     let date = payload.action_date.unwrap_or_else(|| Utc::now().date_naive());
     let currency = Currency::AFN;
@@ -1145,6 +1167,8 @@ pub async fn reverse_payroll_run(
 ) -> AppResult<Json<PayrollRun>> {
     require(&user.0, "payroll.payment.post")?;
 
+    require_company_wide_project_scope(&user.0)?;
+
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
 
@@ -1203,6 +1227,8 @@ pub async fn pay_payroll(
     Json(payload): Json<PayPayroll>,
 ) -> AppResult<(StatusCode, Json<PayrollPayment>)> {
     require(&user.0, "payroll.payment.post")?;
+
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
@@ -1503,6 +1529,8 @@ pub async fn list_payroll_payments(
     Query(query): Query<crate::routes::contractors::ContractorQuery>,
 ) -> AppResult<Json<Vec<PayrollPayment>>> {
     require(&user.0, "payroll:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, PayrollPayment>(
         "SELECT * FROM payroll.payroll_payment \
