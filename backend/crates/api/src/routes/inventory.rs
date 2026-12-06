@@ -24,7 +24,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Warehouse {
@@ -360,6 +360,7 @@ pub async fn create_warehouse(
 
     require_company_wide_project_scope(&user.0)?;
     let mut tx = state.pool.begin().await?;
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, payload.project_id, payload.cost_center_id).await?;
     let code = match payload.code {
         Some(code) => code,
         None => {
