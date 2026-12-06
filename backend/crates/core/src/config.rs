@@ -102,6 +102,14 @@ impl Config {
         if self.jwt_access_ttl == Duration::ZERO {
             anyhow::bail!("YL_JWT_ACCESS_TTL must be > 0");
         }
+        if self.environment == Environment::Production {
+            if !self.cookie_secure {
+                anyhow::bail!("YL_COOKIE_SECURE must be enabled in production");
+            }
+            if !self.public_base_url.starts_with("https://") {
+                anyhow::bail!("PUBLIC_BASE_URL must use HTTPS in production");
+            }
+        }
         Ok(())
     }
 }
@@ -158,5 +166,45 @@ fn load_dotenv() {
             }
         }
         break;
+    }
+}
+
+
+#[cfg(test)]
+mod security_config_tests {
+    use super::{Config, Environment};
+
+    fn production_config(cookie_secure: bool, public_base_url: &str) -> Config {
+        Config {
+            environment: Environment::Production,
+            cookie_secure,
+            public_base_url: public_base_url.to_string(),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn production_rejects_insecure_auth_cookies() {
+        let config = production_config(false, "https://ledger.example.com");
+        let error = config.validate().expect_err("production must require Secure cookies");
+        assert!(error.to_string().contains("YL_COOKIE_SECURE"));
+    }
+
+    #[test]
+    fn production_rejects_non_https_public_url() {
+        let config = production_config(true, "http://ledger.example.com");
+        let error = config.validate().expect_err("production must require HTTPS");
+        assert!(error.to_string().contains("HTTPS"));
+    }
+
+    #[test]
+    fn production_accepts_secure_cookies_and_https_url() {
+        let config = production_config(true, "https://ledger.example.com");
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn development_keeps_local_http_and_insecure_cookie_defaults() {
+        assert!(Config::default().validate().is_ok());
     }
 }
