@@ -937,3 +937,178 @@ impl CreateClaim {
 }
 
 
+
+
+#[cfg(test)]
+mod project_scoped_advance_recovery_tests {
+    use super::open_advances_for_claim;
+    use chrono::NaiveDate;
+    use sqlx::postgres::PgPoolOptions;
+    use uuid::Uuid;
+
+    fn database_url() -> Option<String> {
+        std::env::var("YL_TEST_DATABASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| std::env::var("DATABASE_URL").ok().filter(|value| !value.trim().is_empty()))
+    }
+
+    #[tokio::test]
+    async fn claim_recovery_reads_only_open_advances_from_the_claim_project() {
+        let Some(url) = database_url() else {
+            if std::env::var("YL_TEST_DATABASE_REQUIRED")
+                .map(|value| value == "1")
+                .unwrap_or(false)
+            {
+                panic!("YL_TEST_DATABASE_REQUIRED is set but no test database URL is configured");
+            }
+            eprintln!("SKIP: no PostgreSQL test database configured");
+            return;
+        };
+
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&url)
+            .await
+            .expect("connect to isolated PostgreSQL test database");
+
+        let suffix = Uuid::now_v7().simple().to_string();
+        let company_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(format!("ADV-SCOPE-{suffix}"))
+        .bind("Claim advance project-scope test")
+        .fetch_one(&pool)
+        .await
+        .expect("insert test company");
+
+        let project_a: Uuid = sqlx::query_scalar(
+            "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Advance Project A', 'AFN') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-A-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert project A");
+
+        let project_b: Uuid = sqlx::query_scalar(
+            "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Advance Project B', 'AFN') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-B-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert project B");
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Advance Scope Contractor') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-CON-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test contractor");
+
+        let account_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO accounting.account
+                (company_id, code, name, root_type, account_type, normal_balance)
+            VALUES ($1, $2, 'Test Cash', 'ASSET', 'CASH', 'DEBIT')
+            RETURNING id
+            "#,
+        )
+        .bind(company_id)
+        .bind(format!("ADV-CASH-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test cash account");
+
+        async fn insert_advance(
+            pool: &sqlx::PgPool,
+            company_id: Uuid,
+            contractor_id: Uuid,
+            project_id: Uuid,
+            account_id: Uuid,
+            advance_no: &str,
+            advance_date: NaiveDate,
+            status: &str,
+        ) -> Uuid {
+            sqlx::query_scalar(
+                r#"
+                INSERT INTO contractors.contractor_advance
+                    (company_id, contractor_id, project_id, advance_no,
+                     advance_date, amount_minor, cash_account_id, status)
+                VALUES ($1, $2, $3, $4, $5, 1000, $6, $7)
+                RETURNING id
+                "#,
+            )
+            .bind(company_id)
+            .bind(contractor_id)
+            .bind(project_id)
+            .bind(advance_no)
+            .bind(advance_date)
+            .bind(account_id)
+            .bind(status)
+            .fetch_one(pool)
+            .await
+            .expect("insert test contractor advance")
+        }
+
+        let advance_a1 = insert_advance(
+            &pool, company_id, contractor_id, project_a, account_id,
+            &format!("ADV-A1-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), "OPEN",
+        ).await;
+        let advance_a2 = insert_advance(
+            &pool, company_id, contractor_id, project_a, account_id,
+            &format!("ADV-A2-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(), "PARTIALLY_RECOVERED",
+        ).await;
+        let _advance_b = insert_advance(
+            &pool, company_id, contractor_id, project_b, account_id,
+            &format!("ADV-B-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), "OPEN",
+        ).await;
+
+        let mut conn = pool.acquire().await.expect("acquire test connection");
+        let advances = open_advances_for_claim(
+            &mut conn,
+            company_id,
+            contractor_id,
+            project_a,
+        )
+        .await
+        .expect("load advances for project A");
+
+        assert_eq!(
+            advances.iter().map(|advance| advance.id).collect::<Vec<_>>(),
+            vec![advance_a1, advance_a2],
+            "FIFO recovery must not read an advance assigned to project B"
+        );
+        drop(conn);
+
+        sqlx::query("DELETE FROM contractors.contractor_advance WHERE company_id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test advances");
+        sqlx::query("DELETE FROM contractors.contractor WHERE id = $1")
+            .bind(contractor_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contractor");
+        sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test projects");
+        sqlx::query("DELETE FROM accounting.account WHERE id = $1")
+            .bind(account_id)
+            .execute(&pool)
+            .await
+            .expect("delete test account");
+        sqlx::query("DELETE FROM core.company WHERE id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test company");
+        pool.close().await;
+    }
+}
