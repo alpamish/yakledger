@@ -51,23 +51,26 @@ async fn expired_access_session_is_rejected_while_refresh_session_remains_unexpi
     .await
     .expect("insert isolated user");
 
-    let token_bytes = session::generate_session_token();
-    let token = hex::encode(token_bytes);
-    let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+    let access_token_bytes = session::generate_session_token();
+    let refresh_token_bytes = session::generate_session_token();
+    let access_token = hex::encode(access_token_bytes);
+    let access_token_hash = blake3::hash(&access_token_bytes).as_bytes().to_vec();
+    let token_hash = blake3::hash(&refresh_token_bytes).as_bytes().to_vec();
     let now = Utc::now();
     let session_id = Uuid::now_v7();
 
     sqlx::query(
         r#"
         INSERT INTO core.session
-            (id, user_id, company_id, token_hash, family_id, created_at, access_expires_at, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            (id, user_id, company_id, token_hash, access_token_hash, family_id, created_at, access_expires_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(session_id)
     .bind(user_id)
     .bind(company_id)
     .bind(token_hash)
+    .bind(access_token_hash)
     .bind(Uuid::now_v7())
     .bind(now - Duration::minutes(20))
     .bind(now - Duration::minutes(5))
@@ -76,7 +79,7 @@ async fn expired_access_session_is_rejected_while_refresh_session_remains_unexpi
     .await
     .expect("insert expired-access, live-refresh session");
 
-    let validation = session::validate_session(&pool, &token)
+    let validation = session::validate_session(&pool, &access_token)
         .await
         .expect("validate access token");
     assert!(
