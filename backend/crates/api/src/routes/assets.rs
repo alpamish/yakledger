@@ -21,7 +21,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::inventory::round_minor;
 use crate::routes::journals::ReverseJournal;
 
@@ -384,6 +384,7 @@ pub async fn create_asset(
         } else {
             (payload.project_id, payload.cost_center_id)
         };
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
 
     let asset_no = match payload.asset_no {
         Some(no) => no,
@@ -633,6 +634,7 @@ pub async fn create_depreciation_run(
     let mut charges: Vec<(Uuid, String, i64, i64, Option<Uuid>, Option<Uuid>)> = Vec::new();
     let mut total = 0i64;
     for asset in &assets {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, asset.project_id, asset.cost_center_id).await?;
         let depreciable = asset.cost_minor - asset.salvage_minor;
         let monthly = round_minor(
             Decimal::from(depreciable) / Decimal::from(asset.useful_life_months),
@@ -898,6 +900,7 @@ pub async fn dispose_asset(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("fixed asset {id}")))?;
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, asset.project_id, asset.cost_center_id).await?;
     if asset.status != "ACTIVE" {
         return Err(AppError::Conflict(format!(
             "fixed asset {} is {} and cannot be disposed",
