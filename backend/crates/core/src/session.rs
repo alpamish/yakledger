@@ -196,22 +196,34 @@ pub async fn validate_session(
 
     // Project scope: super admins and holders of a global view permission see
     // every project; everyone else sees only projects they are a member of.
+    let company_id: Uuid = row.try_get("company_id")?;
+
     let project_scope = if is_super_admin || permissions.contains("*") {
         ProjectScope { all: true, ids: Vec::new() }
     } else {
+        // Membership lookup is part of authentication's authorization context.
+        // A database error must fail session validation, never silently create
+        // an empty (and potentially misleading) permission snapshot.
         let ids = sqlx::query_scalar::<_, Uuid>(
-            "SELECT project_id FROM projects.project_member WHERE user_id = $1",
+            r#"
+            SELECT pm.project_id
+              FROM projects.project_member pm
+              JOIN projects.project p
+                ON p.id = pm.project_id
+               AND p.company_id = $2
+             WHERE pm.user_id = $1
+            "#,
         )
         .bind(user_id)
+        .bind(company_id)
         .fetch_all(pool)
-        .await
-        .unwrap_or_default();
+        .await?;
         ProjectScope { all: false, ids }
     };
 
     let auth_user = AuthUser {
         user_id,
-        company_id: row.try_get("company_id")?,
+        company_id,
         email: row.try_get("email")?,
         session_id: row.try_get("id")?,
         is_super_admin,
