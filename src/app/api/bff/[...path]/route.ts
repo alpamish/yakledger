@@ -115,12 +115,22 @@ async function proxy(request: NextRequest) {
     );
   }
 
-  const responseHeaders: Record<string, string> = {};
+  // Preserve separate Set-Cookie headers. Combining them into one comma-
+  // separated value can cause browsers to drop or misparse the refresh cookie.
+  const responseHeaders = new Headers();
   for (const [key, value] of upstreamResponse.headers.entries()) {
-    if (["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"].includes(key.toLowerCase())) {
+    if (["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "set-cookie"].includes(key.toLowerCase())) {
       continue;
     }
-    responseHeaders[key] = value;
+    responseHeaders.append(key, value);
+  }
+
+  const getSetCookie = (upstreamResponse.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+  const setCookieHeaders = getSetCookie
+    ? getSetCookie.call(upstreamResponse.headers)
+    : [upstreamResponse.headers.get("set-cookie")].filter((value): value is string => Boolean(value));
+  for (const cookie of setCookieHeaders) {
+    responseHeaders.append("set-cookie", cookie);
   }
 
   const bodyText = await upstreamResponse.text();
