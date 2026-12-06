@@ -298,6 +298,7 @@ pub async fn validate_session(
         WHERE s.access_token_hash = $1
           AND s.revoked_at IS NULL
           AND s.access_expires_at > $2
+          AND u.status = 'ACTIVE'
         "#,
     )
     .bind(token_hash)
