@@ -154,6 +154,31 @@ async fn expired_access_is_rejected_while_refresh_session_remains_unexpired() {
 }
 
 #[tokio::test]
+async fn disabled_user_cannot_continue_using_an_unexpired_access_token() {
+    let Some(pool) = test_pool().await else { return };
+    let (company_id, user_id) = seed_user(&pool).await;
+    let (_session_id, access_token, _refresh_token) =
+        create_test_session(&pool, company_id, user_id, ChronoDuration::minutes(15)).await;
+
+    sqlx::query("UPDATE core.app_user SET status = 'DISABLED' WHERE id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .expect("disable test user");
+
+    assert!(
+        session::validate_session(&pool, &access_token)
+            .await
+            .expect("validate disabled user's access token")
+            .is_none(),
+        "disabling a user must immediately invalidate active access credentials"
+    );
+
+    cleanup_user(&pool, company_id, user_id).await;
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn concurrent_refresh_replay_revokes_the_entire_family() {
     let Some(pool) = test_pool().await else { return };
     let (company_id, user_id) = seed_user(&pool).await;
