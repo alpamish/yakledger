@@ -16,7 +16,7 @@ use yl_core::{percent_of_minor, Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_project_dimensions, require_project_in_company, require_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, require_project_scope, CurrentUser};
 use crate::routes::contractors::{compliance_blockers, fetch_contractor};
 use crate::routes::journals::ReverseJournal;
 
@@ -170,7 +170,7 @@ async fn open_advances_for_claim(
     .bind(contractor_id)
     .bind(project_id)
     .fetch_all(&mut *conn)
-    .await
+    .await?
 }
 
 async fn claim_by_id(
