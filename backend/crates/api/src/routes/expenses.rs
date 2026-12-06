@@ -15,7 +15,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_optional_project_scope, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -99,6 +99,7 @@ pub async fn create_expense(
     if payload.project_id.is_none() && payload.cost_center_id.is_none() {
         return Err(AppError::MissingDimension);
     }
+    require_optional_project_scope(&user.0, payload.project_id)?;
 
     let party = parse_party(payload.payee_type.clone(), payload.payee_id)?;
     let currency = payload
@@ -208,6 +209,7 @@ pub async fn list_expenses(
            AND ($3::date IS NULL OR expense_date <= $3) \
            AND ($4::uuid IS NULL OR project_id = $4) \
            AND ($5::text IS NULL OR status = $5) \
+           AND ($7::boolean OR project_id = ANY($8)) \
          ORDER BY expense_date DESC, expense_no DESC \
          LIMIT $6"
     ))
@@ -217,6 +219,8 @@ pub async fn list_expenses(
     .bind(query.project_id)
     .bind(query.status)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
 
@@ -237,6 +241,7 @@ pub async fn get_expense(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("expense {expense_id}")))?;
+    require_optional_project_scope(&user.0, expense.project_id)?;
     Ok(Json(expense))
 }
 
@@ -262,6 +267,7 @@ pub async fn reverse_expense(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("expense {expense_id}")))?;
+    require_optional_project_scope(&user.0, expense.project_id)?;
 
     if expense.status != "POSTED" {
         return Err(AppError::Conflict(format!(
