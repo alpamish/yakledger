@@ -214,8 +214,8 @@ async fn insert_journal(
         .bind(account_id)
         .bind(if *debit { 100_i64 } else { 0_i64 })
         .bind(if *debit { 0_i64 } else { 100_i64 })
-        .bind(project_id)
-        .bind(cost_center_id)
+        .bind(*project_id)
+        .bind(*cost_center_id)
         .execute(pool)
         .await
         .expect("insert test journal line");
@@ -245,52 +245,52 @@ async fn cleanup_finance_fixture(
     user_ids: &[Uuid],
 ) {
     sqlx::query("DELETE FROM accounting.journal_line WHERE journal_id IN (SELECT id FROM accounting.journal_entry WHERE company_id = ANY($1))")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test journal lines");
     sqlx::query("DELETE FROM accounting.journal_entry WHERE company_id = ANY($1)")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test journals");
     sqlx::query("DELETE FROM expenses.expense WHERE company_id = ANY($1)")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test expenses");
     sqlx::query("DELETE FROM accounting.accounting_period WHERE company_id = ANY($1)")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test periods");
     sqlx::query("DELETE FROM accounting.fiscal_year WHERE company_id = ANY($1)")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test fiscal years");
     sqlx::query("DELETE FROM accounting.account WHERE company_id = ANY($1)")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test accounts");
     sqlx::query("DELETE FROM projects.project WHERE company_id = ANY($1)")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test projects");
     sqlx::query("DELETE FROM projects.cost_center WHERE company_id = ANY($1)")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test cost centers");
     sqlx::query("DELETE FROM core.app_user WHERE id = ANY($1)")
-        .bind(user_ids)
+        .bind(user_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test users");
     sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
-        .bind(company_ids)
+        .bind(company_ids.to_vec())
         .execute(pool)
         .await
         .expect("delete test companies");
