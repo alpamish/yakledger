@@ -67,7 +67,7 @@ jobs:
       - name: Apply backend SQLx migrations
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
-        run: cargo run -p yl-db --bin yl-db-migrate --locked
+        run: cargo run -p yl-db --bin migrate --locked
 
       - name: Test workspace
         env:
