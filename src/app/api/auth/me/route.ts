@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { rustApiUrl } from "@/lib/bff-auth";
+import { ACCESS_COOKIE, rustApiUrl } from "@/lib/bff-auth";
 
 /**
  * Auth me — proxies to the Rust API (`GET /api/v1/auth/me`), forwarding the
@@ -11,10 +11,10 @@ import { rustApiUrl } from "@/lib/bff-auth";
  */
 export async function GET(request: NextRequest) {
   const cookieStore = await cookies();
-  const accessToken = cookieStore.get("yl_at")?.value;
+  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
 
   const headers: Record<string, string> = {};
-  if (accessToken) headers["cookie"] = `yl_at=${accessToken}`;
+  if (accessToken) headers["cookie"] = `${ACCESS_COOKIE}=${accessToken}`;
 
   const rustResponse = await fetch(rustApiUrl("/api/v1/auth/me"), {
     headers,
