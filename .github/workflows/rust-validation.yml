@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "phase1a/**"
+      - "phase1b/**"
     paths:
       - "backend/**"
       - ".github/workflows/rust-validation.yml"
