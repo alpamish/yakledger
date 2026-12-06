@@ -1,0 +1,709 @@
+//! PostgreSQL route-level regression tests for project and company boundaries.
+
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+};
+use chrono::{NaiveDate, Utc};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use uuid::Uuid;
+use yl_api::{
+    app::AppState,
+    auth_ext::CurrentUser,
+    routes::{claims, contractors, expenses, journals, projects},
+};
+use yl_core::{
+    config::Config,
+    errors::AppError,
+    session::{AuthUser, PermissionSet, ProjectScope},
+};
+
+fn test_database_url() -> Option<String> {
+    std::env::var("YL_TEST_DATABASE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| std::env::var("DATABASE_URL").ok().filter(|value| !value.trim().is_empty()))
+}
+
+async fn test_pool() -> Option<PgPool> {
+    let Some(database_url) = test_database_url() else {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED")
+            .map(|value| value == "1")
+            .unwrap_or(false)
+        {
+            panic!("YL_TEST_DATABASE_REQUIRED is set but no test database URL is configured");
+        }
+        eprintln!("SKIP: no PostgreSQL test database configured");
+        return None;
+    };
+
+    Some(
+        PgPoolOptions::new()
+            .max_connections(8)
+            .connect(&database_url)
+            .await
+            .expect("connect to isolated PostgreSQL test database"),
+    )
+}
+
+async fn insert_company(pool: &PgPool, label: &str) -> Uuid {
+    let suffix = Uuid::now_v7().simple().to_string();
+    sqlx::query_scalar("INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id")
+        .bind(format!("{label}-{suffix}"))
+        .bind(format!("Project scope {label} {suffix}"))
+        .fetch_one(pool)
+        .await
+        .expect("insert test company")
+}
+
+async fn insert_user(pool: &PgPool, company_id: Uuid) -> Uuid {
+    let suffix = Uuid::now_v7().simple().to_string();
+    sqlx::query_scalar(
+        r#"
+        INSERT INTO core.app_user (company_id, email, password_hash, full_name)
+        VALUES ($1, $2, 'test-hash', 'Project Scope Test')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(format!("project-scope-{suffix}@test.invalid"))
+    .fetch_one(pool)
+    .await
+    .expect("insert test user")
+}
+
+async fn insert_project(pool: &PgPool, company_id: Uuid, code: &str) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, $3, 'AFN') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(code)
+    .bind(format!("Project {code}"))
+    .fetch_one(pool)
+    .await
+    .expect("insert test project")
+}
+
+async fn insert_cost_center(pool: &PgPool, company_id: Uuid) -> Uuid {
+    let suffix = Uuid::now_v7().simple().to_string();
+    sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("CC-{suffix}"))
+    .bind("Test cost center")
+    .fetch_one(pool)
+    .await
+    .expect("insert test cost center")
+}
+
+async fn insert_expense_account(pool: &PgPool, company_id: Uuid) -> Uuid {
+    let suffix = Uuid::now_v7().simple().to_string();
+    sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, code, name, root_type, account_type, normal_balance)
+        VALUES ($1, $2, 'Project Scope Expense', 'EXPENSE', 'EXPENSE', 'DEBIT')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(format!("TEST-{suffix}"))
+    .fetch_one(pool)
+    .await
+    .expect("insert test expense account")
+}
+
+async fn insert_accounting_period(pool: &PgPool, company_id: Uuid) -> Uuid {
+    let fiscal_year_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date)
+        VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(format!("FY-{}", Uuid::now_v7().simple()))
+    .fetch_one(pool)
+    .await
+    .expect("insert test fiscal year");
+
+    sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.accounting_period
+            (company_id, fiscal_year_id, period_no, start_date, end_date)
+        VALUES ($1, $2, 1, DATE '2026-01-01', DATE '2026-01-31')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(fiscal_year_id)
+    .fetch_one(pool)
+    .await
+    .expect("insert test accounting period")
+}
+
+async fn insert_expense(
+    pool: &PgPool,
+    company_id: Uuid,
+    user_id: Uuid,
+    account_id: Uuid,
+    project_id: Option<Uuid>,
+    cost_center_id: Option<Uuid>,
+) -> Uuid {
+    let expense_no = format!("EXP-{}", Uuid::now_v7().simple());
+    sqlx::query_scalar(
+        r#"
+        INSERT INTO expenses.expense
+            (company_id, expense_no, expense_date, expense_account_id, amount_minor,
+             currency, project_id, cost_center_id, description, status, created_by)
+        VALUES ($1, $2, $3, $4, 100, 'AFN', $5, $6, 'Project scope test', 'POSTED', $7)
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(expense_no)
+    .bind(Utc::now().date_naive())
+    .bind(account_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .expect("insert test expense")
+}
+
+async fn insert_journal(
+    pool: &PgPool,
+    company_id: Uuid,
+    user_id: Uuid,
+    account_id: Uuid,
+    period_id: Uuid,
+    journal_no: &str,
+    lines: &[(Option<Uuid>, Option<Uuid>, bool)],
+) -> Uuid {
+    let journal_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id, journal_no, journal_type, posting_date, period_id, status,
+             description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by)
+        VALUES ($1, $2, 'MANUAL', DATE '2026-01-15', $3, 'POSTED',
+                'Project scope test journal', 'AFN', 100, 100, now(), $4)
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(journal_no)
+    .bind(period_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .expect("insert test journal");
+
+    for (index, (project_id, cost_center_id, debit)) in lines.iter().enumerate() {
+        sqlx::query(
+            r#"
+            INSERT INTO accounting.journal_line
+                (journal_id, line_no, account_id, debit_minor, credit_minor,
+                 project_id, cost_center_id, currency)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, 'AFN')
+            "#,
+        )
+        .bind(journal_id)
+        .bind(index as i32 + 1)
+        .bind(account_id)
+        .bind(if *debit { 100 } else { 0 })
+        .bind(if *debit { 0 } else { 100 })
+        .bind(project_id)
+        .bind(cost_center_id)
+        .execute(pool)
+        .await
+        .expect("insert test journal line");
+    }
+
+    journal_id
+}
+
+fn scoped_user(company_id: Uuid, user_id: Uuid, project_id: Uuid, permissions: &[&str]) -> AuthUser {
+    AuthUser {
+        user_id,
+        company_id,
+        email: "project-scope@test.invalid".to_string(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(permissions.iter().map(|value| (*value).to_string()).collect()),
+        project_scope: ProjectScope {
+            all: false,
+            ids: vec![project_id],
+        },
+    }
+}
+
+async fn cleanup_finance_fixture(
+    pool: &PgPool,
+    company_ids: &[Uuid],
+    user_id: Uuid,
+) {
+    sqlx::query("DELETE FROM accounting.journal_line WHERE journal_id IN (SELECT id FROM accounting.journal_entry WHERE company_id = ANY($1))")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test journal lines");
+    sqlx::query("DELETE FROM accounting.journal_entry WHERE company_id = ANY($1)")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test journals");
+    sqlx::query("DELETE FROM expenses.expense WHERE company_id = ANY($1)")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test expenses");
+    sqlx::query("DELETE FROM accounting.accounting_period WHERE company_id = ANY($1)")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test periods");
+    sqlx::query("DELETE FROM accounting.fiscal_year WHERE company_id = ANY($1)")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test fiscal years");
+    sqlx::query("DELETE FROM accounting.account WHERE company_id = ANY($1)")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test accounts");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = ANY($1)")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test projects");
+    sqlx::query("DELETE FROM projects.cost_center WHERE company_id = ANY($1)")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test cost centers");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .expect("delete test user");
+    sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
+        .bind(company_ids)
+        .execute(pool)
+        .await
+        .expect("delete test companies");
+}
+
+#[tokio::test]
+async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_other_companies() {
+    let Some(pool) = test_pool().await else { return };
+    let company_a = insert_company(&pool, "SCOPE-A").await;
+    let company_b = insert_company(&pool, "SCOPE-B").await;
+    let user_id = insert_user(&pool, company_a).await;
+    let project_a = insert_project(&pool, company_a, "A-ONLY").await;
+    let project_b = insert_project(&pool, company_a, "A-OTHER").await;
+    let project_other_company = insert_project(&pool, company_b, "B-OTHER").await;
+    let cost_center_a = insert_cost_center(&pool, company_a).await;
+    let account_a = insert_expense_account(&pool, company_a).await;
+    let account_b = insert_expense_account(&pool, company_b).await;
+    let period_a = insert_accounting_period(&pool, company_a).await;
+    let period_b = insert_accounting_period(&pool, company_b).await;
+
+    let expense_a = insert_expense(&pool, company_a, user_id, account_a, Some(project_a), None).await;
+    let expense_b = insert_expense(&pool, company_a, user_id, account_a, Some(project_b), None).await;
+    let expense_unassigned =
+        insert_expense(&pool, company_a, user_id, account_a, None, Some(cost_center_a)).await;
+    let expense_other_company = insert_expense(
+        &pool,
+        company_b,
+        user_id,
+        account_b,
+        Some(project_other_company),
+        None,
+    )
+    .await;
+
+    let journal_a = insert_journal(
+        &pool,
+        company_a,
+        user_id,
+        account_a,
+        period_a,
+        "SCOPE-JE-A",
+        &[(Some(project_a), None, true), (Some(project_a), None, false)],
+    )
+    .await;
+    let journal_mixed = insert_journal(
+        &pool,
+        company_a,
+        user_id,
+        account_a,
+        period_a,
+        "SCOPE-JE-MIXED",
+        &[(Some(project_a), None, true), (Some(project_b), None, false)],
+    )
+    .await;
+    let journal_unassigned = insert_journal(
+        &pool,
+        company_a,
+        user_id,
+        account_a,
+        period_a,
+        "SCOPE-JE-UNASSIGNED",
+        &[(Some(project_a), None, true), (None, Some(cost_center_a), false)],
+    )
+    .await;
+    let _journal_other_company = insert_journal(
+        &pool,
+        company_b,
+        user_id,
+        account_b,
+        period_b,
+        "SCOPE-JE-OTHER-COMPANY",
+        &[
+            (Some(project_other_company), None, true),
+            (Some(project_other_company), None, false),
+        ],
+    )
+    .await;
+
+    let state = AppState {
+        pool: pool.clone(),
+        config: Config::default(),
+    };
+    let auth = scoped_user(
+        company_a,
+        user_id,
+        project_a,
+        &["projects:view", "expenses:view", "accounting:view"],
+    );
+
+    let Json(projects) = projects::list_projects(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Query(projects::ProjectQuery {
+            status: None,
+            search: None,
+        }),
+    )
+    .await
+    .expect("list scoped projects");
+    assert_eq!(projects.iter().map(|row| row.id).collect::<Vec<_>>(), vec![project_a]);
+
+    assert!(projects::get_project(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path(project_b),
+    )
+    .await
+    .is_err());
+    assert!(matches!(
+        projects::get_project(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(project_other_company),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+
+    let Json(expenses) = expenses::list_expenses(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Query(expenses::ExpenseQuery {
+            from: None,
+            to: None,
+            project_id: None,
+            status: None,
+            limit: Some(100),
+        }),
+    )
+    .await
+    .expect("list scoped expenses");
+    assert_eq!(expenses.iter().map(|row| row.id).collect::<Vec<_>>(), vec![expense_a]);
+
+    for hidden_expense in [expense_b, expense_unassigned, expense_other_company] {
+        assert!(matches!(
+            expenses::get_expense(
+                State(state.clone()),
+                CurrentUser(auth.clone()),
+                Path(hidden_expense),
+            )
+            .await,
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    let Json(journals) = journals::list_journals(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Query(journals::JournalQuery {
+            from: None,
+            to: None,
+            journal_type: None,
+            status: None,
+            project_id: None,
+            limit: Some(100),
+        }),
+    )
+    .await
+    .expect("list scoped journals");
+    assert_eq!(journals.iter().map(|row| row.id).collect::<Vec<_>>(), vec![journal_a]);
+
+    for hidden_journal in [journal_mixed, journal_unassigned] {
+        assert!(matches!(
+            journals::get_journal(
+                State(state.clone()),
+                CurrentUser(auth.clone()),
+                Path(hidden_journal),
+            )
+            .await,
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    cleanup_finance_fixture(&pool, &[company_a, company_b], user_id).await;
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn contractor_contracts_claims_and_claim_transitions_are_project_scoped() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = insert_company(&pool, "CLAIM-SCOPE").await;
+    let user_id = insert_user(&pool, company_id).await;
+    let project_a = insert_project(&pool, company_id, "CLAIM-A").await;
+    let project_b = insert_project(&pool, company_id, "CLAIM-B").await;
+
+    let contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Scope Contractor') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("CON-{}", Uuid::now_v7().simple()))
+    .fetch_one(&pool)
+    .await
+    .expect("insert test contractor");
+
+    let contract_a: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO contractors.contract
+            (company_id, contractor_id, project_id, contract_no, title, start_date)
+        VALUES ($1, $2, $3, 'SCOPE-CTR-A', 'Project A Contract', DATE '2026-01-01')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(contractor_id)
+    .bind(project_a)
+    .fetch_one(&pool)
+    .await
+    .expect("insert project A contract");
+
+    let contract_b: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO contractors.contract
+            (company_id, contractor_id, project_id, contract_no, title, start_date)
+        VALUES ($1, $2, $3, 'SCOPE-CTR-B', 'Project B Contract', DATE '2026-01-01')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(contractor_id)
+    .bind(project_b)
+    .fetch_one(&pool)
+    .await
+    .expect("insert project B contract");
+
+    let period_start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    let period_end = NaiveDate::from_ymd_opt(2026, 1, 31).unwrap();
+    let claim_a: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO contractors.claim
+            (company_id, claim_no, contract_id, contractor_id, project_id,
+             period_start, period_end, created_by)
+        VALUES ($1, 'SCOPE-CLM-A', $2, $3, $4, $5, $6, $7)
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(contract_a)
+    .bind(contractor_id)
+    .bind(project_a)
+    .bind(period_start)
+    .bind(period_end)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert project A claim");
+
+    let claim_b: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO contractors.claim
+            (company_id, claim_no, contract_id, contractor_id, project_id,
+             period_start, period_end, created_by)
+        VALUES ($1, 'SCOPE-CLM-B', $2, $3, $4, $5, $6, $7)
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(contract_b)
+    .bind(contractor_id)
+    .bind(project_b)
+    .bind(period_start)
+    .bind(period_end)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert project B claim");
+
+    let state = AppState {
+        pool: pool.clone(),
+        config: Config::default(),
+    };
+    let auth = scoped_user(
+        company_id,
+        user_id,
+        project_a,
+        &[
+            "contractors:view",
+            "contractors.claim.view",
+            "contractors.claim.submit",
+            "contractors.claim.verify",
+            "contractors.claim.finance_review",
+        ],
+    );
+
+    let Json(contracts) = contractors::list_contracts(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Query(contractors::ContractorQuery {
+            status: None,
+            limit: Some(100),
+        }),
+    )
+    .await
+    .expect("list scoped contracts");
+    assert_eq!(contracts.iter().map(|row| row.id).collect::<Vec<_>>(), vec![contract_a]);
+
+    assert!(matches!(
+        contractors::get_contract(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(contract_b),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+
+    let Json(claims_list) = claims::list_claims(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Query(claims::ClaimQuery {
+            status: None,
+            contractor_id: None,
+            project_id: None,
+            from: None,
+            to: None,
+            limit: Some(100),
+        }),
+    )
+    .await
+    .expect("list scoped claims");
+    assert_eq!(claims_list.iter().map(|row| row.id).collect::<Vec<_>>(), vec![claim_a]);
+
+    for action in [
+        claims::submit_claim as fn(_, _, _, _) -> _,
+    ] {
+        let _ = action;
+    }
+
+    let action = claims::ClaimAction {
+        action_date: None,
+        reason: Some("scope regression test".to_string()),
+    };
+    assert!(matches!(
+        claims::submit_claim(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(claim_b),
+            Json(claims::ClaimAction {
+                action_date: action.action_date,
+                reason: action.reason.clone(),
+            }),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        claims::verify_claim(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(claim_b),
+            Json(claims::ClaimAction {
+                action_date: None,
+                reason: None,
+            }),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        claims::finance_review_claim(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(claim_b),
+            Json(claims::ClaimAction {
+                action_date: None,
+                reason: None,
+            }),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+
+    let submitted = claims::submit_claim(
+        State(state.clone()),
+        CurrentUser(auth),
+        Path(claim_a),
+        Json(claims::ClaimAction {
+            action_date: None,
+            reason: None,
+        }),
+    )
+    .await
+    .expect("submit in-scope claim");
+    assert_eq!(submitted.0.status, "SUBMITTED");
+
+    sqlx::query("DELETE FROM contractors.claim WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("delete test claims");
+    sqlx::query("DELETE FROM contractors.contract WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("delete test contracts");
+    sqlx::query("DELETE FROM contractors.contractor WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("delete test contractor");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("delete test projects");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .expect("delete test user");
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("delete test company");
+    pool.close().await;
+}
