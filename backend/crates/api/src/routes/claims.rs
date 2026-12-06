@@ -140,6 +140,39 @@ pub struct ReleaseRetention {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, sqlx::FromRow)]
+struct AdvanceRow {
+    id: Uuid,
+    amount_minor: i64,
+    recovered_minor: i64,
+}
+
+/// Fetch only advances belonging to the claim's own project. Contractor
+/// advances are project dimensions, not a cross-project contractor balance.
+async fn open_advances_for_claim(
+    conn: &mut sqlx::PgConnection,
+    company_id: Uuid,
+    contractor_id: Uuid,
+    project_id: Uuid,
+) -> AppResult<Vec<AdvanceRow>> {
+    sqlx::query_as::<_, AdvanceRow>(
+        r#"
+        SELECT id, amount_minor, recovered_minor
+        FROM contractors.contractor_advance
+        WHERE company_id = $1
+          AND contractor_id = $2
+          AND project_id = $3
+          AND status IN ('OPEN','PARTIALLY_RECOVERED')
+        ORDER BY advance_date ASC, id ASC
+        "#,
+    )
+    .bind(company_id)
+    .bind(contractor_id)
+    .bind(project_id)
+    .fetch_all(&mut *conn)
+    .await
+}
+
 async fn claim_by_id(
     conn: &mut sqlx::PgConnection,
     company_id: Uuid,
@@ -523,22 +556,16 @@ pub async fn post_claim(
     let deductions_total: i64 = deductions.iter().map(|d| d.amount_minor).sum();
     let retention = claim.retention_minor;
 
-    // Advance recovery: FIFO against open advances for this contractor.
-    #[derive(sqlx::FromRow)]
-    struct AdvanceRow {
-        id: Uuid,
-        amount_minor: i64,
-        recovered_minor: i64,
-    }
-
+    // Advance recovery: FIFO within this claim's project only.
     #[derive(sqlx::FromRow)]
     struct ContractRow2 {
         advance_recovery_percent: rust_decimal::Decimal,
     }
 
     let contract2 = sqlx::query_as::<_, ContractRow2>(
-        "SELECT advance_recovery_percent FROM contractors.contract WHERE id = $1",
+        "SELECT advance_recovery_percent FROM contractors.contract WHERE company_id = $1 AND id = $2",
     )
+    .bind(user.0.company_id)
     .bind(claim.contract_id)
     .fetch_optional(&mut *tx)
     .await?
@@ -547,16 +574,12 @@ pub async fn post_claim(
 
     // Recompute from advances actually open.
     let mut open_recovery: i64 = 0;
-    let advances = sqlx::query_as::<_, AdvanceRow>(
-        r#"
-        SELECT id, amount_minor, recovered_minor FROM contractors.contractor_advance
-        WHERE company_id = $1 AND contractor_id = $2 AND status IN ('OPEN','PARTIALLY_RECOVERED')
-        ORDER BY advance_date ASC
-        "#,
+    let advances = open_advances_for_claim(
+        &mut tx,
+        user.0.company_id,
+        claim.contractor_id,
+        claim.project_id,
     )
-    .bind(user.0.company_id)
-    .bind(claim.contractor_id)
-    .fetch_all(&mut *tx)
     .await?;
     let mut recoveries: Vec<(Uuid, i64)> = Vec::new();
     let mut remaining = recovery_limit;
