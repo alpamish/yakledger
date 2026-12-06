@@ -122,7 +122,7 @@ pub async fn login(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
 
-    let (_session_id, token) = session::create_session(
+    let (_session_id, access_token, refresh_token) = session::create_session(
         &state.pool,
         user_id,
         company_id,
@@ -142,13 +142,13 @@ pub async fn login(
     let access_cookie = format!(
         "{}={}; HttpOnly; {}SameSite=Lax; Path=/; Max-Age={}",
         state.config.session_cookie_name,
-        token,
+        access_token,
         secure,
         state.config.session_ttl.as_secs()
     );
     let refresh_cookie = format!(
         "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/bff; Max-Age={}",
-        token,
+        refresh_token,
         secure,
         state.config.refresh_token_ttl.as_secs()
     );
@@ -314,9 +314,12 @@ pub async fn refresh(
     }
 
     // Create the replacement session in the same transaction as revocation.
-    let token_bytes = session::generate_session_token();
-    let new_token = hex::encode(token_bytes);
-    let new_token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+    let access_token_bytes = session::generate_session_token();
+    let refresh_token_bytes = session::generate_session_token();
+    let new_access_token = hex::encode(access_token_bytes);
+    let new_refresh_token = hex::encode(refresh_token_bytes);
+    let new_access_token_hash = blake3::hash(&access_token_bytes).as_bytes().to_vec();
+    let new_token_hash = blake3::hash(&refresh_token_bytes).as_bytes().to_vec();
     let new_session_id = Uuid::now_v7();
     let access_ttl = ChronoDuration::from_std(state.config.session_ttl)
         .map_err(|e| AppError::Internal(e.into()))?;
@@ -326,14 +329,15 @@ pub async fn refresh(
     sqlx::query(
         r#"
         INSERT INTO core.session
-            (id, user_id, company_id, token_hash, family_id, created_at, access_expires_at, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            (id, user_id, company_id, token_hash, access_token_hash, family_id, created_at, access_expires_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(new_session_id)
     .bind(user_id)
     .bind(company_id)
     .bind(new_token_hash)
+    .bind(new_access_token_hash)
     .bind(family_id)
     .bind(now)
     .bind(now + access_ttl)
@@ -347,13 +351,13 @@ pub async fn refresh(
     let access_cookie = format!(
         "{}={}; HttpOnly; {}SameSite=Lax; Path=/; Max-Age={}",
         state.config.session_cookie_name,
-        new_token,
+        new_access_token,
         secure,
         state.config.session_ttl.as_secs()
     );
     let refresh_cookie = format!(
         "yl_rt={}; HttpOnly; {}SameSite=Lax; Path=/api/bff; Max-Age={}",
-        new_token,
+        new_refresh_token,
         secure,
         state.config.refresh_token_ttl.as_secs()
     );
