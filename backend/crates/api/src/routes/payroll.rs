@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -216,6 +216,7 @@ pub async fn create_employee(
     }
 
     let mut tx = state.pool.begin().await?;
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, payload.project_id, payload.cost_center_id).await?;
     let code = match payload.code.as_deref() {
         Some(c) => c.to_string(),
         None => {
@@ -368,6 +369,7 @@ pub async fn create_payroll_run(
     .await?;
 
     for line in &payload.lines {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, line.project_id, line.cost_center_id).await?;
         if line.gross_minor <= 0 {
             return Err(AppError::Validation("gross_minor must be positive".into()));
         }
@@ -553,6 +555,7 @@ pub async fn generate_payroll_run(
             }));
             continue;
         }
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, emp.project_id, emp.cost_center_id).await?;
         let snapshot = emp.salary_minor;
         // base = round(snapshot * work_days / days_per_month)
         let base = if days_per_month > 0 && work_days > 0 {
@@ -1057,6 +1060,9 @@ pub async fn post_payroll_run(
     if lines.is_empty() {
         return Err(AppError::Validation("payroll run has no lines".into()));
     }
+    for line in &lines {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, line.project_id, line.cost_center_id).await?;
+    }
 
     let mut gross = 0i64;
     let mut net = 0i64;
@@ -1344,6 +1350,7 @@ pub async fn pay_payroll(
         .as_ref()
         .map(|l| (l.project_id, l.cost_center_id))
         .unwrap_or((None, None));
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, dims.0, dims.1).await?;
 
     let lines = vec![
         JournalLineCommand::debit_account(
