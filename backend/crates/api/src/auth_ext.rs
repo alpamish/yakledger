@@ -71,6 +71,77 @@ pub fn require_company_wide_project_scope(user: &AuthUser) -> AppResult<()> {
     }
 }
 
+/// Verify that a project belongs to the authenticated company before applying
+/// the user's membership snapshot. The `all` scope flag is company-wide, not
+/// cross-company.
+pub async fn require_project_in_company(
+    conn: &mut sqlx::PgConnection,
+    user: &AuthUser,
+    project_id: uuid::Uuid,
+) -> AppResult<()> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM projects.project WHERE company_id = $1 AND id = $2)",
+    )
+    .bind(user.company_id)
+    .bind(project_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !exists {
+        return Err(AppError::NotFound(format!("project {project_id}")));
+    }
+    require_project_scope(user, project_id)
+}
+
+/// Validate an optional project dimension and any cost-center reference against
+/// the authenticated company. Unassigned dimensions remain company-wide only.
+pub async fn require_project_dimensions(
+    conn: &mut sqlx::PgConnection,
+    user: &AuthUser,
+    project_id: Option<uuid::Uuid>,
+    cost_center_id: Option<uuid::Uuid>,
+) -> AppResult<()> {
+    match project_id {
+        Some(project_id) => require_project_in_company(conn, user, project_id).await?,
+        None => require_optional_project_scope(user, None)?,
+    }
+
+    if let Some(cost_center_id) = cost_center_id {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM projects.cost_center WHERE company_id = $1 AND id = $2)",
+        )
+        .bind(user.company_id)
+        .bind(cost_center_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !exists {
+            return Err(AppError::NotFound(format!("cost center {cost_center_id}")));
+        }
+    }
+    Ok(())
+}
+
+/// Validate a company-owned cost-center reference that is not attached to a
+/// project dimension (for example, a project's default cost center).
+pub async fn require_cost_center_in_company(
+    conn: &mut sqlx::PgConnection,
+    company_id: uuid::Uuid,
+    cost_center_id: Option<uuid::Uuid>,
+) -> AppResult<()> {
+    if let Some(cost_center_id) = cost_center_id {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM projects.cost_center WHERE company_id = $1 AND id = $2)",
+        )
+        .bind(company_id)
+        .bind(cost_center_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !exists {
+            return Err(AppError::NotFound(format!("cost center {cost_center_id}")));
+        }
+    }
+    Ok(())
+}
+
 
 #[cfg(test)]
 mod project_scope_guard_tests {
