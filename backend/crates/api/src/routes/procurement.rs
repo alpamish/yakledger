@@ -21,7 +21,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::inventory::{
     insert_move, inventory_role_for_item, item_by_id, round_minor, NewStockMove,
 };
@@ -368,10 +368,11 @@ async fn header_dimensions(
     project_id: Option<Uuid>,
     cost_center_id: Option<Uuid>,
 ) -> AppResult<(Option<Uuid>, Option<Uuid>)> {
+    validate_project_dimensions_in_company(conn, company_id, project_id, cost_center_id).await?;
     if project_id.is_none() && cost_center_id.is_none() {
-        Ok((None, Some(
-            crate::routes::wallets::default_cost_center(&mut *conn, company_id).await?,
-        )))
+        let default_cost_center = crate::routes::wallets::default_cost_center(&mut *conn, company_id).await?;
+        validate_project_dimensions_in_company(conn, company_id, None, Some(default_cost_center)).await?;
+        Ok((None, Some(default_cost_center)))
     } else {
         Ok((project_id, cost_center_id))
     }
@@ -617,6 +618,7 @@ pub async fn create_purchase_order(
         .unwrap_or(Currency::AFN);
 
     let mut tx = state.pool.begin().await?;
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, payload.project_id, payload.cost_center_id).await?;
     let supplier = supplier_by_id(&mut tx, user.0.company_id, payload.supplier_id).await?;
     if supplier.status != "ACTIVE" {
         return Err(AppError::Conflict(format!(
@@ -909,6 +911,7 @@ pub async fn create_goods_receipt(
         }
         let project_id = input.project_id.or(po.project_id);
         let cost_center_id = input.cost_center_id.or(po.cost_center_id);
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
         prepared.push(PreparedLine {
             po_line_id: line.id,
             item_id,
