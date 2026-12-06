@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifyToken } from "@/lib/auth";
-import { rustApiUrl } from "@/lib/bff-auth";
+import { ACCESS_COOKIE, LEGACY_TOKEN_COOKIE, rustApiUrl } from "@/lib/bff-auth";
 
 /**
  * BFF smart-routing catch-all (strangler-fig migration).
@@ -56,13 +56,8 @@ const RUST_PREFIXES = [
 
 async function proxy(request: NextRequest) {
   const cookieStore = await cookies();
-  const token = cookieStore.get("yl_at")?.value;
-
-  let bearer: string | null = null;
-  if (token) {
-    const payload = verifyToken(token);
-    if (payload) bearer = token;
-  }
+  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
+  const legacyToken = cookieStore.get(LEGACY_TOKEN_COOKIE)?.value;
 
   const url = new URL(request.url);
   const pathSegments = url.pathname.slice("/api/bff".length);
@@ -83,8 +78,13 @@ async function proxy(request: NextRequest) {
   }
   // Rust uses cookie auth: forward the session cookie (same-origin, automatic).
   // Legacy uses Bearer auth.
-  if (!isRust && bearer) headers["authorization"] = `Bearer ${bearer}`;
-  if (isRust && token) headers["cookie"] = `yl_at=${token}`;
+  // Rust access tokens are opaque server-side sessions, not legacy JWTs.
+  // Forward them only to Rust; validate the separate legacy JWT only when
+  // proxying to a legacy Next.js API route.
+  if (!isRust && legacyToken && verifyToken(legacyToken)) {
+    headers["authorization"] = `Bearer ${legacyToken}`;
+  }
+  if (isRust && accessToken) headers["cookie"] = `${ACCESS_COOKIE}=${accessToken}`;
 
   const body = request.body ? await request.arrayBuffer() : null;
 
