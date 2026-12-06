@@ -215,7 +215,7 @@ export const authApi = {
 
   logout: async (): Promise<void> => {
     try {
-      await request<void>("/auth/logout", { method: "POST" });
+      await request<void>("/bff/auth/logout", { method: "POST" });
     } finally {
       clearToken();
     }
