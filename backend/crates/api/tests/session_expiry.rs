@@ -15,7 +15,7 @@ fn test_database_url() -> Option<String> {
 #[tokio::test]
 async fn expired_access_session_is_rejected_while_refresh_session_remains_unexpired() {
     let Some(database_url) = test_database_url() else {
-        if std::env::var("YL_TEST_DATABASE_REQUIRED").as_deref() == Ok("1") {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED").map(|value| value == "1").unwrap_or(false) {
             panic!("YL_TEST_DATABASE_REQUIRED is set but no test database URL is configured");
         }
         eprintln!("SKIP: no PostgreSQL test database configured");
