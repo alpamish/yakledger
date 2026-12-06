@@ -1,6 +1,6 @@
 //! PostgreSQL regression tests for refresh-token rotation and access expiry.
 
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::Duration as ChronoDuration;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 use yl_core::{errors::AppError, session};
