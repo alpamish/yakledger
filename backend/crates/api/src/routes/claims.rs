@@ -730,11 +730,13 @@ pub async fn post_claim(
                     WHEN recovered_minor + $1 >= amount_minor THEN 'RECOVERED'
                     ELSE 'PARTIALLY_RECOVERED'
                 END
-            WHERE id = $2
+            WHERE id = $2 AND company_id = $3 AND project_id = $4
             "#,
         )
         .bind(amount)
         .bind(advance_id)
+        .bind(user.0.company_id)
+        .bind(claim.project_id)
         .execute(&mut *tx)
         .await?;
     }
@@ -931,10 +933,12 @@ pub async fn reverse_claim(
         let aid = rec.advance_id;
         let amt = rec.amount_minor;
         sqlx::query(
-            "UPDATE contractors.contractor_advance SET recovered_minor = GREATEST(0, recovered_minor - $1) WHERE id = $2",
+            "UPDATE contractors.contractor_advance SET recovered_minor = GREATEST(0, recovered_minor - $1) WHERE id = $2 AND company_id = $3 AND project_id = $4",
         )
         .bind(amt)
         .bind(aid)
+        .bind(user.0.company_id)
+        .bind(claim.project_id)
         .execute(&mut *tx)
         .await?;
     }
