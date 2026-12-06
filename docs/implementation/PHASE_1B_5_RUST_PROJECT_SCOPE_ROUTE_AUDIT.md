@@ -1,63 +1,107 @@
-# Phase 1B.5 — Rust Project-Scope Route Audit (Initial)
+# Phase 1B.5 — Rust Project-Scope Route Enforcement
 
 **Branch:** `phase1b/auth-security-audit`  
-**Status:** Audit checkpoint only — implementation remains open.  
-**Scope:** Read-only inspection of Rust API route handlers and their project-dimension handling. No runtime code was changed by this audit.
+**Status:** Implemented and validated by PostgreSQL-backed Rust CI.  
+**Scope:** YakLedger Rust API authorization, project/cost-center dimensions, and company-boundary enforcement. No production deployment or database was changed.
 
-## Executive finding
+## Outcome
 
-The Phase 1B.3 session snapshot now loads project memberships fail-closed and constrains them to the authenticated company. That change does **not** automatically enforce the snapshot at each business endpoint. The route audit confirms that at least the expense and journal handlers accept, return, or mutate project-linked data without consistently applying `AuthUser.project_scope`. Company-wide report endpoints also need an explicit policy for users whose access is limited to selected projects.
+The session project-membership snapshot from Phase 1B.3 is now enforced at the route and query level for project-scoped business records. The implementation also closes a separate cross-company dimension issue: `ProjectScope.all` means all projects in the authenticated company, not arbitrary project IDs across companies.
 
-## Confirmed findings
+Reusable helpers in `backend/crates/api/src/auth_ext.rs` now provide:
 
-### 1. Expenses — project scope is not enforced
+- Required project authorization with a company-ownership check.
+- Optional project/cost-center dimension validation.
+- Company-only validation for project/cost-center IDs used by company-wide operations.
+- Explicit company-wide project-scope authorization for reports and other unfiltered company aggregates.
 
-File: `backend/crates/api/src/routes/expenses.rs`
+Out-of-scope records return NotFound rather than revealing whether another project record exists.
 
-- `create_expense` accepts `project_id` from the request and inserts it after checking only company-level permission. It does not verify `user.project_scope.allows(project_id)`.
-- `list_expenses` treats the optional `project_id` query parameter as a user-selected filter. It does not constrain results to the caller's membership set.
-- `get_expense` and `reverse_expense` constrain by company and record ID, but do not check the record's project against the caller's scope.
-- A cost-center-only expense has no project ID in this handler, so its effective visibility needs an explicit dimension policy rather than an assumed project check.
+## Route coverage
 
-### 2. Journals — project scope is not enforced
-
-File: `backend/crates/api/src/routes/journals.rs`
-
-- `create_journal` accepts project IDs independently on each journal line and posts them without checking the caller's project scope.
-- `list_journals` applies the optional project query as a filter but does not limit returned journals to projects the caller may access. Journals with lines across multiple projects require careful treatment: a journal must not be returned if doing so exposes lines from an inaccessible project.
-- `get_journal` and `reverse_journal` load/post by company and journal ID without a project-scope check.
-
-### 3. Financial reports — scope policy is unresolved
-
-File: `backend/crates/api/src/routes/reports.rs`
-
-- Trial balance, income statement, balance sheet, project P&L, general ledger, KPIs, and subledger reconciliation are currently called with company ID and date/account filters only.
-- For a user with membership in only a subset of projects, company-wide totals can reveal financial information outside their project scope.
-- This audit does not assume that every report should be project-filtered. The policy must be explicit: either these endpoints require a company-wide reporting permission, or the accounting/report query layer must accept and enforce project scope. Do not silently return company-wide figures to project-scoped users.
-
-### 4. Existing project route helper is a useful pattern, but not universal
+### Project and cost-center administration
 
 File: `backend/crates/api/src/routes/projects.rs`
 
-- `scoped_project` checks company ownership and `project_scope.allows(project_id)`, returning NotFound for out-of-scope projects.
-- Project detail, update, and budget operations use this helper.
-- Other project-linked route modules must be audited individually; this helper's existence does not establish that they use it.
+- Project list/detail/update and budget operations remain constrained by company and project scope.
+- Creating a new project or company-wide cost center requires company-wide project scope.
+- Project default cost centers, cost-center parents, and budget-line cost centers are checked against the authenticated company.
 
-## Required implementation approach
+### Expenses
 
-1. Establish reusable authorization helpers for:
-   - a required project ID;
-   - optional project dimensions, including the chosen behavior for null project IDs and cost-center-only records;
-   - validating every project ID in multi-line commands;
-   - loading a record by ID only when its project is within the caller's scope.
-2. Apply scope restrictions to list queries in SQL, not by filtering a page of results after retrieval.
-3. For multi-project journals and similar aggregates, avoid returning partial documents that disclose inaccessible lines. Deny the whole document unless the caller has access to every project represented, or define a documented redaction model.
-4. Protect create, update, reverse, approve, and delete/mutate paths—not just GET endpoints.
-5. Define report authorization explicitly. Company-wide reports must require an appropriate company-wide permission; otherwise pass project scope into the accounting query layer.
-6. Add database-backed regression tests for same-company cross-project access, cross-company IDs, multi-project documents, empty project scope, and global-scope users.
+File: `backend/crates/api/src/routes/expenses.rs`
 
-## Important constraints
+- Create validates project membership and company ownership of project/cost-center dimensions.
+- List SQL applies the caller's project snapshot and excludes foreign-company project/cost-center references.
+- Get and reverse validate the record's full project/cost-center dimensions.
+- Project-unassigned/cost-center-only records remain company-wide only; project-scoped users cannot use them as a way around project membership.
 
-- This is not a complete audit of all route modules. Payments, wallets, contractors, claims, payroll, procurement, inventory, assets, and cost-center-linked paths remain to be inspected.
-- The audit does not certify Phase 1B security or production readiness.
-- Keep `main-branch` untouched. Do not merge this branch.
+### Journals
+
+File: `backend/crates/api/src/routes/journals.rs`
+
+- Create validates every journal line's project and cost-center dimensions.
+- List SQL excludes journals with any line outside the caller's project scope. It also excludes journals with project/cost-center references belonging to another company.
+- Get and reverse validate every line. A multi-project journal is denied as a whole when any line is outside scope; it is never partially returned.
+
+### Contractor contracts, advances, and claims
+
+Files: `backend/crates/api/src/routes/contractors.rs`, `backend/crates/api/src/routes/claims.rs`
+
+- Contract and advance create/list/get paths enforce project scope and company ownership.
+- Advance idempotency replay must match the original project; reusing a key for another project returns Conflict.
+- Contractor master records and compliance-document endpoints are company-wide only because those records are shared across projects and contain company-wide contact/compliance information.
+- Claim create/list/get and state transitions enforce project scope. Claim project must match its company-owned contract project.
+- Claim header, line, and deduction cost-center references are company-validated.
+- FIFO advance recovery during claim posting is restricted to open advances for the claim's own project. Advances from another project are not consumed.
+
+### Company-wide modules
+
+The following endpoints fail closed for project-scoped users until their query and mutation paths can enforce project filters consistently:
+
+- Reports
+- Payments
+- Wallets
+- Payroll
+- Procurement
+- Inventory
+- Assets
+
+Accounting master-data mutations also require company-wide project scope. Company-wide operations that accept project/cost-center dimensions validate those IDs against the authenticated company.
+
+This is an intentional interim policy: it prevents company-wide totals or unfiltered records from being exposed to project-scoped users. It is functionally restrictive, not a claim that these modules already support project-level access.
+
+## Regression tests
+
+New database-backed coverage:
+
+- `backend/crates/api/tests/project_scope.rs`
+  - Same-company project A cannot read project B expenses, contracts, claims, or journals.
+  - Cross-company project and expense records are not visible.
+  - Cost-center-only expenses and journals with unassigned/out-of-scope lines are not exposed to project-scoped users.
+  - Multi-project journals are denied as a whole.
+  - Claim submit, verify, and finance-review transitions cannot mutate another project's claim.
+  - Project-scoped users cannot access company-wide contractor master records or create company-wide project/cost-center metadata.
+  - Company-wide scope still cannot authorize a project or cost center owned by another company.
+- `backend/crates/api/src/routes/claims.rs`
+  - FIFO advance recovery returns only advances assigned to the claim's project.
+
+Validation evidence from Rust CI run **47690382659**:
+
+- Workspace metadata and Rust workspace checks passed.
+- Native PostgreSQL installed and isolated test database created.
+- All SQLx migrations applied.
+- Full Rust workspace test suite passed.
+- Project-scope route integration tests: 2 passed.
+- Project-scoped claim advance-recovery test: 1 passed.
+- Project-scope authorization helper tests: 4 passed.
+
+CI: https://github.com/alpamish/yakledger/actions/runs/47690382659
+
+## Remaining limitations and boundaries
+
+- Project-scoped access is intentionally unavailable in the company-wide modules listed above until dedicated project-aware query paths are implemented.
+- Cost centers and chart-of-accounts reads remain company-level reference metadata; project-level cost-center visibility is not modeled because cost centers are not project-owned in the current schema.
+- This closes the Phase 1B.5 route-scope work; it does not close all of Phase 1B or certify production readiness.
+- No production data, secrets, deployment settings, or Docker configuration were changed.
+- `main-branch` remains untouched. Do not merge this branch without explicit approval.
