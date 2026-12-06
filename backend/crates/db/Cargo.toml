@@ -1,0 +1,10 @@
+[package]
+name = "yl-db"
+description = "PostgreSQL connection pool and SQLx migration infrastructure"
+publish = false
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+sqlx = { workspace = true }
+tracing = { workspace = true }
