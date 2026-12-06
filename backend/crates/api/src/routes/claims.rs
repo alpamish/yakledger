@@ -16,7 +16,7 @@ use yl_core::{percent_of_minor, Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_project_scope, CurrentUser};
 use crate::routes::contractors::{compliance_blockers, fetch_contractor};
 use crate::routes::journals::ReverseJournal;
 
@@ -215,6 +215,7 @@ pub async fn create_claim(
     Json(payload): Json<CreateClaim>,
 ) -> AppResult<(StatusCode, Json<Claim>)> {
     require(&user.0, "contractors.claim.create")?;
+    require_project_scope(&user.0, payload.project_id)?;
 
     if payload.period_end < payload.period_start {
         return Err(AppError::Validation("period_end must be >= period_start".into()));
@@ -228,11 +229,12 @@ pub async fn create_claim(
     #[derive(sqlx::FromRow)]
     struct ContractRow {
         contractor_id: Uuid,
+        project_id: Uuid,
         retention_percent: rust_decimal::Decimal,
     }
 
     let contract = sqlx::query_as::<_, ContractRow>(
-        "SELECT contractor_id, retention_percent FROM contractors.contract WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT contractor_id, project_id, retention_percent FROM contractors.contract WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(user.0.company_id)
     .bind(payload.contract_id)
@@ -240,6 +242,9 @@ pub async fn create_claim(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("contract {}", payload.contract_id)))?;
 
+    if contract.project_id != payload.project_id {
+        return Err(AppError::Validation("claim project must match its contract project".into()));
+    }
     let contractor_id = contract.contractor_id;
     let _contractor = fetch_contractor(&mut tx, user.0.company_id, contractor_id).await?;
 
@@ -350,6 +355,7 @@ pub async fn list_claims(
           AND ($6::uuid IS NULL OR project_id = $7)
           AND ($8::date IS NULL OR period_end >= $9)
           AND ($10::date IS NULL OR period_start <= $11)
+          AND ($13::boolean OR project_id = ANY($14))
         ORDER BY period_end DESC, claim_no DESC LIMIT $12
         "#,
     )
@@ -365,6 +371,8 @@ pub async fn list_claims(
     .bind(query.to)
     .bind(query.to)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -378,6 +386,7 @@ pub async fn get_claim(
     require(&user.0, "contractors.claim.view")?;
     let mut conn = state.pool.acquire().await?;
     let claim = claim_by_id(&mut conn, user.0.company_id, id).await?;
+    require_project_scope(&user.0, claim.project_id)?;
     let lines = claim_lines(&mut conn, id).await?;
     let deductions = claim_deductions(&mut conn, id).await?;
     Ok(Json(serde_json::json!({
@@ -429,6 +438,7 @@ async fn claim_action(
     let mut tx = state.pool.begin().await?;
 
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    require_project_scope(&user.0, claim.project_id)?;
     let allowed = match claim.status.as_str() {
         "DRAFT" => target_status == "SUBMITTED",
         "SUBMITTED" => target_status == "VERIFIED",
@@ -483,6 +493,7 @@ pub async fn post_claim(
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    require_project_scope(&user.0, claim.project_id)?;
     if claim.status != "FINANCE_REVIEW" {
         return Err(AppError::Conflict(format!(
             "claim {} must be in FINANCE_REVIEW before posting (current {})",
@@ -734,6 +745,7 @@ pub async fn release_retention(
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    require_project_scope(&user.0, claim.project_id)?;
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("claim must be posted before retention release".into()));
     }
@@ -824,6 +836,7 @@ pub async fn reverse_claim(
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    require_project_scope(&user.0, claim.project_id)?;
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("only posted claims can be reversed".into()));
     }
