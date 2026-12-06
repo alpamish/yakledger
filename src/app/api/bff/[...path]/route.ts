@@ -8,7 +8,7 @@ import { matchesRoutePrefix } from "@/lib/bff-routing";
  * BFF smart-routing catch-all (strangler-fig migration).
  *
  * Paths under a Rust-known prefix -> http://127.0.0.1:8080/api/v1*
- * with the HttpOnly `yl_at` cookie forwarded (Rust uses cookie auth).
+ * with the configured HttpOnly access cookie forwarded (Rust uses cookie auth).
  * All other paths -> legacy http://localhost:3000/api* with Bearer auth.
  *
  * Legacy fallback is preserved so services not yet migrated keep working.
