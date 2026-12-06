@@ -92,6 +92,42 @@ pub async fn require_project_in_company(
     require_project_scope(user, project_id)
 }
 
+/// Validate project and cost-center IDs belong to a company, without applying
+/// a user's project membership policy. Use this for company-wide operations
+/// that still accept project dimensions.
+pub async fn validate_project_dimensions_in_company(
+    conn: &mut sqlx::PgConnection,
+    company_id: uuid::Uuid,
+    project_id: Option<uuid::Uuid>,
+    cost_center_id: Option<uuid::Uuid>,
+) -> AppResult<()> {
+    if let Some(project_id) = project_id {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM projects.project WHERE company_id = $1 AND id = $2)",
+        )
+        .bind(company_id)
+        .bind(project_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !exists {
+            return Err(AppError::NotFound(format!("project {project_id}")));
+        }
+    }
+    if let Some(cost_center_id) = cost_center_id {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM projects.cost_center WHERE company_id = $1 AND id = $2)",
+        )
+        .bind(company_id)
+        .bind(cost_center_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !exists {
+            return Err(AppError::NotFound(format!("cost center {cost_center_id}")));
+        }
+    }
+    Ok(())
+}
+
 /// Validate an optional project dimension and any cost-center reference against
 /// the authenticated company. Unassigned dimensions remain company-wide only.
 pub async fn require_project_dimensions(
