@@ -167,9 +167,25 @@ pub async fn login(
 /// POST /api/v1/auth/logout
 pub async fn logout(
     State(state): State<AppState>,
+    headers: HeaderMap,
     auth_user: Option<Extension<crate::middleware::AuthUser>>,
 ) -> impl IntoResponse {
-    if let Some(Extension(user)) = auth_user {
+    // Revoke by the refresh credential as well as the access-session
+    // extension. This still logs out correctly after the access lifetime has
+    // elapsed, when middleware intentionally no longer authenticates it.
+    let refresh_token = extract_refresh_token(&headers);
+    if let Some(token) = refresh_token {
+        if let Ok(token_bytes) = hex::decode(token) {
+            let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+            let _ = sqlx::query(
+                "UPDATE core.session SET revoked_at = $1 WHERE token_hash = $2 AND revoked_at IS NULL",
+            )
+            .bind(Utc::now())
+            .bind(token_hash)
+            .execute(&state.pool)
+            .await;
+        }
+    } else if let Some(Extension(user)) = auth_user {
         let _ = session::revoke_session(&state.pool, user.session_id).await;
     }
 
