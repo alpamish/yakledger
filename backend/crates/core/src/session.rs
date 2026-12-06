@@ -103,13 +103,15 @@ pub async fn create_session(
     family_id: Option<Uuid>,
     ip_address: Option<std::net::IpAddr>,
     user_agent: Option<String>,
-) -> AppResult<(Uuid, String)> {
+) -> AppResult<(Uuid, String, String)> {
     let session_id = Uuid::now_v7();
-    let token_bytes = generate_session_token();
-    let token_hex = hex::encode(token_bytes);
-    // Store the raw BLAKE3 digest (32 bytes) in the BYTEA column. Validation
-    // hashes the decoded token bytes, so the two sides always agree.
-    let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+    let access_token_bytes = generate_session_token();
+    let refresh_token_bytes = generate_session_token();
+    let access_token_hex = hex::encode(access_token_bytes);
+    let refresh_token_hex = hex::encode(refresh_token_bytes);
+    // Store independent raw BLAKE3 digests for access and refresh credentials.
+    let access_token_hash = blake3::hash(&access_token_bytes).as_bytes().to_vec();
+    let token_hash = blake3::hash(&refresh_token_bytes).as_bytes().to_vec();
     let family_id = family_id.unwrap_or_else(Uuid::now_v7);
     let now = Utc::now();
     let access_expires_at = now + access_ttl;
@@ -117,14 +119,15 @@ pub async fn create_session(
 
     sqlx::query(
         r#"
-        INSERT INTO core.session (id, user_id, company_id, token_hash, family_id, created_at, access_expires_at, expires_at, ip_address, user_agent)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        INSERT INTO core.session (id, user_id, company_id, token_hash, access_token_hash, family_id, created_at, access_expires_at, expires_at, ip_address, user_agent)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(session_id)
     .bind(user_id)
     .bind(company_id)
     .bind(token_hash)
+    .bind(access_token_hash)
     .bind(family_id)
     .bind(now)
     .bind(access_expires_at)
@@ -135,7 +138,7 @@ pub async fn create_session(
     .await?;
 
     debug!(session_id = %session_id, user_id = %user_id, "session created");
-    Ok((session_id, token_hex))
+    Ok((session_id, access_token_hex, refresh_token_hex))
 }
 
 /// Validate a session token hash and return the AuthUser if active and not expired.
@@ -152,7 +155,7 @@ pub async fn validate_session(
                u.email, u.is_super_admin
         FROM core.session s
         JOIN core.app_user u ON u.id = s.user_id
-        WHERE s.token_hash = $1
+        WHERE s.access_token_hash = $1
           AND s.revoked_at IS NULL
           AND s.access_expires_at > $2
         "#,
