@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, require_project_scope, CurrentUser};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Contractor {
@@ -255,6 +255,7 @@ pub async fn create_contractor(
     Json(payload): Json<CreateContractor>,
 ) -> AppResult<(StatusCode, Json<Contractor>)> {
     require(&user.0, "contractors:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
     let code = match payload.code.as_deref() {
@@ -305,6 +306,7 @@ pub async fn list_contractors(
     Query(query): Query<ContractorQuery>,
 ) -> AppResult<Json<Vec<Contractor>>> {
     require(&user.0, "contractors:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, Contractor>(
         "SELECT * FROM contractors.contractor \
@@ -325,6 +327,7 @@ pub async fn get_contractor(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Contractor>> {
     require(&user.0, "contractors:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let contractor = fetch_contractor(&mut conn, user.0.company_id, id).await?;
     Ok(Json(contractor))
@@ -337,6 +340,7 @@ pub async fn update_contractor(
     Json(payload): Json<UpdateContractor>,
 ) -> AppResult<Json<Contractor>> {
     require(&user.0, "contractors:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
     let _ = fetch_contractor(&mut tx, user.0.company_id, id).await?;
@@ -384,6 +388,7 @@ pub async fn add_compliance_doc(
     Json(payload): Json<CreateComplianceDoc>,
 ) -> AppResult<(StatusCode, Json<ComplianceDoc>)> {
     require(&user.0, "contractors:manage")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
     let _ = fetch_contractor(&mut tx, user.0.company_id, id).await?;
@@ -419,6 +424,7 @@ pub async fn list_compliance_docs(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Vec<ComplianceDoc>>> {
     require(&user.0, "contractors:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let rows = sqlx::query_as::<_, ComplianceDoc>(
         "SELECT * FROM contractors.compliance_document \
          WHERE company_id = $1 AND contractor_id = $2 \
@@ -437,6 +443,7 @@ pub async fn compliance_status(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "contractors:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let contractor = fetch_contractor(&mut conn, user.0.company_id, id).await?;
     let today = Utc::now().date_naive();
