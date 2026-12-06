@@ -217,6 +217,20 @@ pub async fn refresh(
     // here and then observes the revoked row, triggering family-wide reuse
     // revocation instead of creating a second active child token.
     let mut tx = state.pool.begin().await?;
+    // Discover the immutable family identifier, then serialize all rotations
+    // and reuse handling within that family before locking the session row.
+    let family_id: Uuid = sqlx::query_scalar(
+        "SELECT family_id FROM core.session WHERE token_hash = $1",
+    )
+    .bind(&token_hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(family_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+
     let row = sqlx::query(
         r#"
         SELECT s.id, s.user_id, s.company_id, s.family_id, s.expires_at, s.revoked_at,
@@ -232,7 +246,10 @@ pub async fn refresh(
     .await?
     .ok_or(AppError::Unauthorized)?;
 
-    let family_id: Uuid = row.try_get("family_id")?;
+    let row_family_id: Uuid = row.try_get("family_id")?;
+    if row_family_id != family_id {
+        return Err(AppError::Unauthorized);
+    }
     let revoked_at: Option<chrono::DateTime<Utc>> = row.try_get("revoked_at")?;
     if revoked_at.is_some() {
         // The row lock makes reuse detection and family revocation atomic
@@ -299,8 +316,6 @@ pub async fn refresh(
     .await?;
 
     tx.commit().await?;
-
-    debug!(user_id = %user_id, "refresh: token rotated");
 
     let secure = if state.config.cookie_secure { "Secure; " } else { "" };
     let access_cookie = format!(
