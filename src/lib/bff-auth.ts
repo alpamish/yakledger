@@ -19,7 +19,7 @@
 import { cookies } from "next/headers";
 import { verifyToken } from "@/lib/auth";
 
-export const ACCESS_COOKIE = "yl_at";
+export const ACCESS_COOKIE = process.env.YL_SESSION_COOKIE || "yl_at";
 export const REFRESH_COOKIE = "yl_rt";
 export const CSRF_COOKIE = "yl_csrf";
 export const LEGACY_TOKEN_COOKIE = "auth_token";
@@ -27,8 +27,8 @@ export const LEGACY_TOKEN_COOKIE = "auth_token";
 const RUST_API_URL =
   process.env.NEXT_PUBLIC_RUST_API_URL || "http://127.0.0.1:8080";
 
-const ACCESS_MAX_AGE = 60 * 60; // 1 hour access window (cookie)
-const REFRESH_MAX_AGE = 60 * 60 * 24 * 30; // 30 days refresh window
+const ACCESS_MAX_AGE = Number.parseInt(process.env.YL_SESSION_TTL || "900", 10) || 900; // seconds; must match Rust server-side access expiry
+const REFRESH_MAX_AGE = Number.parseInt(process.env.YL_REFRESH_TTL || "2592000", 10) || 2592000; // seconds
 const LEGACY_MAX_AGE = 60 * 15; // 15 minutes legacy JWT (transition only)
 
 /** Base URL of the Rust YakhshiLedger API. */
@@ -39,15 +39,15 @@ export function rustApiUrl(path: string): string {
 /**
  * Set both auth cookies on a response. Returns the headers to apply.
  *
- * `yl_at` covers the whole site so the browser sends it to same-origin BFF
- * routes; `yl_rt` is scoped to `/api/v1/auth` so refresh only happens there.
+ * the configured access cookie covers the whole site so the browser sends it to same-origin BFF
+ * routes; `yl_rt` is scoped to `/api/bff`; the BFF forwards it only to Rust refresh/logout operations.
  */
 export function setAuthCookies(accessToken: string): Record<string, string> {
   const secure = process.env.NODE_ENV === "production" ? " Secure" : "";
   return {
     "Set-Cookie": [
       `${ACCESS_COOKIE}=${accessToken}; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=${ACCESS_MAX_AGE}`,
-      `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/api/v1/auth; Max-Age=0`,
+      `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/api/bff; Max-Age=0`,
     ].join(", "),
   };
 }
