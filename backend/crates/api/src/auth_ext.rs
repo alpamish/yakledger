@@ -60,3 +60,53 @@ pub fn require_optional_project_scope(
         None => Err(AppError::NotFound("project-scoped record".to_string())),
     }
 }
+
+
+#[cfg(test)]
+mod project_scope_guard_tests {
+    use super::{require_optional_project_scope, require_project_scope};
+    use uuid::Uuid;
+    use yl_core::errors::AppError;
+    use yl_core::session::{AuthUser, PermissionSet, ProjectScope};
+
+    fn user(scope: ProjectScope) -> AuthUser {
+        AuthUser {
+            user_id: Uuid::new_v4(),
+            company_id: Uuid::new_v4(),
+            email: "scope-test@example.invalid".to_string(),
+            session_id: Uuid::new_v4(),
+            is_super_admin: false,
+            permissions: PermissionSet::empty(),
+            project_scope: scope,
+        }
+    }
+
+    #[test]
+    fn project_guard_allows_member_and_denies_non_member() {
+        let allowed = Uuid::new_v4();
+        let denied = Uuid::new_v4();
+        let scoped = user(ProjectScope { all: false, ids: vec![allowed] });
+
+        assert!(require_project_scope(&scoped, allowed).is_ok());
+        assert!(matches!(
+            require_project_scope(&scoped, denied),
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn optional_project_guard_rejects_unassigned_records_for_scoped_users() {
+        let scoped = user(ProjectScope { all: false, ids: vec![Uuid::new_v4()] });
+        assert!(matches!(
+            require_optional_project_scope(&scoped, None),
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn global_project_scope_allows_any_project_and_unassigned_records() {
+        let global = user(ProjectScope { all: true, ids: Vec::new() });
+        assert!(require_project_scope(&global, Uuid::new_v4()).is_ok());
+        assert!(require_optional_project_scope(&global, None).is_ok());
+    }
+}
