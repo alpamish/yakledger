@@ -240,7 +240,8 @@ pub async fn get_expense(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("expense {expense_id}")))?;
-    require_optional_project_scope(&user.0, expense.project_id)?;
+    let mut conn = state.pool.acquire().await?;
+    require_project_dimensions(&mut conn, &user.0, expense.project_id, expense.cost_center_id).await?;
     Ok(Json(expense))
 }
 
@@ -266,7 +267,7 @@ pub async fn reverse_expense(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("expense {expense_id}")))?;
-    require_optional_project_scope(&user.0, expense.project_id)?;
+    require_project_dimensions(&mut tx, &user.0, expense.project_id, expense.cost_center_id).await?;
 
     if expense.status != "POSTED" {
         return Err(AppError::Conflict(format!(
