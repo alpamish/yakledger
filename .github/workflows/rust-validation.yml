@@ -1,0 +1,64 @@
+name: Rust validation
+
+on:
+  push:
+    branches:
+      - "phase1a/**"
+    paths:
+      - "backend/**"
+      - ".github/workflows/rust-validation.yml"
+  pull_request:
+    branches:
+      - "main-branch"
+    paths:
+      - "backend/**"
+      - ".github/workflows/rust-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust workspace (native runner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Show toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Generate workspace lockfile
+        run: cargo generate-lockfile
+
+      - name: Validate workspace metadata
+        run: cargo metadata --format-version 1 --locked --no-deps
+
+      - name: Check workspace
+        run: cargo check --workspace --locked
+
+      - name: Test workspace
+        run: cargo test --workspace --locked
+
+      - name: Upload generated Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: yakledger-cargo-lock
+          path: backend/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
