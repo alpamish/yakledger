@@ -35,3 +35,28 @@ pub fn require(user: &AuthUser, permission: &str) -> AppResult<()> {
         Err(AppError::Forbidden)
     }
 }
+
+
+/// Require access to a project in the authenticated user's project snapshot.
+/// Return NotFound rather than Forbidden so callers cannot probe project IDs.
+pub fn require_project_scope(user: &AuthUser, project_id: uuid::Uuid) -> AppResult<()> {
+    if user.project_scope.allows(project_id) {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(format!("project {project_id}")))
+    }
+}
+
+/// Validate an optional project dimension. Unassigned records are visible only
+/// to users with company-wide project scope; project-scoped users must have an
+/// explicit project dimension that they are authorized to access.
+pub fn require_optional_project_scope(
+    user: &AuthUser,
+    project_id: Option<uuid::Uuid>,
+) -> AppResult<()> {
+    match project_id {
+        Some(project_id) => require_project_scope(user, project_id),
+        None if user.project_scope.all => Ok(()),
+        None => Err(AppError::NotFound("project-scoped record".to_string())),
+    }
+}
