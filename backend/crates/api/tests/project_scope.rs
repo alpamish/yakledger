@@ -449,6 +449,15 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
     .expect("list scoped projects");
     assert_eq!(projects.iter().map(|row| row.id).collect::<Vec<_>>(), vec![project_a]);
 
+    assert!(matches!(
+        projects::list_cost_centers(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+        )
+        .await,
+        Err(AppError::Forbidden)
+    ), "project-scoped users must not receive the company-wide cost-center catalogue");
+
     assert!(projects::get_project(
         State(state.clone()),
         CurrentUser(auth.clone()),
