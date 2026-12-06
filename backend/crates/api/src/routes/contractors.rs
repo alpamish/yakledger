@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, require_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, require_project_dimensions, require_project_in_company, require_project_scope, CurrentUser};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Contractor {
@@ -479,13 +479,13 @@ pub async fn create_contract(
     Json(payload): Json<CreateContract>,
 ) -> AppResult<(StatusCode, Json<Contract>)> {
     require(&user.0, "contractors:manage")?;
-    require_project_scope(&user.0, payload.project_id)?;
 
     if payload.base_value_minor < 0 {
         return Err(AppError::Validation("base_value_minor must be non-negative".into()));
     }
 
     let mut tx = state.pool.begin().await?;
+    require_project_in_company(&mut tx, &user.0, payload.project_id).await?;
     let _ = fetch_contractor(&mut tx, user.0.company_id, payload.contractor_id).await?;
 
     let contract_no = match payload.contract_no.as_deref() {
@@ -587,7 +587,6 @@ pub async fn create_advance(
     Json(payload): Json<CreateAdvance>,
 ) -> AppResult<(StatusCode, Json<ContractorAdvance>)> {
     require(&user.0, "contractors:manage")?;
-    require_project_scope(&user.0, payload.project_id)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
@@ -606,6 +605,7 @@ pub async fn create_advance(
     let amount = MoneyMinor(payload.amount_minor);
 
     let mut tx = state.pool.begin().await?;
+    require_project_dimensions(&mut tx, &user.0, Some(payload.project_id), payload.cost_center_id).await?;
 
     // Idempotent replay.
     if let Some(key) = payload.idempotency_key.as_deref() {
@@ -618,7 +618,10 @@ pub async fn create_advance(
         .fetch_optional(&mut *tx)
         .await?
         {
-            require_project_scope(&user.0, existing.project_id)?;
+            if existing.project_id != payload.project_id {
+                return Err(AppError::Conflict("idempotency key was already used for another project".into()));
+            }
+            require_project_in_company(&mut tx, &user.0, existing.project_id).await?;
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(existing)));
         }
