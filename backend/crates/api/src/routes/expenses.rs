@@ -15,7 +15,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_project_dimensions, require_optional_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -204,6 +204,8 @@ pub async fn list_expenses(
     let rows = sqlx::query_as::<_, Expense>(&format!(
         "SELECT {EXPENSE_COLUMNS} FROM expenses.expense \
          WHERE company_id = $1 \
+           AND (project_id IS NULL OR EXISTS (SELECT 1 FROM projects.project p WHERE p.company_id = expenses.expense.company_id AND p.id = expenses.expense.project_id)) \
+           AND (cost_center_id IS NULL OR EXISTS (SELECT 1 FROM projects.cost_center cc WHERE cc.company_id = expenses.expense.company_id AND cc.id = expenses.expense.cost_center_id)) \
            AND ($2::date IS NULL OR expense_date >= $2) \
            AND ($3::date IS NULL OR expense_date <= $3) \
            AND ($4::uuid IS NULL OR project_id = $4) \
