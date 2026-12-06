@@ -314,8 +314,6 @@ pub async fn list_contractors(
     .bind(user.0.company_id)
     .bind(query.status)
     .bind(limit)
-    .bind(user.0.project_scope.all)
-    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -549,6 +547,8 @@ pub async fn list_contracts(
     .bind(user.0.company_id)
     .bind(query.status)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
