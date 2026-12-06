@@ -14,7 +14,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use hex;
 use http::HeaderValue;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Row, Connection};
 use sqlx;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -213,6 +213,10 @@ pub async fn refresh(
     let token_bytes = hex::decode(&refresh_token).map_err(|_| AppError::Unauthorized)?;
     let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
 
+    // Serialize refresh attempts for this token. A concurrent request waits
+    // here and then observes the revoked row, triggering family-wide reuse
+    // revocation instead of creating a second active child token.
+    let mut tx = state.pool.begin().await?;
     let row = sqlx::query(
         r#"
         SELECT s.id, s.user_id, s.company_id, s.family_id, s.expires_at, s.revoked_at,
@@ -220,18 +224,27 @@ pub async fn refresh(
         FROM core.session s
         JOIN core.app_user u ON u.id = s.user_id
         WHERE s.token_hash = $1
+        FOR UPDATE OF s
         "#,
     )
     .bind(&token_hash)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::Unauthorized)?;
 
-    // Refresh-token reuse: the presented token's session was already revoked.
+    let family_id: Uuid = row.try_get("family_id")?;
     let revoked_at: Option<chrono::DateTime<Utc>> = row.try_get("revoked_at")?;
     if revoked_at.is_some() {
-        let family_id: Uuid = row.try_get("family_id")?;
-        let _ = session::revoke_family(&state.pool, family_id).await;
+        // The row lock makes reuse detection and family revocation atomic
+        // with respect to other refresh attempts for this token.
+        sqlx::query(
+            "UPDATE core.session SET revoked_at = $1 WHERE family_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(Utc::now())
+        .bind(family_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         warn!(family_id = %family_id, "refresh: token reuse detected, family revoked");
         return Err(AppError::Unauthorized);
     }
@@ -245,23 +258,49 @@ pub async fn refresh(
         return Err(AppError::Unauthorized);
     }
 
-    let family_id: Uuid = row.try_get("family_id")?;
     let user_id: Uuid = row.try_get("user_id")?;
     let company_id: Uuid = row.try_get("company_id")?;
     let old_session_id: Uuid = row.try_get("id")?;
 
-    // Rotate: revoke the old session, then issue a new one in the same family.
-    let _ = session::revoke_session(&state.pool, old_session_id).await;
-    let (_new_session_id, new_token) = session::create_session(
-        &state.pool,
-        user_id,
-        company_id,
-        ChronoDuration::from_std(state.config.refresh_token_ttl).unwrap(),
-        Some(family_id),
-        None,
-        None,
+    let revoked = sqlx::query(
+        "UPDATE core.session SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL",
     )
+    .bind(Utc::now())
+    .bind(old_session_id)
+    .execute(&mut *tx)
     .await?;
+    if revoked.rows_affected() != 1 {
+        return Err(AppError::Unauthorized);
+    }
+
+    // Create the replacement session in the same transaction as revocation.
+    let token_bytes = session::generate_session_token();
+    let new_token = hex::encode(token_bytes);
+    let new_token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+    let new_session_id = Uuid::now_v7();
+    let ttl = ChronoDuration::from_std(state.config.refresh_token_ttl)
+        .map_err(|e| AppError::Internal(e.into()))?;
+    let now = Utc::now();
+    sqlx::query(
+        r#"
+        INSERT INTO core.session
+            (id, user_id, company_id, token_hash, family_id, created_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        "#,
+    )
+    .bind(new_session_id)
+    .bind(user_id)
+    .bind(company_id)
+    .bind(new_token_hash)
+    .bind(family_id)
+    .bind(now)
+    .bind(now + ttl)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    debug!(user_id = %user_id, "refresh: token rotated");
 
     let secure = if state.config.cookie_secure { "Secure; " } else { "" };
     let access_cookie = format!(
