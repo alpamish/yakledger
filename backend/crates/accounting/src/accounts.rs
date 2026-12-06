@@ -473,6 +473,18 @@ pub async fn create(
             "group accounts must use account_type GENERAL".to_string(),
         ));
     }
+    if let Some(parent_id) = new.parent_id {
+        let parent_is_valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM accounting.account WHERE company_id = $1 AND id = $2 AND is_group = true)",
+        )
+        .bind(company_id)
+        .bind(parent_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !parent_is_valid {
+            return Err(AppError::NotFound(format!("parent account {parent_id}")));
+        }
+    }
 
     let account = sqlx::query_as::<_, Account>(
         r#"
