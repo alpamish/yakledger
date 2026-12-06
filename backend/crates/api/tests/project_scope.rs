@@ -185,9 +185,9 @@ async fn insert_journal(
         r#"
         INSERT INTO accounting.journal_entry
             (company_id, journal_no, journal_type, posting_date, period_id, status,
-             description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by)
-        VALUES ($1, $2, 'MANUAL', DATE '2026-01-15', $3, 'POSTED',
-                'Project scope test journal', 'AFN', 100, 100, now(), $4)
+             description, currency, total_debit_minor, total_credit_minor)
+        VALUES ($1, $2, 'MANUAL', DATE '2026-01-15', $3, 'DRAFT',
+                'Project scope test journal', 'AFN', 100, 100)
         RETURNING id
         "#,
     )
