@@ -334,6 +334,9 @@ pub async fn list_cost_centers(
     user: CurrentUser,
 ) -> AppResult<Json<Vec<CostCenter>>> {
     require(&user.0, "projects:view")?;
+    // Cost centers are company-wide dimensions and are not project-filtered.
+    // Do not expose the full dimension catalogue to a project-scoped user.
+    require_company_wide_project_scope(&user.0)?;
     let rows = sqlx::query_as::<_, CostCenter>(
         r#"
         SELECT id, company_id, parent_id, code, name, is_group, status,
