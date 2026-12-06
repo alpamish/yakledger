@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifyToken } from "@/lib/auth";
-import { ACCESS_COOKIE, LEGACY_TOKEN_COOKIE, rustApiUrl } from "@/lib/bff-auth";
+import { ACCESS_COOKIE, REFRESH_COOKIE, LEGACY_TOKEN_COOKIE, rustApiUrl } from "@/lib/bff-auth";
 import { matchesRoutePrefix } from "@/lib/bff-routing";
 
 /**
@@ -58,6 +58,7 @@ const RUST_PREFIXES = [
 async function proxy(request: NextRequest) {
   const cookieStore = await cookies();
   const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
+  const refreshToken = cookieStore.get(REFRESH_COOKIE)?.value;
   const legacyToken = cookieStore.get(LEGACY_TOKEN_COOKIE)?.value;
 
   const url = new URL(request.url);
@@ -85,7 +86,16 @@ async function proxy(request: NextRequest) {
   if (!isRust && legacyToken && verifyToken(legacyToken)) {
     headers["authorization"] = `Bearer ${legacyToken}`;
   }
-  if (isRust && accessToken) headers["cookie"] = `${ACCESS_COOKIE}=${accessToken}`;
+  if (isRust) {
+    const rustCookies: string[] = [];
+    if (accessToken) rustCookies.push(`${ACCESS_COOKIE}=${accessToken}`);
+    // Refresh credentials are forwarded only to the two Rust auth operations
+    // that need them; they are never sent to legacy routes or business APIs.
+    if (refreshToken && (pathSegments === "/auth/refresh" || pathSegments === "/auth/logout")) {
+      rustCookies.push(`${REFRESH_COOKIE}=${refreshToken}`);
+    }
+    if (rustCookies.length > 0) headers["cookie"] = rustCookies.join("; ");
+  }
 
   const body = request.body ? await request.arrayBuffer() : null;
 
