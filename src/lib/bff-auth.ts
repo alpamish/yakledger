@@ -66,7 +66,7 @@ export function setAuthCookiePair(
   return {
     "Set-Cookie": [
       `${ACCESS_COOKIE}=${accessToken}; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=${ACCESS_MAX_AGE}`,
-      `${REFRESH_COOKIE}=${refreshToken}; HttpOnly${secure}; SameSite=Lax; Path=/api/v1/auth; Max-Age=${REFRESH_MAX_AGE}`,
+      `${REFRESH_COOKIE}=${refreshToken}; HttpOnly${secure}; SameSite=Lax; Path=/api/bff; Max-Age=${REFRESH_MAX_AGE}`,
     ].join(", "),
   };
 }
@@ -87,7 +87,7 @@ export function clearAuthCookies(): Record<string, string> {
   return {
     "Set-Cookie": [
       `${ACCESS_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
-      `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/api/v1/auth; Max-Age=0`,
+      `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/api/bff; Max-Age=0`,
       `${LEGACY_TOKEN_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
     ].join(", "),
   };
@@ -151,4 +151,15 @@ export function decodeAccessToken(token: string | null) {
 export function bearerFromCookie(headers: Headers): string | null {
   const token = getAccessTokenFromRequest(headers);
   return token ? `Bearer ${token}` : null;
+}
+
+
+/** Return each upstream Set-Cookie header separately (never comma-join them). */
+export function getSetCookieHeaders(headers: Headers): string[] {
+  const withGetSetCookie = headers as Headers & { getSetCookie?: () => string[] };
+  if (typeof withGetSetCookie.getSetCookie === "function") {
+    return withGetSetCookie.getSetCookie();
+  }
+  const fallback = headers.get("set-cookie");
+  return fallback ? [fallback] : [];
 }
