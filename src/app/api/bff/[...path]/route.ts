@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifyToken } from "@/lib/auth";
 import { ACCESS_COOKIE, LEGACY_TOKEN_COOKIE, rustApiUrl } from "@/lib/bff-auth";
+import { matchesRoutePrefix } from "@/lib/bff-routing";
 
 /**
  * BFF smart-routing catch-all (strangler-fig migration).
@@ -64,7 +65,7 @@ async function proxy(request: NextRequest) {
 
   // Route Rust-known prefixes to the Rust API (cookie auth); everything else
   // to legacy Next.js (Bearer auth).
-  const isRust = RUST_PREFIXES.some((p) => pathSegments.startsWith(p));
+  const isRust = RUST_PREFIXES.some((p) => matchesRoutePrefix(pathSegments, p));
   const upstreamUrl = isRust
     ? `${rustApiUrl(pathSegments)}${url.search}`
     : `http://localhost:3000/api${pathSegments}${url.search}`;
