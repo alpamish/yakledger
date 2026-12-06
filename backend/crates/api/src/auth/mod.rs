@@ -14,7 +14,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use hex;
 use http::HeaderValue;
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, Connection};
+use sqlx::Row;
 use sqlx;
 use tracing::{debug, warn};
 use uuid::Uuid;
