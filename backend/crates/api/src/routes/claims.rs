@@ -16,7 +16,7 @@ use yl_core::{percent_of_minor, Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_project_scope, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, require_project_in_company, require_project_scope, CurrentUser};
 use crate::routes::contractors::{compliance_blockers, fetch_contractor};
 use crate::routes::journals::ReverseJournal;
 
@@ -248,7 +248,6 @@ pub async fn create_claim(
     Json(payload): Json<CreateClaim>,
 ) -> AppResult<(StatusCode, Json<Claim>)> {
     require(&user.0, "contractors.claim.create")?;
-    require_project_scope(&user.0, payload.project_id)?;
 
     if payload.period_end < payload.period_start {
         return Err(AppError::Validation("period_end must be >= period_start".into()));
@@ -258,6 +257,7 @@ pub async fn create_claim(
     }
 
     let mut tx = state.pool.begin().await?;
+    require_project_dimensions(&mut tx, &user.0, Some(payload.project_id), payload.cost_center_id).await?;
 
     #[derive(sqlx::FromRow)]
     struct ContractRow {
