@@ -16,7 +16,7 @@ use yl_domain::{
 };
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_optional_project_scope, require_project_dimensions, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, CurrentUser};
 
 #[derive(Debug, Deserialize)]
 pub struct JournalLineRequest {
@@ -189,6 +189,19 @@ pub async fn list_journals(
           AND ($3::date IS NULL OR je.posting_date <= $3)
           AND ($4::text IS NULL OR je.journal_type = $4)
           AND ($5::text IS NULL OR je.status = $5)
+          AND NOT EXISTS (
+                SELECT 1 FROM accounting.journal_line jl
+                WHERE jl.journal_id = je.id
+                  AND (
+                    (jl.project_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM projects.project p WHERE p.company_id = je.company_id AND p.id = jl.project_id
+                    ))
+                    OR
+                    (jl.cost_center_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM projects.cost_center cc WHERE cc.company_id = je.company_id AND cc.id = jl.cost_center_id
+                    ))
+                  )
+              )
           AND ($6::uuid IS NULL OR EXISTS (
                 SELECT 1 FROM accounting.journal_line jl
                 WHERE jl.journal_id = je.id AND jl.project_id = $6
@@ -226,7 +239,7 @@ pub async fn get_journal(
     let mut conn = state.pool.acquire().await?;
     let journal = yl_accounting::posting::load(&mut conn, user.0.company_id, journal_id).await?;
     for line in &journal.lines {
-        require_optional_project_scope(&user.0, line.project_id)?;
+        require_project_dimensions(&mut conn, &user.0, line.project_id, line.cost_center_id).await?;
     }
     Ok(Json(journal))
 }
@@ -245,7 +258,7 @@ pub async fn reverse_journal(
     let mut tx = state.pool.begin().await?;
     let original = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
     for line in &original.lines {
-        require_optional_project_scope(&user.0, line.project_id)?;
+        require_project_dimensions(&mut tx, &user.0, line.project_id, line.cost_center_id).await?;
     }
     let journal = yl_accounting::posting::reverse(
         &mut tx,
