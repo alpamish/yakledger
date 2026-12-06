@@ -61,6 +61,16 @@ pub fn require_optional_project_scope(
     }
 }
 
+/// Require company-wide project visibility for reports that aggregate across
+/// projects and cannot safely be filtered to a caller's project snapshot.
+pub fn require_company_wide_project_scope(user: &AuthUser) -> AppResult<()> {
+    if user.project_scope.all {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
 
 #[cfg(test)]
 mod project_scope_guard_tests {
@@ -108,5 +118,16 @@ mod project_scope_guard_tests {
         let global = user(ProjectScope { all: true, ids: Vec::new() });
         assert!(require_project_scope(&global, Uuid::new_v4()).is_ok());
         assert!(require_optional_project_scope(&global, None).is_ok());
+    }
+
+    #[test]
+    fn company_wide_reports_require_global_project_scope() {
+        let scoped = user(ProjectScope { all: false, ids: vec![Uuid::new_v4()] });
+        let global = user(ProjectScope { all: true, ids: Vec::new() });
+        assert!(matches!(
+            super::require_company_wide_project_scope(&scoped),
+            Err(AppError::Forbidden)
+        ));
+        assert!(super::require_company_wide_project_scope(&global).is_ok());
     }
 }
