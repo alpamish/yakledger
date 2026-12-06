@@ -9,7 +9,6 @@ fn test_database_url() -> Option<String> {
     std::env::var("YL_TEST_DATABASE_URL")
         .ok()
         .filter(|value| !value.trim().is_empty())
-        .or_else(|| std::env::var("DATABASE_URL").ok().filter(|value| !value.trim().is_empty()))
 }
 
 async fn test_pool() -> Option<PgPool> {
