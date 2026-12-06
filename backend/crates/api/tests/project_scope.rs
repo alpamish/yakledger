@@ -9,7 +9,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 use yl_api::{
     app::AppState,
-    auth_ext::CurrentUser,
+    auth_ext::{CurrentUser, require_project_in_company, validate_project_dimensions_in_company},
     routes::{claims, contractors, expenses, journals, projects},
 };
 use yl_core::{
@@ -306,6 +306,7 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
     let project_b = insert_project(&pool, company_a, "A-OTHER").await;
     let project_other_company = insert_project(&pool, company_b, "B-OTHER").await;
     let cost_center_a = insert_cost_center(&pool, company_a).await;
+    let cost_center_b = insert_cost_center(&pool, company_b).await;
     let account_a = insert_expense_account(&pool, company_a).await;
     let account_b = insert_expense_account(&pool, company_b).await;
     let period_a = insert_accounting_period(&pool, company_a).await;
@@ -368,6 +369,26 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
         ],
     )
     .await;
+
+    let global_user = AuthUser {
+        user_id,
+        company_id: company_a,
+        email: "company-global@test.invalid".to_string(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(Vec::new()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    };
+    let mut conn = pool.acquire().await.expect("acquire project-scope connection");
+    assert!(matches!(
+        require_project_in_company(&mut conn, &global_user, project_other_company).await,
+        Err(AppError::NotFound(_))
+    ), "company-wide scope must not authorize a project from another company");
+    assert!(matches!(
+        validate_project_dimensions_in_company(&mut conn, company_a, None, Some(cost_center_b)).await,
+        Err(AppError::NotFound(_))
+    ), "company-wide operations must reject another company's cost center");
+    drop(conn);
 
     let state = AppState {
         pool: pool.clone(),
