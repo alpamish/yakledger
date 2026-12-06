@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_project_scope, CurrentUser};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Contractor {
@@ -314,6 +314,8 @@ pub async fn list_contractors(
     .bind(user.0.company_id)
     .bind(query.status)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -472,6 +474,7 @@ pub async fn create_contract(
     Json(payload): Json<CreateContract>,
 ) -> AppResult<(StatusCode, Json<Contract>)> {
     require(&user.0, "contractors:manage")?;
+    require_project_scope(&user.0, payload.project_id)?;
 
     if payload.base_value_minor < 0 {
         return Err(AppError::Validation("base_value_minor must be non-negative".into()));
@@ -540,6 +543,7 @@ pub async fn list_contracts(
     let rows = sqlx::query_as::<_, Contract>(
         "SELECT * FROM contractors.contract \
          WHERE company_id = $1 AND ($2::text IS NULL OR status = $2) \
+           AND ($4::boolean OR project_id = ANY($5)) \
          ORDER BY contract_no DESC LIMIT $3",
     )
     .bind(user.0.company_id)
@@ -564,6 +568,7 @@ pub async fn get_contract(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("contract {id}")))?;
+    require_project_scope(&user.0, contract.project_id)?;
     Ok(Json(contract))
 }
 
@@ -575,6 +580,7 @@ pub async fn create_advance(
     Json(payload): Json<CreateAdvance>,
 ) -> AppResult<(StatusCode, Json<ContractorAdvance>)> {
     require(&user.0, "contractors:manage")?;
+    require_project_scope(&user.0, payload.project_id)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
@@ -605,8 +611,23 @@ pub async fn create_advance(
         .fetch_optional(&mut *tx)
         .await?
         {
+            require_project_scope(&user.0, existing.project_id)?;
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(existing)));
+        }
+    }
+
+    if let Some(contract_id) = payload.contract_id {
+        let contract_project = sqlx::query_scalar::<_, Uuid>(
+            "SELECT project_id FROM contractors.contract WHERE company_id = $1 AND id = $2",
+        )
+        .bind(user.0.company_id)
+        .bind(contract_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("contract {contract_id}")))?;
+        if contract_project != payload.project_id {
+            return Err(AppError::Validation("advance project must match its contract project".into()));
         }
     }
 
@@ -759,11 +780,14 @@ pub async fn list_advances(
     let rows = sqlx::query_as::<_, ContractorAdvance>(
         "SELECT * FROM contractors.contractor_advance \
          WHERE company_id = $1 AND ($2::text IS NULL OR status = $2) \
+           AND ($4::boolean OR project_id = ANY($5)) \
          ORDER BY advance_date DESC, advance_no DESC LIMIT $3",
     )
     .bind(user.0.company_id)
     .bind(query.status)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -783,5 +807,6 @@ pub async fn get_advance(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("advance {id}")))?;
+    require_project_scope(&user.0, row.project_id)?;
     Ok(Json(row))
 }
