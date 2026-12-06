@@ -126,7 +126,10 @@ pub async fn login(
         &state.pool,
         user_id,
         company_id,
-        ChronoDuration::from_std(state.config.refresh_token_ttl).unwrap(),
+        ChronoDuration::from_std(state.config.session_ttl)
+            .map_err(|e| AppError::Internal(e.into()))?,
+        ChronoDuration::from_std(state.config.refresh_token_ttl)
+            .map_err(|e| AppError::Internal(e.into()))?,
         None,
         ip,
         user_agent,
@@ -176,11 +179,14 @@ pub async fn logout(
         "",
         if state.config.cookie_secure { "Secure; " } else { "" }
     );
-    let clear_refresh = "yl_rt=; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=0";
+    let clear_refresh = format!(
+        "yl_rt=; HttpOnly; {}SameSite=Lax; Path=/api/v1/auth; Max-Age=0",
+        if state.config.cookie_secure { "Secure; " } else { "" }
+    );
 
     cookie_json_response(
         StatusCode::NO_CONTENT,
-        &[clear_access, clear_refresh.to_string()],
+        &[clear_access, clear_refresh],
         &(),
     )
 }
@@ -295,14 +301,16 @@ pub async fn refresh(
     let new_token = hex::encode(token_bytes);
     let new_token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
     let new_session_id = Uuid::now_v7();
-    let ttl = ChronoDuration::from_std(state.config.refresh_token_ttl)
+    let access_ttl = ChronoDuration::from_std(state.config.session_ttl)
+        .map_err(|e| AppError::Internal(e.into()))?;
+    let refresh_ttl = ChronoDuration::from_std(state.config.refresh_token_ttl)
         .map_err(|e| AppError::Internal(e.into()))?;
     let now = Utc::now();
     sqlx::query(
         r#"
         INSERT INTO core.session
-            (id, user_id, company_id, token_hash, family_id, created_at, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+            (id, user_id, company_id, token_hash, family_id, created_at, access_expires_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(new_session_id)
@@ -311,7 +319,8 @@ pub async fn refresh(
     .bind(new_token_hash)
     .bind(family_id)
     .bind(now)
-    .bind(now + ttl)
+    .bind(now + access_ttl)
+    .bind(now + refresh_ttl)
     .execute(&mut *tx)
     .await?;
 
