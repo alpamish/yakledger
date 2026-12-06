@@ -668,7 +668,6 @@ pub async fn issue_stock(
         (project_id, cost_center_id)
     };
     validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
-    validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
 
     let description = payload
         .description
@@ -812,6 +811,7 @@ pub async fn adjust_stock(
     } else {
         (project_id, cost_center_id)
     };
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
 
     let description = format!("Stock {} adjustment — {}", direction, payload.reason);
     let amount = MoneyMinor(value);
