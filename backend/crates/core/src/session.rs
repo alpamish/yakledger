@@ -89,7 +89,7 @@ pub fn generate_session_token() -> [u8; 32] {
     token
 }
 
-/// Create a session row and return the raw token (to be set as an HttpOnly cookie).
+/// Create a session row and return independent access and refresh tokens.
 ///
 /// When `family_id` is `None` (login) a new refresh family is created. When
 /// `Some` (refresh rotation) the new session joins the existing family so the
