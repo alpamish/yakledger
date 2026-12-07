@@ -1577,49 +1577,52 @@ pub async fn post_payroll_run(
 
     let mut journal_lines: Vec<yl_domain::JournalLineCommand> = Vec::new();
 
-    // Dr salary expense by project / Cr salary payable gross.
+    // Keep every side of the accrual on the employee line's own project and
+    // cost-center dimensions. Never collapse offsets onto the first employee.
     for line in &lines {
         let dims = (line.project_id, line.cost_center_id);
+        let party = Some(PartyRef::Employee(line.employee_id));
         journal_lines.push(
-            JournalLineCommand::debit_account(
-                exp_role.id,
-                MoneyMinor(line.gross_minor),
-            )
-            .with_dimensions(dims.0, dims.1)
-            .with_party(Some(PartyRef::Employee(line.employee_id)))
-            .with_description(format!("Payroll {} gross — {}", run.run_no, line.full_name)),
+            JournalLineCommand::debit_account(exp_role.id, MoneyMinor(line.gross_minor))
+                .with_dimensions(dims.0, dims.1)
+                .with_party(party.clone())
+                .with_description(format!("Payroll {} gross expense — {}", run.run_no, line.full_name)),
         );
-    }
-    journal_lines.push(
-        JournalLineCommand::credit_account(ap_role.id, MoneyMinor(gross))
-            .with_dimensions(lines[0].project_id, lines[0].cost_center_id)
-            .with_description(format!("Payroll {} salary payable", run.run_no)),
-    );
+        journal_lines.push(
+            JournalLineCommand::credit_account(ap_role.id, MoneyMinor(line.gross_minor))
+                .with_dimensions(dims.0, dims.1)
+                .with_party(party.clone())
+                .with_description(format!("Payroll {} gross payable — {}", run.run_no, line.full_name)),
+        );
 
-    // Offsets: Dr salary payable / Cr employee advance / employee loan.
-    if total_advance_offset > 0 {
-        journal_lines.push(
-            JournalLineCommand::debit_account(ap_role.id, MoneyMinor(total_advance_offset))
-                .with_dimensions(lines[0].project_id, lines[0].cost_center_id)
-                .with_description(format!("Payroll {} advance offset", run.run_no)),
-        );
-        journal_lines.push(
-            JournalLineCommand::credit(AccountRole::EmployeeAdvance, MoneyMinor(total_advance_offset))
-                .with_dimensions(lines[0].project_id, lines[0].cost_center_id)
-                .with_description(format!("Payroll {} advance recovery", run.run_no)),
-        );
-    }
-    if total_loan_offset > 0 {
-        journal_lines.push(
-            JournalLineCommand::debit_account(ap_role.id, MoneyMinor(total_loan_offset))
-                .with_dimensions(lines[0].project_id, lines[0].cost_center_id)
-                .with_description(format!("Payroll {} loan offset", run.run_no)),
-        );
-        journal_lines.push(
-            JournalLineCommand::credit(AccountRole::EmployeeLoan, MoneyMinor(total_loan_offset))
-                .with_dimensions(lines[0].project_id, lines[0].cost_center_id)
-                .with_description(format!("Payroll {} loan recovery", run.run_no)),
-        );
+        if line.advance_offset_minor > 0 {
+            journal_lines.push(
+                JournalLineCommand::debit_account(ap_role.id, MoneyMinor(line.advance_offset_minor))
+                    .with_dimensions(dims.0, dims.1)
+                    .with_party(party.clone())
+                    .with_description(format!("Payroll {} advance offset — {}", run.run_no, line.full_name)),
+            );
+            journal_lines.push(
+                JournalLineCommand::credit(AccountRole::EmployeeAdvance, MoneyMinor(line.advance_offset_minor))
+                    .with_dimensions(dims.0, dims.1)
+                    .with_party(party.clone())
+                    .with_description(format!("Payroll {} advance recovery — {}", run.run_no, line.full_name)),
+            );
+        }
+        if line.loan_offset_minor > 0 {
+            journal_lines.push(
+                JournalLineCommand::debit_account(ap_role.id, MoneyMinor(line.loan_offset_minor))
+                    .with_dimensions(dims.0, dims.1)
+                    .with_party(party.clone())
+                    .with_description(format!("Payroll {} loan offset — {}", run.run_no, line.full_name)),
+            );
+            journal_lines.push(
+                JournalLineCommand::credit(AccountRole::EmployeeLoan, MoneyMinor(line.loan_offset_minor))
+                    .with_dimensions(dims.0, dims.1)
+                    .with_party(party)
+                    .with_description(format!("Payroll {} loan recovery — {}", run.run_no, line.full_name)),
+            );
+        }
     }
 
     let cmd = JournalCommand {
