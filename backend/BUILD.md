@@ -70,7 +70,8 @@ DATABASE_URL="postgresql://yl:<password>@127.0.0.1:5432/yl" \
 ```
 
 The default destination is `backend/var/backups/postgres/` (mode 0700; dump
-and manifest files mode 0600). Override it with `BACKUP_DIR`. The script
+and manifest files mode 0600). Override it with `BACKUP_DIR`; set
+`BACKUP_RETENTION_DAYS` (default 30) to bound local retention. The script
 validates the custom archive and writes a SHA-256 manifest. Backup artifacts
 are gitignored.
 
