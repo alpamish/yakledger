@@ -1572,7 +1572,10 @@ export async function updatePayrollLine(
   const { rate, paidDailyHours } = await employeePayrollParams(line.employeeId);
   const daysPerMonth = payroll.daysPerMonth || 31;
   const salaryAtPeriod = await getEmployeeSalaryAtDate(line.employeeId, payroll.periodEnd);
-  const hourlyMinor = Math.round((salaryAtPeriod?.amountMinor ?? line.baseSalaryMinor) / daysPerMonth / paidDailyHours);
+  const hourlyBaseMinor = daysPerMonth === 31
+    ? (salaryAtPeriod?.amountMinor ?? line.baseSalaryMinor)
+    : line.baseSalaryMinor;
+  const hourlyMinor = Math.round(hourlyBaseMinor / daysPerMonth / paidDailyHours);
   const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
 
   // Recompute gross — stored manual adjustments stay inside it until the
