@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   createBackup,
+  getBackupSource,
   listBackups,
   restoreBackup,
   verifyDatabase,
@@ -47,6 +48,17 @@ describe("backup engine (no data loss)", () => {
   it("resolves the live db path from DATABASE_URL", () => {
     const p = resolveDbPath("file:./db/custom.db");
     expect(p).toContain("custom.db");
+  });
+
+  it("refuses PostgreSQL URLs instead of routing them through SQLite", () => {
+    const previous = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = "postgresql://user:password@localhost:5432/yakledger";
+    try {
+      expect(() => getBackupSource(dbPath)).toThrow(/SQLite only.*db-backup\.sh/);
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
   });
 
   it("never configures retention to delete every recoverable backup", () => {
