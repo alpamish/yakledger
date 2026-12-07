@@ -97,7 +97,8 @@ export async function POST(request: NextRequest) {
     });
     if (meResponse.ok) {
       const me = await meResponse.json();
-      if (me.legacy_user_id && me.role_code) {
+      const canonicalRole = me.is_super_admin ? "ADMIN" : me.role_code;
+      if (me.legacy_user_id && canonicalRole) {
         const legacyUser = await db.user.findUnique({
           where: { id: me.legacy_user_id },
           select: { id: true, email: true, name: true, role: true, status: true, authVersion: true },
