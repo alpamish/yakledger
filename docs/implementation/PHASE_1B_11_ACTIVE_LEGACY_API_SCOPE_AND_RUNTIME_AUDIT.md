@@ -1,7 +1,7 @@
 # Phase 1B.11 — Active Legacy API Runtime and Scope Boundary Audit
 
 **Branch:** phase1b/auth-security-audit  
-**Status:** Audit complete; fail-closed production guard implemented; frontend CI validation pending.  
+**Status:** COMPLETE — fail-closed production guard, route-classification fix, regression tests, and frontend CI validated.  
 **Scope:** Determine whether the API paths used by the current Next.js frontend actually receive the Rust project/company scope protections.
 
 ## 1. Finding
@@ -71,7 +71,11 @@ This is an interim safety boundary, not a replacement for migrating the UI and r
 
 ## 6. Validation
 
-The new production company/project gate and BFF /contracts prefix are covered by frontend tests. The latest frontend run for these changes must pass application/test typechecks and the complete Vitest suite before this checkpoint is closed.
+The new production company/project gate and BFF /contracts prefix are covered by frontend tests. The latest frontend run passed application/test typechecks and the complete Vitest suite. The BFF Rust route classifier is centralized and tests the actual production prefix list, including `/contracts` and rejection of lookalike legacy paths.
+
+Validation evidence:
+- Frontend CI run [47776747352](https://github.com/alpamish/yakledger/actions/runs/47776747352) passed Prisma client generation, application TypeScript, test TypeScript, and the complete Vitest suite after the final Phase 1B.11 changes.
+- Rust CI run [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322) passed workspace checks, PostgreSQL setup, SQLx migrations, and the full Rust integration suite.
 
 Previous integrated validation remains valid for Rust API security:
 - Rust/PostgreSQL: run 47763969322.
