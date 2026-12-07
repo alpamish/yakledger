@@ -35,6 +35,10 @@ pub fn router() -> Router<AppState> {
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
         .route("/auth/refresh", post(auth::refresh))
+        .route(
+            "/auth/legacy-identity-mappings",
+            get(auth::list_legacy_identity_mappings).post(auth::create_legacy_identity_mapping),
+        )
         // Company
         .route("/company", get(company::get_company))
         // Projects and dimensions
