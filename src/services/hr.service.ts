@@ -1001,8 +1001,6 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
             data: {
               baseSalaryMinor: att.baseSalaryMinor,
               workDays: att.workDays,
-              baseSalaryMinor: att.baseSalaryMinor,
-              workDays: att.workDays,
               attendanceDays: att.attendanceDays,
               extraDays: att.extraDays,
               extraDaysPayMinor: att.extraDaysPayMinor,
@@ -2341,6 +2339,8 @@ export async function recalculatePayroll(
           update: {
             where: { id: line.id },
             data: {
+              baseSalaryMinor: att.baseSalaryMinor,
+              workDays: att.workDays,
               attendanceDays: att.attendanceDays,
               extraDays: att.extraDays,
               extraDaysPayMinor: att.extraDaysPayMinor,
