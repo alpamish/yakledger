@@ -273,7 +273,7 @@ mod permission_catalog_tests {
         "procurement:goodsReceipts:create", "procurement:goodsReceipts:reverse",
         "procurement:invoices:create", "procurement:invoices:post",
         "procurement:invoices:reverse", "suppliers:view", "suppliers:create",
-        "suppliers:edit", "projects:view", "projects:create", "projects:edit",
+        "suppliers:edit", "projects:view", "projects:create", "projects:edit", "projects:members:manage",
         "projects:costCenters:create", "projects:budgets:create", "projects:approve",
         "reports:view", "wallets:view", "wallets:create", "wallets:edit",
         "wallets:fund", "wallets:reimburse", "wallets:reverse", "wallets:adjust",
