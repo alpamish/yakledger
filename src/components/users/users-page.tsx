@@ -52,7 +52,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -251,7 +250,7 @@ export function UsersPage() {
   };
 
   const togglePermission = async (perm: PermissionItem) => {
-    if (!permUser) return;
+    if (!permUser?.legacyUserId) return;
     let newGranted: boolean | null = null;
     let method = "PUT";
     let body: Record<string, unknown>;
@@ -316,7 +315,7 @@ export function UsersPage() {
             User Management
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Manage users, roles, and permissions
+            Create canonical company users and manage role-based access. Editing and deletion are temporarily restricted during the identity migration.
           </p>
         </div>
         {canCreate("users") && (
