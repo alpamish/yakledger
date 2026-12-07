@@ -59,6 +59,8 @@ export function AttendanceCalendar({
       half: 0,
       leave: 0,
       holiday: 0,
+      sick: 0,
+      offDay: 0,
       overtime: 0,
     };
     for (const record of records) {
@@ -78,6 +80,12 @@ export function AttendanceCalendar({
           break;
         case 'HOLIDAY':
           result.holiday++;
+          break;
+        case 'SICK':
+          result.sick++;
+          break;
+        case 'OFF_DAY':
+          result.offDay++;
           break;
       }
     }
@@ -136,6 +144,12 @@ export function AttendanceCalendar({
           </span>
           <span className="rounded-full border border-violet-500/25 bg-violet-500/10 px-2 py-0.5 text-violet-700 dark:text-violet-300">
             {summary.holiday} holiday
+          </span>
+          <span className="rounded-full border border-orange-500/25 bg-orange-500/10 px-2 py-0.5 text-orange-700 dark:text-orange-300">
+            {summary.sick} sick
+          </span>
+          <span className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 text-cyan-700 dark:text-cyan-300">
+            {summary.offDay} off
           </span>
           <span className="rounded-full border border-orange-500/25 bg-orange-500/10 px-2 py-0.5 text-orange-700 dark:text-orange-300">
             {summary.overtime} OT h
