@@ -50,6 +50,7 @@ static SEED_ACCOUNTS: &[SeedAccount] = &[
     a("1110", "Contractor advances", "ASSET", "GENERAL"),
     a("1120", "Employee advances", "ASSET", "GENERAL"),
     a("1130", "Supplier advances", "ASSET", "GENERAL"),
+    a("1150", "Employee loans receivable", "ASSET", "RECEIVABLE"),
     a("1200", "Inventory — materials", "ASSET", "STOCK"),
     a("1210", "Inventory — fuel", "ASSET", "STOCK"),
     a("1300", "Fixed assets", "ASSET", "FIXED_ASSET"),
@@ -171,7 +172,7 @@ async fn seed_role_defaults(conn: &mut PgConnection, company_id: Uuid) -> AppRes
     let supplier_advance = account_id(conn, company_id, "1130").await?;
     let salary_expense = account_id(conn, company_id, "5010").await?;
     let salary_payable = account_id(conn, company_id, "2020").await?;
-    let employee_loan = account_id(conn, company_id, "2030").await?;
+    let employee_loan = account_id(conn, company_id, "1150").await?;
     let inventory = account_id(conn, company_id, "1200").await?;
     let fuel_inventory = account_id(conn, company_id, "1210").await?;
     let gr_ir = account_id(conn, company_id, "1400").await?;
