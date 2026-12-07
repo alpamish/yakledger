@@ -79,11 +79,11 @@ export async function GET() {
     ),
   );
   const allLegacyUsers = await db.user.findMany({
-    select: { id: true, email: true, name: true, role: true },
+    select: { id: true, email: true, name: true, role: true, status: true },
     orderBy: { createdAt: "desc" },
   });
   const legacyUsers = allLegacyUsers
-    .filter((user) => !mappedIds.has(user.id))
+    .filter((user) => !mappedIds.has(user.id) && user.status === "ACTIVE")
     .map((user) => ({ ...user, role: user.role }));
 
   return NextResponse.json({ mappings, legacy_users: legacyUsers });
@@ -114,7 +114,7 @@ export async function POST(request: NextRequest) {
 
   const legacyUser = await db.user.findUnique({
     where: { id: parsed.data.legacy_user_id },
-    select: { id: true, role: true },
+    select: { id: true, email: true, role: true, status: true },
   });
   if (!legacyUser) {
     return NextResponse.json(
@@ -122,6 +122,46 @@ export async function POST(request: NextRequest) {
       { status: 404 },
     );
   }
+  if (legacyUser.status !== "ACTIVE") {
+    return NextResponse.json(
+      { success: false, error: "Disabled legacy accounts cannot be linked" },
+      { status: 409 },
+    );
+  }
+
+  const rustUsersResponse = await fetch(
+    rustApiUrl("/api/v1/admin/users"),
+    { headers: auth.headers, cache: "no-store" },
+  );
+  const rustUsers = await rustUsersResponse.json().catch(() => null);
+  if (!rustUsersResponse.ok || !Array.isArray(rustUsers)) {
+    return NextResponse.json(
+      { success: false, error: "Could not verify the canonical Rust user" },
+      { status: rustUsersResponse.status || 502 },
+    );
+  }
+  const rustUser = rustUsers.find(
+    (user: { id: string }) => user.id === parsed.data.rust_user_id,
+  );
+  if (!rustUser) {
+    return NextResponse.json(
+      { success: false, error: "Canonical Rust user was not found in this company" },
+      { status: 404 },
+    );
+  }
+  if (rustUser.status !== "ACTIVE") {
+    return NextResponse.json(
+      { success: false, error: "Disabled Rust accounts cannot be linked" },
+      { status: 409 },
+    );
+  }
+  if (legacyUser.email.toLowerCase() !== String(rustUser.email).toLowerCase()) {
+    return NextResponse.json(
+      { success: false, error: "Selected legacy and Rust users must have the same email address" },
+      { status: 409 },
+    );
+  }
+
   const legacyRole = legacyRoleSchema.safeParse(legacyUser.role);
   if (!legacyRole.success) {
     return NextResponse.json(
