@@ -65,8 +65,10 @@ Create a PostgreSQL custom-format backup and checksum manifest:
 
 ```bash
 cd backend
-DATABASE_URL="postgresql://yl:<password>@127.0.0.1:5432/yl" \
-  scripts/db-backup.sh
+set -a
+source .env   # protected, shell-compatible file; never put credentials in shell history
+set +a
+scripts/db-backup.sh
 ```
 
 The default destination is `backend/var/backups/postgres/` (mode 0700; dump
@@ -79,8 +81,11 @@ Restore verification is intentionally scratch-only. It requires permission to
 create a temporary database and never restores over the configured source:
 
 ```bash
-DATABASE_URL="postgresql://yl:<password>@127.0.0.1:5432/yl" \
-  scripts/db-restore-drill.sh
+cd backend
+set -a
+source .env
+set +a
+scripts/db-restore-drill.sh
 ```
 
 The drill creates a backup, restores it into a unique scratch database,
