@@ -111,6 +111,66 @@ pub struct EmployeeAdvance {
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
+pub struct EmployeeLoan {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub employee_id: Uuid,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub loan_no: String,
+    pub issue_date: NaiveDate,
+    pub due_date: Option<NaiveDate>,
+    pub principal_minor: i64,
+    pub balance_minor: i64,
+    pub monthly_installment_minor: Option<i64>,
+    pub auto_deduct: bool,
+    pub currency: String,
+    pub status: String,
+    pub cash_account_id: Uuid,
+    pub wallet_id: Option<Uuid>,
+    pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<chrono::DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
+    pub reference: Option<String>,
+    pub note: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub created_by: Option<Uuid>,
+    pub approved_by: Option<Uuid>,
+    pub approved_at: Option<chrono::DateTime<Utc>>,
+    pub posted_at: Option<chrono::DateTime<Utc>>,
+    pub created_at: chrono::DateTime<Utc>,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct EmployeeLoanRepayment {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub employee_loan_id: Uuid,
+    pub employee_id: Uuid,
+    pub repayment_no: String,
+    pub repayment_date: NaiveDate,
+    pub amount_minor: i64,
+    pub cash_account_id: Uuid,
+    pub wallet_id: Option<Uuid>,
+    pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub status: String,
+    pub reference: Option<String>,
+    pub note: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub created_by: Option<Uuid>,
+    pub approved_by: Option<Uuid>,
+    pub approved_at: Option<chrono::DateTime<Utc>>,
+    pub posted_at: Option<chrono::DateTime<Utc>>,
+    pub reversed_at: Option<chrono::DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
+    pub created_at: chrono::DateTime<Utc>,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
 pub struct PayrollPayment {
     pub id: Uuid,
     pub company_id: Uuid,
@@ -160,6 +220,44 @@ pub struct CreateEmployeeAdvance {
     pub reference: Option<String>,
     pub description: Option<String>,
     pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateEmployeeLoan {
+    pub employee_id: Uuid,
+    pub issue_date: Option<NaiveDate>,
+    pub due_date: Option<NaiveDate>,
+    pub principal_minor: i64,
+    pub monthly_installment_minor: Option<i64>,
+    pub auto_deduct: Option<bool>,
+    pub cash_account_code: Option<String>,
+    pub wallet_id: Option<Uuid>,
+    pub reference: Option<String>,
+    pub note: Option<String>,
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateEmployeeLoanRepayment {
+    pub repayment_date: Option<NaiveDate>,
+    pub amount_minor: i64,
+    pub cash_account_code: Option<String>,
+    pub wallet_id: Option<Uuid>,
+    pub reference: Option<String>,
+    pub note: Option<String>,
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmployeeLoanListQuery {
+    pub employee_id: Option<Uuid>,
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmployeeLoanRepaymentListQuery {
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
