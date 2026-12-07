@@ -119,8 +119,9 @@ export async function PATCH(
     const statusMismatch = legacyUser.status !== target.status;
     if (
       legacyUser.email.toLowerCase() !== String(target.email).toLowerCase() ||
-      (roleMismatch && parsed.data.role_code === undefined) ||
-      (statusMismatch && parsed.data.status === undefined)
+      ((roleMismatch || statusMismatch) &&
+        parsed.data.role_code === undefined &&
+        parsed.data.status === undefined)
     ) {
       return NextResponse.json(
         { success: false, error: "Legacy and canonical account details have diverged; repair the identity link before editing" },
