@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 const mappingSchema = z.object({
   legacy_user_id: z.string().trim().min(1).max(128),
   rust_user_id: z.string().uuid(),
+  legacy_role: z.enum(["ADMIN", "MANAGER", "USER", "WATCHER", "TIMESHEET_USER", "EXPENSE_USER", "DATA_ENTRY"]),
 });
 
 async function rustAuthHeaders(json = false): Promise<Record<string, string>> {
@@ -55,7 +56,7 @@ export async function POST(request: NextRequest) {
 
   const legacyUser = await db.user.findUnique({
     where: { id: parsed.data.legacy_user_id },
-    select: { id: true },
+    select: { id: true, role: true },
   });
   if (!legacyUser) {
     return NextResponse.json(
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
     {
       method: "POST",
       headers,
-      body: JSON.stringify(parsed.data),
+      body: JSON.stringify({ ...parsed.data, legacy_role: legacyUser.role }),
       cache: "no-store",
     }
   );
