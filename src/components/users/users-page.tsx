@@ -147,8 +147,6 @@ export function UsersPage() {
   const { canView, canCreate, canEdit, canManagePermissions } = usePermissions();
   const currentUser = useExpenseStore((state) => state.user);
   const isSuperAdmin = currentUser?.role === "ADMIN";
-
-  if (!canView('users')) return null;
   const [users, setUsers] = useState<UserItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
@@ -421,6 +419,7 @@ export function UsersPage() {
 
   const modules = [...new Set(permissions.map((p) => p.module))];
 
+  if (!canView("users")) return null;
   if (isLoading) return <LoadingSpinner />;
 
   return (
