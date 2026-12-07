@@ -26,6 +26,8 @@ use yl_core::session;
 pub struct LoginRequest {
     pub email: String,
     pub password: String,
+    #[serde(default)]
+    pub company_code: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -384,16 +386,20 @@ pub async fn login(
 ) -> Result<impl IntoResponse, AppError> {
     // Emails are unique within a company, not globally. Refuse ambiguous
     // cross-company matches rather than selecting an arbitrary tenant identity.
+    let company_code = payload.company_code.as_deref().map(str::trim).filter(|value| !value.is_empty());
     let mut matching_users = sqlx::query(
         r#"
         SELECT u.id, u.company_id, u.email, u.password_hash, u.status
         FROM core.app_user u
+        JOIN core.company c ON c.id = u.company_id
         WHERE u.email = $1
+          AND ($2::text IS NULL OR c.code = $2)
         ORDER BY u.company_id
         LIMIT 2
         "#,
     )
     .bind(&payload.email)
+    .bind(company_code)
     .fetch_all(&state.pool)
     .await?;
 
