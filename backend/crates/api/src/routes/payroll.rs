@@ -898,43 +898,6 @@ pub async fn create_employee_loan(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("employee {}", payload.employee_id)))?;
 
-    // The employee row lock serializes same-employee requests. Recheck the key
-    // after acquiring it so a concurrent retry returns the first committed loan.
-    if let Some(key) = payload.idempotency_key.as_deref() {
-        if let Some(existing) = sqlx::query_as::<_, EmployeeLoan>(
-            "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND idempotency_key = $2",
-        )
-        .bind(user.0.company_id)
-        .bind(key)
-        .fetch_optional(&mut *tx)
-        .await?
-        {
-            let existing_cash_code = if existing.wallet_id.is_none() {
-                Some(sqlx::query_scalar::<_, String>(
-                    "SELECT code FROM accounting.account WHERE company_id = $1 AND id = $2",
-                )
-                .bind(user.0.company_id)
-                .bind(existing.cash_account_id)
-                .fetch_one(&mut *tx)
-                .await?)
-            } else { None };
-            let requested_cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
-            if existing.employee_id != payload.employee_id
-                || existing.principal_minor != payload.principal_minor
-                || payload.issue_date.is_some_and(|requested| existing.issue_date != requested)
-                || existing.due_date != payload.due_date
-                || existing.monthly_installment_minor != payload.monthly_installment_minor
-                || existing.auto_deduct != payload.auto_deduct.unwrap_or(true)
-                || existing.wallet_id != payload.wallet_id
-                || existing.reference != payload.reference
-                || existing_cash_code.as_deref().is_some_and(|code| code != requested_cash_code)
-            {
-                return Err(AppError::Conflict("idempotency key was already used for a different employee loan".into()));
-            }
-            tx.commit().await?;
-            return Ok((StatusCode::OK, Json(existing)));
-        }
-    }
     if employee.status == "TERMINATED" {
         return Err(AppError::Conflict("cannot issue a loan to a terminated employee".into()));
     }
@@ -1263,40 +1226,6 @@ pub async fn create_employee_loan_repayment(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("employee loan {loan_id}")))?;
 
-    // The loan row lock serializes repayments. Recheck idempotency after the
-    // lock to make concurrent retries return the already-created repayment.
-    if let Some(key) = payload.idempotency_key.as_deref() {
-        if let Some(existing) = sqlx::query_as::<_, EmployeeLoanRepayment>(
-            "SELECT * FROM payroll.employee_loan_repayment WHERE company_id = $1 AND idempotency_key = $2",
-        )
-        .bind(user.0.company_id)
-        .bind(key)
-        .fetch_optional(&mut *tx)
-        .await?
-        {
-            let existing_cash_code = if existing.wallet_id.is_none() {
-                Some(sqlx::query_scalar::<_, String>(
-                    "SELECT code FROM accounting.account WHERE company_id = $1 AND id = $2",
-                )
-                .bind(user.0.company_id)
-                .bind(existing.cash_account_id)
-                .fetch_one(&mut *tx)
-                .await?)
-            } else { None };
-            let requested_cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
-            if existing.employee_loan_id != loan_id
-                || existing.amount_minor != payload.amount_minor
-                || payload.repayment_date.is_some_and(|requested| existing.repayment_date != requested)
-                || existing.wallet_id != payload.wallet_id
-                || existing.reference != payload.reference
-                || existing_cash_code.as_deref().is_some_and(|code| code != requested_cash_code)
-            {
-                return Err(AppError::Conflict("idempotency key was already used for a different loan repayment".into()));
-            }
-            tx.commit().await?;
-            return Ok((StatusCode::OK, Json(existing)));
-        }
-    }
     if loan.status != "ACTIVE" || loan.balance_minor <= 0 {
         return Err(AppError::Conflict("only an active employee loan can receive repayments".into()));
     }
