@@ -41,6 +41,8 @@ export async function GET(request: NextRequest) {
       absentDays: 0,
       leaveDays: 0,
       holidayDays: 0,
+      sickDays: 0,
+      offDayDays: 0,
       totalDays: records.length,
       effectiveDays: 0,
       totalOvertimeHours: 0,
@@ -64,10 +66,21 @@ export async function GET(request: NextRequest) {
         case "HOLIDAY":
           summary.holidayDays++;
           break;
+        case "SICK":
+          summary.sickDays++;
+          break;
+        case "OFF_DAY":
+          summary.offDayDays++;
+          break;
       }
     }
 
-    summary.effectiveDays = summary.presentDays + summary.halfDays * 0.5;
+    summary.effectiveDays =
+      summary.presentDays +
+      summary.halfDays * 0.5 +
+      summary.sickDays * 0.5 +
+      summary.holidayDays +
+      summary.offDayDays;
 
     return NextResponse.json({
       success: true,

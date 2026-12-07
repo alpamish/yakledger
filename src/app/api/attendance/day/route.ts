@@ -84,6 +84,8 @@ export async function GET(request: NextRequest) {
       halfDay: 0,
       leave: 0,
       holiday: 0,
+      sick: 0,
+      offDay: 0,
       totalOvertimeHours: 0,
     };
 
@@ -107,6 +109,12 @@ export async function GET(request: NextRequest) {
             break;
           case "HOLIDAY":
             summary.holiday++;
+            break;
+          case "SICK":
+            summary.sick++;
+            break;
+          case "OFF_DAY":
+            summary.offDay++;
             break;
         }
       } else {

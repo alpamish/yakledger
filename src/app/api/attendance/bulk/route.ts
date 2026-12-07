@@ -20,7 +20,7 @@ import {
   toAttendanceInstant,
 } from "@/lib/attendance-date";
 
-const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY"] as const;
+const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 const VALID_STATUSES = new Set<string>(ATTENDANCE_STATUSES);
 
 const MAX_RECORDS = 500;
