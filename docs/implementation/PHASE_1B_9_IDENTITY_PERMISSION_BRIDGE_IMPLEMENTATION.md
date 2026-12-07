@@ -52,7 +52,7 @@
 
 ## 6. Validation evidence
 
-<badge color="success">Rust CI passed</badge>
+**Rust CI: PASS**
 
 [Run 47761811054](https://github.com/alpamish/yakledger/actions/runs/47761811054)
 - Workspace compilation passed.
@@ -60,7 +60,7 @@
 - All SQLx migrations passed.
 - Full Rust workspace and PostgreSQL integration tests passed, including project-scope, user provisioning, role privilege boundary, identity mapping, and permission override tests.
 
-<badge color="success">Frontend CI passed</badge>
+**Frontend CI: PASS**
 
 [Run 47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279)
 - Application TypeScript checks passed.
