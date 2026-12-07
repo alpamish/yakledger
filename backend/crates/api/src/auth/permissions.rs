@@ -62,7 +62,7 @@ pub async fn list_user_permissions(
         r#"
         SELECT p.code, p.module, p.description AS label,
                CASE
-                 WHEN $3::boolean THEN true
+                 WHEN $2::boolean THEN true
                  WHEN uo.effect = 'GRANT' THEN true
                  WHEN uo.effect = 'DENY' THEN false
                  ELSE EXISTS (
@@ -73,7 +73,7 @@ pub async fn list_user_permissions(
                  )
                END AS granted,
                CASE
-                 WHEN $3::boolean THEN true
+                 WHEN $2::boolean THEN true
                  ELSE EXISTS (
                      SELECT 1
                        FROM core.user_role ur
