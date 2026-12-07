@@ -1950,6 +1950,62 @@ pub async fn approve_payroll_run(
     Ok(Json(run))
 }
 
+fn build_payroll_accrual_journal_lines(
+    lines: &[PayrollLine],
+    salary_payable_account_id: Uuid,
+    salary_expense_account_id: Uuid,
+    run_no: &str,
+) -> Vec<JournalLineCommand> {
+    let mut journal_lines = Vec::new();
+    // Every side of the accrual remains on the employee line's own dimensions.
+    for line in lines {
+        let dims = (line.project_id, line.cost_center_id);
+        let party = Some(PartyRef::Employee(line.employee_id));
+        journal_lines.push(
+            JournalLineCommand::debit_account(salary_expense_account_id, MoneyMinor(line.gross_minor))
+                .with_dimensions(dims.0, dims.1)
+                .with_party(party.clone())
+                .with_description(format!("Payroll {run_no} gross expense — {}", line.full_name)),
+        );
+        journal_lines.push(
+            JournalLineCommand::credit_account(salary_payable_account_id, MoneyMinor(line.gross_minor))
+                .with_dimensions(dims.0, dims.1)
+                .with_party(party.clone())
+                .with_description(format!("Payroll {run_no} gross payable — {}", line.full_name)),
+        );
+
+        if line.advance_offset_minor > 0 {
+            journal_lines.push(
+                JournalLineCommand::debit_account(salary_payable_account_id, MoneyMinor(line.advance_offset_minor))
+                    .with_dimensions(dims.0, dims.1)
+                    .with_party(party.clone())
+                    .with_description(format!("Payroll {run_no} advance offset — {}", line.full_name)),
+            );
+            journal_lines.push(
+                JournalLineCommand::credit(AccountRole::EmployeeAdvance, MoneyMinor(line.advance_offset_minor))
+                    .with_dimensions(dims.0, dims.1)
+                    .with_party(party.clone())
+                    .with_description(format!("Payroll {run_no} advance recovery — {}", line.full_name)),
+            );
+        }
+        if line.loan_offset_minor > 0 {
+            journal_lines.push(
+                JournalLineCommand::debit_account(salary_payable_account_id, MoneyMinor(line.loan_offset_minor))
+                    .with_dimensions(dims.0, dims.1)
+                    .with_party(party.clone())
+                    .with_description(format!("Payroll {run_no} loan offset — {}", line.full_name)),
+            );
+            journal_lines.push(
+                JournalLineCommand::credit(AccountRole::EmployeeLoan, MoneyMinor(line.loan_offset_minor))
+                    .with_dimensions(dims.0, dims.1)
+                    .with_party(party)
+                    .with_description(format!("Payroll {run_no} loan recovery — {}", line.full_name)),
+            );
+        }
+    }
+    journal_lines
+}
+
 pub async fn post_payroll_run(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -2018,55 +2074,12 @@ pub async fn post_payroll_run(
     let ap_role = yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::SalaryPayable).await?;
     let exp_role = yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::SalaryExpense).await?;
 
-    let mut journal_lines: Vec<yl_domain::JournalLineCommand> = Vec::new();
-
-    // Keep every side of the accrual on the employee line's own project and
-    // cost-center dimensions. Never collapse offsets onto the first employee.
-    for line in &lines {
-        let dims = (line.project_id, line.cost_center_id);
-        let party = Some(PartyRef::Employee(line.employee_id));
-        journal_lines.push(
-            JournalLineCommand::debit_account(exp_role.id, MoneyMinor(line.gross_minor))
-                .with_dimensions(dims.0, dims.1)
-                .with_party(party.clone())
-                .with_description(format!("Payroll {} gross expense — {}", run.run_no, line.full_name)),
-        );
-        journal_lines.push(
-            JournalLineCommand::credit_account(ap_role.id, MoneyMinor(line.gross_minor))
-                .with_dimensions(dims.0, dims.1)
-                .with_party(party.clone())
-                .with_description(format!("Payroll {} gross payable — {}", run.run_no, line.full_name)),
-        );
-
-        if line.advance_offset_minor > 0 {
-            journal_lines.push(
-                JournalLineCommand::debit_account(ap_role.id, MoneyMinor(line.advance_offset_minor))
-                    .with_dimensions(dims.0, dims.1)
-                    .with_party(party.clone())
-                    .with_description(format!("Payroll {} advance offset — {}", run.run_no, line.full_name)),
-            );
-            journal_lines.push(
-                JournalLineCommand::credit(AccountRole::EmployeeAdvance, MoneyMinor(line.advance_offset_minor))
-                    .with_dimensions(dims.0, dims.1)
-                    .with_party(party.clone())
-                    .with_description(format!("Payroll {} advance recovery — {}", run.run_no, line.full_name)),
-            );
-        }
-        if line.loan_offset_minor > 0 {
-            journal_lines.push(
-                JournalLineCommand::debit_account(ap_role.id, MoneyMinor(line.loan_offset_minor))
-                    .with_dimensions(dims.0, dims.1)
-                    .with_party(party.clone())
-                    .with_description(format!("Payroll {} loan offset — {}", run.run_no, line.full_name)),
-            );
-            journal_lines.push(
-                JournalLineCommand::credit(AccountRole::EmployeeLoan, MoneyMinor(line.loan_offset_minor))
-                    .with_dimensions(dims.0, dims.1)
-                    .with_party(party)
-                    .with_description(format!("Payroll {} loan recovery — {}", run.run_no, line.full_name)),
-            );
-        }
-    }
+    let journal_lines = build_payroll_accrual_journal_lines(
+        &lines,
+        ap_role.id,
+        exp_role.id,
+        &run.run_no,
+    );
 
     let cmd = JournalCommand {
         company_id: user.0.company_id,
