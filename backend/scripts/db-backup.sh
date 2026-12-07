@@ -16,6 +16,11 @@ load_pg_connection
 BACKUP_DIR="${BACKUP_DIR:-$SCRIPT_DIR/../var/backups/postgres}"
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
+RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
+if [[ ! "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: BACKUP_RETENTION_DAYS must be a positive integer." >&2
+    exit 1
+fi
 
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 BACKUP_FILE="$BACKUP_DIR/yakledger-pg-$TIMESTAMP.dump"
@@ -76,11 +81,6 @@ chmod 600 "$TEMP_FILE" "$TEMP_MANIFEST"
 mv "$TEMP_FILE" "$BACKUP_FILE"
 mv "$TEMP_MANIFEST" "$MANIFEST_FILE"
 
-RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
-if [[ ! "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
-    echo "ERROR: BACKUP_RETENTION_DAYS must be a positive integer." >&2
-    exit 1
-fi
 ROTATED=0
 while IFS= read -r -d '' old_backup; do
     rm -f "$old_backup" "$old_backup.manifest.json"
