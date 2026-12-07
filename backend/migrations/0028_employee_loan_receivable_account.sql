@@ -21,3 +21,14 @@ SET employee_loan_account_id = loan_account.id
 FROM accounting.account loan_account
 WHERE loan_account.company_id = defaults.company_id
   AND loan_account.code = '1150';
+
+-- Keep wallet audit types explicit for employee-loan funding and repayments.
+ALTER TABLE wallets.wallet_transaction
+    DROP CONSTRAINT IF EXISTS wallet_transaction_transaction_type_check;
+ALTER TABLE wallets.wallet_transaction
+    ADD CONSTRAINT wallet_transaction_transaction_type_check
+    CHECK (transaction_type IN (
+        'FUNDING','PAYMENT','ADVANCE','PAYROLL_PAYMENT',
+        'REIMBURSEMENT','REVERSAL','ADJUSTMENT',
+        'EMPLOYEE_LOAN','EMPLOYEE_LOAN_REPAYMENT'
+    ));
