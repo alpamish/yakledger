@@ -16,6 +16,11 @@ ALTER TABLE payroll.payroll_line
     ADD COLUMN IF NOT EXISTS attendance_half_days INTEGER NOT NULL DEFAULT 0
         CHECK (attendance_half_days >= 0);
 
+-- Preserve the previous whole-day interpretation for existing generated lines.
+UPDATE payroll.payroll_line
+SET attendance_half_days = work_days * 2
+WHERE attendance_half_days = 0 AND work_days > 0;
+
 CREATE TABLE IF NOT EXISTS payroll.attendance_pay_factor (
     policy_version INTEGER NOT NULL,
     status TEXT NOT NULL,
