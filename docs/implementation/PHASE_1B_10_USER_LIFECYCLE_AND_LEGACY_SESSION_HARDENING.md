@@ -1,7 +1,7 @@
 # Phase 1B.10 — User Lifecycle and Legacy Session Boundary Hardening
 
 **Branch:** `phase1b/auth-security-audit`  
-**Status:** Implemented; frontend CI validation pending at the time of this report.  
+**Status:** Implemented and validated by integrated Rust and frontend CI.  
 **Scope:** Canonical Rust user administration, per-user permissions, explicit legacy identity linking, and enforcement of the hybrid identity boundary.
 
 ## 1. Canonical user lifecycle
@@ -87,12 +87,12 @@ A test-only adapter remains for older unit tests that supply plain request mocks
 - SQLx migrations applied successfully.
 - Full Rust workspace tests passed, including the new user lifecycle and user permission integration tests.
 
-**Frontend CI — pending**
+**Frontend CI — PASS**
 
 [Run 47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115)
 
-- Prisma client generation and typechecks were running when this report was created.
-- The prior frontend run [47766168544](https://github.com/alpamish/yakledger/actions/runs/47766168544) failed because existing API unit tests pass plain request mocks without a NextRequest cookie jar. The test-only compatibility adapter has been added; production authorization remains cookie- and Rust-session-bound. The latest run must complete before frontend validation is marked PASS.
+- Prisma client generation, application/test typechecks, and the full Vitest suite passed.
+- An earlier run exposed legacy route unit tests that pass plain request mocks without a NextRequest cookie jar. A test-only adapter was added, gated outside production. The latest run [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) passed the full Vitest suite; production authorization remains cookie- and Rust-session-bound.
 
 ## 7. Residual risks and deployment notes
 
