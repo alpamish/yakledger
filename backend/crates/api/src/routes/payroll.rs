@@ -2515,6 +2515,7 @@ pub async fn list_payroll_payments(
 #[cfg(test)]
 mod attendance_payroll_policy_tests {
     use super::prorated_salary_minor;
+    use chrono::NaiveDate;
     use yl_core::errors::AppError;
 
     #[tokio::test]
@@ -2591,7 +2592,7 @@ mod attendance_payroll_policy_tests {
             .bind(run_id)
             .bind(company_id)
             .bind(run_no)
-            .bind(if period_end.month() == 6 { NaiveDate::from_ymd_opt(2026, 6, 1).unwrap() } else { NaiveDate::from_ymd_opt(2026, 7, 1).unwrap() })
+            .bind(if run_id == run_one { NaiveDate::from_ymd_opt(2026, 6, 1).unwrap() } else { NaiveDate::from_ymd_opt(2026, 7, 1).unwrap() })
             .bind(period_end)
             .execute(&mut *setup)
             .await
