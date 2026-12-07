@@ -315,7 +315,7 @@ describe("Attendance schedule & overtime", () => {
       createdById: user.id,
     });
     const line = payroll.lines[0];
-    // hourly = round(2,500,000 / 30 / 10) = 8333; ot pay = round(8333 * 1.25 * 2.5) = 26042
+    // hourly = round(2,500,000 / 31 / 10) = 8065; ot pay = round(8065 * 1.25 * 2.5) = 25203
     expect(line.overtimeHours).toBe(2.5);
     expect(line.overtimePayMinor).toBe(26041);
     expect(line.grossPayMinor).toBe(toMinor(25000) + 26041);
