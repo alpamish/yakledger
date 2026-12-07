@@ -140,9 +140,7 @@ pub async fn list_company_users(
     State(state): State<AppState>,
     actor: crate::auth_ext::CurrentUser,
 ) -> AppResult<Json<Vec<CompanyUserSummary>>> {
-    if !actor.0.is_super_admin {
-        return Err(AppError::Forbidden);
-    }
+    crate::auth_ext::require(&actor.0, "users:view")?;
 
     let users = sqlx::query_as::<_, CompanyUserSummary>(
         r#"
@@ -302,7 +300,7 @@ pub async fn create_company_user(
     Json(payload): Json<CreateCompanyUser>,
 ) -> AppResult<(StatusCode, Json<CreatedCompanyUser>)> {
     if !actor.0.is_super_admin {
-        return Err(AppError::Forbidden);
+        crate::auth_ext::require(&actor.0, "users:create")?;
     }
 
     let email = payload.email.trim().to_lowercase();
@@ -363,6 +361,28 @@ pub async fn create_company_user(
     let role_id = role_id.ok_or_else(|| AppError::Validation(
         "role_code is not configured for this company".to_string(),
     ))?;
+
+    if !actor.0.is_super_admin {
+        let assigned_permissions: Vec<String> = sqlx::query_scalar(
+            "SELECT permission_code FROM core.role_permission WHERE role_id = $1",
+        )
+        .bind(role_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        if assigned_permissions.iter().any(|permission| {
+            !actor.0.permissions.0.iter().any(|granted| granted == permission)
+        }) {
+            return Err(AppError::Forbidden);
+        }
+        if project_role != "VIEWER" {
+            return Err(AppError::Forbidden);
+        }
+        if !actor.0.project_scope.all
+            && payload.project_ids.iter().any(|project_id| !actor.0.project_scope.ids.contains(project_id))
+        {
+            return Err(AppError::Forbidden);
+        }
+    }
 
     let created = sqlx::query_as::<_, CreatedCompanyUser>(
         r#"
