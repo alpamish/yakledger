@@ -1,8 +1,9 @@
 # Phase 1B — Authentication, Authorization, and Project-Scope Security Closure
 
-**Status:** REOPENED — Rust API security is validated; active legacy API scope gate and frontend CI are pending  
+**Status:** CLOSED — all Phase 1B checkpoints validated; legacy API scope gate is active and frontend CI passed  
 **Branch:** phase1b/auth-security-audit  
-**Validated branch head at closure:** a6d7ca7ed1f63c2baf7dfeb5479205f928a71ab7  
+**Validated implementation head:** 7247a9ef7222f027d0569e28df99824ed22ed4c7
+**Closure documentation commit:** pending  
 **Application branch:** main-branch (untouched)  
 **Date:** 2026-12-07
 
@@ -35,7 +36,7 @@ This is not a production-readiness certification. Deployment prerequisites and r
 | 1B.8 Legacy/Rust identity boundary | Validated | Rust run [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322); frontend run [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) |
 | 1B.9 Canonical identity and permission bridge | Validated | Rust run [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322); frontend run [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) |
 | 1B.10 User lifecycle and legacy session boundary | Validated | Rust run [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322); frontend run [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) |
-| 1B.11 Active legacy API runtime/scope boundary | Pending CI | See PHASE_1B_11_ACTIVE_LEGACY_API_SCOPE_AND_RUNTIME_AUDIT.md |
+| 1B.11 Active legacy API runtime/scope boundary | Validated | Frontend run [47776747352](https://github.com/alpamish/yakledger/actions/runs/47776747352) |
 
 Detailed checkpoint reports:
 - PHASE_1B_2_JWT_SECRET_HARDENING.md
@@ -133,8 +134,9 @@ Before production rollout:
 4. Run bun prisma/seed-permissions.ts against the configured Prisma compatibility database.
 5. Configure a unique high-entropy JWT_SECRET of at least 32 characters.
 6. Set YL_COOKIE_SECURE=true and an HTTPS PUBLIC_BASE_URL.
-7. Keep YL_SESSION_COOKIE, YL_SESSION_TTL, and YL_REFRESH_TTL consistent between Rust and Next.js; ensure access TTL does not exceed refresh TTL.
-8. Explicitly provision/link existing legacy users. Users may need to sign in again after the cookie-path and token changes.
+7. Set YL_LEGACY_COMPANY_ID to the exact Rust company UUID whose records still reside in the single-company Prisma compatibility store; otherwise all legacy routes protected by the canonical middleware fail closed in production.
+8. Keep YL_SESSION_COOKIE, YL_SESSION_TTL, and YL_REFRESH_TTL consistent between Rust and Next.js; ensure access TTL does not exceed refresh TTL.
+9. Explicitly provision/link existing legacy users. Users may need to sign in again after the cookie-path and token changes.
 
 No production database, user record, secret, environment variable, or deployment setting was changed during Phase 1B.
 
@@ -158,13 +160,17 @@ The phase1c/financial-data-integrity branch was created as a preliminary audit b
 
 Inventory 2.0 remains separate and will receive its own design and implementation checkpoints after the financial-integrity audit is established.
 
-**Phase 1B closure recommendation: DEFERRED pending Phase 1B.11 CI and final legacy-route boundary verification.**
+**Phase 1B closure decision: CLOSED.** All 11 checkpoints have implementation and CI evidence. This is a security checkpoint closure, not a production-readiness certification; the deployment prerequisites above remain outstanding.
 
 
-## 9. Reopen notice — Phase 1B.11
 
-The active legacy API audit found that Next.js business clients still use direct /api endpoints and do not inherit Rust project-scope filtering. The Prisma compatibility schema has no company_id/project_id columns on the principal legacy financial models. A production-only guard now requires a configured YL_LEGACY_COMPANY_ID and projects_all=true before any legacy route can authenticate. Project-scoped users must use Rust BFF endpoints.
+## 9. Final Phase 1B.11 closure evidence
 
-Checkpoint report: PHASE_1B_11_ACTIVE_LEGACY_API_SCOPE_AND_RUNTIME_AUDIT.md  
-Implementation commit: c8a4da9 (legacy company/project guard), 3cb547e (regression tests), 4144d47/e51814c (Rust contracts BFF prefix and tests).  
-Frontend CI for these changes is pending; do not mark Phase 1B closed until it passes.
+- Production legacy API authentication now requires the configured `YL_LEGACY_COMPANY_ID` to match the authenticated Rust company and requires `projects_all=true`. Project-scoped users are denied the unscoped legacy Prisma API surface.
+- The BFF Rust route-prefix list is centralized in `src/lib/bff-routing.ts`; the actual classifier includes `/contracts` and uses slash-boundary matching.
+- Regression tests cover the configured-company allow case, cross-company denial, project-scoped denial, missing production configuration, Rust contracts routing, and rejection of lookalike paths.
+- Frontend CI [47776747352](https://github.com/alpamish/yakledger/actions/runs/47776747352) passed Prisma generation, application/test typechecks, and the full Vitest suite at implementation head `7247a9ef7222f027d0569e28df99824ed22ed4c7`.
+- Rust/PostgreSQL CI [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322) passed SQLx migrations, workspace checks, and the full database-backed Rust test suite.
+- No production environment variable or database was changed. The operator must set `YL_LEGACY_COMPANY_ID` during a reviewed deployment.
+
+The separate Phase 1C branch must be advanced from the validated Phase 1B head before implementation begins.
