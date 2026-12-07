@@ -51,7 +51,9 @@ def pgpass_escape(value: str) -> str:
 
 if password:
     with open(pass_path, "w", encoding="utf-8") as f:
-        f.write(":".join(pgpass_escape(v) for v in (host, str(port), database, user, password)) + "\n")
+        # The same credential is used for the source, maintenance, and unique
+    # scratch databases created during restore verification.
+    f.write(":".join(pgpass_escape(v) for v in (host, str(port), "*", user, password)) + "\n")
     os.chmod(pass_path, 0o600)
 else:
     os.unlink(pass_path)
