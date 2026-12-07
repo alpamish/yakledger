@@ -37,6 +37,8 @@ const canonicalUser = {
   legacy_user_id: "legacy-cuid",
 };
 
+const fetchMock = vi.fn();
+
 function request(withAccessCookie = true) {
   return new NextRequest("http://localhost/api/expenses", {
     headers: {
@@ -49,6 +51,8 @@ function request(withAccessCookie = true) {
 describe("legacy route canonical identity enforcement", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
     vi.mocked(getTokenFromHeaders).mockReturnValue("legacy-token");
     vi.mocked(verifyToken).mockReturnValue({
       userId: "legacy-cuid",
@@ -66,31 +70,31 @@ describe("legacy route canonical identity enforcement", () => {
   });
 
   it("rejects requests when the canonical Rust session is revoked or expired", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 401 })));
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
     expect(await getAuthenticatedUser(request())).toBeNull();
     expect(db.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("rejects an explicit legacy identity mapping mismatch", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ ...canonicalUser, legacy_user_id: "another-user" }), { status: 200 }),
-    ));
+    );
     expect(await getAuthenticatedUser(request())).toBeNull();
     expect(db.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("rejects a stale JWT role when canonical role has changed", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ ...canonicalUser, role_code: "MANAGER" }), { status: 200 }),
-    ));
+    );
     expect(await getAuthenticatedUser(request())).toBeNull();
     expect(db.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("accepts only a matching mapped identity, role, and email", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    fetchMock.mockResolvedValue(
       new Response(JSON.stringify(canonicalUser), { status: 200 }),
-    ));
+    );
     expect(await getAuthenticatedUser(request())).toEqual(legacyUser);
     expect(db.user.findUnique).toHaveBeenCalledWith({
       where: { id: "legacy-cuid" },
