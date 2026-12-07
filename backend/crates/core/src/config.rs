@@ -134,7 +134,7 @@ impl Default for Config {
             environment: Environment::Development,
             database_url: "postgresql://yl:yl@localhost:5432/yl".to_string(),
             database_max_connections: 10,
-            bind_addr: "0.0.0.0:8080".to_string(),
+            bind_addr: "127.0.0.1:8080".to_string(),
             public_base_url: "http://localhost:8080".to_string(),
             session_cookie_name: "yl_at".to_string(),
             session_ttl: Duration::from_secs(15 * 60),
@@ -173,11 +173,17 @@ fn validate_production_cors_origins(
         .collect();
     if origins.is_empty()
         || origins.iter().any(|origin| {
-            !origin.starts_with("https://") || origin.contains('*') || origin == &"null"
+            let authority = origin.strip_prefix("https://").unwrap_or("");
+            authority.is_empty()
+                || authority.contains('/')
+                || authority.contains('?')
+                || authority.contains('#')
+                || authority.contains('@')
+                || origin.contains('*')
         })
     {
         anyhow::bail!(
-            "production YL_CORS_ORIGINS must contain explicit HTTPS origins without wildcards"
+            "production YL_CORS_ORIGINS must contain explicit HTTPS origins without paths or wildcards"
         );
     }
     Ok(())
@@ -261,5 +267,39 @@ mod security_config_tests {
     #[test]
     fn development_keeps_local_http_and_insecure_cookie_defaults() {
         assert!(Config::default().validate().is_ok());
+        assert_eq!(Config::default().bind_addr, "127.0.0.1:8080");
+    }
+
+    #[test]
+    fn environment_names_must_be_explicit_and_known() {
+        assert_eq!(super::parse_environment("development").unwrap(), Environment::Development);
+        assert_eq!(super::parse_environment("production").unwrap(), Environment::Production);
+        assert_eq!(super::parse_environment("staging").unwrap(), Environment::Staging);
+        assert!(super::parse_environment("").is_err());
+        assert!(super::parse_environment("prodution").is_err());
+    }
+
+    #[test]
+    fn production_requires_explicit_https_cors_origins() {
+        assert!(super::validate_production_cors_origins(&Environment::Production, None).is_err());
+        assert!(super::validate_production_cors_origins(
+            &Environment::Production,
+            Some("https://app.example.com,*")
+        ).is_err());
+        assert!(super::validate_production_cors_origins(
+            &Environment::Production,
+            Some("http://app.example.com")
+        ).is_err());
+        assert!(super::validate_production_cors_origins(
+            &Environment::Production,
+            Some("https://app.example.com,https://admin.example.com")
+        ).is_ok());
+    }
+
+    #[test]
+    fn database_url_must_target_postgresql() {
+        let mut config = Config::default();
+        config.database_url = "file:./db.sqlite".to_string();
+        assert!(config.validate().unwrap_err().to_string().contains("PostgreSQL"));
     }
 }
