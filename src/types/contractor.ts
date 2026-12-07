@@ -225,8 +225,12 @@ export interface StatementReport {
   openingBalance: number;
   /** openingBalance + sum(in-period amounts). */
   closingBalance: number;
-  /** Live balance from the ledger (independent of the window). */
+  /** Live contractor receivable after the AFN 1,000 settlement rule. */
   currentBalance: number;
+  /** Unadjusted live ledger balance; never changed by the settlement rule. */
+  rawCurrentBalance: number;
+  /** Amount removed from the displayed receivable by the settlement rule. */
+  receivableAdjustment: number;
   lines: StatementLine[];
   totalsByType: StatementTypeTotals;
   totalInPeriod: number;
@@ -236,7 +240,10 @@ export interface PayableAgingRow {
   contractorId: string;
   contractorName: string;
   buckets: Record<"current" | "0-30" | "31-60" | "61-90" | "90+", number>;
+  /** Adjusted contractor-level receivable. Bucket values remain raw aging detail. */
   total: number;
+  rawTotal: number;
+  receivableAdjustment: number;
   claimCount: number;
 }
 
@@ -244,7 +251,10 @@ export interface PayableAgingReport {
   asOf: string;
   rows: PayableAgingRow[];
   totals: Record<"current" | "0-30" | "31-60" | "61-90" | "90+", number>;
+  /** Sum of adjusted contractor-level receivables. */
   grandTotal: number;
+  rawGrandTotal: number;
+  receivableAdjustment: number;
 }
 
 export interface RetentionReportRow {
@@ -312,7 +322,10 @@ export interface ClaimsPaymentsReportRow {
   deductionsTotal: number;
   netAmount: number;
   paidAmount: number;
+  /** Adjusted contractor-level receivable. */
   outstanding: number;
+  rawOutstanding: number;
+  receivableAdjustment: number;
   // Payments side
   paymentCount: number;
   paymentsTotal: number;
@@ -367,10 +380,20 @@ export interface ContractSummaryRow {
   nextDueDate: string | null;
 }
 
+export interface ContractReceivableAdjustment {
+  contractorId: string;
+  contractorName: string;
+  rawOutstanding: number;
+  outstanding: number;
+  receivableAdjustment: number;
+}
+
 export interface ContractSummaryReport {
   from: string | null;
   to: string | null;
   rows: ContractSummaryRow[];
+  /** Applied once per contractor after aggregating all of their contracts. */
+  receivableAdjustments: ContractReceivableAdjustment[];
   totals: Omit<
     ContractSummaryRow,
     "contractId" | "contractNumber" | "title" | "projectName" | "status" | "contractorId" | "contractorName" | "paymentCycle" | "nextDueDate"
