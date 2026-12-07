@@ -115,17 +115,30 @@ pub struct CreateProject {
     pub description: Option<String>,
 }
 
+fn deserialize_patch_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    // Missing fields use serde(default) => None. Present null becomes
+    // Some(None), while a concrete value becomes Some(Some(value)).
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct UpdateProject {
     pub name: Option<String>,
     pub status: Option<String>,
-    // Nested Option distinguishes an omitted field from explicit JSON null,
-    // allowing nullable project fields to be cleared intentionally.
+    #[serde(default, deserialize_with = "deserialize_patch_option")]
     pub start_date: Option<Option<NaiveDate>>,
+    #[serde(default, deserialize_with = "deserialize_patch_option")]
     pub end_date: Option<Option<NaiveDate>>,
+    #[serde(default, deserialize_with = "deserialize_patch_option")]
     pub manager_id: Option<Option<Uuid>>,
     pub contract_value_minor: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_patch_option")]
     pub default_cost_center_id: Option<Option<Uuid>>,
+    #[serde(default, deserialize_with = "deserialize_patch_option")]
     pub description: Option<Option<String>>,
 }
 
@@ -1045,4 +1058,29 @@ pub async fn approve_budget(
     let result = budget_with_lines(&mut tx, user.0.company_id, project_id, budget_id).await?;
     tx.commit().await?;
     Ok(Json(result))
+}
+#[cfg(test)]
+mod project_patch_tests {
+    use super::UpdateProject;
+
+    #[test]
+    fn nullable_project_patch_fields_distinguish_omitted_null_and_value() {
+        let omitted: UpdateProject = serde_json::from_str("{}").expect("empty patch");
+        assert!(omitted.manager_id.is_none());
+        assert!(omitted.description.is_none());
+
+        let cleared: UpdateProject = serde_json::from_str(
+            r#"{"manager_id":null,"description":null}"#,
+        )
+        .expect("explicit null patch");
+        assert!(matches!(cleared.manager_id, Some(None)));
+        assert!(matches!(cleared.description, Some(None)));
+
+        let set: UpdateProject = serde_json::from_str(
+            r#"{"manager_id":"00000000-0000-0000-0000-000000000001","description":"site project"}"#,
+        )
+        .expect("value patch");
+        assert!(matches!(set.manager_id, Some(Some(_))));
+        assert!(matches!(set.description.as_deref(), Some(Some("site project"))));
+    }
 }
