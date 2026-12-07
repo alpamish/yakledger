@@ -3,6 +3,8 @@
 //! Cookies are HttpOnly + Secure + SameSite=Lax. Tokens are never exposed to
 //! JavaScript.
 
+pub mod permissions;
+
 use axum::{
     extract::{Path, State, Json, Extension},
     http::{HeaderMap, StatusCode, header},
