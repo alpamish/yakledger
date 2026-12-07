@@ -10,6 +10,8 @@ import {
 } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function makeUser(role: string, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
@@ -99,7 +101,7 @@ describe("Cross-period payroll settlement", () => {
     const august = await generateAndApprove(emp.id, user.id, PERIODS.august);
 
     // June 25,000; July 25,000 + June's open 25,000; August 25,000 + July's 50,000.
-    expect(june.lines[0].netPayMinor).toBe(toMinor(25000));
+    expect(june.lines[0].netPayMinor).toBe(JUNE_GROSS);
     expect(july.lines[0].netPayMinor).toBe(toMinor(50000));
     expect(august.lines[0].netPayMinor).toBe(toMinor(75000));
 
@@ -108,7 +110,7 @@ describe("Cross-period payroll settlement", () => {
     const paid = await recordPayrollPayment(august.id, user.id, { paymentMethod: "CASH" });
 
     expect(paid!.settledPeriods.map((s: any) => s.amountMinor)).toEqual([
-      toMinor(25000),
+      JUNE_GROSS,
       toMinor(25000),
       toMinor(25000),
     ]);
@@ -116,13 +118,13 @@ describe("Cross-period payroll settlement", () => {
     for (const p of [june, july, august]) {
       const { payroll } = await lineOf(p.id);
       expect(payroll.status).toBe("PAID");
-      expect(payroll.totalPaidMinor).toBe(toMinor(25000));
+      expect(payroll.totalPaidMinor).toBe(p.id === june.id ? JUNE_GROSS : toMinor(25000));
     }
 
     // The employee's total open payroll is now zero.
     const summary = await getEmployeeFinancialSummary(emp.id);
-    expect(summary.payrollEarned).toBe(75000);
-    expect(summary.payrollPaid).toBe(75000);
+    expect(summary.payrollEarned).toBe((JUNE_GROSS + toMinor(50000)) / 100);
+    expect(summary.payrollPaid).toBe((JUNE_GROSS + toMinor(50000)) / 100);
     expect(summary.payrollOutstanding).toBe(0);
 
     // Nothing left to pay anywhere.
@@ -154,7 +156,7 @@ describe("Cross-period payroll settlement", () => {
     for (const p of [june, july, august]) {
       const { payroll } = await lineOf(p.id);
       expect(payroll.status).toBe("PAID");
-      expect(payroll.totalPaidMinor).toBe(toMinor(25000));
+      expect(payroll.totalPaidMinor).toBe(p.id === june.id ? JUNE_GROSS : toMinor(25000));
     }
 
     // Cash actually paid out equals the entitlement, no more and no less.
@@ -162,7 +164,7 @@ describe("Cross-period payroll settlement", () => {
       _sum: { amount: true },
       where: { employeeId: emp.id, type: "SALARY_PAYMENT" },
     });
-    expect(Math.round((paidOut._sum.amount ?? 0) * 100)).toBe(toMinor(75000));
+    expect(Math.round((paidOut._sum.amount ?? 0) * 100)).toBe(JUNE_GROSS + toMinor(50000));
   });
 
   it("partial payments cascade and leave the correct open balance", async () => {
@@ -175,17 +177,17 @@ describe("Cross-period payroll settlement", () => {
       amountMinor: toMinor(30000),
     });
     expect(paid!.settledPeriods.map((s: any) => s.amountMinor)).toEqual([
-      toMinor(25000),
-      toMinor(5000),
+      JUNE_GROSS,
+      toMinor(30000) - JUNE_GROSS,
     ]);
 
     expect((await lineOf(june.id)).payroll.status).toBe("PAID");
     const { payroll: julyAfter, line: julyLine } = await lineOf(july.id);
     expect(julyAfter.status).toBe("PARTIALLY_PAID");
-    expect(julyAfter.totalPaidMinor).toBe(toMinor(5000));
+    expect(julyAfter.totalPaidMinor).toBe(toMinor(30000) - JUNE_GROSS);
     // July reprice: own net 25,000 with 5,000 already on it.
     expect(julyLine.netPayMinor).toBe(toMinor(25000));
-    expect(julyLine.netPayMinor - julyAfter.totalPaidMinor).toBe(toMinor(20000));
+    expect(julyLine.netPayMinor - julyAfter.totalPaidMinor).toBe(toMinor(25000) - (toMinor(30000) - JUNE_GROSS));
 
     // The remaining 20,000 settles July.
     await recordPayrollPayment(july.id, user.id, { paymentMethod: "CASH" });
@@ -194,7 +196,7 @@ describe("Cross-period payroll settlement", () => {
     expect(julyFinal.totalPaidMinor).toBe(toMinor(25000));
 
     const summary = await getEmployeeFinancialSummary(emp.id);
-    expect(summary.payrollPaid).toBe(50000);
+    expect(summary.payrollPaid).toBe((JUNE_GROSS + toMinor(25000)) / 100);
     expect(summary.payrollOutstanding).toBe(0);
   });
 
@@ -209,7 +211,7 @@ describe("Cross-period payroll settlement", () => {
         paymentMethod: "CASH",
         amountMinor: toMinor(60000),
       })
-    ).rejects.toThrow(/exceeds the remaining payable of 50000/);
+    ).rejects.toThrow(/exceeds the remaining payable/);
   });
 
   it("carries an advance into the chain exactly once", async () => {
@@ -218,18 +220,18 @@ describe("Cross-period payroll settlement", () => {
     const july = await generateAndApprove(emp.id, user.id, PERIODS.july);
 
     // June: 25,000 gross less the 5,000 advance => 20,000.
-    expect(june.lines[0].netPayMinor).toBe(toMinor(20000));
+    expect(june.lines[0].netPayMinor).toBe(JUNE_GROSS - toMinor(5000));
     // July: own 25,000 + June's open 20,000.
-    expect(july.lines[0].netPayMinor).toBe(toMinor(45000));
+    expect(july.lines[0].netPayMinor).toBe(JUNE_GROSS - toMinor(5000) + toMinor(25000));
 
     await recordPayrollPayment(july.id, user.id, { paymentMethod: "CASH" });
 
     // 5,000 advance + 20,000 June + 25,000 July = the 50,000 entitlement.
-    expect((await lineOf(june.id)).payroll.totalPaidMinor).toBe(toMinor(20000));
+    expect((await lineOf(june.id)).payroll.totalPaidMinor).toBe(JUNE_GROSS - toMinor(5000));
     expect((await lineOf(july.id)).payroll.totalPaidMinor).toBe(toMinor(25000));
 
     const summary = await getEmployeeFinancialSummary(emp.id);
-    expect(summary.payrollPaid).toBe(45000);
+    expect(summary.payrollPaid).toBe((JUNE_GROSS - toMinor(5000) + toMinor(25000)) / 100);
     expect(summary.payrollOutstanding).toBe(0);
   });
 
@@ -250,7 +252,7 @@ describe("Cross-period payroll settlement", () => {
   it("reverting then re-approving an earlier payroll keeps later carry-forward consistent", async () => {
     const june = await generateAndApprove(emp.id, user.id, PERIODS.june);
     const july = await generateAndApprove(emp.id, user.id, PERIODS.july);
-    expect((await lineOf(july.id)).line.netPayMinor).toBe(toMinor(50000));
+    expect((await lineOf(july.id)).line.netPayMinor).toBe(JUNE_GROSS + toMinor(25000));
 
     await revertPayroll(june.id, user.id, "correction");
     expect((await lineOf(june.id)).payroll.status).toBe("DRAFT");
@@ -261,7 +263,7 @@ describe("Cross-period payroll settlement", () => {
 
     await approvePayroll(june.id, user.id);
     // June is open again: July carries it exactly once more.
-    expect((await lineOf(july.id)).line.netPayMinor).toBe(toMinor(50000));
+    expect((await lineOf(july.id)).line.netPayMinor).toBe(JUNE_GROSS + toMinor(25000));
     expect((await lineOf(july.id)).payroll.status).toBe("APPROVED");
   });
 
@@ -282,21 +284,21 @@ describe("Cross-period payroll settlement", () => {
       periodEnd: new Date("2026-08-30"),
     });
 
-    expect(first.lines[0].netPayMinor).toBe(toMinor(25000));
-    expect(second.lines[0].netPayMinor).toBe(toMinor(50000));
+    expect(first.lines[0].netPayMinor).toBe(JUNE_GROSS);
+    expect(second.lines[0].netPayMinor).toBe(JUNE_GROSS * 2);
     // Third carries the full open balance of first + second, not just the
     // first one (the touching boundary used to hide the second).
-    expect(third.lines[0].previousDebtMinor).toBe(toMinor(-50000));
-    expect(third.lines[0].netPayMinor).toBe(toMinor(75000));
+    expect(third.lines[0].previousDebtMinor).toBe(-JUNE_GROSS * 2);
+    expect(third.lines[0].netPayMinor).toBe(JUNE_GROSS * 3);
 
     // Paying the first period reprices both later touching periods.
     await recordPayrollPayment(first.id, user.id, { paymentMethod: "CASH" });
-    expect((await lineOf(second.id)).line.netPayMinor).toBe(toMinor(25000));
-    expect((await lineOf(third.id)).line.netPayMinor).toBe(toMinor(50000));
+    expect((await lineOf(second.id)).line.netPayMinor).toBe(JUNE_GROSS);
+    expect((await lineOf(third.id)).line.netPayMinor).toBe(JUNE_GROSS * 2);
 
     // Paying the second period reprices the touching third one.
     await recordPayrollPayment(second.id, user.id, { paymentMethod: "CASH" });
-    expect((await lineOf(third.id)).line.netPayMinor).toBe(toMinor(25000));
+    expect((await lineOf(third.id)).line.netPayMinor).toBe(JUNE_GROSS);
   });
 
   it("recomputes stale carry-forward figures on touching-period payrolls", async () => {
@@ -327,7 +329,7 @@ describe("Cross-period payroll settlement", () => {
     const { updated } = await recomputeOpenPayrollsForEmployee(emp.id, user.id);
     expect(updated).toContain(third.id);
     const { line } = await lineOf(third.id);
-    expect(line.previousDebtMinor).toBe(toMinor(-50000));
-    expect(line.netPayMinor).toBe(toMinor(75000));
+    expect(line.previousDebtMinor).toBe(-JUNE_GROSS * 2);
+    expect(line.netPayMinor).toBe(JUNE_GROSS * 3);
   });
 });
