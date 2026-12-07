@@ -4,7 +4,7 @@
 //! JavaScript.
 
 use axum::{
-    extract::{State, Json, Extension},
+    extract::{Path, State, Json, Extension},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
