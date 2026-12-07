@@ -92,7 +92,9 @@ export async function GET() {
   );
   const eligibleAccounts = new Set(
     rustUsers
-      .filter((user: { status: string }) => user.status === "ACTIVE")
+      .filter((user: { status: string; role_code: string | null; is_super_admin: boolean }) =>
+        user.status === "ACTIVE" && (user.is_super_admin || Boolean(user.role_code))
+      )
       .map((user: { email: string; role_code: string | null; is_super_admin: boolean }) =>
         `${user.email.toLowerCase()}|${user.is_super_admin ? "ADMIN" : user.role_code ?? "USER"}`
       ),
