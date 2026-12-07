@@ -196,14 +196,11 @@ export async function getPayableAgingReport(
   let grandTotal = 0;
 
   for (const c of claims) {
-    // Same outstanding formula as the claim engine (advance recovery already
-    // reduced the cash payable).
+    // Aggregate every posted claim (including negative balances) before
+    // applying the contractor-level settlement threshold. Aging buckets only
+    // contain positive amounts; negative rows still reduce the contractor's
+    // raw aggregate and can therefore affect whether the threshold is met.
     const outstanding = round2(c.netAmount - c.advanceRecoveryTotal - c.paidAmount);
-    if (outstanding <= 0) continue;
-
-    const ageDays = Math.floor((asOfDate.getTime() - c.periodEnd.getTime()) / MS_PER_DAY);
-    const bucket: AgingBucket =
-      ageDays < 0 ? "current" : ageDays <= 30 ? "0-30" : ageDays <= 60 ? "31-60" : ageDays <= 90 ? "61-90" : "90+";
 
     let row = byContractor.get(c.contractorId);
     if (!row) {
@@ -215,12 +212,15 @@ export async function getPayableAgingReport(
       };
       byContractor.set(c.contractorId, row);
     }
-    row.buckets[bucket] = round2(row.buckets[bucket] + outstanding);
     row.total = round2(row.total + outstanding);
     row.claimCount += 1;
 
+    if (outstanding <= 0) continue;
+    const ageDays = Math.floor((asOfDate.getTime() - c.periodEnd.getTime()) / MS_PER_DAY);
+    const bucket: AgingBucket =
+      ageDays < 0 ? "current" : ageDays <= 30 ? "0-30" : ageDays <= 60 ? "31-60" : ageDays <= 90 ? "61-90" : "90+";
+    row.buckets[bucket] = round2(row.buckets[bucket] + outstanding);
     totals[bucket] = round2(totals[bucket] + outstanding);
-    grandTotal = round2(grandTotal + outstanding);
   }
 
   const rows: PayableAgingRow[] = [...byContractor.entries()]
@@ -237,7 +237,7 @@ export async function getPayableAgingReport(
       };
     })
     .sort((a, b) => b.total - a.total);
-  const rawGrandTotal = grandTotal;
+  const rawGrandTotal = round2(rows.reduce((sum, row) => sum + row.rawTotal, 0));
   const adjustedGrandTotal = round2(rows.reduce((sum, row) => sum + row.total, 0));
 
   return {
