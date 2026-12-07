@@ -126,6 +126,7 @@ pub struct PayrollPayment {
     pub reversed_at: Option<chrono::DateTime<Utc>>,
     pub reversal_reason: Option<String>,
     pub method: String,
+    pub reference: Option<String>,
     pub status: String,
 }
 
