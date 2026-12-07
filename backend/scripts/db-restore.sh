@@ -19,6 +19,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/pg-connection-env.sh"
 load_pg_connection
 
+SCRATCH_DB=""
+KEEP_SCRATCH=0
+cleanup() {
+    if [[ "$KEEP_SCRATCH" -eq 0 && -n "$SCRATCH_DB" ]]; then
+        dropdb --maintenance-db=postgres --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
+    fi
+    cleanup_pg_connection
+}
+trap cleanup EXIT
+
 BACKUP_DIR="${BACKUP_DIR:-$SCRIPT_DIR/../var/backups/postgres}"
 if [[ ! -d "$BACKUP_DIR" ]]; then
     echo "ERROR: backup directory not found: $BACKUP_DIR" >&2
@@ -76,15 +86,7 @@ PY
 
 pg_restore --list "$BACKUP_FILE" >/dev/null
 
-SCRATCH_DB="yl_restore_$(date -u +%Y%m%d%H%M%S)_$$"
-KEEP_SCRATCH=0
-cleanup() {
-    if [[ "$KEEP_SCRATCH" -eq 0 && -n "$SCRATCH_DB" ]]; then
-        dropdb --maintenance-db=postgres --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
-    fi
-    cleanup_pg_connection
-}
-trap cleanup EXIT
+SCRATCH_DB="yl_restore_$(date -u +%Y%m%d%H%M%S)_$"
 
 echo "== creating isolated restore database '$SCRATCH_DB' ==" >&2
 if ! createdb --maintenance-db=postgres --template=template0 "$SCRATCH_DB"; then
@@ -102,13 +104,11 @@ pg_restore \
     "$BACKUP_FILE"
 
 # Confirm this is a YakLedger PostgreSQL database and the restored catalog is queryable.
-psql --no-psqlrc --dbname="$SCRATCH_DB" --set=ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' >/dev/null
-SELECT to_regclass('core.company') IS NOT NULL;
-SELECT to_regclass('accounting.journal_entry') IS NOT NULL;
-SELECT count(*) FROM information_schema.tables
-WHERE table_type = 'BASE TABLE'
-  AND table_schema NOT IN ('pg_catalog', 'information_schema');
-SQL
+IDENTITY_OK="$(psql --no-psqlrc --dbname="$SCRATCH_DB" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT CASE WHEN to_regclass('core.company') IS NOT NULL AND to_regclass('accounting.journal_entry') IS NOT NULL THEN 1 ELSE 0 END")"
+if [[ "$IDENTITY_OK" != "1" ]]; then
+    echo "ERROR: restored database is missing required YakLedger schemas." >&2
+    exit 1
+fi
 
 TABLE_COUNT="$(psql --no-psqlrc --dbname="$SCRATCH_DB" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT count(*) FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema NOT IN ('pg_catalog','information_schema')")"
 if [[ "$TABLE_COUNT" -le 0 ]]; then
