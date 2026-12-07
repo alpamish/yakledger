@@ -109,7 +109,8 @@ let refreshPromise: Promise<RefreshResult> | null = null;
 function refreshSession(): Promise<RefreshResult> {
   if (refreshPromise) return refreshPromise;
 
-  refreshPromise = (async () => {
+  const tokenAtStart = getToken();
+  const performRefresh = async (): Promise<RefreshResult> => {
     try {
       const response = await fetch(`${API_BASE}/bff/auth/refresh`, {
         method: "POST",
@@ -133,10 +134,31 @@ function refreshSession(): Promise<RefreshResult> {
       clearToken();
       return { ok: false, token: null };
     }
-  })().finally(() => {
+  };
+
+  const coordinatedRefresh = async (): Promise<RefreshResult> => {
+    if (typeof navigator !== "undefined") {
+      type LockManagerLike = {
+        request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+      };
+      const lockManager = (navigator as Navigator & { locks?: LockManagerLike }).locks;
+      if (lockManager?.request) {
+        return lockManager.request("yakledger-session-refresh", async () => {
+          // Another tab may have completed rotation while this tab waited.
+          const currentToken = getToken();
+          if (currentToken && currentToken !== tokenAtStart) {
+            return { ok: true, token: currentToken };
+          }
+          return performRefresh();
+        });
+      }
+    }
+    return performRefresh();
+  };
+
+  refreshPromise = coordinatedRefresh().finally(() => {
     refreshPromise = null;
   });
-
   return refreshPromise;
 }
 
