@@ -17,16 +17,19 @@ load_pg_connection
 START_EPOCH="$(date +%s)"
 BACKUP_FILE=""
 SCRATCH_DB=""
-TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/yakledger-restore-drill.XXXXXX")"
+TEMP_DIR=""
 
 cleanup() {
     if [[ -n "$SCRATCH_DB" ]]; then
         dropdb --maintenance-db="$PGDATABASE" --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
     fi
-    rm -rf "$TEMP_DIR"
+    if [[ -n "$TEMP_DIR" ]]; then
+        rm -rf "$TEMP_DIR"
+    fi
     cleanup_pg_connection
 }
 trap cleanup EXIT
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/yakledger-restore-drill.XXXXXX")"
 
 schema_inventory() {
     local database="$1"
