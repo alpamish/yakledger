@@ -7,8 +7,17 @@ import { db } from "@/lib/db";
 const mappingSchema = z.object({
   legacy_user_id: z.string().trim().min(1).max(128),
   rust_user_id: z.string().uuid(),
-  legacy_role: z.enum(["ADMIN", "MANAGER", "USER", "WATCHER", "TIMESHEET_USER", "EXPENSE_USER", "DATA_ENTRY"]),
 });
+
+const legacyRoleSchema = z.enum([
+  "ADMIN",
+  "MANAGER",
+  "USER",
+  "WATCHER",
+  "TIMESHEET_USER",
+  "EXPENSE_USER",
+  "DATA_ENTRY",
+]);
 
 async function rustAuthHeaders(json = false): Promise<Record<string, string>> {
   const cookieStore = await cookies();
@@ -64,6 +73,13 @@ export async function POST(request: NextRequest) {
       { status: 404 }
     );
   }
+  const legacyRole = legacyRoleSchema.safeParse(legacyUser.role);
+  if (!legacyRole.success) {
+    return NextResponse.json(
+      { success: false, error: "Legacy user's role is not supported for identity migration" },
+      { status: 400 }
+    );
+  }
 
   const headers = await rustAuthHeaders(true);
   const response = await fetch(
@@ -71,7 +87,7 @@ export async function POST(request: NextRequest) {
     {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...parsed.data, legacy_role: legacyUser.role }),
+      body: JSON.stringify({ ...parsed.data, legacy_role: legacyRole.data }),
       cache: "no-store",
     }
   );
