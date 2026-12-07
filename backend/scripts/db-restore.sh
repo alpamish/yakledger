@@ -59,6 +59,14 @@ if [[ ! -f "$MANIFEST_FILE" ]]; then
     echo "ERROR: backup manifest is missing: $MANIFEST_FILE" >&2
     exit 1
 fi
+MANIFEST_REAL="$(realpath -e "$MANIFEST_FILE")"
+case "$MANIFEST_REAL" in
+    "$BACKUP_DIR_REAL"/*) ;;
+    *)
+        echo "ERROR: backup manifest must remain inside BACKUP_DIR." >&2
+        exit 1
+        ;;
+esac
 
 # Validate manifest type, filename, byte size, and SHA-256 before creating a DB.
 python3 - "$BACKUP_FILE" "$MANIFEST_FILE" <<'PY'
