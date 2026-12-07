@@ -81,16 +81,9 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
         .bind(role_id).execute(&pool).await.expect("role permission");
 
     let state = State(AppState { pool: pool.clone(), config: Config::default() });
-    let manager = actor(
-        manager_id,
-        company_id,
-        &["users:managePermissions", "expenses:view"],
-        false,
-    );
-
     let listed = list_user_permissions(
         state.clone(),
-        manager.clone(),
+        actor(manager_id, company_id, &["users:managePermissions", "expenses:view"], false),
         Path(target_id),
     ).await.expect("list permissions");
     let create_permission = listed.0.iter().find(|p| p.code == "expenses:create").expect("create permission");
@@ -100,7 +93,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
 
     let denied = set_user_permission(
         state.clone(),
-        manager.clone(),
+        actor(manager_id, company_id, &["users:managePermissions", "expenses:view"], false),
         Path(target_id),
         Json(SetPermissionOverride {
             permission_code: "expenses:create".to_string(),
@@ -111,7 +104,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
 
     let after_deny = list_user_permissions(
         state.clone(),
-        manager.clone(),
+        actor(manager_id, company_id, &["users:managePermissions", "expenses:view"], false),
         Path(target_id),
     ).await.expect("list after deny");
     let create_permission = after_deny.0.iter().find(|p| p.code == "expenses:create").expect("create permission");
@@ -121,7 +114,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
 
     let escalation_by_grant = set_user_permission(
         state.clone(),
-        manager.clone(),
+        actor(manager_id, company_id, &["users:managePermissions", "expenses:view"], false),
         Path(target_id),
         Json(SetPermissionOverride {
             permission_code: "expenses:reverse".to_string(),
@@ -132,7 +125,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
 
     let escalation_by_clear = clear_user_permission(
         state.clone(),
-        manager.clone(),
+        actor(manager_id, company_id, &["users:managePermissions", "expenses:view"], false),
         Path(target_id),
         Json(ClearPermissionOverride {
             permission_code: "expenses:create".to_string(),
@@ -142,7 +135,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
 
     set_user_permission(
         state.clone(),
-        manager.clone(),
+        actor(manager_id, company_id, &["users:managePermissions", "expenses:view"], false),
         Path(target_id),
         Json(SetPermissionOverride {
             permission_code: "expenses:view".to_string(),
@@ -152,7 +145,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
 
     clear_user_permission(
         state.clone(),
-        manager.clone(),
+        actor(manager_id, company_id, &["users:managePermissions", "expenses:view"], false),
         Path(target_id),
         Json(ClearPermissionOverride {
             permission_code: "expenses:view".to_string(),
@@ -161,7 +154,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
 
     let foreign = list_user_permissions(
         state.clone(),
-        manager.clone(),
+        actor(manager_id, company_id, &["users:managePermissions", "expenses:view"], false),
         Path(foreign_target_id),
     ).await;
     assert!(matches!(foreign, Err(AppError::NotFound(_))));
