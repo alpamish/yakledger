@@ -138,6 +138,7 @@ pub struct ReleaseRetention {
     pub release_date: Option<NaiveDate>,
     pub amount_minor: i64,
     pub reason: Option<String>,
+    pub idempotency_key: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -164,6 +165,7 @@ async fn open_advances_for_claim(
           AND project_id = $3
           AND status IN ('OPEN','PARTIALLY_RECOVERED')
         ORDER BY advance_date ASC, id ASC
+        FOR UPDATE
         "#,
     )
     .bind(company_id)
@@ -301,10 +303,21 @@ pub async fn create_claim(
         }
     };
 
+    let gross_minor = payload.gross_from_lines()?;
     let retention_percent = payload.retention_percent.unwrap_or(contract.retention_percent);
-    let retention_minor = payload
-        .retention_minor
-        .unwrap_or_else(|| percent_of_minor(payload.gross_from_lines(), retention_percent).unwrap_or(0));
+    if retention_percent < rust_decimal::Decimal::ZERO
+        || retention_percent > rust_decimal::Decimal::ONE_HUNDRED
+    {
+        return Err(AppError::Validation("retention_percent must be between 0 and 100".into()));
+    }
+    let retention_minor = match payload.retention_minor {
+        Some(value) => value,
+        None => percent_of_minor(gross_minor, retention_percent)
+            .map_err(|error| AppError::Validation(format!("retention calculation failed: {error}")))?,
+    };
+    if retention_minor < 0 || retention_minor > gross_minor {
+        return Err(AppError::Validation("retention_minor must be between zero and claim gross".into()));
+    }
 
     let claim = sqlx::query_as::<_, Claim>(
         r#"
@@ -325,7 +338,7 @@ pub async fn create_claim(
     .bind(payload.cost_center_id)
     .bind(payload.period_start)
     .bind(payload.period_end)
-    .bind(payload.gross_from_lines())
+    .bind(gross_minor)
     .bind(retention_percent)
     .bind(retention_minor)
     .bind(user.0.user_id)
@@ -1001,9 +1014,39 @@ pub async fn reverse_claim(
 }
 
 impl CreateClaim {
-    fn gross_from_lines(&self) -> i64 {
-        self.lines.iter().map(|l| l.amount_minor).sum()
+    fn gross_from_lines(&self) -> AppResult<i64> {
+        checked_sum_minor(self.lines.iter().map(|line| line.amount_minor), "claim gross")
     }
+}
+
+fn checked_sum_minor(
+    values: impl IntoIterator<Item = i64>,
+    label: &str,
+) -> AppResult<i64> {
+    values.into_iter().try_fold(0_i64, |total, value| {
+        total.checked_add(value).ok_or_else(|| {
+            AppError::Validation(format!("{label} exceeds the supported money range"))
+        })
+    })
+}
+
+fn checked_claim_net(
+    gross: i64,
+    retention: i64,
+    advance_recovery: i64,
+    deductions: i64,
+) -> AppResult<i64> {
+    let net = gross
+        .checked_sub(retention)
+        .and_then(|value| value.checked_sub(advance_recovery))
+        .and_then(|value| value.checked_sub(deductions))
+        .ok_or_else(|| AppError::Validation("claim net calculation overflow".into()))?;
+    if net < 0 {
+        return Err(AppError::Validation(
+            "retention, advance recovery, and deductions exceed claim gross".into(),
+        ));
+    }
+    Ok(net)
 }
 
 
