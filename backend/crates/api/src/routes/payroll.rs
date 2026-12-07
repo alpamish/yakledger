@@ -2517,6 +2517,193 @@ mod attendance_payroll_policy_tests {
     use super::prorated_salary_minor;
     use yl_core::errors::AppError;
 
+    #[tokio::test]
+    async fn concurrent_payroll_approvals_serialize_fifo_recovery_and_reversal() {
+        use super::{allocate_employee_advances_for_run, reverse_employee_advance_allocations};
+        use sqlx::PgPool;
+        use std::time::Duration;
+        use tokio::sync::oneshot;
+        use uuid::Uuid;
+
+        let url = std::env::var("YL_TEST_DATABASE_URL")
+            .expect("Rust CI must provide an isolated PostgreSQL database");
+        let pool = PgPool::connect(&url).await.expect("connect test database");
+        let company_id = Uuid::now_v7();
+        let employee_id = Uuid::now_v7();
+        let project_id = Uuid::now_v7();
+        let cash_account_id = Uuid::now_v7();
+        let advance_id = Uuid::now_v7();
+        let run_one = Uuid::now_v7();
+        let run_two = Uuid::now_v7();
+        let line_one = Uuid::now_v7();
+        let line_two = Uuid::now_v7();
+        let suffix = company_id.simple().to_string();
+
+        let mut setup = pool.begin().await.expect("begin fixture transaction");
+        sqlx::query("INSERT INTO core.company (id, code, name) VALUES ($1, $2, $3)")
+            .bind(company_id)
+            .bind(format!("ADV-{suffix}"))
+            .bind("Advance FIFO Test")
+            .execute(&mut *setup)
+            .await
+            .expect("insert company");
+        sqlx::query("INSERT INTO projects.project (id, company_id, code, name, currency) VALUES ($1, $2, $3, $4, 'AFN')")
+            .bind(project_id)
+            .bind(company_id)
+            .bind(format!("P-{suffix}"))
+            .bind("Payroll Project")
+            .execute(&mut *setup)
+            .await
+            .expect("insert project");
+        sqlx::query("INSERT INTO accounting.account (id, company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, $3, 'Cash', 'ASSET', 'CASH', 'DEBIT')")
+            .bind(cash_account_id)
+            .bind(company_id)
+            .bind(format!("CASH-{suffix}"))
+            .execute(&mut *setup)
+            .await
+            .expect("insert cash account");
+        sqlx::query("INSERT INTO payroll.employee (id, company_id, code, full_name, salary_minor, currency, project_id, status) VALUES ($1, $2, $3, 'FIFO Employee', 14000, 'AFN', $4, 'ACTIVE')")
+            .bind(employee_id)
+            .bind(company_id)
+            .bind(format!("EMP-{suffix}"))
+            .bind(project_id)
+            .execute(&mut *setup)
+            .await
+            .expect("insert employee");
+        sqlx::query("INSERT INTO payroll.employee_advance (id, company_id, employee_id, project_id, advance_no, advance_date, amount_minor, cash_account_id, status) VALUES ($1, $2, $3, $4, $5, DATE '2026-05-01', 10000, $6, 'OPEN')")
+            .bind(advance_id)
+            .bind(company_id)
+            .bind(employee_id)
+            .bind(project_id)
+            .bind(format!("EADV-{suffix}"))
+            .bind(cash_account_id)
+            .execute(&mut *setup)
+            .await
+            .expect("insert employee advance");
+
+        for (run_id, line_id, run_no, period_end) in [
+            (run_one, line_one, format!("RUN1-{suffix}"), NaiveDate::from_ymd_opt(2026, 6, 30).unwrap()),
+            (run_two, line_two, format!("RUN2-{suffix}"), NaiveDate::from_ymd_opt(2026, 7, 31).unwrap()),
+        ] {
+            sqlx::query(
+                "INSERT INTO payroll.payroll_run (id, company_id, run_no, period_start, period_end, gross_minor, net_minor, days_per_month) VALUES ($1, $2, $3, $4, $5, 7000, 7000, 31)",
+            )
+            .bind(run_id)
+            .bind(company_id)
+            .bind(run_no)
+            .bind(if period_end.month() == 6 { NaiveDate::from_ymd_opt(2026, 6, 1).unwrap() } else { NaiveDate::from_ymd_opt(2026, 7, 1).unwrap() })
+            .bind(period_end)
+            .execute(&mut *setup)
+            .await
+            .expect("insert payroll run");
+            sqlx::query(
+                "INSERT INTO payroll.payroll_line (id, run_id, employee_id, project_id, gross_minor, net_minor, net_payable_minor, base_salary_minor, salary_snapshot_minor, work_days, attendance_half_days, payment_status) VALUES ($1, $2, $3, $4, 7000, 7000, 7000, 7000, 7000, 31, 62, 'UNPAID')",
+            )
+            .bind(line_id)
+            .bind(run_id)
+            .bind(employee_id)
+            .bind(project_id)
+            .execute(&mut *setup)
+            .await
+            .expect("insert payroll line");
+        }
+        setup.commit().await.expect("commit fixtures");
+
+        // The first transaction allocates 7,000 and retains the advance row
+        // lock while a second payroll approval attempts to allocate the same
+        // employee's balance.
+        let mut first = pool.begin().await.expect("begin first payroll transaction");
+        let first_recovered = allocate_employee_advances_for_run(
+            &mut first,
+            company_id,
+            run_one,
+            NaiveDate::from_ymd_opt(2026, 6, 30).unwrap(),
+        )
+        .await
+        .expect("first FIFO allocation");
+        assert_eq!(first_recovered, 7_000);
+
+        let second_pool = pool.clone();
+        let (started_tx, started_rx) = oneshot::channel();
+        let second_task = tokio::spawn(async move {
+            let mut second = second_pool.begin().await.map_err(|e| e.to_string())?;
+            let _ = started_tx.send(());
+            let recovered = allocate_employee_advances_for_run(
+                &mut second,
+                company_id,
+                run_two,
+                NaiveDate::from_ymd_opt(2026, 7, 31).unwrap(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            second.commit().await.map_err(|e| e.to_string())?;
+            Ok::<i64, String>(recovered)
+        });
+        started_rx.await.expect("second approval started");
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        first.commit().await.expect("commit first payroll approval");
+
+        let second_recovered = second_task.await.expect("second task joins").expect("second allocation");
+        assert_eq!(second_recovered, 3_000);
+
+        let (recovered, status): (i64, String) = sqlx::query_as(
+            "SELECT recovered_minor, status FROM payroll.employee_advance WHERE company_id = $1 AND id = $2",
+        )
+        .bind(company_id)
+        .bind(advance_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read recovered advance");
+        assert_eq!(recovered, 10_000);
+        assert_eq!(status, "RECOVERED");
+        let active_total: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_advance_allocation WHERE company_id = $1 AND employee_advance_id = $2 AND status = 'ACTIVE'",
+        )
+        .bind(company_id)
+        .bind(advance_id)
+        .fetch_one(&pool)
+        .await
+        .expect("sum active allocations");
+        assert_eq!(active_total, 10_000);
+
+        // Reversing the earlier payroll must preserve the later payroll's
+        // still-active 3,000 allocation rather than resetting the advance to
+        // zero or making the same 3,000 available twice.
+        let mut reverse_first = pool.begin().await.expect("begin first reversal");
+        reverse_employee_advance_allocations(&mut reverse_first, company_id, run_one)
+            .await
+            .expect("reverse first run allocations");
+        reverse_first.commit().await.expect("commit first reversal");
+        let (after_first_reverse, status): (i64, String) = sqlx::query_as(
+            "SELECT recovered_minor, status FROM payroll.employee_advance WHERE company_id = $1 AND id = $2",
+        )
+        .bind(company_id)
+        .bind(advance_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read after first reversal");
+        assert_eq!(after_first_reverse, 3_000);
+        assert_eq!(status, "PARTIALLY_RECOVERED");
+
+        let mut reverse_second = pool.begin().await.expect("begin second reversal");
+        reverse_employee_advance_allocations(&mut reverse_second, company_id, run_two)
+            .await
+            .expect("reverse second run allocations");
+        reverse_second.commit().await.expect("commit second reversal");
+        let (after_all_reversed, status): (i64, String) = sqlx::query_as(
+            "SELECT recovered_minor, status FROM payroll.employee_advance WHERE company_id = $1 AND id = $2",
+        )
+        .bind(company_id)
+        .bind(advance_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read after all reversals");
+        assert_eq!(after_all_reversed, 0);
+        assert_eq!(status, "OPEN");
+
+        pool.close().await;
+    }
+
     #[test]
     fn thirty_one_day_month_pays_full_month_at_full_attendance() {
         assert_eq!(prorated_salary_minor(3_100_000, 62, 31).unwrap(), 3_100_000);
