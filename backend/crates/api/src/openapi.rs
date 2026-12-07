@@ -316,7 +316,21 @@ fn openapi_doc() -> Value {
                         "200": {
                             "description": "Employee-loan subledger reconciliation line",
                             "content": {
-                                "application/json": { "schema": { "$ref": "#/components/schemas/ReconciliationLine" } }
+                                "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "subledger": { "type": "string" },
+                                        "subledger_name": { "type": "string" },
+                                        "gl_account_code": { "type": "string" },
+                                        "gl_account_name": { "type": "string" },
+                                        "gl_balance_minor": { "type": "integer", "format": "int64" },
+                                        "subledger_balance_minor": { "type": "integer", "format": "int64" },
+                                        "difference_minor": { "type": "integer", "format": "int64" },
+                                        "reconciled": { "type": "boolean" }
+                                    }
+                                }
+                            }
                             }
                         }
                     }
@@ -446,6 +460,7 @@ fn openapi_doc() -> Value {
                         "contractor": { "type": "object" },
                         "retention": { "type": "object" },
                         "salary": { "type": "object" },
+                        "employee_loans": { "type": "object" },
                         "advances": { "type": "object" },
                         "wallets": { "type": "object" },
                         "balanced": { "type": "boolean" }
