@@ -50,11 +50,13 @@ export async function getAuthenticatedUser(request: NextRequest) {
 
   const user = await db.user.findUnique({
     where: { id: payload.userId },
-    select: { id: true, email: true, name: true, role: true, avatar: true },
+    select: { id: true, email: true, name: true, role: true, avatar: true, status: true, authVersion: true },
   });
 
   if (
     !user ||
+    user.status !== "ACTIVE" ||
+    user.authVersion !== payload.tokenVersion ||
     user.role !== canonicalRole ||
     user.email.toLowerCase() !== String(canonical.email ?? "").toLowerCase()
   ) {
