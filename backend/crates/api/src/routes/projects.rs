@@ -119,12 +119,14 @@ pub struct CreateProject {
 pub struct UpdateProject {
     pub name: Option<String>,
     pub status: Option<String>,
-    pub start_date: Option<NaiveDate>,
-    pub end_date: Option<NaiveDate>,
-    pub manager_id: Option<Uuid>,
+    // Nested Option distinguishes an omitted field from explicit JSON null,
+    // allowing nullable project fields to be cleared intentionally.
+    pub start_date: Option<Option<NaiveDate>>,
+    pub end_date: Option<Option<NaiveDate>>,
+    pub manager_id: Option<Option<Uuid>>,
     pub contract_value_minor: Option<i64>,
-    pub default_cost_center_id: Option<Uuid>,
-    pub description: Option<String>,
+    pub default_cost_center_id: Option<Option<Uuid>>,
+    pub description: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -399,34 +401,105 @@ pub async fn update_project(
     require(&user.0, "projects:edit")?;
 
     let mut tx = state.pool.begin().await?;
-    scoped_project(&mut tx, &user.0, project_id).await?;
-    require_cost_center_in_company(&mut tx, user.0.company_id, payload.default_cost_center_id).await?;
+    let current = scoped_project(&mut tx, &user.0, project_id).await?;
+
+    if payload.name.as_ref().is_some_and(|name| name.trim().is_empty()) {
+        return Err(AppError::Validation("name cannot be empty".to_string()));
+    }
+    let name = payload.name.as_ref().map(|value| value.trim()).unwrap_or(&current.name);
+    let status = payload.status.as_deref().unwrap_or(&current.status);
+    if !valid_project_status(status) || !project_status_transition_allowed(&current.status, status) {
+        return Err(AppError::Validation(format!(
+            "project status transition {} -> {} is not allowed",
+            current.status, status
+        )));
+    }
+
+    let start_date = payload.start_date.unwrap_or(current.start_date);
+    let end_date = payload.end_date.unwrap_or(current.end_date);
+    if let (Some(start), Some(end)) = (start_date, end_date) {
+        if end < start {
+            return Err(AppError::Validation("end_date must be on/after start_date".to_string()));
+        }
+    }
+
+    let manager_id = payload.manager_id.unwrap_or(current.manager_id);
+    let default_cost_center_id = payload.default_cost_center_id.unwrap_or(current.default_cost_center_id);
+    require_active_company_user(&mut tx, user.0.company_id, manager_id).await?;
+    require_cost_center_in_company(&mut tx, user.0.company_id, default_cost_center_id).await?;
+
+    if status == "ACTIVE" && (manager_id.is_none() || default_cost_center_id.is_none()) {
+        return Err(AppError::Validation(
+            "an ACTIVE project requires a manager and default cost center".to_string(),
+        ));
+    }
+
+    let contract_value_minor = payload.contract_value_minor.unwrap_or(current.contract_value_minor);
+    if contract_value_minor < 0 {
+        return Err(AppError::Validation("contract_value_minor cannot be negative".to_string()));
+    }
+    let description = payload.description.unwrap_or(current.description.clone());
 
     let project = sqlx::query_as::<_, Project>(&format!(
         "UPDATE projects.project SET \
-            name = COALESCE($3, name), \
-            status = COALESCE($4, status), \
-            start_date = COALESCE($5, start_date), \
-            end_date = COALESCE($6, end_date), \
-            manager_id = COALESCE($7, manager_id), \
-            contract_value_minor = COALESCE($8, contract_value_minor), \
-            default_cost_center_id = COALESCE($9, default_cost_center_id), \
-            description = COALESCE($10, description), \
-            updated_at = now(), version = version + 1 \
+            name = $3, status = $4, start_date = $5, end_date = $6, \
+            manager_id = $7, contract_value_minor = $8, default_cost_center_id = $9, \
+            description = $10, updated_at = now(), version = version + 1 \
          WHERE company_id = $1 AND id = $2 \
          RETURNING {PROJECT_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(project_id)
-    .bind(payload.name)
-    .bind(payload.status)
-    .bind(payload.start_date)
-    .bind(payload.end_date)
-    .bind(payload.manager_id)
-    .bind(payload.contract_value_minor)
-    .bind(payload.default_cost_center_id)
-    .bind(payload.description)
+    .bind(name)
+    .bind(status)
+    .bind(start_date)
+    .bind(end_date)
+    .bind(manager_id)
+    .bind(contract_value_minor)
+    .bind(default_cost_center_id)
+    .bind(&description)
     .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES (
+            $1, $2, 'PROJECT_UPDATED', 'PROJECT', $3,
+            jsonb_build_object(
+                'name', $4, 'status', $5, 'manager_id', $6::text,
+                'contract_value_minor', $7, 'default_cost_center_id', $8::text,
+                'start_date', $9::text, 'end_date', $10::text, 'description', $11
+            ),
+            jsonb_build_object(
+                'name', $12, 'status', $13, 'manager_id', $14::text,
+                'contract_value_minor', $15, 'default_cost_center_id', $16::text,
+                'start_date', $17::text, 'end_date', $18::text, 'description', $19
+            )
+        )
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(project_id)
+    .bind(&current.name)
+    .bind(&current.status)
+    .bind(current.manager_id)
+    .bind(current.contract_value_minor)
+    .bind(current.default_cost_center_id)
+    .bind(current.start_date)
+    .bind(current.end_date)
+    .bind(&current.description)
+    .bind(&project.name)
+    .bind(&project.status)
+    .bind(project.manager_id)
+    .bind(project.contract_value_minor)
+    .bind(project.default_cost_center_id)
+    .bind(project.start_date)
+    .bind(project.end_date)
+    .bind(&project.description)
+    .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;
