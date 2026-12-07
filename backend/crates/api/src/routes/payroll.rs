@@ -122,6 +122,9 @@ pub struct PayrollPayment {
     pub cash_account_id: Uuid,
     pub wallet_id: Option<Uuid>,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<chrono::DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
     pub method: String,
     pub status: String,
 }
@@ -2186,31 +2189,121 @@ pub async fn reverse_payroll_run(
 
 // ── Payroll payment ─────────────────────────────────────────────────────────
 
+#[derive(Debug, Clone)]
+struct PayrollPaymentAllocationPlan {
+    payroll_line_id: Uuid,
+    employee_id: Uuid,
+    full_name: String,
+    project_id: Option<Uuid>,
+    cost_center_id: Option<Uuid>,
+    amount_minor: i64,
+}
+
+fn plan_payroll_payment_allocations(
+    lines: &[PayrollLine],
+    amount_minor: i64,
+    employee_id: Option<Uuid>,
+) -> AppResult<Vec<PayrollPaymentAllocationPlan>> {
+    if amount_minor <= 0 {
+        return Err(AppError::Validation("payment amount must be positive".into()));
+    }
+    if let Some(employee_id) = employee_id {
+        if !lines.iter().any(|line| line.employee_id == employee_id) {
+            return Err(AppError::NotFound(format!("employee {employee_id} not on this run")));
+        }
+    }
+
+    let mut remaining = amount_minor;
+    let mut allocations = Vec::new();
+    for line in lines {
+        if employee_id.is_some_and(|id| id != line.employee_id) {
+            continue;
+        }
+        let outstanding = line.net_payable_minor.checked_sub(line.paid_minor)
+            .ok_or_else(|| AppError::Validation("invalid payroll line paid balance".into()))?;
+        if outstanding < 0 {
+            return Err(AppError::Conflict("payroll line is overpaid".into()));
+        }
+        if outstanding == 0 || remaining == 0 {
+            continue;
+        }
+        let take = remaining.min(outstanding);
+        allocations.push(PayrollPaymentAllocationPlan {
+            payroll_line_id: line.id,
+            employee_id: line.employee_id,
+            full_name: line.full_name.clone(),
+            project_id: line.project_id,
+            cost_center_id: line.cost_center_id,
+            amount_minor: take,
+        });
+        remaining -= take;
+    }
+    if remaining > 0 {
+        return Err(AppError::Validation("payment exceeds remaining payroll payable".into()));
+    }
+    Ok(allocations)
+}
+
+fn build_payroll_payment_journal_lines(
+    allocations: &[PayrollPaymentAllocationPlan],
+    salary_payable_account_id: Uuid,
+    funding_account_id: Uuid,
+    payment_no: &str,
+    run_no: &str,
+) -> Vec<JournalLineCommand> {
+    let mut lines = Vec::with_capacity(allocations.len() * 2);
+    for allocation in allocations {
+        let party = Some(PartyRef::Employee(allocation.employee_id));
+        let dims = (allocation.project_id, allocation.cost_center_id);
+        lines.push(
+            JournalLineCommand::debit_account(
+                salary_payable_account_id,
+                MoneyMinor(allocation.amount_minor),
+            )
+            .with_dimensions(dims.0, dims.1)
+            .with_party(party.clone())
+            .with_description(format!(
+                "Payroll payment {payment_no} — run {run_no} — {}",
+                allocation.full_name
+            )),
+        );
+        lines.push(
+            JournalLineCommand::credit_account(
+                funding_account_id,
+                MoneyMinor(allocation.amount_minor),
+            )
+            .with_dimensions(dims.0, dims.1)
+            .with_party(party)
+            .with_description(format!(
+                "Payroll payment {payment_no} — run {run_no} — {}",
+                allocation.full_name
+            )),
+        );
+    }
+    lines
+}
+
 pub async fn pay_payroll(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(payload): Json<PayPayroll>,
 ) -> AppResult<(StatusCode, Json<PayrollPayment>)> {
     require(&user.0, "employees:payroll:payment:create")?;
-
     require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
     }
-    if payload.cash_account_code.is_none() && payload.wallet_id.is_none() {
+    if payload.wallet_id.is_some() && payload.cash_account_code.is_some() {
         return Err(AppError::Validation(
-            "provide exactly one of cash_account_code or wallet_id".into(),
+            "provide either wallet_id or cash_account_code, not both".into(),
         ));
     }
 
     let date = payload.payment_date.unwrap_or_else(|| Utc::now().date_naive());
-    let currency = Currency::AFN;
     let amount = MoneyMinor(payload.amount_minor);
-
     let mut tx = state.pool.begin().await?;
 
-    // Idempotent replay.
     if let Some(key) = payload.idempotency_key.as_deref() {
         if let Some(existing) = sqlx::query_as::<_, PayrollPayment>(
             "SELECT * FROM payroll.payroll_payment WHERE company_id = $1 AND idempotency_key = $2",
@@ -2220,6 +2313,31 @@ pub async fn pay_payroll(
         .fetch_optional(&mut *tx)
         .await?
         {
+            let cash_code_matches = if let Some(code) = payload.cash_account_code.as_deref() {
+                let existing_code = sqlx::query_scalar::<_, String>(
+                    "SELECT code FROM accounting.account WHERE company_id = $1 AND id = $2",
+                )
+                .bind(user.0.company_id)
+                .bind(existing.cash_account_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                existing.wallet_id.is_none() && existing_code == code
+            } else {
+                true
+            };
+            if existing.run_id != payload.run_id
+                || existing.employee_id != payload.employee_id
+                || existing.amount_minor != payload.amount_minor
+                || payload.payment_date.is_some_and(|requested| existing.payment_date != requested)
+                || payload.wallet_id.is_some_and(|wallet_id| existing.wallet_id != Some(wallet_id))
+                || payload.method.as_ref().is_some_and(|method| &existing.method != method)
+                || payload.reference.as_ref().is_some_and(|reference| existing.reference.as_ref() != Some(reference))
+                || !cash_code_matches
+            {
+                return Err(AppError::Conflict(
+                    "idempotency key was already used for a different payroll payment".into(),
+                ));
+            }
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(existing)));
         }
@@ -2237,13 +2355,13 @@ pub async fn pay_payroll(
     if run.status != "POSTED" {
         return Err(AppError::Conflict("payroll run must be posted before payment".into()));
     }
-    let outstanding = run.net_minor - run.paid_minor;
-    if amount.0 > outstanding {
+    let run_outstanding = run.net_minor.checked_sub(run.paid_minor)
+        .ok_or_else(|| AppError::Conflict("invalid payroll run paid balance".into()))?;
+    if payload.amount_minor > run_outstanding {
         return Err(AppError::Validation("payment exceeds net payable".into()));
     }
 
-    // Default dimensions from the run's first payroll line.
-    let first_line = sqlx::query_as::<_, PayrollLine>(
+    let lines = sqlx::query_as::<_, PayrollLine>(
         r#"
         SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
                pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
@@ -2255,21 +2373,30 @@ pub async fn pay_payroll(
         JOIN payroll.employee e ON e.id = pl.employee_id
         WHERE pl.run_id = $1
         ORDER BY pl.id
-        LIMIT 1
+        FOR UPDATE OF pl
         "#,
     )
     .bind(run.id)
-    .fetch_optional(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    let allocations = plan_payroll_payment_allocations(
+        &lines,
+        payload.amount_minor,
+        payload.employee_id,
+    )?;
 
-    // Resolve funding account: wallet GL account or cash/bank.
-    // Default wallet: if neither cash_account_code nor wallet_id supplied, fall
-    // back to run.wallet_id (when set).
-    let effective_wallet_id = payload.wallet_id.or(run.wallet_id);
+    // An explicit funding source wins; otherwise a run-level wallet is the
+    // default. Cash and wallet funding cannot be mixed in one payment.
+    let effective_wallet_id = payload.wallet_id.or_else(|| {
+        if payload.cash_account_code.is_none() {
+            run.wallet_id
+        } else {
+            None
+        }
+    });
     let funding_account = if let Some(wallet_id) = effective_wallet_id {
         let wallet = sqlx::query_as::<_, (Uuid, String, String)>(
-            "SELECT account_id, wallet_type, status FROM wallets.wallet \
-             WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            "SELECT account_id, wallet_type, status FROM wallets.wallet WHERE company_id = $1 AND id = $2 FOR UPDATE",
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
@@ -2289,42 +2416,47 @@ pub async fn pay_payroll(
             }
         }
         (wallet.0, wallet.1, Some(wallet_id))
-    } else {
-        let code = payload.cash_account_code.as_deref().unwrap_or("1002");
+    } else if let Some(code) = payload.cash_account_code.as_deref() {
         let acct = yl_accounting::accounts::by_code(&mut *tx, user.0.company_id, code).await?;
         yl_accounting::accounts::validate_account(&acct, user.0.company_id)?;
         (acct.id, acct.account_type.clone(), None)
+    } else {
+        return Err(AppError::Validation(
+            "provide a cash_account_code or configure a default payroll wallet".into(),
+        ));
     };
 
-    let payment_no =
-        yl_accounting::posting::next_sequence(&mut *tx, user.0.company_id, "payroll_payment", "PYPAY-", 6)
-            .await?;
-
-    let party = match payload.employee_id {
-        Some(eid) => Some(PartyRef::Employee(eid)),
-        None => None,
-    };
-
-    let dims = first_line
-        .as_ref()
-        .map(|l| (l.project_id, l.cost_center_id))
-        .unwrap_or((None, None));
-    validate_project_dimensions_in_company(&mut tx, user.0.company_id, dims.0, dims.1).await?;
-
-    let lines = vec![
-        JournalLineCommand::debit_account(
-            yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::SalaryPayable).await?.id,
-            amount,
+    for allocation in &allocations {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            allocation.project_id,
+            allocation.cost_center_id,
         )
-        .with_dimensions(dims.0, dims.1)
-        .with_party(party.clone())
-        .with_description(format!("Payroll payment {} — run {}", payment_no, run.run_no)),
-        JournalLineCommand::credit_account(funding_account.0, amount)
-            .with_dimensions(dims.0, dims.1)
-            .with_party(party)
-            .with_description(format!("Payroll payment {} — run {}", payment_no, run.run_no)),
-    ];
+        .await?;
+    }
 
+    let payment_no = yl_accounting::posting::next_sequence(
+        &mut *tx,
+        user.0.company_id,
+        "payroll_payment",
+        "PYPAY-",
+        6,
+    )
+    .await?;
+    let salary_payable = yl_accounting::accounts::resolve_role(
+        &mut tx,
+        user.0.company_id,
+        AccountRole::SalaryPayable,
+    )
+    .await?;
+    let journal_lines = build_payroll_payment_journal_lines(
+        &allocations,
+        salary_payable.id,
+        funding_account.0,
+        &payment_no,
+        &run.run_no,
+    );
     let cmd = JournalCommand {
         company_id: user.0.company_id,
         journal_type: JournalType::PayrollPayment,
@@ -2332,11 +2464,10 @@ pub async fn pay_payroll(
         source_type: "PAYROLL_PAYMENT".to_string(),
         source_id: Uuid::now_v7(),
         reversal_of_id: None,
-        description: format!("Payroll payment {} — run {}", payment_no, run.run_no),
-        currency,
-        lines,
+        description: format!("Payroll payment {payment_no} — run {}", run.run_no),
+        currency: Currency::AFN,
+        lines: journal_lines,
     };
-
     let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
 
     let payment = sqlx::query_as::<_, PayrollPayment>(
@@ -2365,82 +2496,56 @@ pub async fn pay_payroll(
     .fetch_one(&mut *tx)
     .await?;
 
-    // Wallet ledger mirror. PERSONAL wallets are liabilities, so payroll paid
-    // from them increases what the company owes the holder. CUSTODIAL wallets
-    // hold company cash and decrease.
-    if let Some(wid) = funding_account.2 {
-        let signed = if funding_account.1 == "PERSONAL" {
-            amount.0
-        } else {
-            -amount.0
-        };
+    for allocation in &allocations {
         sqlx::query(
             r#"
-            INSERT INTO wallets.wallet_transaction
-                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
-                 project_id, cost_center_id, description, source_type, source_id,
-                 created_by)
-            VALUES ($1, $2, 'PAYROLL_PAYMENT', $3, $4, $5, $6, $7, 'PAYROLL_PAYMENT', $8, $9)
+            INSERT INTO payroll.payroll_payment_allocation
+                (company_id, payroll_payment_id, payroll_run_id, payroll_line_id,
+                 employee_id, amount_minor)
+            VALUES ($1, $2, $3, $4, $5, $6)
             "#,
         )
         .bind(user.0.company_id)
-        .bind(wid)
-        .bind(signed)
-        .bind(journal.entry.id)
-        .bind(dims.0)
-        .bind(dims.1)
-        .bind(&format!("Payroll payment {payment_no} — run {}", run.run_no))
         .bind(payment.id)
-        .bind(user.0.user_id)
+        .bind(run.id)
+        .bind(allocation.payroll_line_id)
+        .bind(allocation.employee_id)
+        .bind(allocation.amount_minor)
         .execute(&mut *tx)
         .await?;
-    }
 
-    // Per-line allocation + payment_status.
-    // Load all lines ordered by id.
-    let mut lines = sqlx::query_as::<_, PayrollLine>(
-        r#"
-        SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
-               pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
-               pl.work_days, pl.attendance_half_days, pl.allowances_minor, pl.bonuses_minor,
-               pl.deductions_minor, pl.gross_minor, pl.advance_offset_minor,
-               pl.loan_offset_minor, pl.net_payable_minor, pl.net_minor,
-               pl.paid_minor, pl.payment_status
-        FROM payroll.payroll_line pl
-        JOIN payroll.employee e ON e.id = pl.employee_id
-        WHERE pl.run_id = $1
-        ORDER BY pl.id
-        "#,
-    )
-    .bind(run.id)
-    .fetch_all(&mut *tx)
-    .await?;
-
-    let mut remaining = amount.0;
-    // If employee_id supplied, target that line first; else FIFO across lines.
-    let mut order: Vec<usize> = (0..lines.len()).collect();
-    if let Some(eid) = payload.employee_id {
-        if let Some(idx) = lines.iter().position(|l| l.employee_id == eid) {
-            order = vec![idx];
-            // Validate against that line's outstanding only.
-            let lo = lines[idx].net_payable_minor - lines[idx].paid_minor;
-            if amount.0 > lo {
-                return Err(AppError::Validation(
-                    "payment exceeds employee net payable".into(),
-                ));
-            }
-        } else {
-            return Err(AppError::NotFound(format!("employee {eid} not on this run")));
+        if let Some(wallet_id) = funding_account.2 {
+            let signed = if funding_account.1 == "PERSONAL" {
+                allocation.amount_minor
+            } else {
+                -allocation.amount_minor
+            };
+            sqlx::query(
+                r#"
+                INSERT INTO wallets.wallet_transaction
+                    (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                     project_id, cost_center_id, description, source_type, source_id, created_by)
+                VALUES ($1, $2, 'PAYROLL_PAYMENT', $3, $4, $5, $6, $7, 'PAYROLL_PAYMENT', $8, $9)
+                "#,
+            )
+            .bind(user.0.company_id)
+            .bind(wallet_id)
+            .bind(signed)
+            .bind(journal.entry.id)
+            .bind(allocation.project_id)
+            .bind(allocation.cost_center_id)
+            .bind(format!("Payroll payment {payment_no} — {}", allocation.full_name))
+            .bind(payment.id)
+            .bind(user.0.user_id)
+            .execute(&mut *tx)
+            .await?;
         }
-    }
 
-    for &i in &order {
-        if remaining <= 0 { break; }
-        let line = &mut lines[i];
-        let line_outstanding = line.net_payable_minor - line.paid_minor;
-        if line_outstanding <= 0 { continue; }
-        let alloc = remaining.min(line_outstanding);
-        let new_paid = line.paid_minor + alloc;
+        let line = lines.iter()
+            .find(|line| line.id == allocation.payroll_line_id)
+            .ok_or_else(|| AppError::Conflict("payroll line disappeared during payment".into()))?;
+        let new_paid = line.paid_minor.checked_add(allocation.amount_minor)
+            .ok_or_else(|| AppError::Validation("payroll paid amount overflow".into()))?;
         let new_status = if new_paid >= line.net_payable_minor {
             "PAID"
         } else if new_paid > 0 {
@@ -2456,34 +2561,19 @@ pub async fn pay_payroll(
         .bind(new_status)
         .execute(&mut *tx)
         .await?;
-        line.paid_minor = new_paid;
-        line.payment_status = new_status.to_string();
-        remaining -= alloc;
     }
 
-    // Recompute run.paid_minor = sum of lines.
-    let mut run_paid = 0i64;
-    for l in &lines {
-        // use freshly updated values where allocated; re-read to be safe
-        run_paid = run_paid.checked_add(l.paid_minor).unwrap_or(run_paid);
-    }
-    // Re-read actual paid_minor from DB to avoid stale in-memory values for
-    // lines not touched this payment.
-    let db_paid: i64 = sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(SUM(paid_minor),0)::bigint FROM payroll.payroll_line WHERE run_id = $1",
+    let run_paid: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(paid_minor), 0)::bigint FROM payroll.payroll_line WHERE run_id = $1",
     )
     .bind(run.id)
     .fetch_one(&mut *tx)
     .await?;
-    run_paid = db_paid;
-
-    sqlx::query(
-        "UPDATE payroll.payroll_run SET paid_minor = $1 WHERE id = $2",
-    )
-    .bind(run_paid)
-    .bind(run.id)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE payroll.payroll_run SET paid_minor = $1 WHERE id = $2")
+        .bind(run_paid)
+        .bind(run.id)
+        .execute(&mut *tx)
+        .await?;
 
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(payment)))
@@ -2510,6 +2600,193 @@ pub async fn list_payroll_payments(
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
+}
+
+pub async fn reverse_payroll_payment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<PayrollAction>,
+) -> AppResult<Json<PayrollPayment>> {
+    require(&user.0, "employees:payroll:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
+
+    let reversal_date = payload.action_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+
+    let payment = sqlx::query_as::<_, PayrollPayment>(
+        "SELECT * FROM payroll.payroll_payment WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("payroll payment {id}")))?;
+    if payment.status == "REVERSED" {
+        return Err(AppError::Conflict("payroll payment is already reversed".into()));
+    }
+
+    let run = sqlx::query_as::<_, PayrollRun>(
+        "SELECT * FROM payroll.payroll_run WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(payment.run_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if run.status != "POSTED" {
+        return Err(AppError::Conflict("payroll run must remain posted while payments are reversed".into()));
+    }
+
+    let allocations = sqlx::query_as::<_, (Uuid, Uuid, Uuid, i64)>(
+        r#"
+        SELECT id, payroll_line_id, employee_id, amount_minor
+        FROM payroll.payroll_payment_allocation
+        WHERE company_id = $1 AND payroll_payment_id = $2 AND status = 'ACTIVE'
+        ORDER BY payroll_line_id, id
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(payment.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if allocations.is_empty() {
+        return Err(AppError::Conflict(
+            "payroll payment has no active line allocations and cannot be safely reversed".into(),
+        ));
+    }
+
+    let journal_id = payment.journal_id
+        .ok_or_else(|| AppError::Conflict("payroll payment has no journal".into()))?;
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        &reason,
+    )
+    .await?;
+
+    sqlx::query(
+        r#"
+        UPDATE payroll.payroll_payment_allocation
+        SET status = 'REVERSED', reversed_at = now()
+        WHERE company_id = $1 AND payroll_payment_id = $2 AND status = 'ACTIVE'
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(payment.id)
+    .execute(&mut *tx)
+    .await?;
+
+    let affected_lines: Vec<Uuid> = allocations.iter().map(|(_, line_id, _, _)| *line_id).collect();
+    let mut unique_lines = affected_lines.clone();
+    unique_lines.sort();
+    unique_lines.dedup();
+    for line_id in unique_lines {
+        let paid: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.payroll_payment_allocation WHERE company_id = $1 AND payroll_line_id = $2 AND status = 'ACTIVE'",
+        )
+        .bind(user.0.company_id)
+        .bind(line_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let net_payable: i64 = sqlx::query_scalar(
+            "SELECT net_payable_minor FROM payroll.payroll_line WHERE id = $1 AND run_id = $2",
+        )
+        .bind(line_id)
+        .bind(run.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if paid > net_payable {
+            return Err(AppError::Conflict("active payroll payment allocations exceed line net payable".into()));
+        }
+        let status = if paid >= net_payable {
+            "PAID"
+        } else if paid > 0 {
+            "PARTIAL"
+        } else {
+            "UNPAID"
+        };
+        sqlx::query("UPDATE payroll.payroll_line SET paid_minor = $2, payment_status = $3 WHERE id = $1")
+            .bind(line_id)
+            .bind(paid)
+            .bind(status)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    if let Some(wallet_id) = payment.wallet_id {
+        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+            r#"
+            SELECT amount_minor, project_id, cost_center_id, description
+            FROM wallets.wallet_transaction
+            WHERE company_id = $1 AND wallet_id = $2
+              AND source_type = 'PAYROLL_PAYMENT' AND source_id = $3
+              AND transaction_type = 'PAYROLL_PAYMENT'
+            FOR UPDATE
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(payment.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (amount_minor, project_id, cost_center_id, description) in wallet_rows {
+            sqlx::query(
+                r#"
+                INSERT INTO wallets.wallet_transaction
+                    (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                     project_id, cost_center_id, description, source_type, source_id, created_by)
+                VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'PAYROLL_PAYMENT_REVERSAL', $8, $9)
+                "#,
+            )
+            .bind(user.0.company_id)
+            .bind(wallet_id)
+            .bind(-amount_minor)
+            .bind(reversal.entry.id)
+            .bind(project_id)
+            .bind(cost_center_id)
+            .bind(format!("Reversal of payroll payment {} — {}", payment.payment_no, description))
+            .bind(payment.id)
+            .bind(user.0.user_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    let updated = sqlx::query_as::<_, PayrollPayment>(
+        r#"
+        UPDATE payroll.payroll_payment
+        SET status = 'REVERSED', reversal_journal_id = $3,
+            reversed_at = now(), reversal_reason = $4, version = version + 1
+        WHERE company_id = $1 AND id = $2
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(payment.id)
+    .bind(reversal.entry.id)
+    .bind(reason)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let run_paid: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(paid_minor), 0)::bigint FROM payroll.payroll_line WHERE run_id = $1",
+    )
+    .bind(run.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE payroll.payroll_run SET paid_minor = $1 WHERE id = $2")
+        .bind(run_paid)
+        .bind(run.id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(Json(updated))
 }
 
 #[cfg(test)]
