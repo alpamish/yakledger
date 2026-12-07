@@ -689,6 +689,11 @@
       "name": "wallets:transfer",
       "label": "Transfer between wallets",
       "module": "wallets"
+    },
+    {
+      "name": "projects:approve",
+      "label": "Approve project budgets",
+      "module": "projects"
     }
   ],
   "roles": [
@@ -835,7 +840,8 @@
       "wallets:reimburse",
       "wallets:reverse",
       "wallets:adjust",
-      "wallets:transfer"
+      "wallets:transfer",
+      "projects:approve"
     ],
     "USER": [
       "dashboard:view",
