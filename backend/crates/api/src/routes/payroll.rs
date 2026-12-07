@@ -2832,6 +2832,62 @@ mod attendance_payroll_policy_tests {
     use chrono::NaiveDate;
     use yl_core::errors::AppError;
 
+    #[test]
+    fn payroll_payment_allocations_respect_employee_and_remaining_net_payable() {
+        use super::{plan_payroll_payment_allocations, PayrollLine};
+        use uuid::Uuid;
+
+        let employee_a = Uuid::from_u128(111);
+        let employee_b = Uuid::from_u128(222);
+        let project_a = Uuid::from_u128(1001);
+        let project_b = Uuid::from_u128(1002);
+        let make_line = |id, employee_id, project_id, net_payable_minor, paid_minor| PayrollLine {
+            id,
+            run_id: Uuid::from_u128(999),
+            employee_id,
+            full_name: format!("Employee {employee_id}"),
+            project_id: Some(project_id),
+            cost_center_id: None,
+            base_salary_minor: net_payable_minor,
+            salary_snapshot_minor: net_payable_minor,
+            work_days: 31,
+            attendance_half_days: 62,
+            allowances_minor: 0,
+            bonuses_minor: 0,
+            deductions_minor: 0,
+            gross_minor: net_payable_minor,
+            advance_offset_minor: 0,
+            loan_offset_minor: 0,
+            net_payable_minor,
+            net_minor: net_payable_minor,
+            paid_minor,
+            payment_status: if paid_minor == 0 { "UNPAID" } else { "PARTIAL" }.into(),
+        };
+        let lines = vec![
+            make_line(Uuid::from_u128(1), employee_a, project_a, 8_000, 0),
+            make_line(Uuid::from_u128(2), employee_b, project_b, 12_000, 4_000),
+        ];
+
+        let allocations = plan_payroll_payment_allocations(&lines, 14_000, None)
+            .expect("plan run-level payment");
+        assert_eq!(
+            allocations.iter().map(|allocation| allocation.amount_minor).collect::<Vec<_>>(),
+            vec![8_000, 6_000]
+        );
+        assert_eq!(allocations[0].project_id, Some(project_a));
+        assert_eq!(allocations[1].project_id, Some(project_b));
+
+        let employee_only = plan_payroll_payment_allocations(&lines, 5_000, Some(employee_b))
+            .expect("plan employee-specific payment");
+        assert_eq!(employee_only.len(), 1);
+        assert_eq!(employee_only[0].employee_id, employee_b);
+        assert_eq!(employee_only[0].amount_minor, 5_000);
+        assert_eq!(employee_only[0].project_id, Some(project_b));
+
+        assert!(plan_payroll_payment_allocations(&lines, 16_001, None).is_err());
+        assert!(plan_payroll_payment_allocations(&lines, 1, Some(Uuid::from_u128(333))).is_err());
+    }
+
     #[tokio::test]
     async fn posted_payroll_accrual_keeps_expense_payable_and_advance_offsets_per_project() {
         use super::{build_payroll_accrual_journal_lines, PayrollLine};
