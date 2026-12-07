@@ -91,7 +91,12 @@ export async function PATCH(
     );
   }
 
-  let legacyPrevious: { name: string; role: string } | null = null;
+  let legacyPrevious: {
+    name: string;
+    role: string;
+    status: string;
+    authVersion: number;
+  } | null = null;
   if (
     target.legacy_user_id &&
     (parsed.data.full_name !== undefined ||
