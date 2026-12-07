@@ -176,10 +176,9 @@ export class SqliteBackupSource implements BackupSource {
 }
 
 /**
- * Postgres backend is intentionally a stub. SQLite is the primary (operational)
- * database today; this interface exists so a Postgres source (e.g. pg_dump via
- * child_process) can be dropped in later without touching the rest of the
- * engine. The factory below routes by DATABASE_URL automatically.
+ * Compatibility stub only. The Next.js backup engine is SQLite-only; the Rust
+ * PostgreSQL database is backed up by backend/scripts/db-backup.sh and its
+ * scratch-only restore drill. The factory rejects PostgreSQL URLs explicitly.
  */
 export class PostgresBackupSource implements BackupSource {
   readonly kind = "postgres" as const;
