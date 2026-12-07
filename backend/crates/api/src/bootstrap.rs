@@ -250,3 +250,68 @@ pub async fn seed(
         cost_center_id,
     })
 }
+
+
+#[cfg(test)]
+mod permission_catalog_tests {
+    use super::{load_permission_catalog, resolved_role_permissions};
+
+    const RUST_ROUTE_PERMISSIONS: &[&str] = &[
+        "accounting:view", "accounting:accounts:create", "accounting:periods:manage",
+        "accounting:post", "accounting:reverse", "assets:view", "assets:create",
+        "assets:depreciate", "assets:dispose", "company:view",
+        "contractors:claims:create", "contractors:claims:view", "contractors:claims:approve",
+        "contractors:claims:reverse", "contractors:create", "contractors:edit",
+        "contractors:authorize", "contracts:create", "contractors:advances:create",
+        "expenses:view", "expenses:create", "expenses:reverse",
+        "inventory:view", "inventory:create", "inventory:edit", "inventory:issue",
+        "inventory:adjust", "payments:view", "payments:create", "payments:reverse",
+        "employees:view", "employees:create", "employees:payroll:view",
+        "employees:payroll:manage", "employees:payroll:approve", "employees:payroll:post",
+        "employees:payroll:reverse", "employees:payroll:payment:create",
+        "procurement:view", "procurement:purchaseOrders:create", "procurement:approve",
+        "procurement:goodsReceipts:create", "procurement:goodsReceipts:reverse",
+        "procurement:invoices:create", "procurement:invoices:post",
+        "procurement:invoices:reverse", "suppliers:view", "suppliers:create",
+        "suppliers:edit", "projects:view", "projects:create", "projects:edit",
+        "projects:costCenters:create", "projects:budgets:create", "projects:approve",
+        "reports:view", "wallets:view", "wallets:create", "wallets:edit",
+        "wallets:fund", "wallets:reimburse", "wallets:reverse", "wallets:adjust",
+        "wallets:transfer",
+    ];
+
+    #[test]
+    fn every_rust_route_permission_exists_in_the_shared_catalogue() {
+        let catalog = load_permission_catalog().expect("shared permission catalogue parses");
+        let names: std::collections::HashSet<_> =
+            catalog.permissions.iter().map(|permission| permission.name.as_str()).collect();
+
+        for permission in RUST_ROUTE_PERMISSIONS {
+            assert!(names.contains(permission), "missing canonical permission: {permission}");
+        }
+    }
+
+    #[test]
+    fn default_roles_keep_read_write_and_approval_privileges_separate() {
+        let catalog = load_permission_catalog().expect("shared permission catalogue parses");
+        let user = resolved_role_permissions(&catalog, "USER");
+        let manager = resolved_role_permissions(&catalog, "MANAGER");
+        let watcher = resolved_role_permissions(&catalog, "WATCHER");
+
+        assert!(user.contains(&"expenses:create".to_string()));
+        assert!(!user.contains(&"expenses:reverse".to_string()));
+        assert!(user.contains(&"contractors:claims:create".to_string()));
+        assert!(!user.contains(&"contractors:claims:approve".to_string()));
+        assert!(!user.contains(&"contractors:claims:reverse".to_string()));
+        assert!(!user.contains(&"wallets:reverse".to_string()));
+
+        assert!(manager.contains(&"expenses:reverse".to_string()));
+        assert!(manager.contains(&"contractors:claims:approve".to_string()));
+        assert!(manager.contains(&"contractors:claims:reverse".to_string()));
+        assert!(manager.contains(&"wallets:reverse".to_string()));
+
+        assert!(watcher.contains(&"expenses:view".to_string()));
+        assert!(!watcher.contains(&"expenses:create".to_string()));
+        assert!(!watcher.contains(&"expenses:reverse".to_string()));
+    }
+}
