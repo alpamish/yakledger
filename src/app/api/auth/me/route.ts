@@ -44,17 +44,23 @@ export async function GET(request: NextRequest) {
     projects_all: boolean;
     project_ids: string[];
     legacy_user_id: string | null;
+    role_code: string | null;
   };
 
-  const legacyUser = body.legacy_user_id
+  const mappedLegacyUser = body.legacy_user_id
     ? await db.user.findUnique({
         where: { id: body.legacy_user_id },
         select: { id: true, email: true, name: true, role: true, avatar: true },
       })
     : null;
+  const legacyUser =
+    mappedLegacyUser && body.role_code && mappedLegacyUser.role === body.role_code
+      ? mappedLegacyUser
+      : null;
 
   const permissions: Record<string, boolean> = {};
   for (const p of body.permissions) permissions[p] = true;
+  if (body.is_super_admin) permissions["*"] = true;
 
   return NextResponse.json({
     success: true,
@@ -64,7 +70,7 @@ export async function GET(request: NextRequest) {
         rust_user_id: body.user_id,
         email: body.email,
         name: legacyUser?.name ?? body.email,
-        role: legacyUser?.role ?? "USER",
+        role: body.is_super_admin ? "ADMIN" : body.role_code ?? "USER",
         avatar: legacyUser?.avatar ?? null,
         company_id: body.company_id,
         legacy_compatibility: Boolean(legacyUser),
