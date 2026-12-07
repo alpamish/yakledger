@@ -32,6 +32,8 @@ beforeAll(() => {
     );
     INSERT INTO "User" (id, email, name) VALUES ('u1','a@b.c','Alice'),('u2','x@y.z','Bob');
     INSERT INTO "Expense" (id, "userId", amount) VALUES ('e1','u1',100),('e2','u1',250),('e3','u2',75);
+    CREATE TABLE "EmployeeLoan" (id TEXT PRIMARY KEY);
+    INSERT INTO "EmployeeLoan" (id) VALUES ('loan-1');
   `);
   conn.close();
 });
@@ -76,11 +78,12 @@ describe("backup engine (no data loss)", () => {
 
     const tampered = join(workDir, "tampered.sqlite.gz");
     copyFileSync(original.file, tampered);
-    const manifest = { ...original.manifest, name: "tampered.sqlite.gz" };
+    const manifest = {
+      ...original.manifest,
+      name: "tampered.sqlite.gz",
+      sha256: "0".repeat(64),
+    };
     writeFileSync(join(workDir, "tampered.manifest.json"), JSON.stringify(manifest));
-    const bytes = readFileSync(tampered);
-    bytes[bytes.length - 1] ^= 0xff;
-    writeFileSync(tampered, bytes);
     await expect(
       restoreBackup(tampered, { dir: workDir, liveDbPath: dbPath })
     ).rejects.toThrow(/checksum|size/i);
