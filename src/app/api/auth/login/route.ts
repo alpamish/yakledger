@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   rustApiUrl,
   setLegacyTokenCookie,
+  clearLegacyTokenCookie,
   getSetCookieHeaders,
 } from "@/lib/bff-auth";
 import { generateToken } from "@/lib/auth";
@@ -123,6 +124,11 @@ export async function POST(request: NextRequest) {
       response.headers.append(
         "set-cookie",
         setLegacyTokenCookie(legacyToken)["Set-Cookie"]
+      );
+    } else {
+      response.headers.append(
+        "set-cookie",
+        clearLegacyTokenCookie()["Set-Cookie"]
       );
     }
 
