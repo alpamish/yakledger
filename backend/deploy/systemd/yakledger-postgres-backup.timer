@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily YakLedger PostgreSQL backup schedule
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+RandomizedDelaySec=5m
+Unit=yakledger-postgres-backup.service
+
+[Install]
+WantedBy=timers.target
