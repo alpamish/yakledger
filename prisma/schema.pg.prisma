@@ -340,8 +340,10 @@ model User {
   email     String   @unique
   name      String
   password  String
-  role      Role     @default(USER)
-  avatar    String?
+  role        Role     @default(USER)
+  status      String   @default("ACTIVE")
+  authVersion Int      @default(0)
+  avatar      String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
