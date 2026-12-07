@@ -210,6 +210,7 @@ pub fn router() -> Router<AppState> {
             "/payroll/payments",
             get(payroll::list_payroll_payments),
         )
+        .route("/payroll/payments/{id}/reverse", post(payroll::reverse_payroll_payment))
         // Suppliers
         .route(
             "/suppliers",
