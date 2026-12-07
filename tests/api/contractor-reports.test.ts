@@ -738,10 +738,10 @@ describe("AFN 1,000 receivable threshold across aging and finance reports", () =
     expect(exactAging.total).toBe(1000);
     expect(exactAging.buckets["61-90"]).toBe(600);
     expect(exactAging.buckets["0-30"]).toBe(400);
-    expect(Object.values(exactAging.buckets).reduce((sum: number, amount: number) => sum + amount, 0)).toBe(exactAging.total);
+    expect((Object.values(exactAging.buckets) as number[]).reduce((sum, amount) => sum + amount, 0)).toBe(exactAging.total);
     expect(belowAging.rawTotal).toBe(999.99);
     expect(belowAging.total).toBe(0);
-    expect(Object.values(belowAging.buckets).reduce((sum: number, amount: number) => sum + amount, 0)).toBe(0);
+    expect((Object.values(belowAging.buckets) as number[]).reduce((sum, amount) => sum + amount, 0)).toBe(0);
 
     const exactOutstandingResponse = await GET_OUTSTANDING(
       buildRequest(`/api/contractors/${exact.contractorId}/outstanding?asOf=2026-04-01`, { token: tokens.adminToken }),
