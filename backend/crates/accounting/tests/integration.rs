@@ -497,6 +497,62 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     );
     posting::post(&mut *tx, fx.user_id, &cmd).await.expect("post");
 
+    // A posted employee loan must appear in the employee-loan subledger and
+    // reconcile to the debit balance in the dedicated receivable GL account.
+    let employee_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO payroll.employee
+            (company_id, code, full_name, project_id, cost_center_id, salary_minor)
+        VALUES ($1, $2, 'Loan Reconciliation Employee', $3, $4, 0)
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("LOAN-{}", Uuid::now_v7().simple()))
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert loan employee");
+    let cash_account = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await
+        .expect("resolve cash account");
+    let loan_journal = command(
+        &fx,
+        JournalType::Advance,
+        "EMPLOYEE_LOAN",
+        "Employee loan receivable",
+        vec![
+            JournalLineCommand::debit(AccountRole::EmployeeLoan, MoneyMinor::new(75_000))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+            JournalLineCommand::credit(AccountRole::Cash, MoneyMinor::new(75_000))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+        ],
+    );
+    let loan_posting = posting::post(&mut *tx, fx.user_id, &loan_journal)
+        .await
+        .expect("post employee loan journal");
+    sqlx::query(
+        r#"
+        INSERT INTO payroll.employee_loan
+            (company_id, employee_id, project_id, cost_center_id, loan_no,
+             issue_date, principal_minor, balance_minor, status,
+             cash_account_id, journal_id, created_by, approved_by, approved_at, posted_at)
+        VALUES ($1,$2,$3,$4,$5,DATE '2026-01-15',75000,75000,'ACTIVE',$6,$7,$8,$8,now(),now())
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(employee_id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .bind(format!("ELOAN-{}", Uuid::now_v7().simple()))
+    .bind(cash_account.id)
+    .bind(loan_posting.entry.id)
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert employee loan subledger row");
+
     let report = reconciliation::full_reconciliation(&mut *tx, fx.company_id, from_dmy(PERIOD_TO))
         .await
         .expect("reconciliation");
@@ -511,6 +567,13 @@ async fn reconciliation_is_consistent_and_exports_csv() {
         assert!(line.reconciled, "subledger {} not reconciled: {line:?}", line.subledger);
     }
     assert!(report.reconciled);
+    let employee_loans = report.lines.iter()
+        .find(|line| line.subledger == "employee_loans")
+        .expect("employee-loan reconciliation line");
+    assert_eq!(employee_loans.subledger_balance_minor, 75_000);
+    assert_eq!(employee_loans.gl_balance_minor, 75_000);
+    assert_eq!(employee_loans.difference_minor, 0);
+    assert!(employee_loans.reconciled);
 
     let csv = report.to_csv();
     assert!(csv.starts_with("subledger,subledger_name"), "unexpected CSV header: {csv}");
