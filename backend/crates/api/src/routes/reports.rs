@@ -13,7 +13,7 @@ use yl_accounting::model::{
 };
 use yl_accounting::reconciliation::{
     reconcile_advances, reconcile_contractor_payable, reconcile_retention_payable,
-    reconcile_salary_payable, reconcile_supplier_payable, reconcile_wallets, full_reconciliation,
+    reconcile_salary_payable, reconcile_supplier_payable, reconcile_wallets, reconcile_employee_loans, full_reconciliation,
     SubledgerReconciliationLine,
 };
 use yl_core::errors::AppResult;
@@ -294,6 +294,16 @@ pub async fn reconciliation_salary(
     Ok(Json(
         reconcile_salary_payable(&mut conn, user.0.company_id).await?,
     ))
+}
+
+pub async fn reconciliation_employee_loans(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> AppResult<Json<SubledgerReconciliationLine>> {
+    require(&user.0, "reports:view")?;
+    require_company_wide_project_scope(&user.0)?;
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(reconcile_employee_loans(&mut conn, user.0.company_id).await?))
 }
 
 pub async fn reconciliation_advances(
