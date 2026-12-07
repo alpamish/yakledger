@@ -10,8 +10,6 @@ import {
   ShieldCheck,
   ShieldOff,
   MoreHorizontal,
-  Pencil,
-  Trash2,
   ChevronDown,
   ChevronRight,
   X,
@@ -85,6 +83,8 @@ interface UserItem {
   avatar: string | null;
   createdAt: string;
   updatedAt: string;
+  legacyUserId: string | null;
+  isSuperAdmin: boolean;
   userPermissions?: { id: string; permission: { name: string }; granted: boolean }[];
 }
 
@@ -104,6 +104,12 @@ const MODULE_LABELS: Record<string, string> = {
   settings: "Settings",
   users: "Users",
   content: "Reference Lists",
+  accounting: "Accounting",
+  company: "Company",
+  procurement: "Procurement",
+  suppliers: "Suppliers",
+  projects: "Projects",
+  contracts: "Contracts",
 };
 
 function getRoleColor(role: string): string {
@@ -119,13 +125,12 @@ function getRoleColor(role: string): string {
 }
 
 export function UsersPage() {
-  const { canView, canCreate, canEdit, canDelete, canManagePermissions } = usePermissions();
+  const { canView, canCreate, canManagePermissions } = usePermissions();
 
   if (!canView('users')) return null;
   const [users, setUsers] = useState<UserItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
-  const [editUser, setEditUser] = useState<UserItem | null>(null);
   const [permUser, setPermUser] = useState<UserItem | null>(null);
   const [permissions, setPermissions] = useState<PermissionItem[]>([]);
   const [loadingPerms, setLoadingPerms] = useState(false);
@@ -138,29 +143,41 @@ export function UsersPage() {
   const [newRole, setNewRole] = useState<Role>("USER");
   const [creating, setCreating] = useState(false);
 
-  // Edit form
-  const [editName, setEditName] = useState("");
-  const [editEmail, setEditEmail] = useState("");
-  const [editRole, setEditRole] = useState<Role>("USER");
-  const [editPassword, setEditPassword] = useState("");
-  const [saving, setSaving] = useState(false);
-
   const fetchUsers = useCallback(async () => {
     try {
-      const token = getToken();
-      const res = await fetch("/api/users", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const body = await res.json();
-        setUsers(body.data ?? []);
+      const res = await fetch("/api/bff/admin/users", { cache: "no-store" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error ?? "Failed to load users");
+        return;
       }
+      const body = await res.json();
+      const items = Array.isArray(body.data) ? body.data : [];
+      setUsers(items.map((item: {
+        id: string;
+        email: string;
+        full_name: string;
+        role_code: string | null;
+        is_super_admin: boolean;
+        legacy_user_id: string | null;
+        created_at: string;
+      }) => ({
+        id: item.id,
+        email: item.email,
+        name: item.full_name,
+        role: (item.is_super_admin ? "ADMIN" : item.role_code ?? "USER") as Role,
+        avatar: null,
+        createdAt: item.created_at,
+        updatedAt: item.created_at,
+        legacyUserId: item.legacy_user_id,
+        isSuperAdmin: item.is_super_admin,
+      })));
     } catch {
       toast.error("Failed to load users");
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, []);;
 
   useEffect(() => {
     fetchUsers();
@@ -178,17 +195,25 @@ export function UsersPage() {
       toast.error("Please fill all fields");
       return;
     }
+    if (newPassword.length < 12) {
+      toast.error("Password must contain at least 12 characters");
+      return;
+    }
     setCreating(true);
     try {
-      const token = getToken();
-      const res = await fetch("/api/users", {
+      const res = await fetch("/api/bff/admin/users", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name: newName, email: newEmail, password: newPassword, role: newRole }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: newName,
+          email: newEmail,
+          password: newPassword,
+          role_code: newRole,
+        }),
       });
       const body = await res.json();
       if (res.ok) {
-        toast.success(body.message ?? "User created");
+        toast.success("User created in the canonical Rust account store");
         setCreateOpen(false);
         resetCreateForm();
         fetchUsers();
@@ -202,68 +227,16 @@ export function UsersPage() {
     }
   };
 
-  const openEdit = (user: UserItem) => {
-    setEditUser(user);
-    setEditName(user.name);
-    setEditEmail(user.email);
-    setEditRole(user.role);
-    setEditPassword("");
-  };
-
-  const handleEdit = async () => {
-    if (!editUser) return;
-    setSaving(true);
-    try {
-      const data: Record<string, unknown> = { name: editName, email: editEmail, role: editRole };
-      if (editPassword) data.password = editPassword;
-
-      const token = getToken();
-      const res = await fetch(`/api/users/${editUser.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(data),
-      });
-      const body = await res.json();
-      if (res.ok) {
-        toast.success(body.message ?? "User updated");
-        setEditUser(null);
-        fetchUsers();
-      } else {
-        toast.error(body.error ?? "Failed to update user");
-      }
-    } catch {
-      toast.error("Failed to update user");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async (user: UserItem) => {
-    if (!confirm(`Are you sure you want to delete ${user.name}?`)) return;
-    try {
-      const token = getToken();
-      const res = await fetch(`/api/users/${user.id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const body = await res.json();
-      if (res.ok) {
-        toast.success(body.message ?? "User deleted");
-        fetchUsers();
-      } else {
-        toast.error(body.error ?? "Failed to delete user");
-      }
-    } catch {
-      toast.error("Failed to delete user");
-    }
-  };
-
   const openPermissions = async (user: UserItem) => {
+    if (!user.legacyUserId) {
+      toast.info("Role defaults apply. Per-user overrides are available after the legacy identity is linked.");
+      return;
+    }
     setPermUser(user);
     setLoadingPerms(true);
     try {
       const token = getToken();
-      const res = await fetch(`/api/users/${user.id}/permissions`, {
+      const res = await fetch(`/api/users/${user.legacyUserId}/permissions`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
@@ -301,7 +274,7 @@ export function UsersPage() {
 
     try {
       const token = getToken();
-      const res = await fetch(`/api/users/${permUser.id}/permissions`, {
+      const res = await fetch(`/api/users/${permUser.legacyUserId}/permissions`, {
         method,
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify(body),
@@ -370,7 +343,7 @@ export function UsersPage() {
                 </div>
                 <div className="space-y-2">
                   <Label>Password</Label>
-                  <Input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Min 6 characters" type="password" />
+                  <Input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 12 characters" type="password" />
                 </div>
                 <div className="space-y-2">
                   <Label>Role</Label>
@@ -379,7 +352,7 @@ export function UsersPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {ROLES.map((r) => (
+                      {ROLES.filter((r) => r !== "ADMIN").map((r) => (
                         <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
                       ))}
                     </SelectContent>
@@ -410,6 +383,7 @@ export function UsersPage() {
                 <TableHead>Name</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Auth</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead className="w-[100px]">Actions</TableHead>
               </TableRow>
@@ -417,7 +391,7 @@ export function UsersPage() {
             <TableBody>
               {users.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
                     No users found
                   </TableCell>
                 </TableRow>
@@ -430,6 +404,9 @@ export function UsersPage() {
                     <Badge className={getRoleColor(user.role)} variant="secondary">
                       {ROLE_LABELS[user.role] ?? user.role}
                     </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="secondary">{user.legacyUserId ? "Legacy linked" : "Rust only"}</Badge>
                   </TableCell>
                   <TableCell className="text-muted-foreground text-sm">
                     {new Date(user.createdAt).toLocaleDateString()}
@@ -444,29 +421,16 @@ export function UsersPage() {
                       <DropdownMenuContent align="end">
                         <DropdownMenuLabel>Actions</DropdownMenuLabel>
                         <DropdownMenuSeparator />
-                        {canEdit("users") && (
-                          <DropdownMenuItem onClick={() => openEdit(user)}>
-                            <Pencil className="mr-2 h-4 w-4" />
-                            Edit
-                          </DropdownMenuItem>
-                        )}
-                        {canManagePermissions("users") && (
+                        {canManagePermissions("users") && user.legacyUserId && (
                           <DropdownMenuItem onClick={() => openPermissions(user)}>
                             <Shield className="mr-2 h-4 w-4" />
                             Permissions
                           </DropdownMenuItem>
                         )}
-                        {canDelete("users") && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              className="text-red-600"
-                              onClick={() => handleDelete(user)}
-                            >
-                              <Trash2 className="mr-2 h-4 w-4" />
-                              Delete
-                            </DropdownMenuItem>
-                          </>
+                        {!user.legacyUserId && (
+                          <DropdownMenuItem disabled>
+                            Role defaults (no legacy overrides)
+                          </DropdownMenuItem>
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -477,52 +441,6 @@ export function UsersPage() {
           </Table>
         </CardContent>
       </Card>
-
-      {/* Edit User Dialog */}
-      <Dialog open={!!editUser} onOpenChange={(open) => { if (!open) setEditUser(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit User</DialogTitle>
-            <DialogDescription>Update user details and role</DialogDescription>
-          </DialogHeader>
-          {editUser && (
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label>Name</Label>
-                <Input value={editName} onChange={(e) => setEditName(e.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <Label>Email</Label>
-                <Input value={editEmail} onChange={(e) => setEditEmail(e.target.value)} type="email" />
-              </div>
-              <div className="space-y-2">
-                <Label>New Password (leave blank to keep current)</Label>
-                <Input value={editPassword} onChange={(e) => setEditPassword(e.target.value)} type="password" placeholder="Leave blank to keep" />
-              </div>
-              <div className="space-y-2">
-                <Label>Role</Label>
-                <Select value={editRole} onValueChange={(v) => setEditRole(v as Role)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ROLES.map((r) => (
-                      <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditUser(null)}>Cancel</Button>
-            <Button onClick={handleEdit} disabled={saving}>
-              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Save
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Permissions Dialog */}
       <Dialog open={!!permUser} onOpenChange={(open) => { if (!open) setPermUser(null); }}>
