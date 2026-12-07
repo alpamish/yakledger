@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! API crate public surface.
 
 pub mod app;
