@@ -58,6 +58,44 @@ sqlx migrate run --source migrations   # if sqlx-cli is installed
 The `core` schema is created by `0001_core.sql`; the other module schemas are
 created by their own migrations.
 
+## Backup and restore verification
+
+The Rust backend uses PostgreSQL. Do not use the Next.js SQLite backup CLI for
+this database.
+
+Create a PostgreSQL custom-format backup and checksum manifest:
+
+```bash
+cd backend
+DATABASE_URL="postgresql://yl:<password>@127.0.0.1:5432/yl" \
+  scripts/db-backup.sh
+```
+
+The default destination is `backend/var/backups/postgres/` (mode 0700; dump
+and manifest files mode 0600). Override it with `BACKUP_DIR`. The script
+validates the custom archive and writes a SHA-256 manifest. Backup artifacts
+are gitignored.
+
+Restore verification is intentionally scratch-only. It requires permission to
+create a temporary database and never restores over the configured source:
+
+```bash
+DATABASE_URL="postgresql://yl:<password>@127.0.0.1:5432/yl" \
+  scripts/db-restore-drill.sh
+```
+
+The drill creates a backup, restores it into a unique scratch database,
+compares all base-table row counts and schema inventories, checks key financial
+invariants and SQLx migration history, then drops the scratch database. The
+backup archive is retained. If scratch database creation or any verification
+step fails, the drill fails closed; there is no schema-remapping fallback.
+
+For a manual restore inspection, run `scripts/db-restore.sh <backup-name-or-path>`.
+It prints `DB:<scratch-name>` on success and deliberately leaves that scratch
+database available for inspection. Drop it with `dropdb <scratch-name>` when
+finished. Never pass a production target to this helper: it has no live-restore
+mode. Production recovery remains a separately approved operator procedure.
+
 ## Run
 
 ```bash
