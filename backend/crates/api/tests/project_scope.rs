@@ -804,3 +804,185 @@ async fn contractor_contracts_claims_and_claim_transitions_are_project_scoped() 
         .expect("delete test company");
     pool.close().await;
 }
+
+#[tokio::test]
+async fn project_membership_crud_is_company_scoped_and_audited() {
+    let Some(pool) = test_pool().await else { return };
+    let company_a = insert_company(&pool, "MEMBER-A").await;
+    let company_b = insert_company(&pool, "MEMBER-B").await;
+    let actor_id = insert_user(&pool, company_a).await;
+    let member_id = insert_user(&pool, company_a).await;
+    let foreign_member_id = insert_user(&pool, company_b).await;
+    let project_a = insert_project(&pool, company_a, "MEMBER-PROJECT-A").await;
+    let project_b = insert_project(&pool, company_a, "MEMBER-PROJECT-B").await;
+
+    sqlx::query(
+        "INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'MANAGER')",
+    )
+    .bind(project_a)
+    .bind(actor_id)
+    .execute(&pool)
+    .await
+    .expect("assign actor as project manager");
+
+    let state = AppState {
+        pool: pool.clone(),
+        config: Config::default(),
+    };
+    let auth = scoped_user(
+        company_a,
+        actor_id,
+        project_a,
+        &["projects:view", "projects:members:manage"],
+    );
+
+    let Json(initial_members) = projects::list_project_members(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path(project_a),
+    )
+    .await
+    .expect("list project members");
+    assert_eq!(initial_members.len(), 1);
+    assert_eq!(initial_members[0].user_id, actor_id);
+    assert_eq!(initial_members[0].role, "MANAGER");
+
+    let (created_status, Json(created)) = projects::upsert_project_member(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path(project_a),
+        Json(projects::UpsertProjectMember {
+            user_id: member_id,
+            role: "engineer".to_string(),
+        }),
+    )
+    .await
+    .expect("add company user to project");
+    assert_eq!(created_status, axum::http::StatusCode::CREATED);
+    assert_eq!(created.user_id, member_id);
+    assert_eq!(created.role, "ENGINEER");
+    assert_eq!(created.user_status, "ACTIVE");
+
+    let (updated_status, Json(updated)) = projects::upsert_project_member(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path(project_a),
+        Json(projects::UpsertProjectMember {
+            user_id: member_id,
+            role: "FINANCE".to_string(),
+        }),
+    )
+    .await
+    .expect("update project member role");
+    assert_eq!(updated_status, axum::http::StatusCode::OK);
+    assert_eq!(updated.role, "FINANCE");
+
+    assert!(matches!(
+        projects::upsert_project_member(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(project_a),
+            Json(projects::UpsertProjectMember {
+                user_id: foreign_member_id,
+                role: "ENGINEER".to_string(),
+            }),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ), "a user from another company must not be assigned");
+
+    assert!(matches!(
+        projects::upsert_project_member(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(project_a),
+            Json(projects::UpsertProjectMember {
+                user_id: member_id,
+                role: "OWNER".to_string(),
+            }),
+        )
+        .await,
+        Err(AppError::Validation(_))
+    ), "only the four documented project roles are accepted");
+
+    assert!(matches!(
+        projects::upsert_project_member(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(project_b),
+            Json(projects::UpsertProjectMember {
+                user_id: member_id,
+                role: "ENGINEER".to_string(),
+            }),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ), "project membership management must respect the actor's project scope");
+
+    let removed = projects::remove_project_member(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path((project_a, member_id)),
+    )
+    .await
+    .expect("remove project member");
+    assert_eq!(removed, axum::http::StatusCode::NO_CONTENT);
+
+    assert!(matches!(
+        projects::remove_project_member(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path((project_a, member_id)),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM projects.project_member WHERE project_id = $1",
+    )
+    .bind(project_a)
+    .fetch_one(&pool)
+    .await
+    .expect("count remaining members");
+    assert_eq!(remaining, 1);
+
+    let audit_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint
+        FROM core.audit_event
+        WHERE company_id = $1
+          AND entity_type = 'PROJECT'
+          AND entity_id = $2
+          AND action IN ('PROJECT_MEMBER_UPSERTED', 'PROJECT_MEMBER_REMOVED')
+        "#,
+    )
+    .bind(company_a)
+    .bind(project_a)
+    .fetch_one(&pool)
+    .await
+    .expect("count project membership audit events");
+    assert_eq!(audit_count, 3);
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = ANY($1)")
+        .bind(vec![company_a, company_b])
+        .execute(&pool)
+        .await
+        .expect("cleanup membership audit events");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = ANY($1)")
+        .bind(vec![company_a, company_b])
+        .execute(&pool)
+        .await
+        .expect("cleanup membership projects");
+    sqlx::query("DELETE FROM core.app_user WHERE id = ANY($1)")
+        .bind(vec![actor_id, member_id, foreign_member_id])
+        .execute(&pool)
+        .await
+        .expect("cleanup membership users");
+    sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
+        .bind(vec![company_a, company_b])
+        .execute(&pool)
+        .await
+        .expect("cleanup membership companies");
+}
+
