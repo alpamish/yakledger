@@ -9,6 +9,7 @@ import {
   resolveTimesheetHourlyRate,
 } from "@/lib/contractor-rate";
 import { round2 } from "@/lib/money";
+import { adjustContractorReceivable } from "@/lib/contractor-financials";
 
 export async function POST(request: NextRequest) {
   try {
@@ -224,7 +225,8 @@ export async function POST(request: NextRequest) {
     const reportData = machineryList.map((m) => {
       const agg = machineryMoneyMap.get(m.id) ?? { monthlyWork: [], totalHours: 0, totalMoney: 0, effectiveHourlyRate: 0 };
       const totalWithdrawals = machineryDistributedExpenses.get(m.id) ?? 0;
-      const totalReceivable = agg.totalMoney - totalWithdrawals;
+      const rawTotalReceivable = round2(agg.totalMoney - totalWithdrawals);
+      const totalReceivable = adjustContractorReceivable(rawTotalReceivable);
 
       const machineryPayments = expenses.filter(
         (e) => e.paidToContractorId === m.assignedContractorId
