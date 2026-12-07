@@ -3,11 +3,63 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { resolveRolePermissions } from "@/lib/permission-catalog";
 import { z } from "zod";
+import { cookies } from "next/headers";
+import { ACCESS_COOKIE, rustApiUrl } from "@/lib/bff-auth";
 
 const setPermissionSchema = z.object({
   permissionName: z.string().min(1),
   granted: z.boolean(),
 });
+
+type RustOverrideSyncResult = {
+  mapped: boolean;
+  error?: NextResponse;
+};
+
+async function syncRustOverride(
+  legacyUserId: string,
+  permissionName: string,
+  granted: boolean | null
+): Promise<RustOverrideSyncResult> {
+  const cookieStore = await cookies();
+  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
+  if (!accessToken) {
+    return {
+      mapped: false,
+      error: NextResponse.json(
+        { success: false, error: "Canonical Rust session is required to manage permissions" },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const response = await fetch(
+    rustApiUrl(`/api/v1/admin/legacy-users/${encodeURIComponent(legacyUserId)}/permissions`),
+    {
+      method: granted === null ? "DELETE" : "PUT",
+      headers: {
+        cookie: `${ACCESS_COOKIE}=${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      ...(granted === null
+        ? { body: JSON.stringify({ permission_code: permissionName }) }
+        : { body: JSON.stringify({ permission_code: permissionName, granted }) }),
+      cache: "no-store",
+    }
+  );
+
+  // An unmapped target remains legacy-only. Its overrides will be copied
+  // atomically when an administrator creates the identity mapping.
+  if (response.status === 404) return { mapped: false };
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({
+      success: false,
+      error: "Canonical permission update failed",
+    }));
+    return { mapped: false, error: NextResponse.json(body, { status: response.status }) };
+  }
+  return { mapped: true };
+}
 
 export async function GET(
   request: NextRequest,
@@ -81,17 +133,38 @@ export async function PUT(
       );
     }
 
-    await db.userPermission.upsert({
-      where: {
-        userId_permissionId: { userId, permissionId: perm.id },
-      },
-      update: { granted: parsed.data.granted },
-      create: {
-        userId,
-        permissionId: perm.id,
-        granted: parsed.data.granted,
-      },
+    const previous = await db.userPermission.findUnique({
+      where: { userId_permissionId: { userId, permissionId: perm.id } },
+      select: { granted: true },
     });
+    const rustSync = await syncRustOverride(userId, perm.name, parsed.data.granted);
+    if (rustSync.error) return rustSync.error;
+
+    try {
+      await db.userPermission.upsert({
+        where: {
+          userId_permissionId: { userId, permissionId: perm.id },
+        },
+        update: { granted: parsed.data.granted },
+        create: {
+          userId,
+          permissionId: perm.id,
+          granted: parsed.data.granted,
+        },
+      });
+    } catch (error) {
+      if (rustSync.mapped) {
+        const rollback = await syncRustOverride(
+          userId,
+          perm.name,
+          previous ? previous.granted : null
+        );
+        if (rollback.error) {
+          console.error("Failed to compensate Rust permission override after Prisma failure", rollback.error);
+        }
+      }
+      throw error;
+    }
 
     return NextResponse.json({
       success: true,
@@ -128,9 +201,26 @@ export async function DELETE(
       );
     }
 
-    await db.userPermission.deleteMany({
-      where: { userId, permissionId: perm.id },
+    const previous = await db.userPermission.findUnique({
+      where: { userId_permissionId: { userId, permissionId: perm.id } },
+      select: { granted: true },
     });
+    const rustSync = await syncRustOverride(userId, perm.name, null);
+    if (rustSync.error) return rustSync.error;
+
+    try {
+      await db.userPermission.deleteMany({
+        where: { userId, permissionId: perm.id },
+      });
+    } catch (error) {
+      if (rustSync.mapped && previous) {
+        const rollback = await syncRustOverride(userId, perm.name, previous.granted);
+        if (rollback.error) {
+          console.error("Failed to restore Rust permission override after Prisma failure", rollback.error);
+        }
+      }
+      throw error;
+    }
 
     return NextResponse.json({
       success: true,
