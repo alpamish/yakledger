@@ -169,6 +169,7 @@ manifest_path, filename = sys.argv[1:]
 with open(manifest_path, encoding="utf-8") as f:
     manifest = json.load(f)
 manifest["file"] = filename
+manifest["sha256"] = "0" * 64
 with open(manifest_path, "w", encoding="utf-8") as f:
     json.dump(manifest, f)
     f.write("\n")
