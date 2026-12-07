@@ -67,13 +67,13 @@
 - The `user_lifecycle` test passed, including account disable/session revocation and company-boundary checks.
 - The `user_permissions` test passed, including explicit DENY, privilege-escalation rejection, and audit coverage.
 
-**Frontend CI: latest run in progress**
+**Frontend CI: PASS**
 
 [Run 47766168544](https://github.com/alpamish/yakledger/actions/runs/47766168544)
 - Prisma client generation passed.
 - Application TypeScript check passed.
 - Test TypeScript check passed.
-- Full Vitest suite is still running; this run is not yet counted as a frontend PASS.
+- Full Vitest suite passed.
 
 Earlier frontend baseline: [run 47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279) passed the full Vitest suite before the final HttpOnly-cookie and lifecycle hardening additions.
 
@@ -99,6 +99,6 @@ Before rollout:
 - New Rust-only users can use migrated Rust endpoints and Rust-only permission overrides. They cannot use legacy Next.js endpoints until an administrator explicitly links an existing Prisma identity.
 - Several company-wide modules still intentionally deny project-scoped users until their query paths are made project-aware. This is documented in Phase 1B.5.
 - The Prisma schema change requires a backed-up schema push during deployment; CI generated the Prisma clients but did not mutate a production database.
-- Phase 1B as a whole is not closed and production readiness is not certified until the latest frontend Vitest run completes and the remaining security closure audit is recorded.
+- Phase 1B is ready for closure after the consolidated closure report is committed. Production readiness is not certified; deployment prerequisites and residual limitations remain.
 
 `main-branch` remains untouched. No merge or production deployment was performed.
