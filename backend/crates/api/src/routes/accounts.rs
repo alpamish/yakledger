@@ -40,7 +40,7 @@ pub async fn create_account(
     user: CurrentUser,
     Json(payload): Json<CreateAccount>,
 ) -> AppResult<(StatusCode, Json<Account>)> {
-    require(&user.0, "accounting:manage")?;
+    require(&user.0, "accounting:accounts:create")?;
     require_company_wide_project_scope(&user.0)?;
 
     let account_type = payload.account_type.unwrap_or_else(|| "GENERAL".to_string());
@@ -125,7 +125,7 @@ pub async fn create_fiscal_year(
     user: CurrentUser,
     Json(payload): Json<CreateFiscalYear>,
 ) -> AppResult<(StatusCode, Json<FiscalYear>)> {
-    require(&user.0, "accounting:manage")?;
+    require(&user.0, "accounting:accounts:create")?;
     require_company_wide_project_scope(&user.0)?;
     let year = payload.year.unwrap_or_else(|| Utc::now().year());
     let mut conn = state.pool.acquire().await?;
@@ -155,7 +155,7 @@ pub async fn set_period_status(
     Path(period_id): Path<Uuid>,
     Json(payload): Json<PeriodStatusRequest>,
 ) -> AppResult<Json<AccountingPeriod>> {
-    require(&user.0, "accounting:manage")?;
+    require(&user.0, "accounting:periods:manage")?;
     require_company_wide_project_scope(&user.0)?;
     let mut tx = state.pool.begin().await?;
     let period = yl_accounting::periods::set_status(
