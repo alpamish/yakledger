@@ -7,3 +7,36 @@ export function matchesRoutePrefix(path: string, prefix: string): boolean {
   const normalizedPrefix = prefix.startsWith("/") ? prefix : `/${prefix}`;
   return normalizedPath === normalizedPrefix || normalizedPath.startsWith(`${normalizedPrefix}/`);
 }
+
+
+/** Paths handled by the canonical Rust API through the BFF. */
+export const RUST_ROUTE_PREFIXES = [
+  "/wallets",
+  "/auth",
+  "/me",
+  "/accounts",
+  "/assets",
+  "/claims",
+  "/company",
+  "/contracts",
+  "/contractors",
+  "/expenses",
+  "/inventory",
+  "/journals",
+  "/payments",
+  "/payroll",
+  "/procurement",
+  "/projects",
+  "/reports",
+  "/employees",
+  "/loans",
+  "/reimbursement",
+  "/machinery",
+  "/settings",
+  "/backup",
+  "/sync",
+] as const;
+
+export function isRustRoute(path: string): boolean {
+  return RUST_ROUTE_PREFIXES.some((prefix) => matchesRoutePrefix(path, prefix));
+}
