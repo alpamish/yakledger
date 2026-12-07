@@ -1415,3 +1415,36 @@ mod project_scoped_advance_recovery_tests {
         pool.close().await;
     }
 }
+
+
+#[cfg(test)]
+mod claim_financial_arithmetic_tests {
+    use super::{checked_claim_net, checked_sum_minor};
+    use yl_core::errors::AppError;
+
+    #[test]
+    fn claim_amount_sums_are_checked() {
+        assert_eq!(checked_sum_minor([100, 200, 300], "claim gross").unwrap(), 600);
+        assert!(matches!(
+            checked_sum_minor([i64::MAX, 1], "claim gross"),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn claim_net_rejects_deductions_beyond_gross() {
+        assert_eq!(checked_claim_net(10_000, 1_000, 2_000, 3_000).unwrap(), 4_000);
+        assert!(matches!(
+            checked_claim_net(10_000, 2_000, 3_000, 6_000),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn claim_net_rejects_arithmetic_overflow() {
+        assert!(matches!(
+            checked_claim_net(i64::MAX, 0, 0, -1),
+            Err(AppError::Validation(_))
+        ));
+    }
+}
