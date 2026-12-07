@@ -234,7 +234,7 @@ pub async fn create_project(
     user: CurrentUser,
     Json(payload): Json<CreateProject>,
 ) -> AppResult<(StatusCode, Json<Project>)> {
-    require(&user.0, "projects:manage")?;
+    require(&user.0, "projects:create")?;
     require_company_wide_project_scope(&user.0)?;
 
     if payload.name.trim().is_empty() {
@@ -290,7 +290,7 @@ pub async fn update_project(
     Path(project_id): Path<Uuid>,
     Json(payload): Json<UpdateProject>,
 ) -> AppResult<Json<Project>> {
-    require(&user.0, "projects:manage")?;
+    require(&user.0, "projects:edit")?;
 
     let mut tx = state.pool.begin().await?;
     scoped_project(&mut tx, &user.0, project_id).await?;
@@ -357,7 +357,7 @@ pub async fn create_cost_center(
     user: CurrentUser,
     Json(payload): Json<CreateCostCenter>,
 ) -> AppResult<(StatusCode, Json<CostCenter>)> {
-    require(&user.0, "projects:manage")?;
+    require(&user.0, "projects:costCenters:create")?;
     require_company_wide_project_scope(&user.0)?;
     if payload.name.trim().is_empty() {
         return Err(AppError::Validation("name is required".to_string()));
@@ -474,7 +474,7 @@ pub async fn create_budget(
     Path(project_id): Path<Uuid>,
     Json(payload): Json<CreateBudget>,
 ) -> AppResult<(StatusCode, Json<BudgetWithLines>)> {
-    require(&user.0, "projects:manage")?;
+    require(&user.0, "projects:budgets:create")?;
     if payload.lines.is_empty() {
         return Err(AppError::Validation("budget requires at least one line".to_string()));
     }
