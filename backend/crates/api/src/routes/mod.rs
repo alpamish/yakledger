@@ -39,6 +39,7 @@ pub fn router() -> Router<AppState> {
             "/auth/legacy-identity-mappings",
             get(auth::list_legacy_identity_mappings).post(auth::create_legacy_identity_mapping),
         )
+        .route("/admin/users", post(auth::create_company_user))
         // Company
         .route("/company", get(company::get_company))
         // Projects and dimensions
