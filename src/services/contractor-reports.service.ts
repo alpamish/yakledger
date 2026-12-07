@@ -214,7 +214,9 @@ export async function getPayableAgingReport(
     row.total = round2(row.total + outstanding);
     row.claimCount += 1;
 
-    if (outstanding <= 0) continue;
+    // Negative claims are credits: include them in their age bucket so bucket totals
+    // reconcile to the contractor's net receivable instead of overstating it.
+    if (outstanding === 0) continue;
     const ageDays = Math.floor((asOfDate.getTime() - c.periodEnd.getTime()) / MS_PER_DAY);
     const bucket: AgingBucket =
       ageDays < 0 ? "current" : ageDays <= 30 ? "0-30" : ageDays <= 60 ? "31-60" : ageDays <= 90 ? "61-90" : "90+";
