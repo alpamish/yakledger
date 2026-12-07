@@ -271,6 +271,106 @@ async function mutate<T>(
   return result;
 }
 
+export interface CompanyUserListItem {
+  id: string;
+  email: string;
+  full_name: string;
+  role_code: string | null;
+  status: string;
+  is_super_admin: boolean;
+  legacy_user_id: string | null;
+  created_at: string;
+}
+
+export interface UserPermissionApiItem {
+  id?: string;
+  code?: string;
+  name?: string;
+  label: string;
+  description?: string | null;
+  module: string;
+  granted: boolean | null;
+  roleGranted?: boolean;
+  role_granted?: boolean;
+  override_effect?: string | null;
+}
+
+export const usersApi = {
+  getAll: async (): Promise<CompanyUserListItem[]> =>
+    request<CompanyUserListItem[]>("/bff/admin/users"),
+
+  create: async (data: {
+    email: string;
+    full_name: string;
+    password: string;
+    role_code: string;
+    project_ids?: string[];
+    project_role?: string;
+  }) => mutate<unknown>(
+    "/bff/admin/users",
+    { method: "POST", body: JSON.stringify(data) },
+    "/bff/admin/users",
+  ),
+
+  getPermissions: async (
+    userId: string,
+    legacyUserId?: string | null,
+  ): Promise<UserPermissionApiItem[]> => {
+    const endpoint = legacyUserId
+      ? `/users/${legacyUserId}/permissions`
+      : `/bff/admin/users/${userId}/permissions`;
+    const result = await request<unknown>(endpoint);
+    if (Array.isArray(result)) return result as UserPermissionApiItem[];
+    if (result && typeof result === "object" && "data" in result) {
+      const data = (result as { data?: unknown }).data;
+      if (Array.isArray(data)) return data as UserPermissionApiItem[];
+    }
+    return [];
+  },
+
+  setPermission: async (
+    userId: string,
+    permissionCode: string,
+    granted: boolean,
+    legacyUserId?: string | null,
+  ): Promise<void> => {
+    const endpoint = legacyUserId
+      ? `/users/${legacyUserId}/permissions`
+      : `/bff/admin/users/${userId}/permissions`;
+    const body = legacyUserId
+      ? { permissionName: permissionCode, granted }
+      : { permission_code: permissionCode, granted };
+    await mutate<unknown>(
+      endpoint,
+      { method: "PUT", body: JSON.stringify(body) },
+      endpoint,
+    );
+  },
+
+  clearPermission: async (
+    userId: string,
+    permissionCode: string,
+    legacyUserId?: string | null,
+  ): Promise<void> => {
+    const endpoint = legacyUserId
+      ? `/users/${legacyUserId}/permissions`
+      : `/bff/admin/users/${userId}/permissions`;
+    const body = legacyUserId
+      ? { permissionName: permissionCode }
+      : { permission_code: permissionCode };
+    await mutate<unknown>(
+      endpoint,
+      { method: "DELETE", body: JSON.stringify(body) },
+      endpoint,
+    );
+  },
+};
+
+export const projectsApi = {
+  list: async (): Promise<Array<{ id: string; code: string; name: string }>> =>
+    request<Array<{ id: string; code: string; name: string }>>("/projects"),
+};
+
 // ─── Auth API ────────────────────────────────────────────────────────────────
 
 export const authApi = {
