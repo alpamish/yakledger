@@ -89,6 +89,117 @@ pub struct LegacyIdentityMapping {
     pub created_at: chrono::DateTime<Utc>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CreateCompanyUser {
+    pub email: String,
+    pub full_name: String,
+    pub password: String,
+    pub role_code: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct CreatedCompanyUser {
+    pub id: uuid::Uuid,
+    pub company_id: uuid::Uuid,
+    pub email: String,
+    pub full_name: String,
+    pub role_code: String,
+    pub created_at: chrono::DateTime<Utc>,
+}
+
+/// Create a tenant user through the canonical Rust identity store.
+/// Provisioning is restricted to company super administrators; ADMIN and
+/// super-admin grants cannot be assigned through this endpoint.
+pub async fn create_company_user(
+    State(state): State<AppState>,
+    actor: crate::auth_ext::CurrentUser,
+    Json(payload): Json<CreateCompanyUser>,
+) -> AppResult<(StatusCode, Json<CreatedCompanyUser>)> {
+    if !actor.0.is_super_admin {
+        return Err(AppError::Forbidden);
+    }
+
+    let email = payload.email.trim().to_lowercase();
+    let full_name = payload.full_name.trim();
+    let role_code = payload.role_code.trim().to_uppercase();
+    if email.is_empty()
+        || email.len() > 320
+        || !email.contains('@')
+        || email.chars().any(char::is_whitespace)
+    {
+        return Err(AppError::Validation("a valid email address is required".to_string()));
+    }
+    if full_name.chars().count() < 2 || full_name.chars().count() > 128 {
+        return Err(AppError::Validation("full_name must contain 2 to 128 characters".to_string()));
+    }
+    if payload.password.chars().count() < 12 || payload.password.len() > 1024 {
+        return Err(AppError::Validation("password must contain at least 12 characters".to_string()));
+    }
+    if role_code.is_empty() || role_code == "ADMIN" {
+        return Err(AppError::Validation("a non-admin company role is required".to_string()));
+    }
+
+    let password_hash = session::hash_password(&payload.password)?;
+    let mut tx = state.pool.begin().await?;
+
+    let role_id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT id FROM core.role WHERE company_id = $1 AND code = $2",
+    )
+    .bind(actor.0.company_id)
+    .bind(&role_code)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let role_id = role_id.ok_or_else(|| AppError::Validation(
+        "role_code is not configured for this company".to_string(),
+    ))?;
+
+    let created = sqlx::query_as::<_, CreatedCompanyUser>(
+        r#"
+        INSERT INTO core.app_user
+            (company_id, email, password_hash, full_name, status, is_super_admin)
+        VALUES ($1, $2, $3, $4, 'ACTIVE', false)
+        ON CONFLICT (company_id, email) DO NOTHING
+        RETURNING id, company_id, email, full_name, created_at,
+                  $5::text AS role_code
+        "#,
+    )
+    .bind(actor.0.company_id)
+    .bind(&email)
+    .bind(password_hash)
+    .bind(full_name)
+    .bind(&role_code)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("a user with this email already exists in the company".to_string()))?;
+
+    sqlx::query(
+        "INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2)",
+    )
+    .bind(created.id)
+    .bind(role_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, after)
+        VALUES ($1, $2, 'USER_CREATED', 'APP_USER', $3,
+                jsonb_build_object('email', $4, 'role_code', $5))
+        "#,
+    )
+    .bind(actor.0.company_id)
+    .bind(actor.0.user_id)
+    .bind(created.id)
+    .bind(&created.email)
+    .bind(&role_code)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
 /// List explicit legacy identity links for the authenticated company.
 /// Only a Rust super administrator may inspect identity mappings.
 pub async fn list_legacy_identity_mappings(
