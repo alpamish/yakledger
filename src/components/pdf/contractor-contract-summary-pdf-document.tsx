@@ -95,7 +95,7 @@ export default function ContractSummaryPdfDocument({
             formatMoney(t.approvedNet),
             formatMoney(t.retentionBalance),
             formatMoney(t.paidAmount),
-            formatMoney(t.outstanding),
+            formatMoney(t.rawOutstanding),
             t.scheduledTotal > 0
               ? `${formatMoney(t.scheduledBilled)} / ${formatMoney(t.scheduledTotal)}`
               : "—",
