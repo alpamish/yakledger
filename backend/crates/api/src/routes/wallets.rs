@@ -687,8 +687,8 @@ pub async fn reverse_wallet_transaction(
     .await?;
 
     // Mirroring reversal row in the wallet ledger (opposite sign of the original).
-    let amount = MoneyMinor(trx.amount_minor.abs());
-    let sign: i64 = if trx.amount_minor > 0 { -1 } else { 1 };
+    let reversal_amount = trx.amount_minor.checked_neg()
+        .ok_or_else(|| AppError::Validation("wallet reversal amount exceeds supported money range".into()))?;
     sqlx::query(
         r#"
         INSERT INTO wallets.wallet_transaction
@@ -700,7 +700,7 @@ pub async fn reverse_wallet_transaction(
     )
     .bind(user.0.company_id)
     .bind(wallet_id)
-    .bind(amount.0 * sign)
+    .bind(reversal_amount)
     .bind(journal_id)
     .bind(trx.project_id)
     .bind(trx.cost_center_id)
