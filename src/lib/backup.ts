@@ -511,6 +511,25 @@ export async function rotateBackups(options: {
 // Restore (with pre-restore guard snapshot so we never lose data)
 // ---------------------------------------------------------------------------
 
+function installDatabaseFile(sourcePath: string, liveDbPath: string): void {
+  mkdirSync(dirname(liveDbPath), { recursive: true });
+  const targetTmp = `${liveDbPath}.restore-${randomBytes(4).toString("hex")}.part`;
+  try {
+    copyFileSync(sourcePath, targetTmp);
+    chmodSync(targetTmp, 0o600);
+    // Callers must release SQLite connections before this operation.
+    rmSync(`${liveDbPath}-wal`, { force: true });
+    rmSync(`${liveDbPath}-shm`, { force: true });
+    renameSync(targetTmp, liveDbPath);
+  } finally {
+    rmSync(targetTmp, { force: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Restore (with pre-restore guard snapshot so we never lose data)
+// ---------------------------------------------------------------------------
+
 export async function restoreBackup(
   backupFile: string,
   options: {
@@ -524,62 +543,140 @@ export async function restoreBackup(
 ): Promise<RestoreResult> {
   const dir = options.dir ?? backupDir();
   const liveDbPath = options.liveDbPath ?? resolveDbPath();
+  if (!existsSync(dir)) throw new Error(`Backup directory not found: ${dir}`);
 
-  // 1. Locate the requested backup (accept a bare name or full path).
-  const gzPath = existsSync(backupFile)
+  // Accept a backup name or an absolute path, but never follow a path outside
+  // the configured backup directory (including symlink escapes).
+  const backupRoot = realpathSync(dir);
+  const candidate = isAbsolute(backupFile)
     ? backupFile
-    : join(dir, backupFile);
-  if (!existsSync(gzPath)) {
-    throw new Error(`Backup file not found: ${gzPath}`);
+    : join(backupRoot, backupFile);
+  if (!existsSync(candidate)) throw new Error(`Backup file not found: ${candidate}`);
+  const gzPath = realpathSync(candidate);
+  const pathFromRoot = relative(backupRoot, gzPath);
+  if (!pathFromRoot || pathFromRoot.startsWith("..") || isAbsolute(pathFromRoot)) {
+    throw new Error("Restore input must be inside the configured backup directory.");
   }
 
-  // 2. Guard: snapshot the CURRENT database before we touch it.
-  const guard = await createBackup({
-    reason: "pre-restore guard",
-    dir,
-    liveDbPath: liveDbPath,
-  });
+  // Verify manifest metadata before creating the guard backup or touching live data.
+  const manifestPath = manifestPathFor(gzPath);
+  if (!existsSync(manifestPath)) throw new Error("Backup manifest is missing.");
+  let manifest: BackupManifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as BackupManifest;
+  } catch {
+    throw new Error("Backup manifest is invalid JSON.");
+  }
+  const isLatestPointer = basename(gzPath) === "latest.sqlite.gz";
+  if (
+    manifest.kind !== "sqlite" ||
+    manifest.integrity !== "verified" ||
+    (!isLatestPointer && manifest.name !== basename(gzPath)) ||
+    manifest.compressedSize !== statSync(gzPath).size ||
+    !/^[a-f0-9]{64}$/i.test(manifest.sha256)
+  ) {
+    throw new Error("Backup manifest metadata does not match the selected archive.");
+  }
 
-  // 3. Decompress to a temp file and verify it.
-  const tmpDir = join(tmpdir(), "yakledger-restore");
-  mkdirSync(tmpDir, { recursive: true });
-  const restoredPath = join(tmpDir, `restore-${timestamp()}.sqlite`);
-  await gunzipFile(gzPath, restoredPath);
-  const verified = await verifyDatabase(restoredPath);
-  if (!verified.ok) {
+  const tmpDir = mkdtempSync(join(tmpdir(), "yakledger-restore-"));
+  const restoredPath = join(tmpDir, "restored.sqlite");
+  let guard: BackupResult | undefined;
+  let swapStarted = false;
+  let swapped = false;
+  let beforeSwapAttempted = false;
+
+  try {
+    // Decompress and verify checksum, size, SQLite integrity, and foreign keys
+    // before taking a guard or releasing the live database connection.
+    await gunzipFile(gzPath, restoredPath);
+    const actualHash = await sha256File(restoredPath);
+    const actualSize = statSync(restoredPath).size;
+    if (actualHash !== manifest.sha256 || actualSize !== manifest.originalSize) {
+      throw new Error("Backup checksum or original size does not match its manifest.");
+    }
+    const verified = await verifyDatabase(restoredPath);
+    if (!verified.ok) {
+      throw new Error(
+        `Refusing to restore: integrity=${verified.integrityCheck}, fk=${verified.foreignKeyCheck}. ` +
+          `${verified.error ?? ""}`
+      );
+    }
+
+    // Guard snapshot is created only after the selected backup is proven valid.
+    guard = await createBackup({
+      reason: "pre-restore guard",
+      dir,
+      liveDbPath,
+    });
+
+    beforeSwapAttempted = true;
+    await options.beforeSwap?.();
+    swapStarted = true;
+    installDatabaseFile(restoredPath, liveDbPath);
+    swapped = true;
+
+    await options.afterSwap?.();
+    const liveVerified = await verifyDatabase(liveDbPath);
+    if (!liveVerified.ok) {
+      throw new Error(
+        `Restored live database failed verification: integrity=${liveVerified.integrityCheck}, ` +
+          `fk=${liveVerified.foreignKeyCheck}. ${liveVerified.error ?? ""}`
+      );
+    }
+
+    return {
+      restoredFrom: gzPath,
+      guardBackup: guard.file,
+      verified,
+      liveVerified,
+    };
+  } catch (error) {
+    const originalMessage = error instanceof Error ? error.message : String(error);
+    let rollbackFailure: string | undefined;
+
+    if (swapStarted && guard) {
+      try {
+        // Re-establish a known disconnected state before restoring the guard.
+        await options.beforeSwap?.();
+        const guardPath = join(tmpDir, "guard.sqlite");
+        await gunzipFile(guard.file, guardPath);
+        const guardVerification = await verifyDatabase(guardPath);
+        if (!guardVerification.ok) {
+          throw new Error("Guard backup failed verification.");
+        }
+        installDatabaseFile(guardPath, liveDbPath);
+        swapped = false;
+        await options.afterSwap?.();
+      } catch (rollbackError) {
+        rollbackFailure =
+          rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+      }
+    } else if (beforeSwapAttempted) {
+      // A beforeSwap callback may have partially disconnected the app before
+      // failing; attempt to reconnect even though no file swap was started.
+      try {
+        await options.afterSwap?.();
+      } catch (reconnectError) {
+        rollbackFailure =
+          reconnectError instanceof Error ? reconnectError.message : String(reconnectError);
+      }
+    }
+
+    if (rollbackFailure) {
+      throw new Error(
+        `Restore failed: ${originalMessage}. Automatic guard rollback/reconnect also failed: ${rollbackFailure}. ` +
+          `Preserve and manually inspect guard backup: ${guard?.file ?? "not created"}`
+      );
+    }
     throw new Error(
-      `Refusing to restore: backup failed verification ` +
-        `(integrity=${verified.integrityCheck}, fk=${verified.foreignKeyCheck}). ` +
-        `Current DB is untouched and a guard backup was still created at ${guard.file}.`
+      `Restore failed: ${originalMessage}. ${swapped ? "Live database may need manual recovery. " : "Live database was not left on the requested backup. "}` +
+        `Guard backup: ${guard?.file ?? "not created"}`
     );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
-
-  // 4. Atomic swap of the live database file.
-  // Release any holder of the live file (e.g. the running app's Prisma
-  // connection) so the rename takes effect for them too.
-  await options.beforeSwap?.();
-
-  const liveWal = `${liveDbPath}-wal`;
-  const liveShm = `${liveDbPath}-shm`;
-  if (existsSync(liveWal)) rmSync(liveWal);
-  if (existsSync(liveShm)) rmSync(liveShm);
-  const targetTmp = `${liveDbPath}.restore.part`;
-  copyFileSync(restoredPath, targetTmp);
-  renameSync(targetTmp, liveDbPath);
-
-  await options.afterSwap?.();
-
-  // Defensive re-check of the live path after the swap.
-  const liveVerified = await verifyDatabase(liveDbPath);
-
-  return {
-    restoredFrom: gzPath,
-    guardBackup: guard.file,
-    verified,
-    liveVerified,
-  };
 }
 
 async function gunzipFile(src: string, dest: string): Promise<void> {
-  await pipeline(createReadStream(src), createGunzip(), createWriteStream(dest));
+  await pipeline(createReadStream(src), createGunzip(), createWriteStream(dest, { mode: 0o600 }));
 }
