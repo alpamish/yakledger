@@ -1798,3 +1798,42 @@ pub async fn list_payroll_payments(
     .await?;
     Ok(Json(rows))
 }
+
+#[cfg(test)]
+mod attendance_payroll_policy_tests {
+    use super::prorated_salary_minor;
+    use yl_core::errors::AppError;
+
+    #[test]
+    fn thirty_one_day_month_pays_full_month_at_full_attendance() {
+        assert_eq!(prorated_salary_minor(3_100_000, 62, 31).unwrap(), 3_100_000);
+    }
+
+    #[test]
+    fn half_day_attendance_is_paid_at_fifty_percent() {
+        assert_eq!(prorated_salary_minor(3_100_000, 1, 31).unwrap(), 50_000);
+        assert_eq!(prorated_salary_minor(3_100_000, 31, 31).unwrap(), 1_550_000);
+    }
+
+    #[test]
+    fn thirty_one_days_and_half_day_units_are_exact() {
+        assert_eq!(prorated_salary_minor(31_000, 31, 31).unwrap(), 15_500);
+        assert_eq!(prorated_salary_minor(31_000, 62, 31).unwrap(), 31_000);
+    }
+
+    #[test]
+    fn invalid_proration_inputs_are_rejected() {
+        assert!(matches!(prorated_salary_minor(-1, 2, 31), Err(AppError::Validation(_))));
+        assert!(matches!(prorated_salary_minor(1_000, -1, 31), Err(AppError::Validation(_))));
+        assert!(matches!(prorated_salary_minor(1_000, 2, 0), Err(AppError::Validation(_))));
+    }
+
+    #[test]
+    fn proration_rejects_results_outside_i64() {
+        assert!(matches!(
+            prorated_salary_minor(i64::MAX, i32::MAX, 1),
+            Err(AppError::Validation(_))
+        ));
+    }
+}
+
