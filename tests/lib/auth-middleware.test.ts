@@ -28,6 +28,8 @@ const legacyUser = {
   name: "Test User",
   role: "USER",
   avatar: null,
+  status: "ACTIVE",
+  authVersion: 0,
 };
 
 const canonicalUser = {
@@ -58,6 +60,7 @@ describe("legacy route canonical identity enforcement", () => {
       userId: "legacy-cuid",
       email: "user@example.com",
       role: "USER",
+      tokenVersion: 0,
     });
     vi.mocked(db.user.findUnique).mockResolvedValue(legacyUser as never);
   });
@@ -98,7 +101,7 @@ describe("legacy route canonical identity enforcement", () => {
     expect(await getAuthenticatedUser(request())).toEqual(legacyUser);
     expect(db.user.findUnique).toHaveBeenCalledWith({
       where: { id: "legacy-cuid" },
-      select: { id: true, email: true, name: true, role: true, avatar: true },
+      select: { id: true, email: true, name: true, role: true, avatar: true, status: true, authVersion: true },
     });
   });
 });
