@@ -1016,7 +1016,6 @@ pub async fn reverse_claim(
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
-
     let mut tx = state.pool.begin().await?;
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
@@ -1025,10 +1024,22 @@ pub async fn reverse_claim(
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
     for line in &lines {
-        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            line.cost_center_id,
+        )
+        .await?;
     }
     for deduction in &deductions {
-        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            deduction.cost_center_id,
+        )
+        .await?;
     }
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("only posted claims can be reversed".into()));
@@ -1037,10 +1048,72 @@ pub async fn reverse_claim(
         return Err(AppError::Conflict("claim has payments; reverse payments first".into()));
     }
 
+    // Reverse each retention release first. Reversing the original claim
+    // journal before its later release journals would leave retention payable
+    // and contractor payable out of sequence.
+    #[derive(sqlx::FromRow)]
+    struct RetentionReleaseToReverse {
+        id: Uuid,
+        amount_minor: i64,
+        journal_id: Option<Uuid>,
+    }
+    let releases = sqlx::query_as::<_, RetentionReleaseToReverse>(
+        r#"
+        SELECT id, amount_minor, journal_id
+        FROM contractors.retention_release
+        WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
+        ORDER BY release_date ASC, id ASC
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let released_total = checked_sum_minor(
+        releases.iter().map(|release| release.amount_minor),
+        "retention release total",
+    )?;
+    if released_total != claim.retention_released_minor {
+        return Err(AppError::Conflict(
+            "claim retention release records do not reconcile with the claim balance".into(),
+        ));
+    }
+    for release in releases {
+        let release_journal_id = release
+            .journal_id
+            .ok_or_else(|| AppError::Conflict("retention release has no journal".into()))?;
+        let reversal = yl_accounting::posting::reverse(
+            &mut tx,
+            user.0.company_id,
+            user.0.user_id,
+            release_journal_id,
+            reversal_date,
+            &reason,
+        )
+        .await?;
+        let updated = sqlx::query(
+            r#"
+            UPDATE contractors.retention_release
+            SET reversed_at = now(), reversal_journal_id = $1
+            WHERE company_id = $2 AND id = $3 AND reversed_at IS NULL
+            "#,
+        )
+        .bind(reversal.entry.id)
+        .bind(user.0.company_id)
+        .bind(release.id)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AppError::Conflict(
+                "retention release changed while the claim was being reversed".into(),
+            ));
+        }
+    }
+
     let journal_id = claim
         .journal_id
         .ok_or_else(|| AppError::Conflict("claim has no journal".into()))?;
-
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -1051,45 +1124,73 @@ pub async fn reverse_claim(
     )
     .await?;
 
-    // Undo advance recoveries recorded against this claim.
+    // Restore advances and retain the recovery rows as an audit trail.
     #[derive(sqlx::FromRow)]
     struct RecoveryRow {
         advance_id: Uuid,
         amount_minor: i64,
     }
     let recoveries = sqlx::query_as::<_, RecoveryRow>(
-        "SELECT advance_id, amount_minor FROM contractors.claim_advance_recovery WHERE claim_id = $1",
+        r#"
+        SELECT advance_id, amount_minor
+        FROM contractors.claim_advance_recovery
+        WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
+        ORDER BY advance_id
+        FOR UPDATE
+        "#,
     )
+    .bind(user.0.company_id)
     .bind(claim.id)
     .fetch_all(&mut *tx)
     .await?;
-    for rec in recoveries {
-        let aid = rec.advance_id;
-        let amt = rec.amount_minor;
-        sqlx::query(
-            "UPDATE contractors.contractor_advance SET recovered_minor = GREATEST(0, recovered_minor - $1) WHERE id = $2 AND company_id = $3 AND project_id = $4",
+    for recovery in &recoveries {
+        let updated = sqlx::query(
+            r#"
+            UPDATE contractors.contractor_advance
+            SET recovered_minor = recovered_minor - $1,
+                status = CASE
+                    WHEN recovered_minor - $1 = 0 THEN 'OPEN'
+                    ELSE 'PARTIALLY_RECOVERED'
+                END,
+                version = version + 1
+            WHERE id = $2
+              AND company_id = $3
+              AND project_id = $4
+              AND recovered_minor >= $1
+            "#,
         )
-        .bind(amt)
-        .bind(aid)
+        .bind(recovery.amount_minor)
+        .bind(recovery.advance_id)
         .bind(user.0.company_id)
         .bind(claim.project_id)
         .execute(&mut *tx)
         .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AppError::Conflict(
+                "contractor advance recovery cannot be reconciled during claim reversal".into(),
+            ));
+        }
     }
     sqlx::query(
-        "DELETE FROM contractors.claim_advance_recovery WHERE claim_id = $1",
+        r#"
+        UPDATE contractors.claim_advance_recovery
+        SET reversed_at = now()
+        WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
+        "#,
     )
+    .bind(user.0.company_id)
     .bind(claim.id)
     .execute(&mut *tx)
     .await?;
 
-    let claim = sqlx::query_as::<_, Claim>(
+    let reversed_claim = sqlx::query_as::<_, Claim>(
         r#"
         UPDATE contractors.claim
         SET status = 'REVERSED', gross_minor = 0, retention_minor = 0,
-            advance_recovery_minor = 0, deductions_minor = 0, net_minor = 0,
+            retention_released_minor = 0, advance_recovery_minor = 0,
+            deductions_minor = 0, net_minor = 0,
             updated_at = now(), version = version + 1
-        WHERE company_id = $1 AND id = $2
+        WHERE company_id = $1 AND id = $2 AND status = 'POSTED'
         RETURNING *
         "#,
     )
@@ -1099,7 +1200,7 @@ pub async fn reverse_claim(
     .await?;
 
     tx.commit().await?;
-    Ok(Json(claim))
+    Ok(Json(reversed_claim))
 }
 
 impl CreateClaim {
