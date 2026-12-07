@@ -187,6 +187,38 @@ pub async fn reconcile_salary_payable(
     })
 }
 
+/// Reconcile outstanding employee loans (debit-balance receivable) to the EmployeeLoan GL account.
+pub async fn reconcile_employee_loans(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+) -> AppResult<SubledgerReconciliationLine> {
+    let account = resolve_role(conn, company_id, AccountRole::EmployeeLoan).await?;
+    let gl = account_balance(conn, company_id, account.id).await?;
+    // PAID loans remain in the subledger at zero; cancelled/reversed loans are excluded.
+    let subledger: i64 = sqlx::query_scalar::<_, i64>(
+        r#"
+        SELECT COALESCE(SUM(balance_minor), 0)::bigint
+        FROM payroll.employee_loan
+        WHERE company_id = $1 AND status IN ('ACTIVE', 'PAID')
+        "#,
+    )
+    .bind(company_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let signed_gl = gl * sign_for(AccountRole::EmployeeLoan);
+    let difference = subledger - signed_gl;
+    Ok(SubledgerReconciliationLine {
+        subledger: "employee_loans".to_string(),
+        subledger_name: "Employee loans receivable".to_string(),
+        gl_account_code: account.code,
+        gl_account_name: account.name,
+        gl_balance_minor: gl,
+        subledger_balance_minor: subledger,
+        difference_minor: difference,
+        reconciled: difference == 0,
+    })
+}
+
 pub async fn reconcile_advances(
     conn: &mut PgConnection,
     company_id: Uuid,
@@ -319,6 +351,7 @@ pub async fn full_reconciliation(
     lines.push(reconcile_contractor_payable(conn, company_id).await?);
     lines.push(reconcile_retention_payable(conn, company_id).await?);
     lines.push(reconcile_salary_payable(conn, company_id).await?);
+    lines.push(reconcile_employee_loans(conn, company_id).await?);
     lines.extend(reconcile_advances(conn, company_id).await?);
     lines.extend(reconcile_wallets(conn, company_id).await?);
 
