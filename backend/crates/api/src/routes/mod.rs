@@ -185,6 +185,10 @@ pub fn router() -> Router<AppState> {
         .route("/payroll/attendance/{id}/reject", post(payroll::reject_attendance_record))
         // Payroll
         .route(
+            "/payroll/advances",
+            get(payroll::list_employee_advances).post(payroll::create_employee_advance),
+        )
+        .route(
             "/payroll/employees",
             get(payroll::list_employees).post(payroll::create_employee),
         )
