@@ -12,11 +12,14 @@ import {
   writeFileSync,
   copyFileSync,
   rmSync,
+  chmodSync,
+  mkdtempSync,
+  realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
-import { createHash } from "node:crypto";
-import { basename, join, resolve } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import Database from "better-sqlite3";
 
 /**
@@ -43,13 +46,6 @@ export interface BackupSource {
   snapshotTo(destPath: string): Promise<void>;
   close(): void;
 }
-
-const KNOWN_TABLES = [
-  "User", "Employee", "Contractor", "Expense", "Timesheet", "FuelUsage",
-  "Machinery", "MachineryRate", "CashTransaction", "Transfer", "Asset",
-  "AssetLog", "FuelTransaction", "MaintenanceRecord", "Attendance",
-  "RecordAccess", "Permission", "RolePermission", "UserPermission", "AuditLog",
-];
 
 export interface VerifyReport {
   ok: boolean;
@@ -108,10 +104,14 @@ export function retention(): {
   weekly: number;
   monthly: number;
 } {
+  const positiveInteger = (value: string | undefined, fallback: number) => {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+  };
   return {
-    daily: Number(process.env.BACKUP_RETENTION_DAILY ?? 7),
-    weekly: Number(process.env.BACKUP_RETENTION_WEEKLY ?? 4),
-    monthly: Number(process.env.BACKUP_RETENTION_MONTHLY ?? 6),
+    daily: positiveInteger(process.env.BACKUP_RETENTION_DAILY, 7),
+    weekly: positiveInteger(process.env.BACKUP_RETENTION_WEEKLY, 4),
+    monthly: positiveInteger(process.env.BACKUP_RETENTION_MONTHLY, 6),
   };
 }
 
@@ -234,18 +234,19 @@ export async function verifyDatabase(dbPath: string): Promise<VerifyReport> {
     report.foreignKeyCheck = fk.length === 0 ? "ok" : "fail";
     report.foreignKeyErrors = fk;
 
-    for (const t of KNOWN_TABLES) {
-      const exists = conn
-        .prepare(
-          "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
-        )
-        .get(t);
-      if (exists) {
-        const c = conn.prepare(`SELECT COUNT(*) AS n FROM "${t}"`).get() as {
-          n: number;
-        };
-        report.rowCounts[t] = c.n;
-      }
+    // Discover every application table so newer Prisma models are included
+    // automatically instead of relying on a stale hardcoded allowlist.
+    const tables = conn
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+      )
+      .all() as { name: string }[];
+    for (const table of tables) {
+      const quoted = table.name.replace(/"/g, '""');
+      const row = conn.prepare(`SELECT COUNT(*) AS n FROM "${quoted}"`).get() as {
+        n: number;
+      };
+      report.rowCounts[table.name] = row.n;
     }
 
     report.ok =
@@ -276,19 +277,12 @@ function timestamp(): string {
     .replace("Z", "");
 }
 
-function gzipBuffer(buf: Buffer): Promise<Buffer> {
-  return new Promise((resolvePromise, reject) => {
-    const chunks: Buffer[] = [];
-    const gz = createGzip({ level: 9 });
-    gz.on("data", (c) => chunks.push(c as Buffer));
-    gz.on("end", () => resolvePromise(Buffer.concat(chunks)));
-    gz.on("error", reject);
-    gz.end(buf);
-  });
-}
-
-function sha256(buf: Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
+async function sha256File(filePath: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest("hex");
 }
 
 function manifestPathFor(gzPath: string): string {
