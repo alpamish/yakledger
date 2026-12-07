@@ -123,15 +123,17 @@ export async function getStatement(
     }),
   ]);
 
+  const rawBalance = await recomputeBalance(contractorId);
+  const balance = adjustContractorReceivable(rawBalance);
   return {
     data: entries as StatementRow[],
     total,
     page,
     pageSize,
     totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    balance: adjustContractorReceivable(await recomputeBalance(contractorId)),
-    rawBalance: await recomputeBalance(contractorId),
-    receivableAdjustment: round2((await recomputeBalance(contractorId)) - adjustContractorReceivable(await recomputeBalance(contractorId))),
+    balance,
+    rawBalance,
+    receivableAdjustment: round2(rawBalance - balance),
   };
 }
 
