@@ -74,7 +74,7 @@ The suite uses the isolated PostgreSQL test database configured by Rust CI.
 
 ## Boundary
 
-This completes the refresh-token rotation work only. Phase 1B.5 project-scope route enforcement and its cross-project/cross-company database regression coverage remain open. Phase 1B as a whole is not closed. The branch `main-branch` remains untouched.
+This completes the refresh-token rotation checkpoint. Phase 1B.5 project-scope route enforcement and database regression coverage are also closed under their documented fail-closed policy. Phase 1B as a whole is closed in the consolidated closure report. The branch `main-branch` remains untouched.
 
 
 
