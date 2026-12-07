@@ -20,11 +20,10 @@ const loginSchema = z.object({
  * forwards those `Set-Cookie` headers to the browser so JavaScript never
  * sees the session tokens.
  *
- * During the transition the BFF also mints a short-lived legacy JWT and
- * returns it in `data.token` (and sets the `auth_token` cookie) so existing
- * client services that still call the legacy Next.js `/api/*` routes keep
- * working. Once every service is migrated to the Rust backend, the legacy
- * token flow can be removed.
+ * During the transition the BFF may mint a short-lived legacy JWT, but it is
+ * kept only in an HttpOnly cookie. It is never returned in JSON or exposed to
+ * browser JavaScript. Legacy routes additionally validate the live Rust
+ * session and explicit identity mapping.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -86,7 +85,11 @@ export async function POST(request: NextRequest) {
       : null;
 
     const legacyRoleMatches = Boolean(
-      legacyUser && legacyUser.status === "ACTIVE" && rustBody.role_code && legacyUser.role === rustBody.role_code
+      legacyUser &&
+      legacyUser.status === "ACTIVE" &&
+      rustBody.role_code &&
+      legacyUser.role === rustBody.role_code &&
+      legacyUser.email.toLowerCase() === rustBody.email.toLowerCase()
     );
     const compatibleLegacyUser = legacyRoleMatches ? legacyUser : null;
     const legacyToken = compatibleLegacyUser
@@ -101,7 +104,6 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({
       success: true,
       data: {
-        ...(legacyToken ? { token: legacyToken } : {}),
         legacy_compatibility: Boolean(compatibleLegacyUser),
         user: {
           id: compatibleLegacyUser?.id ?? rustBody.user_id,
