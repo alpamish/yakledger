@@ -382,11 +382,24 @@ export const expensesApi = {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_BASE}/expenses/upload`, {
+    let response = await fetch(`${API_BASE}/expenses/upload`, {
       method: "POST",
       headers,
       body: formData,
     });
+
+    if (response.status === 401) {
+      const refreshed = await refreshSession();
+      if (refreshed.ok) {
+        if (refreshed.token) headers.Authorization = `Bearer ${refreshed.token}`;
+        else delete headers.Authorization;
+        response = await fetch(`${API_BASE}/expenses/upload`, {
+          method: "POST",
+          headers,
+          body: formData,
+        });
+      }
+    }
 
     if (response.status === 401) {
       clearToken();
