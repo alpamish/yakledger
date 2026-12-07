@@ -65,6 +65,26 @@ fn sign_for(role: AccountRole) -> i64 {
     }
 }
 
+fn signed_gl_balance(gl: i64, role: AccountRole) -> AppResult<i64> {
+    if sign_for(role) < 0 {
+        gl.checked_neg().ok_or_else(|| {
+            yl_core::errors::AppError::Validation(
+                "GL balance exceeds supported money range during reconciliation".into(),
+            )
+        })
+    } else {
+        Ok(gl)
+    }
+}
+
+fn reconciliation_difference(subledger: i64, signed_gl: i64) -> AppResult<i64> {
+    subledger.checked_sub(signed_gl).ok_or_else(|| {
+        yl_core::errors::AppError::Validation(
+            "reconciliation difference exceeds supported money range".into(),
+        )
+    })
+}
+
 pub async fn reconcile_supplier_payable(
     conn: &mut PgConnection,
     company_id: Uuid,
@@ -81,8 +101,8 @@ pub async fn reconcile_supplier_payable(
     .bind(company_id)
     .fetch_one(&mut *conn)
     .await?;
-    let signed_gl = gl * sign_for(AccountRole::AccountsPayableSupplier);
-    let difference = subledger - signed_gl;
+    let signed_gl = signed_gl_balance(gl, AccountRole::AccountsPayableSupplier)?;
+    let difference = reconciliation_difference(subledger, signed_gl)?;
     Ok(SubledgerReconciliationLine {
         subledger: "supplier_payable".to_string(),
         subledger_name: "Supplier payables".to_string(),
@@ -112,8 +132,8 @@ pub async fn reconcile_contractor_payable(
     .bind(company_id)
     .fetch_one(&mut *conn)
     .await?;
-    let signed_gl = gl * sign_for(AccountRole::AccountsPayableContractor);
-    let difference = subledger - signed_gl;
+    let signed_gl = signed_gl_balance(gl, AccountRole::AccountsPayableContractor)?;
+    let difference = reconciliation_difference(subledger, signed_gl)?;
     Ok(SubledgerReconciliationLine {
         subledger: "contractor_payable".to_string(),
         subledger_name: "Contractor payables".to_string(),
@@ -143,8 +163,8 @@ pub async fn reconcile_retention_payable(
     .bind(company_id)
     .fetch_one(&mut *conn)
     .await?;
-    let signed_gl = gl * sign_for(AccountRole::RetentionPayable);
-    let difference = subledger - signed_gl;
+    let signed_gl = signed_gl_balance(gl, AccountRole::RetentionPayable)?;
+    let difference = reconciliation_difference(subledger, signed_gl)?;
     Ok(SubledgerReconciliationLine {
         subledger: "retention_payable".to_string(),
         subledger_name: "Retention payables".to_string(),
@@ -173,8 +193,8 @@ pub async fn reconcile_salary_payable(
     .bind(company_id)
     .fetch_one(&mut *conn)
     .await?;
-    let signed_gl = gl * sign_for(AccountRole::SalaryPayable);
-    let difference = subledger - signed_gl;
+    let signed_gl = signed_gl_balance(gl, AccountRole::SalaryPayable)?;
+    let difference = reconciliation_difference(subledger, signed_gl)?;
     Ok(SubledgerReconciliationLine {
         subledger: "salary_payable".to_string(),
         subledger_name: "Salary payables".to_string(),
@@ -205,8 +225,8 @@ pub async fn reconcile_employee_loans(
     .bind(company_id)
     .fetch_one(&mut *conn)
     .await?;
-    let signed_gl = gl * sign_for(AccountRole::EmployeeLoan);
-    let difference = subledger - signed_gl;
+    let signed_gl = signed_gl_balance(gl, AccountRole::EmployeeLoan)?;
+    let difference = reconciliation_difference(subledger, signed_gl)?;
     Ok(SubledgerReconciliationLine {
         subledger: "employee_loans".to_string(),
         subledger_name: "Employee loans receivable".to_string(),
@@ -240,7 +260,7 @@ pub async fn reconcile_advances(
         .bind(company_id)
         .fetch_one(&mut *conn)
         .await?;
-        let signed_gl = gl * sign_for(AccountRole::ContractorAdvance);
+        let signed_gl = signed_gl_balance(gl, AccountRole::ContractorAdvance)?;
         lines.push(SubledgerReconciliationLine {
             subledger: "contractor_advance".to_string(),
             subledger_name: "Contractor advances".to_string(),
@@ -248,7 +268,7 @@ pub async fn reconcile_advances(
             gl_account_name: account.name.clone(),
             gl_balance_minor: gl,
             subledger_balance_minor: subledger,
-            difference_minor: subledger - signed_gl,
+            difference_minor: reconciliation_difference(subledger, signed_gl)?,
             reconciled: subledger == signed_gl,
         });
     }
@@ -268,7 +288,7 @@ pub async fn reconcile_advances(
         .bind(company_id)
         .fetch_one(&mut *conn)
         .await?;
-        let signed_gl = gl * sign_for(AccountRole::EmployeeAdvance);
+        let signed_gl = signed_gl_balance(gl, AccountRole::EmployeeAdvance)?;
         lines.push(SubledgerReconciliationLine {
             subledger: "employee_advance".to_string(),
             subledger_name: "Employee advances".to_string(),
@@ -276,7 +296,7 @@ pub async fn reconcile_advances(
             gl_account_name: account.name.clone(),
             gl_balance_minor: gl,
             subledger_balance_minor: subledger,
-            difference_minor: subledger - signed_gl,
+            difference_minor: reconciliation_difference(subledger, signed_gl)?,
             reconciled: subledger == signed_gl,
         });
     }
@@ -314,8 +334,8 @@ pub async fn reconcile_wallets(
         // custodial asset is a debit balance, for a personal liability a credit
         // balance. Compare signed like-for-like using the GL account type.
         let is_liability = w.wallet_type == "PERSONAL";
-        let signed_gl = if is_liability { -gl } else { gl };
-        let difference = w.subledger_balance_minor - signed_gl;
+        let signed_gl = if is_liability { gl.checked_neg().ok_or_else(|| yl_core::errors::AppError::Validation("wallet GL balance exceeds supported money range".into()))? } else { gl };
+        let difference = reconciliation_difference(w.subledger_balance_minor, signed_gl)?;
         lines.push(SubledgerReconciliationLine {
             subledger: format!("wallet_{}", w.id),
             subledger_name: format!("Wallet — {}", w.name),
@@ -394,5 +414,19 @@ impl SubledgerReconciliationReport {
             let _ = wtr.flush();
         } // wtr dropped here, releasing the borrow on buf
         String::from_utf8(buf).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod arithmetic_tests {
+    use super::{reconciliation_difference, signed_gl_balance};
+    use yl_core::account_role::AccountRole;
+
+    #[test]
+    fn reconciliation_arithmetic_rejects_overflow() {
+        assert_eq!(signed_gl_balance(-100, AccountRole::SalaryPayable).unwrap(), 100);
+        assert!(signed_gl_balance(i64::MIN, AccountRole::SalaryPayable).is_err());
+        assert!(reconciliation_difference(i64::MAX, -1).is_err());
+        assert!(reconciliation_difference(i64::MIN, 1).is_err());
     }
 }
