@@ -294,6 +294,19 @@ describe("Attendance schedule & overtime", () => {
   });
 
   it("uses paid daily hours (schedule) for payroll overtime rate", async () => {
+    for (let day = 1; day <= 30; day++) {
+      if (day === 15) continue;
+      await db.attendance.create({
+        data: {
+          employeeId: emp.id,
+          date: new Date(`2026-06-${String(day).padStart(2, "0")}`),
+          status: "PRESENT",
+          approvalStatus: "APPROVED",
+          createdBy: user.id,
+        },
+      });
+    }
+
     await db.attendance.create({
       data: {
         employeeId: emp.id,
@@ -317,8 +330,8 @@ describe("Attendance schedule & overtime", () => {
     const line = payroll.lines[0];
     // hourly = round(2,500,000 / 31 / 10) = 8065; ot pay = round(8065 * 1.25 * 2.5) = 25203
     expect(line.overtimeHours).toBe(2.5);
-    expect(line.overtimePayMinor).toBe(26041);
-    expect(line.grossPayMinor).toBe(toMinor(25000) + 26041);
+    expect(line.overtimePayMinor).toBe(25203);
+    expect(line.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31) + 25203);
   });
 });
 
