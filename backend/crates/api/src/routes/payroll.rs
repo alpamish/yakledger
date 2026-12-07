@@ -207,7 +207,7 @@ pub async fn create_employee(
     user: CurrentUser,
     Json(payload): Json<CreateEmployee>,
 ) -> AppResult<(StatusCode, Json<Employee>)> {
-    require(&user.0, "payroll:manage")?;
+    require(&user.0, "employees:create")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -268,7 +268,7 @@ pub async fn list_employees(
     user: CurrentUser,
     Query(query): Query<crate::routes::contractors::ContractorQuery>,
 ) -> AppResult<Json<Vec<Employee>>> {
-    require(&user.0, "payroll:view")?;
+    require(&user.0, "employees:view")?;
 
     require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
@@ -291,7 +291,7 @@ pub async fn get_employee(
     user: CurrentUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Employee>> {
-    require(&user.0, "payroll:view")?;
+    require(&user.0, "employees:view")?;
 
     require_company_wide_project_scope(&user.0)?;
     let row = sqlx::query_as::<_, Employee>(
@@ -312,7 +312,7 @@ pub async fn create_payroll_run(
     user: CurrentUser,
     Json(payload): Json<CreatePayrollRun>,
 ) -> AppResult<(StatusCode, Json<PayrollRun>)> {
-    require(&user.0, "payroll:manage")?;
+    require(&user.0, "employees:payroll:manage")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -447,7 +447,7 @@ pub async fn generate_payroll_run(
     user: CurrentUser,
     Json(payload): Json<GeneratePayrollRun>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "payroll:manage")?;
+    require(&user.0, "employees:payroll:manage")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -705,7 +705,7 @@ pub async fn list_payroll_runs(
     user: CurrentUser,
     Query(query): Query<PayrollRunListQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "payroll:view")?;
+    require(&user.0, "employees:payroll:view")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -782,7 +782,7 @@ pub async fn patch_payroll_line(
     Path((run_id, line_id)): Path<(Uuid, Uuid)>,
     Json(payload): Json<PatchPayrollLine>,
 ) -> AppResult<Json<PayrollLine>> {
-    require(&user.0, "payroll:manage")?;
+    require(&user.0, "employees:payroll:manage")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -910,7 +910,7 @@ pub async fn get_payroll_summary(
     State(state): State<AppState>,
     user: CurrentUser,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "payroll:view")?;
+    require(&user.0, "employees:payroll:view")?;
 
     require_company_wide_project_scope(&user.0)?;
     let (outstanding, unpaid): (i64, i64) = sqlx::query_as::<_, (i64, i64)>(
@@ -935,7 +935,7 @@ pub async fn get_payroll_run(
     user: CurrentUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "payroll:view")?;
+    require(&user.0, "employees:payroll:view")?;
 
     require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
@@ -973,7 +973,7 @@ pub async fn approve_payroll_run(
     Path(id): Path<Uuid>,
     Json(_payload): Json<PayrollAction>,
 ) -> AppResult<Json<PayrollRun>> {
-    require(&user.0, "payroll.run.approve")?;
+    require(&user.0, "employees:payroll:approve")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -1017,7 +1017,7 @@ pub async fn post_payroll_run(
     Path(id): Path<Uuid>,
     Json(payload): Json<PayrollAction>,
 ) -> AppResult<Json<PayrollRun>> {
-    require(&user.0, "payroll.payment.post")?;
+    require(&user.0, "employees:payroll:post")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -1171,7 +1171,7 @@ pub async fn reverse_payroll_run(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<PayrollRun>> {
-    require(&user.0, "payroll.payment.post")?;
+    require(&user.0, "employees:payroll:reverse")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -1232,7 +1232,7 @@ pub async fn pay_payroll(
     user: CurrentUser,
     Json(payload): Json<PayPayroll>,
 ) -> AppResult<(StatusCode, Json<PayrollPayment>)> {
-    require(&user.0, "payroll.payment.post")?;
+    require(&user.0, "employees:payroll:payment:create")?;
 
     require_company_wide_project_scope(&user.0)?;
 
@@ -1535,7 +1535,7 @@ pub async fn list_payroll_payments(
     user: CurrentUser,
     Query(query): Query<crate::routes::contractors::ContractorQuery>,
 ) -> AppResult<Json<Vec<PayrollPayment>>> {
-    require(&user.0, "payroll:view")?;
+    require(&user.0, "employees:payroll:view")?;
 
     require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
