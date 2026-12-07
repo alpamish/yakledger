@@ -36,7 +36,7 @@ interface ExpenseStore {
   error: string | null;
 
   // Auth actions
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, companyCode?: string) => Promise<void>;
   register: (email: string, name: string, password: string) => Promise<void>;
   logout: () => void;
   checkAuth: () => Promise<void>;
@@ -109,10 +109,10 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
 
   // ─── Auth actions ──────────────────────────────────────────────
 
-  login: async (email: string, password: string) => {
+  login: async (email: string, password: string, companyCode?: string) => {
     set({ isLoadingAuth: true, error: null });
     try {
-      const response = await authApi.login({ email, password });
+      const response = await authApi.login({ email, password, ...(companyCode ? { company_code: companyCode } : {}) });
       if (response.data) {
         const token = response.data.token ?? null;
         if (token) setToken(token);
