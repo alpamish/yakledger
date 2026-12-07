@@ -844,41 +844,99 @@ pub async fn release_retention(
 ) -> AppResult<Json<Claim>> {
     require(&user.0, "contractors:claims:approve")?;
 
-    let date = payload.release_date.unwrap_or_else(|| Utc::now().date_naive());
-    let currency = Currency::AFN;
-    let amount = MoneyMinor(payload.amount_minor);
-
-    if amount.is_zero() || amount.0 < 0 {
+    let idempotency_key = payload.idempotency_key.trim();
+    if idempotency_key.is_empty() || idempotency_key.len() > 128 {
+        return Err(AppError::Validation(
+            "idempotency_key must contain between 1 and 128 characters".into(),
+        ));
+    }
+    if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
     }
 
+    let date = payload.release_date.unwrap_or_else(|| Utc::now().date_naive());
+    let amount = MoneyMinor(payload.amount_minor);
     let mut tx = state.pool.begin().await?;
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
     require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
+
+    #[derive(sqlx::FromRow)]
+    struct ExistingRelease {
+        amount_minor: i64,
+        release_date: NaiveDate,
+        reason: Option<String>,
+    }
+    if let Some(existing) = sqlx::query_as::<_, ExistingRelease>(
+        r#"
+        SELECT amount_minor, release_date, reason
+        FROM contractors.retention_release
+        WHERE company_id = $1 AND claim_id = $2 AND idempotency_key = $3
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .bind(idempotency_key)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        if existing.amount_minor != amount.0
+            || payload.release_date.is_some_and(|requested| requested != existing.release_date)
+            || payload.reason.as_ref().is_some_and(|reason| Some(reason.as_str()) != existing.reason.as_deref())
+        {
+            return Err(AppError::IdempotencyMismatch);
+        }
+        let current = claim_by_id(&mut tx, user.0.company_id, claim.id).await?;
+        tx.commit().await?;
+        return Ok(Json(current));
+    }
+
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
     for line in &lines {
-        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            line.cost_center_id,
+        )
+        .await?;
     }
     for deduction in &deductions {
-        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            deduction.cost_center_id,
+        )
+        .await?;
     }
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("claim must be posted before retention release".into()));
     }
-    let held = claim.retention_minor - claim.retention_released_minor;
+    let held = claim
+        .retention_minor
+        .checked_sub(claim.retention_released_minor)
+        .ok_or_else(|| AppError::Conflict("claim retention balance is inconsistent".into()))?;
+    if held < 0 {
+        return Err(AppError::Conflict("claim retention balance is negative".into()));
+    }
     if amount.0 > held {
         return Err(AppError::Validation("release amount exceeds retained amount".into()));
     }
 
     let contractor = fetch_contractor(&mut tx, user.0.company_id, claim.contractor_id).await?;
-
-    // Dr retention payable / Cr contractor payable (design doc 6.6 first form).
-    let ap_account = yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::AccountsPayableContractor).await?;
+    let ap_account = yl_accounting::accounts::resolve_role(
+        &mut tx,
+        user.0.company_id,
+        AccountRole::AccountsPayableContractor,
+    )
+    .await?;
     let dims = (Some(claim.project_id), claim.cost_center_id);
     let contractor_party = PartyRef::Contractor(contractor.id);
+    let release_id = Uuid::now_v7();
 
     let lines = vec![
         JournalLineCommand::credit(AccountRole::RetentionPayable, amount)
@@ -896,10 +954,11 @@ pub async fn release_retention(
         journal_type: JournalType::Retention,
         posting_date: date,
         source_type: "RETENTION_RELEASE".to_string(),
-        source_id: claim.id,
+        // Each partial release is a separate source document.
+        source_id: release_id,
         reversal_of_id: None,
         description: format!("Retention release for claim {}", claim.claim_no),
-        currency,
+        currency: Currency::AFN,
         lines,
     };
 
@@ -908,36 +967,43 @@ pub async fn release_retention(
     sqlx::query(
         r#"
         INSERT INTO contractors.retention_release
-            (company_id, claim_id, release_date, amount_minor, journal_id, created_by)
-        VALUES ($1, $2, $3, $4, $5, $6)
+            (id, company_id, claim_id, release_date, amount_minor, journal_id,
+             reason, idempotency_key, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
+    .bind(release_id)
     .bind(user.0.company_id)
     .bind(claim.id)
     .bind(date)
     .bind(amount.0)
     .bind(journal.entry.id)
+    .bind(&payload.reason)
+    .bind(idempotency_key)
     .bind(user.0.user_id)
     .execute(&mut *tx)
     .await?;
 
-    let claim = sqlx::query_as::<_, Claim>(
+    let updated = sqlx::query_as::<_, Claim>(
         r#"
         UPDATE contractors.claim
         SET retention_released_minor = retention_released_minor + $2,
             updated_at = now(), version = version + 1
         WHERE company_id = $1 AND id = $3
+          AND status = 'POSTED'
+          AND retention_released_minor <= retention_minor - $2
         RETURNING *
         "#,
     )
     .bind(user.0.company_id)
     .bind(amount.0)
     .bind(claim.id)
-    .fetch_one(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("claim retention balance changed during release".into()))?;
 
     tx.commit().await?;
-    Ok(Json(claim))
+    Ok(Json(updated))
 }
 
 pub async fn reverse_claim(
