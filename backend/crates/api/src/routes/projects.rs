@@ -422,6 +422,7 @@ pub async fn upsert_project_member(
     .bind(payload.user_id)
     .fetch_optional(&mut *tx)
     .await?;
+    let was_existing = previous_role.is_some();
 
     sqlx::query(
         r#"
@@ -474,7 +475,7 @@ pub async fn upsert_project_member(
     .await?;
 
     tx.commit().await?;
-    let status = if previous_role.is_some() { StatusCode::OK } else { StatusCode::CREATED };
+    let status = if was_existing { StatusCode::OK } else { StatusCode::CREATED };
     Ok((status, Json(member)))
 }
 
