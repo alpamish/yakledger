@@ -273,7 +273,7 @@ export async function verifyDatabase(dbPath: string): Promise<VerifyReport> {
 // ---------------------------------------------------------------------------
 
 function timestamp(): string {
-  // Local, filesystem-safe timestamp used in filenames.
+  // UTC, filesystem-safe timestamp used in filenames.
   return new Date()
     .toISOString()
     .replace(/[:.]/g, "-")
@@ -493,6 +493,9 @@ export async function rotateBackups(options: {
   take("weekly", cfg.weekly);
   take("daily", cfg.daily);
   take("other", cfg.daily);
+  // Always preserve the newest full archive even when its tier is configured
+  // to zero; latest.sqlite.gz is only a convenience pointer, not the sole copy.
+  if (backups[0]) keep.add(backups[0].name);
 
   const removed: string[] = [];
   for (const b of backups) {
@@ -564,6 +567,11 @@ export async function restoreBackup(
   // Verify manifest metadata before creating the guard backup or touching live data.
   const manifestPath = manifestPathFor(gzPath);
   if (!existsSync(manifestPath)) throw new Error("Backup manifest is missing.");
+  const manifestRealPath = realpathSync(manifestPath);
+  const manifestRelativePath = relative(backupRoot, manifestRealPath);
+  if (!manifestRelativePath || manifestRelativePath.startsWith("..") || isAbsolute(manifestRelativePath)) {
+    throw new Error("Backup manifest must remain inside the configured backup directory.");
+  }
   let manifest: BackupManifest;
   try {
     manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as BackupManifest;
@@ -649,6 +657,10 @@ export async function restoreBackup(
           throw new Error("Guard backup failed verification.");
         }
         installDatabaseFile(guardPath, liveDbPath);
+        const restoredGuardLive = await verifyDatabase(liveDbPath);
+        if (!restoredGuardLive.ok) {
+          throw new Error("Live database failed verification after guard rollback.");
+        }
         swapped = false;
         await options.afterSwap?.();
       } catch (rollbackError) {
