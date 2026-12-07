@@ -1,6 +1,6 @@
 # Phase 1B — Authentication, Authorization, and Project-Scope Security Closure
 
-**Status:** CLOSED — implementation and CI validation complete  
+**Status:** REOPENED — Rust API security is validated; active legacy API scope gate and frontend CI are pending  
 **Branch:** phase1b/auth-security-audit  
 **Validated branch head at closure:** a6d7ca7ed1f63c2baf7dfeb5479205f928a71ab7  
 **Application branch:** main-branch (untouched)  
@@ -8,9 +8,9 @@
 
 ## 1. Closure decision
 
-Phase 1B security implementation is complete for the documented policy. The Rust and frontend CI suites passed, including native PostgreSQL migrations and database-backed integration tests.
+The Rust API and identity/security checkpoints passed their integrated Rust and frontend CI suites. A final active-route audit then found that current frontend services still call legacy Next.js /api routes directly, while the BFF is separately mounted at /api/bff. The Prisma compatibility schema has no company_id/project_id on key financial models. Phase 1B is therefore reopened until the new production legacy-company/project-scope gate passes CI and the transitional boundary is documented accurately.
 
-This closure means:
+The earlier closure status is superseded by Phase 1B.11. The following Rust/BFF controls remain validated, but full-system project/company isolation is not yet certified. The following items are complete:
 - Authentication and session security findings in the Phase 1B audit were remediated.
 - Rust project-scope and company boundaries are enforced at route/query level or deliberately fail closed for company-wide modules.
 - Rust route permission codes align with the shared canonical permission catalogue.
@@ -35,6 +35,7 @@ This is not a production-readiness certification. Deployment prerequisites and r
 | 1B.8 Legacy/Rust identity boundary | Validated | Rust run [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322); frontend run [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) |
 | 1B.9 Canonical identity and permission bridge | Validated | Rust run [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322); frontend run [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) |
 | 1B.10 User lifecycle and legacy session boundary | Validated | Rust run [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322); frontend run [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) |
+| 1B.11 Active legacy API runtime/scope boundary | Pending CI | See PHASE_1B_11_ACTIVE_LEGACY_API_SCOPE_AND_RUNTIME_AUDIT.md |
 
 Detailed checkpoint reports:
 - PHASE_1B_2_JWT_SECRET_HARDENING.md
@@ -104,12 +105,14 @@ Frontend CI — run 47766751115 passed:
 - User role/status changes are audited; account disable revokes active Rust sessions and invalidates legacy token versions.
 
 ### Project and company boundaries
-- Project-scoped users see only authorized project records in expenses, journals, contracts, advances, claims, and project administration.
+- Rust project-scoped users see only authorized project records in expenses, journals, contracts, advances, claims, and project administration.
 - A multi-project journal is hidden as a whole if any line is outside scope.
 - Project-unassigned and cost-center-only records are not used to bypass project membership.
 - Project scope is always bounded by the authenticated company.
 - Reports, payments, wallets, payroll, procurement, inventory, and assets deliberately fail closed for project-scoped users until project-aware filtering is implemented.
-- Company-level reference metadata such as chart-of-accounts reads remains available; company-wide mutations and cost-center catalogue access are restricted as documented.
+- Company-level reference metadata such as chart-of-accounts reads remains available in Rust; company-wide mutations and cost-center catalogue access are restricted as documented.
+- The active legacy Next.js API uses creator/record-grant/admin scope, not Rust project membership. The Prisma compatibility schema is single-company and lacks company/project foreign keys on key financial models.
+- Phase 1B.11 adds a production gate requiring YL_LEGACY_COMPANY_ID to match the authenticated Rust company and projects_all=true. Until the frontend migrates to Rust BFF endpoints, project-scoped users are denied legacy API access.
 
 ## 5. Residual limitations and explicit boundaries
 
@@ -146,7 +149,7 @@ No production database, user record, secret, environment variable, or deployment
 
 ## 8. Phase 1C readiness
 
-Phase 1B is closed. The next planned phase is Phase 1C — Financial and Data Integrity. Its first checkpoint should be a focused audit of:
+The phase1c/financial-data-integrity branch was created as a preliminary audit branch, but no Phase 1C implementation should begin until Phase 1B.11 passes and the security closure is reissued. After that, the next planned phase is Phase 1C — Financial and Data Integrity. Its first checkpoint should be a focused audit of:
 - Contractor retention idempotency and concurrent settlement.
 - FIFO advance allocation and row locking.
 - Contractor receivable adjustment rule: below AFN 1,000 (including negative) adjusts to zero; AFN 1,000 or above remains unchanged.
@@ -155,4 +158,13 @@ Phase 1B is closed. The next planned phase is Phase 1C — Financial and Data In
 
 Inventory 2.0 remains separate and will receive its own design and implementation checkpoints after the financial-integrity audit is established.
 
-**Phase 1B closure recommendation: ACCEPTED.**
+**Phase 1B closure recommendation: DEFERRED pending Phase 1B.11 CI and final legacy-route boundary verification.**
+
+
+## 9. Reopen notice — Phase 1B.11
+
+The active legacy API audit found that Next.js business clients still use direct /api endpoints and do not inherit Rust project-scope filtering. The Prisma compatibility schema has no company_id/project_id columns on the principal legacy financial models. A production-only guard now requires a configured YL_LEGACY_COMPANY_ID and projects_all=true before any legacy route can authenticate. Project-scoped users must use Rust BFF endpoints.
+
+Checkpoint report: PHASE_1B_11_ACTIVE_LEGACY_API_SCOPE_AND_RUNTIME_AUDIT.md  
+Implementation commit: c8a4da9 (legacy company/project guard), 3cb547e (regression tests), 4144d47/e51814c (Rust contracts BFF prefix and tests).  
+Frontend CI for these changes is pending; do not mark Phase 1B closed until it passes.
