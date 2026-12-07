@@ -68,6 +68,8 @@ export async function POST(request: NextRequest) {
       email: string;
       company_id: string;
       legacy_user_id: string | null;
+      is_super_admin: boolean;
+      role_code: string | null;
     };
 
     // Forward the Rust HttpOnly cookies (yl_at, yl_rt).
@@ -83,11 +85,15 @@ export async function POST(request: NextRequest) {
         })
       : null;
 
-    const legacyToken = legacyUser
+    const legacyRoleMatches = Boolean(
+      legacyUser && rustBody.role_code && legacyUser.role === rustBody.role_code
+    );
+    const compatibleLegacyUser = legacyRoleMatches ? legacyUser : null;
+    const legacyToken = compatibleLegacyUser
       ? generateToken({
-          userId: legacyUser.id,
-          email: legacyUser.email,
-          role: legacyUser.role,
+          userId: compatibleLegacyUser.id,
+          email: compatibleLegacyUser.email,
+          role: compatibleLegacyUser.role,
         })
       : null;
 
@@ -95,13 +101,13 @@ export async function POST(request: NextRequest) {
       success: true,
       data: {
         ...(legacyToken ? { token: legacyToken } : {}),
-        legacy_compatibility: Boolean(legacyUser),
+        legacy_compatibility: Boolean(compatibleLegacyUser),
         user: {
-          id: legacyUser?.id ?? rustBody.user_id,
+          id: compatibleLegacyUser?.id ?? rustBody.user_id,
           rust_user_id: rustBody.user_id,
           email: rustBody.email,
-          name: legacyUser?.name ?? rustBody.email,
-          role: legacyUser?.role ?? "USER",
+          name: compatibleLegacyUser?.name ?? rustBody.email,
+          role: rustBody.is_super_admin ? "ADMIN" : rustBody.role_code ?? "USER",
         },
       },
       message: "Login successful",
