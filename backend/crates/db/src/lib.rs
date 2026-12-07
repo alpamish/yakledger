@@ -109,6 +109,10 @@ mod tests {
             .connect_with(admin_options)
             .await
             .expect("connect PostgreSQL maintenance database");
+        let backup_dir = std::env::temp_dir().join(format!(
+            "yakledger-pg-drill-{}-{suffix}",
+            std::process::id()
+        ));
 
         let create_sql = format!("CREATE DATABASE \"{source_db}\" TEMPLATE template0");
         sqlx::query(&create_sql)
@@ -152,10 +156,6 @@ mod tests {
             drill_url.push_str("dbname=");
             drill_url.push_str(&source_db);
 
-            let backup_dir = std::env::temp_dir().join(format!(
-                "yakledger-pg-drill-{}-{suffix}",
-                std::process::id()
-            ));
             fs::create_dir_all(&backup_dir)?;
             let backend_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let script = backend_root.join("scripts/db-restore-drill.sh");
@@ -172,11 +172,11 @@ mod tests {
                     String::from_utf8_lossy(&output.stderr)
                 );
             }
-            fs::remove_dir_all(&backup_dir)?;
             Ok(())
         }
         .await;
 
+        let _ = fs::remove_dir_all(&backup_dir);
         let drop_sql = format!("DROP DATABASE IF EXISTS \"{source_db}\" WITH (FORCE)");
         let drop_result = sqlx::query(&drop_sql).execute(&admin_pool).await;
         admin_pool.close().await;
