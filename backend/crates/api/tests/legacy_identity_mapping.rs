@@ -152,6 +152,7 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
             legacy_user_id: "not-authorized".to_string(),
             rust_user_id: target,
             legacy_role: "USER".to_string(),
+            permission_overrides: Vec::new(),
         }),
     ).await;
     assert!(matches!(non_admin, Err(AppError::Forbidden)));
@@ -163,6 +164,7 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
             legacy_user_id: "cross-company-target".to_string(),
             rust_user_id: other_company_target,
             legacy_role: "USER".to_string(),
+            permission_overrides: Vec::new(),
         }),
     ).await;
     assert!(matches!(cross_company, Err(AppError::NotFound(_))));
