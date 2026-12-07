@@ -218,6 +218,12 @@ pub struct AttendanceApproval {
     pub note: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ReviseAttendanceRecord {
+    pub status: String,
+    pub notes: Option<String>,
+}
+
 
 const ATTENDANCE_POLICY_VERSION: i32 = 1;
 const ATTENDANCE_HALF_DAY_UNITS: i32 = 2;
@@ -455,6 +461,48 @@ pub async fn list_attendance_records(
         .fetch_all(&state.pool)
         .await?;
     Ok(Json(rows))
+}
+
+pub async fn revise_rejected_attendance_record(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReviseAttendanceRecord>,
+) -> AppResult<Json<AttendanceRecord>> {
+    require(&user.0, "employees:payroll:manage")?;
+    require_company_wide_project_scope(&user.0)?;
+    let status = payload.status.trim().to_ascii_uppercase();
+    if !matches!(status.as_str(), "PRESENT" | "SICK" | "HALF_DAY" | "HOLIDAY" | "OFF_DAY" | "ABSENT" | "LEAVE") {
+        return Err(AppError::Validation("unsupported attendance status for policy version 1".into()));
+    }
+    let mut tx = state.pool.begin().await?;
+    let changed = sqlx::query(
+        r#"
+        UPDATE payroll.attendance_record
+        SET status = $1, notes = $2, approval_status = 'PENDING',
+            approved_by = NULL, approved_at = NULL, approval_note = NULL,
+            policy_version = $3, updated_at = now()
+        WHERE company_id = $4 AND id = $5 AND approval_status = 'REJECTED'
+        "#,
+    )
+    .bind(&status)
+    .bind(&payload.notes)
+    .bind(ATTENDANCE_POLICY_VERSION)
+    .bind(user.0.company_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(AppError::Conflict("only rejected attendance records can be revised".into()));
+    }
+    let sql = format!("{} WHERE ar.company_id = $1 AND ar.id = $2", attendance_record_select());
+    let record = sqlx::query_as::<_, AttendanceRecord>(&sql)
+        .bind(user.0.company_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(record))
 }
 
 pub async fn approve_attendance_record(
