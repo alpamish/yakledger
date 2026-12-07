@@ -5,7 +5,7 @@ use axum::{
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, Row};
 use uuid::Uuid;
 
 use crate::{
@@ -94,7 +94,7 @@ pub async fn update_company_user(
     .await?
     .ok_or_else(|| AppError::NotFound("company user".to_string()))?;
 
-    let target_is_super_admin: bool = sqlx::Row::try_get(&target, "is_super_admin")?;
+    let target_is_super_admin: bool = target.try_get("is_super_admin")?;
     if target_is_super_admin {
         return Err(AppError::Forbidden);
     }
@@ -195,14 +195,14 @@ pub async fn update_company_user(
     .await?;
 
     let before_json = serde_json::json!({
-        "full_name": sqlx::Row::try_get::<String, _>(&before, "full_name")?,
-        "status": sqlx::Row::try_get::<String, _>(&before, "status")?,
-        "role_code": sqlx::Row::try_get::<Option<String>, _>(&before, "role_code")?,
+        "full_name": before.try_get::<String, _>("full_name")?,
+        "status": before.try_get::<String, _>("status")?,
+        "role_code": before.try_get::<Option<String>, _>("role_code")?,
     });
     let after_json = serde_json::json!({
-        "full_name": updated.full_name,
-        "status": updated.status,
-        "role_code": updated.role_code,
+        "full_name": updated.full_name.clone(),
+        "status": updated.status.clone(),
+        "role_code": updated.role_code.clone(),
     });
 
     sqlx::query(
