@@ -97,9 +97,9 @@ mod tests {
             [[ "$PGHOST" == "127.0.0.1" ]]
             [[ "$PGPORT" == "5432" ]]
             [[ "$PGUSER" == "testuser" ]]
-            [[ "$PGDATABASE" == "testdb" ]]
+            [[ "$PGDATABASE" == "override_db" ]]
             [[ "$PGSSLMODE" == "require" ]]
-            grep -Fq '127.0.0.1:5432:testdb:testuser:p\:ss@word' "$PGPASSFILE"
+            grep -Fq '127.0.0.1:5432:override_db:testuser:p\:ss@word' "$PGPASSFILE"
             saved="$PG_PASSFILE_TEMP"
             cleanup_pg_connection
             [[ ! -e "$saved" ]]
@@ -111,7 +111,7 @@ mod tests {
             .arg(helper)
             .env(
                 "DATABASE_URL",
-                "postgresql://testuser:p%3Ass%40word@127.0.0.1:5432/testdb?sslmode=require",
+                "postgresql://testuser:p%3Ass%40word@127.0.0.1:5432/testdb?sslmode=require&dbname=override_db",
             )
             .output()
             .expect("run PostgreSQL connection helper test");
