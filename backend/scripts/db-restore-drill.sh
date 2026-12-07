@@ -1,174 +1,175 @@
 #!/usr/bin/env bash
-# Phase 6: backup/restore restore drill.
+# Phase 1D: fail-closed PostgreSQL backup/restore drill.
 #
-# Runs a full backup and restore drill to verify the database can be backed up
-# and restored with all data intact. Exercises the RTO/RPO path required by the
-# Phase 6 exit gate ("restore drill meets RTO/RPO").
-#
-# Steps:
-#   1. pg_dump the live `yl` database to a timestamped backup file.
-#   2. Restore the backup into a scratch database (or, when CREATEDB is not
-#      available, into scratch schemas inside the existing database).
-#   3. Compare row counts for every table between source and restored copy.
-#   4. Drop the scratch database / schemas.
-#   5. Report total elapsed time (RTO proxy) and PASS/FAIL.
-#
-#   DATABASE_URL="postgresql://yl:...@localhost:5432/yl" ./scripts/db-restore-drill.sh
-#
+# Uses DATABASE_URL as the SOURCE database, creates a verified backup, restores
+# it to a unique scratch database, compares every application table, checks
+# financial invariants, then drops the scratch database. It never restores to
+# or mutates a live target database.
 set -euo pipefail
+umask 077
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_SCRIPT="$SCRIPT_DIR/db-backup.sh"
 RESTORE_SCRIPT="$SCRIPT_DIR/db-restore.sh"
+# shellcheck source=pg-connection-env.sh
+source "$SCRIPT_DIR/pg-connection-env.sh"
+load_pg_connection
 
 START_EPOCH="$(date +%s)"
-
-echo "===== YakhshiLedger backup/restore restore drill ====="
-echo "start: $(date -Is)"
-echo
-
-# ── 1. Backup ──────────────────────────────────────────────────────────────
-echo "--- step 1: backup ---"
-BACKUP_FILE="$("$BACKUP_SCRIPT")"
-echo "backup file: $BACKUP_FILE"
-echo
-
-# ── 2. Restore to scratch ─────────────────────────────────────────────────
-echo "--- step 2: restore to scratch ---"
-RESTORE_OUTPUT="$("$RESTORE_SCRIPT" "$BACKUP_FILE")"
-echo "$RESTORE_OUTPUT"
-echo
-
-# Parse restore output into mode and targets.
-MODE=""
-declare -a TARGETS=()   # "scratch_schema=source_schema" pairs (fallback mode)
+BACKUP_FILE=""
 SCRATCH_DB=""
-while IFS= read -r LINE; do
-    case "$LINE" in
-        DB:*)   MODE="DB";   SCRATCH_DB="${LINE#DB:}" ;;
-        SCHEMA:*) MODE="SCHEMA"; TARGETS+=("${LINE#SCHEMA:}") ;;
-    esac
-done <<< "$RESTORE_OUTPUT"
-
-echo "restore mode: ${MODE:-none}"
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/yakledger-restore-drill.XXXXXX")"
 
 cleanup() {
-    echo "--- cleanup ---"
-    if [[ "$MODE" == "DB" && -n "$SCRATCH_DB" ]]; then
-        echo "== dropping scratch database '${SCRATCH_DB}' ==" >&2
-        dropdb --if-exists "$SCRATCH_DB" 2>/dev/null || true
-    elif [[ "$MODE" == "SCHEMA" ]]; then
-        for TARGET in "${TARGETS[@]}"; do
-            SCRATCH_SCHEMA="${TARGET%%=*}"
-            echo "== dropping scratch schema '${SCRATCH_SCHEMA}' ==" >&2
-            psql --quiet -c "DROP SCHEMA IF EXISTS \"${SCRATCH_SCHEMA}\" CASCADE;" >&2 2>/dev/null || true
-        done
+    if [[ -n "$SCRATCH_DB" ]]; then
+        dropdb --maintenance-db=postgres --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
     fi
+    rm -rf "$TEMP_DIR"
+    cleanup_pg_connection
 }
 trap cleanup EXIT
 
-# ── 3. Verify row counts match ────────────────────────────────────────────
-echo "--- step 3: verify row counts ---"
-
-# Derive connection info from DATABASE_URL.
-DB_USER="${DATABASE_URL#postgresql://}"
-DB_USER="${DB_USER%%:*}"
-DB_PASS="${DATABASE_URL#*://$DB_USER:}"
-DB_PASS="${DB_PASS%%@*}"
-DB_HOST="${DATABASE_URL#*@}"
-DB_HOST="${DB_HOST%%:*}"
-DB_HOST="${DB_HOST##*:}"
-DB_PORT="${DATABASE_URL##*:}"
-DB_PORT="${DB_PORT%%/*}"
-DB_NAME="${DATABASE_URL##*/}"
-export PGUSER="$DB_USER"
-export PGPASSWORD="$DB_PASS"
-export PGHOST="$DB_HOST"
-export PGPORT="$DB_PORT"
-
-# Tables to verify (schema-qualified).
-TABLES=(
-    core.company core.app_user core.session core.audit_event core.outbox_event
-    core.idempotency_key core.sequence core.permission core.role core.role_permission
-    core.user_role core.user_permission_override core.company_setting
-    projects.project projects.project_member projects.cost_center
-    projects.project_budget projects.budget_line
-    accounting.account accounting.accounting_period accounting.fiscal_year
-    accounting.journal_entry accounting.journal_line
-    expenses.expense payments.payment payments.payment_allocation
-    wallets.wallet wallets.wallet_transaction
-    contractors.contractor contractors.contract contractors.compliance_document
-    contractors.contractor_advance contractors.claim contractors.claim_line
-    contractors.claim_deduction contractors.claim_advance_recovery
-    contractors.retention_release
-    payroll.employee payroll.payroll_run payroll.payroll_line payroll.payroll_payment
-    inventory.warehouse inventory.item inventory.stock_move
-    procurement.supplier procurement.purchase_order procurement.purchase_order_line
-    procurement.goods_receipt procurement.goods_receipt_line
-    procurement.supplier_invoice procurement.supplier_invoice_line
-    assets.fixed_asset assets.fixed_asset_category assets.depreciation_run
-    assets.depreciation_line
+table_counts() {
+    local database="$1"
+    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
+        --tuples-only --no-align --field-separator=$'\t' <<'SQL'
+SELECT format(
+    'SELECT %L, %L, count(*)::bigint FROM %I.%I',
+    table_schema, table_name, table_schema, table_name
 )
+FROM information_schema.tables
+WHERE table_type = 'BASE TABLE'
+  AND table_schema NOT IN ('pg_catalog', 'information_schema')
+ORDER BY table_schema, table_name
+\gexec
+SQL
+}
 
-FAILURES=0
-CHECKED=0
-for TABLE in "${TABLES[@]}"; do
-    SCHEMA="${TABLE%%.*}"
-    NAME="${TABLE##*.}"
+schema_inventory() {
+    local database="$1"
+    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
+        --tuples-only --no-align --command="
+        SELECT schema_name
+        FROM information_schema.schemata
+        WHERE schema_name NOT IN ('pg_catalog', 'information_schema')
+          AND schema_name NOT LIKE 'pg_toast%'
+        ORDER BY schema_name"
+}
 
-    if [[ "$MODE" == "DB" ]]; then
-        # Compare source table vs same table in scratch database.
-        SOURCE_COUNT="$(psql --dbname="$DB_NAME" --quiet --no-align --tuples-only \
-            -c "SELECT count(*) FROM ${SCHEMA}.${NAME};" 2>/dev/null || echo "ERR")"
-        SCRATCH_COUNT="$(psql --dbname="$SCRATCH_DB" --quiet --no-align --tuples-only \
-            -c "SELECT count(*) FROM ${SCHEMA}.${NAME};" 2>/dev/null || echo "ERR")"
-    else
-        # Fallback mode: compare source table vs scratch schema copy.
-        SCRATCH_SCHEMA=""
-        for TARGET in "${TARGETS[@]}"; do
-            if [[ "${TARGET#*=}" == "$SCHEMA" ]]; then
-                SCRATCH_SCHEMA="${TARGET%%=*}"
-                break
-            fi
-        done
-        if [[ -z "$SCRATCH_SCHEMA" ]]; then
-            echo "skip (no scratch schema): $TABLE"
-            continue
-        fi
-        SOURCE_COUNT="$(psql --dbname="$DB_NAME" --quiet --no-align --tuples-only \
-            -c "SELECT count(*) FROM ${SCHEMA}.${NAME};" 2>/dev/null || echo "ERR")"
-        SCRATCH_COUNT="$(psql --dbname="$DB_NAME" --quiet --no-align --tuples-only \
-            -c "SELECT count(*) FROM ${SCRATCH_SCHEMA}.${NAME};" 2>/dev/null || echo "ERR")"
-    fi
+financial_invariants() {
+    local database="$1"
+    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
+        --tuples-only --no-align --field-separator=$'\t' <<'SQL'
+SELECT 'unbalanced_posted_journals', count(*)::bigint
+FROM accounting.journal_entry
+WHERE status = 'POSTED' AND total_debit_minor <> total_credit_minor
+UNION ALL
+SELECT 'payroll_run_net_formula', count(*)::bigint
+FROM payroll.payroll_run
+WHERE net_minor <> gross_minor - advance_offset_minor - loan_offset_minor
+UNION ALL
+SELECT 'payroll_line_paid_over_net', count(*)::bigint
+FROM payroll.payroll_line
+WHERE paid_minor > net_payable_minor
+UNION ALL
+SELECT 'claim_paid_over_net', count(*)::bigint
+FROM contractors.claim
+WHERE paid_minor > net_minor
+UNION ALL
+SELECT 'supplier_invoice_paid_over_total', count(*)::bigint
+FROM procurement.supplier_invoice
+WHERE paid_minor > total_minor
+UNION ALL
+SELECT 'contractor_advance_recovery_out_of_range', count(*)::bigint
+FROM contractors.contractor_advance
+WHERE recovered_minor < 0 OR recovered_minor > amount_minor
+UNION ALL
+SELECT 'employee_advance_recovery_out_of_range', count(*)::bigint
+FROM payroll.employee_advance
+WHERE recovered_minor < 0 OR recovered_minor > amount_minor
+UNION ALL
+SELECT 'employee_loan_balance_out_of_range', count(*)::bigint
+FROM payroll.employee_loan
+WHERE balance_minor < 0 OR balance_minor > principal_minor
+UNION ALL
+SELECT 'asset_depreciation_over_depreciable', count(*)::bigint
+FROM assets.fixed_asset
+WHERE accumulated_depreciation_minor > cost_minor - salvage_minor
+ORDER BY 1;
+SQL
+}
 
-    # Skip tables that don't exist in the source.
-    if [[ "$SOURCE_COUNT" == "ERR" || -z "$SOURCE_COUNT" ]]; then
-        echo "skip (not present): $TABLE"
-        continue
-    fi
-
-    CHECKED=$((CHECKED + 1))
-    if [[ "$SOURCE_COUNT" == "$SCRATCH_COUNT" ]]; then
-        echo "ok   $TABLE : $SOURCE_COUNT rows"
-    else
-        FAILURES=$((FAILURES + 1))
-        echo "FAIL $TABLE : source=$SOURCE_COUNT scratch=$SCRATCH_COUNT"
-    fi
-done
-
+echo "===== YakLedger PostgreSQL backup/restore drill ====="
+echo "source database: $PGDATABASE"
+echo "started: $(date -u -Is)"
 echo
-echo "tables checked: $CHECKED, mismatches: $FAILURES"
 
-# ── 4. Report ─────────────────────────────────────────────────────────────
-END_EPOCH="$(date +%s)"
-ELAPSED=$((END_EPOCH - START_EPOCH))
-echo "elapsed: ${ELAPSED}s (RTO proxy)"
-echo "end:   $(date -Is)"
-
-if [[ "$FAILURES" -eq 0 ]]; then
-    echo "===== RESTORE DRILL: PASS ====="
-    exit 0
-else
-    echo "===== RESTORE DRILL: FAIL ($FAILURES table mismatches) =====" >&2
+echo "--- step 1: create and verify custom-format backup ---"
+BACKUP_FILE="$("$BACKUP_SCRIPT")"
+if [[ ! -s "$BACKUP_FILE" || ! -s "$BACKUP_FILE.manifest.json" ]]; then
+    echo "ERROR: backup file or manifest was not produced." >&2
     exit 1
 fi
+echo "backup: $BACKUP_FILE"
+echo
+
+echo "--- step 2: restore into an isolated scratch database ---"
+RESTORE_OUTPUT="$("$RESTORE_SCRIPT" "$BACKUP_FILE")"
+SCRATCH_DB="$(printf '%s\n' "$RESTORE_OUTPUT" | sed -n 's/^DB://p' | tail -n 1)"
+if [[ -z "$SCRATCH_DB" ]]; then
+    echo "ERROR: restore helper did not return a scratch database name." >&2
+    exit 1
+fi
+echo "scratch database: $SCRATCH_DB"
+echo
+
+echo "--- step 3: compare all schemas and base-table row counts ---"
+schema_inventory "$PGDATABASE" > "$TEMP_DIR/source.schemas"
+schema_inventory "$SCRATCH_DB" > "$TEMP_DIR/restored.schemas"
+if ! diff -u "$TEMP_DIR/source.schemas" "$TEMP_DIR/restored.schemas"; then
+    echo "ERROR: restored schema inventory differs from source." >&2
+    exit 1
+fi
+
+table_counts "$PGDATABASE" | LC_ALL=C sort > "$TEMP_DIR/source.counts"
+table_counts "$SCRATCH_DB" | LC_ALL=C sort > "$TEMP_DIR/restored.counts"
+if ! diff -u "$TEMP_DIR/source.counts" "$TEMP_DIR/restored.counts"; then
+    echo "ERROR: restored table row counts differ from source." >&2
+    exit 1
+fi
+TABLES_CHECKED="$(wc -l < "$TEMP_DIR/source.counts" | tr -d ' ')"
+echo "verified base tables: $TABLES_CHECKED"
+echo
+
+echo "--- step 4: compare financial invariants ---"
+financial_invariants "$PGDATABASE" | LC_ALL=C sort > "$TEMP_DIR/source.invariants"
+financial_invariants "$SCRATCH_DB" | LC_ALL=C sort > "$TEMP_DIR/restored.invariants"
+if ! diff -u "$TEMP_DIR/source.invariants" "$TEMP_DIR/restored.invariants"; then
+    echo "ERROR: financial invariant results differ after restore." >&2
+    exit 1
+fi
+if awk -F '\t' '$2 != 0 { bad = 1; print "FAIL " $1 ": " $2 " violations" > "/dev/stderr" } END { exit bad ? 1 : 0 }' "$TEMP_DIR/source.invariants"; then
+    echo "financial invariants: all clear"
+else
+    echo "ERROR: source database contains financial invariant violations." >&2
+    exit 1
+fi
+echo
+
+echo "--- step 5: compare SQLx migration history ---"
+SOURCE_MIGRATIONS="$(psql --no-psqlrc --dbname="$PGDATABASE" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command='SELECT count(*)::bigint || '':'' || COALESCE(max(version), 0)::text FROM _sqlx_migrations')"
+RESTORED_MIGRATIONS="$(psql --no-psqlrc --dbname="$SCRATCH_DB" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command='SELECT count(*)::bigint || '':'' || COALESCE(max(version), 0)::text FROM _sqlx_migrations')"
+if [[ "$SOURCE_MIGRATIONS" != "$RESTORED_MIGRATIONS" ]]; then
+    echo "ERROR: SQLx migration history differs: source=$SOURCE_MIGRATIONS restored=$RESTORED_MIGRATIONS" >&2
+    exit 1
+fi
+echo "SQLx migrations: $SOURCE_MIGRATIONS"
+echo
+
+END_EPOCH="$(date +%s)"
+ELAPSED=$((END_EPOCH - START_EPOCH))
+BACKUP_BYTES="$(stat -c '%s' "$BACKUP_FILE")"
+echo "backup bytes: $BACKUP_BYTES"
+echo "elapsed seconds: $ELAPSED (measured restore-drill duration; not an RTO commitment)"
+echo "finished: $(date -u -Is)"
+echo "===== RESTORE DRILL: PASS ====="
