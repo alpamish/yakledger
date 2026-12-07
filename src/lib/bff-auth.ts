@@ -81,6 +81,14 @@ export function setLegacyTokenCookie(token: string): Record<string, string> {
   };
 }
 
+/** Clear only the legacy compatibility JWT cookie. */
+export function clearLegacyTokenCookie(): Record<string, string> {
+  const secure = process.env.NODE_ENV === "production" ? " Secure" : "";
+  return {
+    "Set-Cookie": `${LEGACY_TOKEN_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
+  };
+}
+
 /** Clear auth cookies (logout). */
 export function clearAuthCookies(): Record<string, string> {
   const secure = process.env.NODE_ENV === "production" ? " Secure" : "";
