@@ -247,7 +247,7 @@ pub async fn create_claim(
     user: CurrentUser,
     Json(payload): Json<CreateClaim>,
 ) -> AppResult<(StatusCode, Json<Claim>)> {
-    require(&user.0, "contractors.claim.create")?;
+    require(&user.0, "contractors:claims:create")?;
 
     if payload.period_end < payload.period_start {
         return Err(AppError::Validation("period_end must be >= period_start".into()));
@@ -383,7 +383,7 @@ pub async fn list_claims(
     user: CurrentUser,
     Query(query): Query<ClaimQuery>,
 ) -> AppResult<Json<Vec<Claim>>> {
-    require(&user.0, "contractors.claim.view")?;
+    require(&user.0, "contractors:claims:view")?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, Claim>(
         r#"
@@ -430,7 +430,7 @@ pub async fn get_claim(
     user: CurrentUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "contractors.claim.view")?;
+    require(&user.0, "contractors:claims:view")?;
     let mut conn = state.pool.acquire().await?;
     let claim = claim_by_id(&mut conn, user.0.company_id, id).await?;
     require_project_dimensions(&mut conn, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
@@ -455,7 +455,7 @@ pub async fn submit_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ClaimAction>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.submit")?;
+    require(&user.0, "contractors:claims:approve")?;
     claim_action(&state, user, id, "SUBMITTED", payload.action_date, payload.reason).await
 }
 
@@ -465,7 +465,7 @@ pub async fn verify_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ClaimAction>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.verify")?;
+    require(&user.0, "contractors:claims:approve")?;
     claim_action(&state, user, id, "VERIFIED", payload.action_date, payload.reason).await
 }
 
@@ -475,7 +475,7 @@ pub async fn finance_review_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ClaimAction>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.finance_review")?;
+    require(&user.0, "contractors:claims:approve")?;
     claim_action(&state, user, id, "FINANCE_REVIEW", payload.action_date, payload.reason).await
 }
 
@@ -537,7 +537,7 @@ pub async fn post_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ClaimAction>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.post")?;
+    require(&user.0, "contractors:claims:approve")?;
 
     let date = payload.action_date.unwrap_or_else(|| Utc::now().date_naive());
     let currency = Currency::AFN;
@@ -806,7 +806,7 @@ pub async fn release_retention(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReleaseRetention>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.post")?;
+    require(&user.0, "contractors:claims:approve")?;
 
     let date = payload.release_date.unwrap_or_else(|| Utc::now().date_naive());
     let currency = Currency::AFN;
@@ -910,7 +910,7 @@ pub async fn reverse_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.reverse")?;
+    require(&user.0, "contractors:claims:reverse")?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
