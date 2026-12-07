@@ -646,6 +646,11 @@
       "module": "projects"
     },
     {
+      "name": "projects:members:manage",
+      "label": "Manage project members",
+      "module": "projects"
+    },
+    {
       "name": "projects:costCenters:create",
       "label": "Create cost centers",
       "module": "projects"
@@ -832,6 +837,7 @@
       "projects:view",
       "projects:create",
       "projects:edit",
+      "projects:members:manage",
       "projects:costCenters:create",
       "projects:budgets:create",
       "wallets:create",
