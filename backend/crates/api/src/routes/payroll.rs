@@ -3023,7 +3023,62 @@ mod attendance_payroll_policy_tests {
         assert_eq!(lookup(project_b, salary_payable_id), (3_000, 15_000));
         assert_eq!(lookup(project_b, employee_advance_id), (0, 3_000));
 
-        tx.commit().await.expect("commit posted payroll journal");
+        // A run-level payment must allocate against each line's net payable
+        // and post both funding and salary-payable sides on those same project
+        // dimensions, rather than collapsing everything onto the first line.
+        let payment_allocations = plan_payroll_payment_allocations(&lines, 18_000, None)
+            .expect("plan cross-project payment allocations");
+        assert_eq!(
+            payment_allocations.iter().map(|allocation| allocation.amount_minor).collect::<Vec<_>>(),
+            vec![8_000, 10_000]
+        );
+        let payment_lines = build_payroll_payment_journal_lines(
+            &payment_allocations,
+            salary_payable_id,
+            cash_id,
+            "PYPAY-DIM-TEST",
+            "PAY-DIM-TEST",
+        );
+        let payment_command = JournalCommand {
+            company_id,
+            journal_type: JournalType::PayrollPayment,
+            posting_date: NaiveDate::from_ymd_opt(2026, 6, 30).unwrap(),
+            source_type: "PAYROLL_PAYMENT_DIMENSION_TEST".to_string(),
+            source_id: Uuid::now_v7(),
+            reversal_of_id: None,
+            description: "Payroll multi-project payment dimension test".to_string(),
+            currency: Currency::AFN,
+            lines: payment_lines,
+        };
+        let payment_posted = yl_accounting::posting::post(&mut *tx, actor_id, &payment_command)
+            .await
+            .expect("post multi-project payroll payment journal");
+        let payment_rows = sqlx::query_as::<_, (Uuid, Uuid, i64, i64)>(
+            r#"
+            SELECT project_id, account_id,
+                   COALESCE(SUM(debit_minor), 0)::bigint,
+                   COALESCE(SUM(credit_minor), 0)::bigint
+            FROM accounting.journal_line
+            WHERE journal_id = $1
+            GROUP BY project_id, account_id
+            "#,
+        )
+        .bind(payment_posted.entry.id)
+        .fetch_all(&mut *tx)
+        .await
+        .expect("read payment journal dimensions");
+        let payment_lookup = |project: Uuid, account: Uuid| {
+            payment_rows.iter()
+                .find(|(project_id, account_id, _, _)| *project_id == project && *account_id == account)
+                .map(|(_, _, debit, credit)| (*debit, *credit))
+                .unwrap_or((0, 0))
+        };
+        assert_eq!(payment_lookup(project_a, salary_payable_id), (8_000, 0));
+        assert_eq!(payment_lookup(project_a, cash_id), (0, 8_000));
+        assert_eq!(payment_lookup(project_b, salary_payable_id), (10_000, 0));
+        assert_eq!(payment_lookup(project_b, cash_id), (0, 10_000));
+
+        tx.commit().await.expect("commit posted payroll journals");
         pool.close().await;
     }
 
