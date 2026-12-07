@@ -157,8 +157,8 @@ fi
 echo
 
 echo "--- step 5: compare SQLx migration history ---"
-SOURCE_MIGRATIONS="$(psql --no-psqlrc --dbname="$PGDATABASE" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command='SELECT count(*)::bigint || '':'' || COALESCE(max(version), 0)::text FROM _sqlx_migrations')"
-RESTORED_MIGRATIONS="$(psql --no-psqlrc --dbname="$SCRATCH_DB" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command='SELECT count(*)::bigint || '':'' || COALESCE(max(version), 0)::text FROM _sqlx_migrations')"
+SOURCE_MIGRATIONS="$(psql --no-psqlrc --dbname="$PGDATABASE" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT count(*)::bigint || ':' || COALESCE(max(version), 0)::text FROM _sqlx_migrations")"
+RESTORED_MIGRATIONS="$(psql --no-psqlrc --dbname="$SCRATCH_DB" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT count(*)::bigint || ':' || COALESCE(max(version), 0)::text FROM _sqlx_migrations")"
 if [[ "$SOURCE_MIGRATIONS" != "$RESTORED_MIGRATIONS" ]]; then
     echo "ERROR: SQLx migration history differs: source=$SOURCE_MIGRATIONS restored=$RESTORED_MIGRATIONS" >&2
     exit 1
