@@ -75,3 +75,11 @@ The suite uses the isolated PostgreSQL test database configured by Rust CI.
 ## Boundary
 
 This completes the refresh-token rotation work only. Phase 1B.5 project-scope route enforcement and its cross-project/cross-company database regression coverage remain open. Phase 1B as a whole is not closed. The branch `main-branch` remains untouched.
+
+
+
+## Validation refresh — 2026-12-07
+
+The latest integrated Rust CI run [47761811054](https://github.com/alpamish/yakledger/actions/runs/47761811054) passed the full workspace and PostgreSQL integration suite after the identity/permission bridge changes. The latest frontend CI run [47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279) passed application typecheck, test typecheck, and full Vitest after the BFF route/cookie updates.
+
+The refresh-token design remains as documented above; no production environment or existing session data was changed.
