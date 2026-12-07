@@ -2722,22 +2722,23 @@ pub async fn reverse_payroll_payment(
     unique_lines.sort();
     unique_lines.dedup();
     for line_id in unique_lines {
-        let paid: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.payroll_payment_allocation WHERE company_id = $1 AND payroll_line_id = $2 AND status = 'ACTIVE'",
-        )
-        .bind(user.0.company_id)
-        .bind(line_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        let net_payable: i64 = sqlx::query_scalar(
-            "SELECT net_payable_minor FROM payroll.payroll_line WHERE id = $1 AND run_id = $2",
+        // Subtract only this payment's allocation. This preserves any legacy
+        // payments made before allocation rows were introduced.
+        let reversed_amount: i64 = allocations.iter()
+            .filter(|(_, allocated_line_id, _, _)| *allocated_line_id == line_id)
+            .map(|(_, _, _, amount)| *amount)
+            .sum();
+        let (net_payable, current_paid): (i64, i64) = sqlx::query_as(
+            "SELECT net_payable_minor, paid_minor FROM payroll.payroll_line WHERE id = $1 AND run_id = $2 FOR UPDATE",
         )
         .bind(line_id)
         .bind(run.id)
         .fetch_one(&mut *tx)
         .await?;
+        let paid = current_paid.checked_sub(reversed_amount)
+            .ok_or_else(|| AppError::Conflict("payroll line paid balance is lower than the payment allocation being reversed".into()))?;
         if paid > net_payable {
-            return Err(AppError::Conflict("active payroll payment allocations exceed line net payable".into()));
+            return Err(AppError::Conflict("remaining payroll payments exceed line net payable".into()));
         }
         let status = if paid >= net_payable {
             "PAID"
