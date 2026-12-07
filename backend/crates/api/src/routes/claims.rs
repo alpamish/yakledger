@@ -1186,9 +1186,10 @@ pub async fn reverse_claim(
     let reversed_claim = sqlx::query_as::<_, Claim>(
         r#"
         UPDATE contractors.claim
-        SET status = 'REVERSED', gross_minor = 0, retention_minor = 0,
-            retention_released_minor = 0, advance_recovery_minor = 0,
-            deductions_minor = 0, net_minor = 0,
+        -- Preserve the original financial snapshot for audit/reporting. Only
+        -- the active released-retention balance returns to zero because its
+        -- release journals have just been reversed.
+        SET status = 'REVERSED', retention_released_minor = 0,
             updated_at = now(), version = version + 1
         WHERE company_id = $1 AND id = $2 AND status = 'POSTED'
         RETURNING *
