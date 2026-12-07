@@ -439,7 +439,7 @@ pub async fn create_supplier(
     user: CurrentUser,
     Json(payload): Json<CreateSupplier>,
 ) -> AppResult<(StatusCode, Json<Supplier>)> {
-    require(&user.0, "suppliers:manage")?;
+    require(&user.0, "suppliers:create")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.name.trim().is_empty() {
@@ -494,7 +494,7 @@ pub async fn update_supplier(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateSupplier>,
 ) -> AppResult<Json<Supplier>> {
-    require(&user.0, "suppliers:manage")?;
+    require(&user.0, "suppliers:edit")?;
 
     require_company_wide_project_scope(&user.0)?;
     let status = payload.status.map(|s| s.to_ascii_uppercase());
@@ -601,7 +601,7 @@ pub async fn create_purchase_order(
     user: CurrentUser,
     Json(payload): Json<CreatePurchaseOrder>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:purchaseOrders:create")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.lines.is_empty() {
@@ -728,7 +728,7 @@ pub async fn approve_purchase_order(
     user: CurrentUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<PurchaseOrder>> {
-    require(&user.0, "procurement.approve")?;
+    require(&user.0, "procurement:approve")?;
 
     require_company_wide_project_scope(&user.0)?;
     let mut tx = state.pool.begin().await?;
@@ -823,7 +823,7 @@ pub async fn create_goods_receipt(
     user: CurrentUser,
     Json(payload): Json<CreateGoodsReceipt>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:goodsReceipts:create")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.lines.is_empty() {
@@ -1086,7 +1086,7 @@ pub async fn reverse_goods_receipt(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:goodsReceipts:reverse")?;
 
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
@@ -1238,7 +1238,7 @@ pub async fn create_supplier_invoice(
     user: CurrentUser,
     Json(payload): Json<CreateSupplierInvoice>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:invoices:create")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.lines.is_empty() {
@@ -1434,7 +1434,7 @@ pub async fn post_supplier_invoice(
     Path(id): Path<Uuid>,
     Json(payload): Json<PostSupplierInvoice>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:invoices:post")?;
 
     require_company_wide_project_scope(&user.0)?;
     let posting_date = payload.posting_date.unwrap_or_else(|| Utc::now().date_naive());
@@ -1548,7 +1548,7 @@ pub async fn reverse_supplier_invoice(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:invoices:reverse")?;
 
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
