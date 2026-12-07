@@ -19,6 +19,11 @@ describe("auth.generateToken / verifyToken", () => {
     expect(verified).toMatchObject(payload);
   });
 
+  it("preserves the legacy account token version for revocation", () => {
+    const token = generateToken({ ...payload, tokenVersion: 7 });
+    expect(verifyToken(token)?.tokenVersion).toBe(7);
+  });
+
   it("limits transition-era legacy tokens to the same 15-minute lifetime as their cookie", () => {
     const token = generateToken(payload);
     const decoded = jwt.decode(token) as { iat: number; exp: number };
@@ -77,6 +82,24 @@ describe("auth.getTokenFromHeaders", () => {
 
   it("returns null for non-Bearer headers", () => {
     const headers = new Headers({ authorization: "Basic abc123" });
+    expect(getTokenFromHeaders(headers)).toBeNull();
+  });
+
+  it("reads the legacy JWT from its HttpOnly cookie when no Bearer token is supplied", () => {
+    const headers = new Headers({ cookie: "other=value; auth_token=cookie-jwt; theme=dark" });
+    expect(getTokenFromHeaders(headers)).toBe("cookie-jwt");
+  });
+
+  it("prefers an explicit Bearer token over the compatibility cookie", () => {
+    const headers = new Headers({
+      authorization: "Bearer header-jwt",
+      cookie: "auth_token=cookie-jwt",
+    });
+    expect(getTokenFromHeaders(headers)).toBe("header-jwt");
+  });
+
+  it("ignores an empty legacy cookie", () => {
+    const headers = new Headers({ cookie: "auth_token=; theme=dark" });
     expect(getTokenFromHeaders(headers)).toBeNull();
   });
 });
