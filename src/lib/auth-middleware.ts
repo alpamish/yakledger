@@ -52,6 +52,9 @@ export async function getAuthenticatedUser(request: NextRequest) {
   const user = await db.user.findUnique({
     where: { id: payload.userId },
     select: { id: true, email: true, name: true, role: true, avatar: true, status: true, authVersion: true },
+  }).catch((error) => {
+    console.error("Legacy user lookup failed during canonical auth validation", error);
+    return null;
   });
 
   if (
