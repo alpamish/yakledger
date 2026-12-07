@@ -361,6 +361,172 @@ pub async fn get_employee(
     Ok(Json(row))
 }
 
+
+fn attendance_record_select() -> &'static str {
+    r#"
+    SELECT ar.id, ar.company_id, ar.employee_id, ar.attendance_date,
+           ar.status, ar.notes, ar.approval_status, ar.policy_version,
+           f.paid_half_days, ar.created_by, ar.approved_by, ar.approved_at,
+           ar.approval_note
+    FROM payroll.attendance_record ar
+    JOIN payroll.attendance_pay_factor f
+      ON f.policy_version = ar.policy_version AND f.status = ar.status
+    "#
+}
+
+pub async fn create_attendance_record(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateAttendanceRecord>,
+) -> AppResult<(StatusCode, Json<AttendanceRecord>)> {
+    require(&user.0, "employees:payroll:manage")?;
+    require_company_wide_project_scope(&user.0)?;
+
+    let status = payload.status.trim().to_ascii_uppercase();
+    if !matches!(status.as_str(), "PRESENT" | "SICK" | "HALF_DAY" | "HOLIDAY" | "OFF_DAY" | "ABSENT" | "LEAVE") {
+        return Err(AppError::Validation("unsupported attendance status for policy version 1".into()));
+    }
+    let mut tx = state.pool.begin().await?;
+    let employee_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2 AND status <> 'TERMINATED')",
+    )
+    .bind(user.0.company_id)
+    .bind(payload.employee_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !employee_exists {
+        return Err(AppError::NotFound(format!("active employee {}", payload.employee_id)));
+    }
+    let id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO payroll.attendance_record
+            (company_id, employee_id, attendance_date, status, notes, policy_version, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(payload.employee_id)
+    .bind(payload.attendance_date)
+    .bind(&status)
+    .bind(&payload.notes)
+    .bind(ATTENDANCE_POLICY_VERSION)
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let query = format!("{} WHERE ar.company_id = $1 AND ar.id = $2", attendance_record_select());
+    let record = sqlx::query_as::<_, AttendanceRecord>(&query)
+        .bind(user.0.company_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(record)))
+}
+
+pub async fn list_attendance_records(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<AttendanceListQuery>,
+) -> AppResult<Json<Vec<AttendanceRecord>>> {
+    require(&user.0, "employees:payroll:view")?;
+    require_company_wide_project_scope(&user.0)?;
+    if query.period_start.zip(query.period_end).is_some_and(|(start, end)| end < start) {
+        return Err(AppError::Validation("period_end must be >= period_start".into()));
+    }
+    if query.approval_status.as_deref().is_some_and(|status| !matches!(status, "PENDING" | "APPROVED" | "REJECTED")) {
+        return Err(AppError::Validation("invalid attendance approval_status".into()));
+    }
+    let sql = format!(
+        "{} WHERE ar.company_id = $1
+          AND ($2::uuid IS NULL OR ar.employee_id = $2)
+          AND ($3::date IS NULL OR ar.attendance_date >= $3)
+          AND ($4::date IS NULL OR ar.attendance_date <= $4)
+          AND ($5::text IS NULL OR ar.approval_status = $5)
+          ORDER BY ar.attendance_date DESC, ar.employee_id",
+        attendance_record_select()
+    );
+    let rows = sqlx::query_as::<_, AttendanceRecord>(&sql)
+        .bind(user.0.company_id)
+        .bind(query.employee_id)
+        .bind(query.period_start)
+        .bind(query.period_end)
+        .bind(query.approval_status)
+        .fetch_all(&state.pool)
+        .await?;
+    Ok(Json(rows))
+}
+
+pub async fn approve_attendance_record(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<AttendanceApproval>,
+) -> AppResult<Json<AttendanceRecord>> {
+    require(&user.0, "employees:payroll:manage")?;
+    require_company_wide_project_scope(&user.0)?;
+    let mut tx = state.pool.begin().await?;
+    let changed = sqlx::query(
+        r#"
+        UPDATE payroll.attendance_record
+        SET approval_status = 'APPROVED', approved_by = $1,
+            approved_at = now(), approval_note = $2, updated_at = now()
+        WHERE company_id = $3 AND id = $4 AND approval_status = 'PENDING'
+        "#,
+    )
+    .bind(user.0.user_id)
+    .bind(&payload.note)
+    .bind(user.0.company_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(AppError::Conflict("attendance record is missing or no longer pending".into()));
+    }
+    let sql = format!("{} WHERE ar.company_id = $1 AND ar.id = $2", attendance_record_select());
+    let record = sqlx::query_as::<_, AttendanceRecord>(&sql)
+        .bind(user.0.company_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(record))
+}
+
+pub async fn reject_attendance_record(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<AttendanceApproval>,
+) -> AppResult<Json<AttendanceRecord>> {
+    require(&user.0, "employees:payroll:manage")?;
+    require_company_wide_project_scope(&user.0)?;
+    let mut tx = state.pool.begin().await?;
+    let changed = sqlx::query(
+        r#"
+        UPDATE payroll.attendance_record
+        SET approval_status = 'REJECTED', approval_note = $1, updated_at = now()
+        WHERE company_id = $2 AND id = $3 AND approval_status = 'PENDING'
+        "#,
+    )
+    .bind(&payload.note)
+    .bind(user.0.company_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(AppError::Conflict("attendance record is missing or no longer pending".into()));
+    }
+    let sql = format!("{} WHERE ar.company_id = $1 AND ar.id = $2", attendance_record_select());
+    let record = sqlx::query_as::<_, AttendanceRecord>(&sql)
+        .bind(user.0.company_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(record))
+}
+
 // ── Payroll run handlers ────────────────────────────────────────────────────
 
 pub async fn create_payroll_run(
