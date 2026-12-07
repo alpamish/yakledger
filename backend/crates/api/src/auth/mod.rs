@@ -188,17 +188,25 @@ pub async fn login(
     headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let user = sqlx::query(
+    // Emails are unique within a company, not globally. Refuse ambiguous
+    // cross-company matches rather than selecting an arbitrary tenant identity.
+    let mut matching_users = sqlx::query(
         r#"
         SELECT u.id, u.company_id, u.email, u.password_hash, u.status
         FROM core.app_user u
         WHERE u.email = $1
+        ORDER BY u.company_id
+        LIMIT 2
         "#,
     )
     .bind(&payload.email)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or(AppError::Unauthorized)?;
+    .fetch_all(&state.pool)
+    .await?;
+
+    if matching_users.len() != 1 {
+        return Err(AppError::Unauthorized);
+    }
+    let user = matching_users.remove(0);
 
     let user_id: uuid::Uuid = user.try_get("id")?;
     let company_id: uuid::Uuid = user.try_get("company_id")?;
