@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { ACCESS_COOKIE, rustApiUrl } from "@/lib/bff-auth";
+import { ACCESS_COOKIE, clearLegacyTokenCookie, rustApiUrl } from "@/lib/bff-auth";
 import { db } from "@/lib/db";
 
 /**
@@ -67,7 +67,7 @@ export async function GET(request: NextRequest) {
   for (const p of body.permissions) permissions[p] = true;
   if (body.is_super_admin) permissions["*"] = true;
 
-  return NextResponse.json({
+  const response = NextResponse.json({
     success: true,
     data: {
       user: {
@@ -83,4 +83,8 @@ export async function GET(request: NextRequest) {
       permissions,
     },
   });
+  if (!legacyUser) {
+    response.headers.append("set-cookie", clearLegacyTokenCookie()["Set-Cookie"]);
+  }
+  return response;
 }
