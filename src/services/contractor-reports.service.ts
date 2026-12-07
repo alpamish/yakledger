@@ -193,7 +193,6 @@ export async function getPayableAgingReport(
     "61-90": 0,
     "90+": 0,
   };
-  let grandTotal = 0;
 
   for (const c of claims) {
     // Aggregate every posted claim (including negative balances) before
