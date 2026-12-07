@@ -4630,5 +4630,139 @@ mod attendance_payroll_policy_tests {
         pool.close().await;
     }
 
+
+    #[tokio::test]
+    async fn employee_loan_recovery_serializes_concurrent_runs_and_rolls_back_cleanly() {
+        use super::{allocate_employee_loans_for_run, reverse_employee_loan_allocations};
+        use chrono::NaiveDate;
+        use sqlx::PgPool;
+        use tokio::sync::Barrier;
+        use uuid::Uuid;
+
+        let url = std::env::var("YL_TEST_DATABASE_URL")
+            .expect("Rust CI must provide an isolated PostgreSQL database");
+        let pool = PgPool::connect(&url).await.expect("connect test database");
+        let suffix = Uuid::now_v7().simple().to_string();
+        let company = Uuid::now_v7();
+        let actor = Uuid::now_v7();
+        let project = Uuid::now_v7();
+        let employee = Uuid::now_v7();
+        let cash = Uuid::now_v7();
+        let journal = Uuid::now_v7();
+        let loan = Uuid::now_v7();
+        let runs = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
+        let lines = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
+        let start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 1, 31).unwrap();
+
+        let mut tx = pool.begin().await.expect("begin fixture");
+        sqlx::query("INSERT INTO core.company (id, code, name) VALUES ($1,$2,'Loan Concurrency Test')")
+            .bind(company).bind(format!("LC-{suffix}")).execute(&mut *tx).await.expect("company");
+        sqlx::query("INSERT INTO core.app_user (id, company_id, email, password_hash, full_name) VALUES ($1,$2,$3,'test-hash','Loan Tester')")
+            .bind(actor).bind(company).bind(format!("lc-{suffix}@test.local")).execute(&mut *tx).await.expect("actor");
+        sqlx::query("INSERT INTO projects.project (id, company_id, code, name, currency) VALUES ($1,$2,$3,'Loan Project','AFN')")
+            .bind(project).bind(company).bind(format!("LP-{suffix}")).execute(&mut *tx).await.expect("project");
+        sqlx::query("INSERT INTO payroll.employee (id, company_id, code, full_name, salary_minor, currency, project_id, status) VALUES ($1,$2,$3,'Loan Employee',8000,'AFN',$4,'ACTIVE')")
+            .bind(employee).bind(company).bind(format!("LE-{suffix}")).bind(project).execute(&mut *tx).await.expect("employee");
+        sqlx::query("INSERT INTO accounting.account (id, company_id, code, name, root_type, account_type, normal_balance) VALUES ($1,$2,$3,'Cash','ASSET','CASH','DEBIT')")
+            .bind(cash).bind(company).bind(format!("CASH-{suffix}")).execute(&mut *tx).await.expect("cash account");
+
+        let fiscal_year = Uuid::now_v7();
+        let period = Uuid::now_v7();
+        sqlx::query("INSERT INTO accounting.fiscal_year (id, company_id, code, start_date, end_date) VALUES ($1,$2,$3,$4,DATE '2026-12-31')")
+            .bind(fiscal_year).bind(company).bind(format!("FY-{suffix}")).bind(start).execute(&mut *tx).await.expect("fiscal year");
+        sqlx::query("INSERT INTO accounting.accounting_period (id, company_id, fiscal_year_id, period_no, start_date, end_date, status) VALUES ($1,$2,$3,1,$4,DATE '2026-12-31','OPEN')")
+            .bind(period).bind(company).bind(fiscal_year).bind(start).execute(&mut *tx).await.expect("period");
+        sqlx::query(
+            "INSERT INTO accounting.journal_entry (id, company_id, journal_no, journal_type, posting_date, period_id, status, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1,$2,$3,'ADVANCE',$4,$5,'POSTED','Loan fixture','AFN',10000,10000,now(),$6)"
+        )
+            .bind(journal).bind(company).bind(format!("J-{suffix}")).bind(start).bind(period).bind(actor)
+            .execute(&mut *tx).await.expect("balanced posted journal");
+
+        for (index, run) in runs.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO payroll.payroll_run (id, company_id, run_no, period_start, period_end, gross_minor, advance_offset_minor, loan_offset_minor, net_minor, created_by) VALUES ($1,$2,$3,$4,$5,8000,0,0,8000,$6)"
+            )
+                .bind(run).bind(company).bind(format!("PR-{suffix}-{index}")).bind(start).bind(end).bind(actor)
+                .execute(&mut *tx).await.expect("payroll run");
+            sqlx::query(
+                "INSERT INTO payroll.payroll_line (id, run_id, employee_id, project_id, gross_minor, advance_offset_minor, loan_offset_minor, net_minor, base_salary_minor, salary_snapshot_minor, work_days, net_payable_minor) VALUES ($1,$2,$3,$4,8000,0,0,8000,8000,8000,31,8000)"
+            )
+                .bind(lines[index]).bind(run).bind(employee).bind(project)
+                .execute(&mut *tx).await.expect("payroll line");
+        }
+        sqlx::query(
+            "INSERT INTO payroll.employee_loan (id, company_id, employee_id, project_id, loan_no, issue_date, principal_minor, balance_minor, status, cash_account_id, journal_id, created_by, approved_by, approved_at, posted_at) VALUES ($1,$2,$3,$4,$5,$6,10000,10000,'ACTIVE',$7,$8,$9,$9,now(),now())"
+        )
+            .bind(loan).bind(company).bind(employee).bind(project).bind(format!("EL-{suffix}")).bind(start)
+            .bind(cash).bind(journal).bind(actor)
+            .execute(&mut *tx).await.expect("active loan");
+        tx.commit().await.expect("commit fixture");
+
+        let barrier = std::sync::Arc::new(Barrier::new(3));
+        let spawn = |run_id| {
+            let pool = pool.clone();
+            let barrier = barrier.clone();
+            tokio::spawn(async move {
+                let mut tx = pool.begin().await.expect("begin recovery");
+                barrier.wait().await;
+                let amount = allocate_employee_loans_for_run(&mut tx, company, run_id, end)
+                    .await.expect("allocate loan recovery");
+                tx.commit().await.expect("commit recovery");
+                amount
+            })
+        };
+        let a = spawn(runs[0]);
+        let b = spawn(runs[1]);
+        barrier.wait().await;
+        let recovered_a = a.await.expect("join run A");
+        let recovered_b = b.await.expect("join run B");
+        assert_eq!(recovered_a + recovered_b, 10_000);
+
+        let (balance, active_count, active_total): (i64, i64, i64) = sqlx::query_as(
+            "SELECT l.balance_minor, COUNT(a.id) FILTER (WHERE a.status='ACTIVE')::bigint, COALESCE(SUM(a.amount_minor) FILTER (WHERE a.status='ACTIVE'),0)::bigint FROM payroll.employee_loan l LEFT JOIN payroll.employee_loan_allocation a ON a.company_id=l.company_id AND a.employee_loan_id=l.id WHERE l.company_id=$1 AND l.id=$2 GROUP BY l.balance_minor"
+        ).bind(company).bind(loan).fetch_one(&pool).await.expect("concurrent result");
+        assert_eq!((balance, active_count, active_total), (0, 2, 10_000));
+
+        let amount_a: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(amount_minor),0)::bigint FROM payroll.employee_loan_allocation WHERE company_id=$1 AND payroll_run_id=$2 AND status='ACTIVE'"
+        ).bind(company).bind(runs[0]).fetch_one(&pool).await.expect("run A allocation");
+        assert!(amount_a > 0);
+        let mut reverse_a = pool.begin().await.expect("begin reverse A");
+        reverse_employee_loan_allocations(&mut reverse_a, company, runs[0]).await.expect("reverse run A");
+        reverse_a.commit().await.expect("commit reverse A");
+        let after_a: i64 = sqlx::query_scalar("SELECT balance_minor FROM payroll.employee_loan WHERE company_id=$1 AND id=$2")
+            .bind(company).bind(loan).fetch_one(&pool).await.expect("balance after A reversal");
+        assert_eq!(after_a, amount_a);
+
+        let mut rollback_reverse = pool.begin().await.expect("begin rollback reversal");
+        reverse_employee_loan_allocations(&mut rollback_reverse, company, runs[1]).await.expect("stage reverse B");
+        rollback_reverse.rollback().await.expect("rollback reversal B");
+        let (after_rollback, active_b): (i64, i64) = sqlx::query_as(
+            "SELECT l.balance_minor, COUNT(a.id) FILTER (WHERE a.status='ACTIVE')::bigint FROM payroll.employee_loan l JOIN payroll.employee_loan_allocation a ON a.company_id=l.company_id AND a.employee_loan_id=l.id WHERE l.company_id=$1 AND l.id=$2 AND a.payroll_run_id=$3 GROUP BY l.balance_minor"
+        ).bind(company).bind(loan).bind(runs[1]).fetch_one(&pool).await.expect("verify reversal rollback");
+        assert_eq!(after_rollback, amount_a);
+        assert_eq!(active_b, 1);
+
+        let mut reverse_b = pool.begin().await.expect("begin reverse B");
+        reverse_employee_loan_allocations(&mut reverse_b, company, runs[1]).await.expect("reverse run B");
+        reverse_b.commit().await.expect("commit reverse B");
+        let restored: i64 = sqlx::query_scalar("SELECT balance_minor FROM payroll.employee_loan WHERE company_id=$1 AND id=$2")
+            .bind(company).bind(loan).fetch_one(&pool).await.expect("restored balance");
+        assert_eq!(restored, 10_000);
+
+        let mut rollback_allocation = pool.begin().await.expect("begin allocation rollback");
+        let staged = allocate_employee_loans_for_run(&mut rollback_allocation, company, runs[2], end)
+            .await.expect("stage run C recovery");
+        assert_eq!(staged, 8_000);
+        rollback_allocation.rollback().await.expect("rollback run C recovery");
+        let (balance_after_rollback, run_c_count): (i64, i64) = sqlx::query_as(
+            "SELECT l.balance_minor, COUNT(a.id)::bigint FROM payroll.employee_loan l LEFT JOIN payroll.employee_loan_allocation a ON a.company_id=l.company_id AND a.employee_loan_id=l.id AND a.payroll_run_id=$3 WHERE l.company_id=$1 AND l.id=$2 GROUP BY l.balance_minor"
+        ).bind(company).bind(loan).bind(runs[2]).fetch_one(&pool).await.expect("verify allocation rollback");
+        assert_eq!(balance_after_rollback, 10_000);
+        assert_eq!(run_c_count, 0);
+        pool.close().await;
+    }
+
 }
 
