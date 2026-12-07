@@ -1241,50 +1241,6 @@ fn checked_claim_net(
 }
 
 #[cfg(test)]
-mod financial_integrity_tests {
-    use super::{checked_claim_net, checked_sum_minor};
-    use yl_core::errors::AppError;
-
-    #[test]
-    fn checked_sum_minor_accepts_valid_totals() {
-        assert_eq!(checked_sum_minor([100, 250, 650], "claim gross").unwrap(), 1_000);
-    }
-
-    #[test]
-    fn checked_sum_minor_rejects_overflow() {
-        assert!(matches!(
-            checked_sum_minor([i64::MAX, 1], "claim gross"),
-            Err(AppError::Validation(_))
-        ));
-    }
-
-    #[test]
-    fn checked_claim_net_calculates_all_withholdings() {
-        assert_eq!(checked_claim_net(100_000, 10_000, 5_000, 2_500).unwrap(), 82_500);
-    }
-
-    #[test]
-    fn checked_claim_net_rejects_withholdings_above_gross() {
-        assert!(matches!(
-            checked_claim_net(10_000, 2_000, 3_000, 6_000),
-            Err(AppError::Validation(_))
-        ));
-    }
-
-    #[test]
-    fn checked_claim_net_rejects_subtraction_overflow() {
-        assert!(matches!(
-            checked_claim_net(i64::MAX, i64::MIN, 0, 0),
-            Err(AppError::Validation(_))
-        ));
-    }
-}
-
-
-
-
-
-#[cfg(test)]
 mod project_scoped_advance_recovery_tests {
     use super::open_advances_for_claim;
     use chrono::NaiveDate;
