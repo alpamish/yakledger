@@ -2289,6 +2289,9 @@ fn payroll_payment_balance_after_reversal(
         .ok_or_else(|| AppError::Conflict(
             "payroll line paid balance is lower than the payment allocation being reversed".into(),
         ))?;
+    if paid < 0 {
+        return Err(AppError::Conflict("payroll line paid balance is lower than the payment allocation being reversed".into()));
+    }
     if paid > net_payable_minor {
         return Err(AppError::Conflict("remaining payroll payments exceed line net payable".into()));
     }
