@@ -1520,6 +1520,36 @@ pub async fn get_payroll_run(
     Ok(Json(serde_json::json!({ "run": run, "lines": lines })))
 }
 
+fn plan_employee_advance_recovery(
+    advances: &[(Uuid, i64, i64)],
+    available_minor: i64,
+) -> AppResult<Vec<(Uuid, i64, i64)>> {
+    if available_minor < 0 {
+        return Err(AppError::Validation("available payroll net cannot be negative".into()));
+    }
+    let mut remaining = available_minor;
+    let mut plan = Vec::new();
+    for (advance_id, amount_minor, recovered_minor) in advances {
+        if *amount_minor <= 0 || *recovered_minor < 0 || *recovered_minor > *amount_minor {
+            return Err(AppError::Validation("invalid employee advance balance".into()));
+        }
+        if remaining == 0 {
+            break;
+        }
+        let outstanding = amount_minor.checked_sub(*recovered_minor)
+            .ok_or_else(|| AppError::Validation("invalid employee advance balance".into()))?;
+        if outstanding == 0 {
+            continue;
+        }
+        let allocation = remaining.min(outstanding);
+        let new_recovered = recovered_minor.checked_add(allocation)
+            .ok_or_else(|| AppError::Validation("employee advance overflow".into()))?;
+        plan.push((*advance_id, allocation, new_recovered));
+        remaining -= allocation;
+    }
+    Ok(plan)
+}
+
 async fn allocate_employee_advances_for_run(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     company_id: Uuid,
@@ -1569,20 +1599,14 @@ async fn allocate_employee_advances_for_run(
         .fetch_all(&mut **tx)
         .await?;
 
-        let mut remaining = available;
+        let advance_rows: Vec<(Uuid, i64, i64)> = advances;
+        let plan = plan_employee_advance_recovery(&advance_rows, available)?;
         let mut line_recovered = 0i64;
-        for (advance_id, amount_minor, recovered_minor) in advances {
-            if remaining == 0 {
-                break;
-            }
-            let outstanding = amount_minor.checked_sub(recovered_minor)
-                .ok_or_else(|| AppError::Validation("invalid employee advance balance".into()))?;
-            if outstanding <= 0 {
-                continue;
-            }
-            let allocation = remaining.min(outstanding);
-            let new_recovered = recovered_minor.checked_add(allocation)
-                .ok_or_else(|| AppError::Validation("employee advance overflow".into()))?;
+        for (advance_id, allocation, new_recovered) in plan {
+            let amount_minor = advance_rows.iter()
+                .find(|(id, _, _)| *id == advance_id)
+                .map(|(_, amount, _)| *amount)
+                .ok_or_else(|| AppError::Validation("advance disappeared from FIFO plan".into()))?;
             let new_status = if new_recovered == amount_minor { "RECOVERED" } else { "PARTIALLY_RECOVERED" };
 
             sqlx::query(
@@ -1614,7 +1638,6 @@ async fn allocate_employee_advances_for_run(
             .execute(&mut **tx)
             .await?;
 
-            remaining -= allocation;
             line_recovered = line_recovered.checked_add(allocation)
                 .ok_or_else(|| AppError::Validation("payroll advance total overflow".into()))?;
         }
@@ -2358,6 +2381,28 @@ mod attendance_payroll_policy_tests {
             ensure_no_pending_attendance(1, "EMP-1"),
             Err(AppError::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn employee_advance_recovery_is_fifo_and_supports_partial_allocation() {
+        use super::plan_employee_advance_recovery;
+        use uuid::Uuid;
+        let oldest = Uuid::from_u128(1);
+        let newer = Uuid::from_u128(2);
+        let plan = plan_employee_advance_recovery(
+            &[(oldest, 8_000, 2_000), (newer, 10_000, 0)],
+            9_000,
+        ).unwrap();
+        assert_eq!(plan, vec![(oldest, 6_000, 8_000), (newer, 3_000, 3_000)]);
+    }
+
+    #[test]
+    fn employee_advance_recovery_rejects_invalid_balances_and_negative_capacity() {
+        use super::plan_employee_advance_recovery;
+        use uuid::Uuid;
+        let advance = Uuid::from_u128(1);
+        assert!(plan_employee_advance_recovery(&[(advance, 100, 101)], 50).is_err());
+        assert!(plan_employee_advance_recovery(&[(advance, 100, 0)], -1).is_err());
     }
 
     #[test]
