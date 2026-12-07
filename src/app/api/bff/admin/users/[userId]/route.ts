@@ -115,10 +115,12 @@ export async function PATCH(
     }
 
     const canonicalRole = target.is_super_admin ? "ADMIN" : target.role_code;
+    const roleMismatch = legacyUser.role !== canonicalRole;
+    const statusMismatch = legacyUser.status !== target.status;
     if (
-      legacyUser.role !== canonicalRole ||
       legacyUser.email.toLowerCase() !== String(target.email).toLowerCase() ||
-      legacyUser.status !== target.status
+      (roleMismatch && parsed.data.role_code === undefined) ||
+      (statusMismatch && parsed.data.status === undefined)
     ) {
       return NextResponse.json(
         { success: false, error: "Legacy and canonical account details have diverged; repair the identity link before editing" },
@@ -140,6 +142,8 @@ export async function PATCH(
           ...(parsed.data.role_code !== undefined ? { role: parsed.data.role_code } : {}),
           ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
           ...((
+            roleMismatch ||
+            statusMismatch ||
             (parsed.data.role_code !== undefined && parsed.data.role_code !== legacyUser.role) ||
             (parsed.data.status !== undefined && parsed.data.status !== legacyUser.status)
           ) ? { authVersion: { increment: 1 } } : {}),
