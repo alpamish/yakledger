@@ -762,14 +762,14 @@ pub async fn post_claim(
 
     let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
 
-    // Record recoveries against advances.
+    // Record each recovery and apply it only if the locked advance still has
+    // enough outstanding balance. Any mismatch aborts the entire posting tx.
     for (advance_id, amount) in &recoveries {
         sqlx::query(
             r#"
             INSERT INTO contractors.claim_advance_recovery
                 (company_id, claim_id, advance_id, amount_minor)
             VALUES ($1, $2, $3, $4)
-            ON CONFLICT (claim_id, advance_id) DO NOTHING
             "#,
         )
         .bind(user.0.company_id)
@@ -778,15 +778,22 @@ pub async fn post_claim(
         .bind(amount)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
+
+        let updated = sqlx::query(
             r#"
             UPDATE contractors.contractor_advance
             SET recovered_minor = recovered_minor + $1,
                 status = CASE
-                    WHEN recovered_minor + $1 >= amount_minor THEN 'RECOVERED'
+                    WHEN recovered_minor + $1 = amount_minor THEN 'RECOVERED'
                     ELSE 'PARTIALLY_RECOVERED'
-                END
-            WHERE id = $2 AND company_id = $3 AND project_id = $4
+                END,
+                version = version + 1
+            WHERE id = $2
+              AND company_id = $3
+              AND project_id = $4
+              AND status IN ('OPEN','PARTIALLY_RECOVERED')
+              AND amount_minor >= $1
+              AND recovered_minor <= amount_minor - $1
             "#,
         )
         .bind(amount)
@@ -795,6 +802,11 @@ pub async fn post_claim(
         .bind(claim.project_id)
         .execute(&mut *tx)
         .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AppError::Conflict(
+                "contractor advance balance changed during claim recovery; retry posting".into(),
+            ));
+        }
     }
 
     let claim = sqlx::query_as::<_, Claim>(
