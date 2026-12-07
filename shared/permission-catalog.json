@@ -489,6 +489,206 @@
       "name": "content:fuel-containers",
       "label": "Use Fuel Containers Reference",
       "module": "content"
+    },
+    {
+      "name": "accounting:view",
+      "label": "View accounting accounts and journals",
+      "module": "accounting"
+    },
+    {
+      "name": "accounting:accounts:create",
+      "label": "Create accounting accounts and fiscal years",
+      "module": "accounting"
+    },
+    {
+      "name": "accounting:periods:manage",
+      "label": "Manage accounting period status",
+      "module": "accounting"
+    },
+    {
+      "name": "accounting:post",
+      "label": "Post journals and accounting entries",
+      "module": "accounting"
+    },
+    {
+      "name": "accounting:reverse",
+      "label": "Reverse posted journals",
+      "module": "accounting"
+    },
+    {
+      "name": "assets:depreciate",
+      "label": "Post and reverse asset depreciation runs",
+      "module": "assets"
+    },
+    {
+      "name": "assets:dispose",
+      "label": "Dispose fixed assets",
+      "module": "assets"
+    },
+    {
+      "name": "company:view",
+      "label": "View company profile",
+      "module": "company"
+    },
+    {
+      "name": "expenses:reverse",
+      "label": "Reverse posted expenses",
+      "module": "expenses"
+    },
+    {
+      "name": "contractors:claims:reverse",
+      "label": "Reverse posted contractor claims",
+      "module": "contractors"
+    },
+    {
+      "name": "payments:view",
+      "label": "View payments",
+      "module": "payments"
+    },
+    {
+      "name": "payments:create",
+      "label": "Create payments",
+      "module": "payments"
+    },
+    {
+      "name": "payments:reverse",
+      "label": "Reverse posted payments",
+      "module": "payments"
+    },
+    {
+      "name": "employees:payroll:approve",
+      "label": "Approve payroll runs",
+      "module": "employees"
+    },
+    {
+      "name": "employees:payroll:post",
+      "label": "Post payroll runs",
+      "module": "employees"
+    },
+    {
+      "name": "employees:payroll:reverse",
+      "label": "Reverse posted payroll runs",
+      "module": "employees"
+    },
+    {
+      "name": "employees:payroll:payment:create",
+      "label": "Create payroll payments",
+      "module": "employees"
+    },
+    {
+      "name": "procurement:view",
+      "label": "View purchase orders, goods receipts, and invoices",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:purchaseOrders:create",
+      "label": "Create purchase orders",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:goodsReceipts:create",
+      "label": "Create goods receipts",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:goodsReceipts:reverse",
+      "label": "Reverse goods receipts",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:invoices:create",
+      "label": "Create supplier invoices",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:invoices:post",
+      "label": "Post supplier invoices",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:invoices:reverse",
+      "label": "Reverse supplier invoices",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:approve",
+      "label": "Approve purchase orders",
+      "module": "procurement"
+    },
+    {
+      "name": "suppliers:view",
+      "label": "View suppliers",
+      "module": "suppliers"
+    },
+    {
+      "name": "suppliers:create",
+      "label": "Create suppliers",
+      "module": "suppliers"
+    },
+    {
+      "name": "suppliers:edit",
+      "label": "Edit suppliers",
+      "module": "suppliers"
+    },
+    {
+      "name": "projects:view",
+      "label": "View projects and cost centers",
+      "module": "projects"
+    },
+    {
+      "name": "projects:create",
+      "label": "Create projects",
+      "module": "projects"
+    },
+    {
+      "name": "projects:edit",
+      "label": "Edit projects",
+      "module": "projects"
+    },
+    {
+      "name": "projects:costCenters:create",
+      "label": "Create cost centers",
+      "module": "projects"
+    },
+    {
+      "name": "projects:budgets:create",
+      "label": "Create project budgets",
+      "module": "projects"
+    },
+    {
+      "name": "wallets:create",
+      "label": "Create wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:edit",
+      "label": "Edit and deactivate wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:fund",
+      "label": "Fund wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:reimburse",
+      "label": "Reimburse wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:reverse",
+      "label": "Reverse wallet transactions",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:adjust",
+      "label": "Adjust wallet balances",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:transfer",
+      "label": "Transfer between wallets",
+      "module": "wallets"
     }
   ],
   "roles": [
@@ -595,7 +795,47 @@
       "users:view",
       "users:create",
       "users:edit",
-      "users:managePermissions"
+      "users:managePermissions",
+      "accounting:view",
+      "accounting:accounts:create",
+      "accounting:periods:manage",
+      "accounting:post",
+      "accounting:reverse",
+      "assets:depreciate",
+      "assets:dispose",
+      "company:view",
+      "expenses:reverse",
+      "contractors:claims:reverse",
+      "payments:view",
+      "payments:create",
+      "payments:reverse",
+      "employees:payroll:approve",
+      "employees:payroll:post",
+      "employees:payroll:reverse",
+      "employees:payroll:payment:create",
+      "procurement:view",
+      "procurement:purchaseOrders:create",
+      "procurement:goodsReceipts:create",
+      "procurement:goodsReceipts:reverse",
+      "procurement:invoices:create",
+      "procurement:invoices:post",
+      "procurement:invoices:reverse",
+      "procurement:approve",
+      "suppliers:view",
+      "suppliers:create",
+      "suppliers:edit",
+      "projects:view",
+      "projects:create",
+      "projects:edit",
+      "projects:costCenters:create",
+      "projects:budgets:create",
+      "wallets:create",
+      "wallets:edit",
+      "wallets:fund",
+      "wallets:reimburse",
+      "wallets:reverse",
+      "wallets:adjust",
+      "wallets:transfer"
     ],
     "USER": [
       "dashboard:view",
@@ -820,6 +1060,15 @@
     ],
     "contractors:suspend": [
       "contractors:view"
+    ],
+    "wallets:manage": [
+      "wallets:create",
+      "wallets:edit",
+      "wallets:fund",
+      "wallets:reimburse",
+      "wallets:reverse",
+      "wallets:adjust",
+      "wallets:transfer"
     ]
   }
 }
