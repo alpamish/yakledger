@@ -1809,10 +1809,41 @@ pub async fn get_payroll_run(
             })
         })
         .collect();
+    let loan_allocation_rows = sqlx::query_as::<_, (Uuid, Uuid, String, Uuid, i64, String, Option<chrono::DateTime<Utc>>)>(
+        r#"
+        SELECT allocation.id, allocation.employee_loan_id, loan.loan_no,
+               allocation.payroll_line_id, allocation.amount_minor,
+               allocation.status, allocation.reversed_at
+        FROM payroll.employee_loan_allocation allocation
+        JOIN payroll.employee_loan loan
+          ON loan.id = allocation.employee_loan_id
+        WHERE allocation.company_id = $1 AND allocation.payroll_run_id = $2
+        ORDER BY loan.issue_date, loan.loan_no, allocation.id
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let loan_allocations: Vec<serde_json::Value> = loan_allocation_rows
+        .into_iter()
+        .map(|(allocation_id, loan_id, loan_no, line_id, amount_minor, status, reversed_at)| {
+            serde_json::json!({
+                "id": allocation_id,
+                "employee_loan_id": loan_id,
+                "loan_no": loan_no,
+                "payroll_line_id": line_id,
+                "amount_minor": amount_minor,
+                "status": status,
+                "reversed_at": reversed_at,
+            })
+        })
+        .collect();
     Ok(Json(serde_json::json!({
         "run": run,
         "lines": lines,
         "advance_allocations": advance_allocations,
+        "loan_allocations": loan_allocations,
         "payment_allocations": payment_allocations,
     })))
 }
