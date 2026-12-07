@@ -815,6 +815,654 @@ pub async fn list_employee_advances(
     Ok(Json(rows))
 }
 
+
+pub async fn create_employee_loan(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateEmployeeLoan>,
+) -> AppResult<(StatusCode, Json<EmployeeLoan>)> {
+    require(&user.0, "cashAdvance:create")?;
+    require_company_wide_project_scope(&user.0)?;
+    if payload.principal_minor <= 0 {
+        return Err(AppError::Validation("principal_minor must be positive".into()));
+    }
+    if payload.monthly_installment_minor.is_some_and(|value| value <= 0) {
+        return Err(AppError::Validation("monthly_installment_minor must be positive".into()));
+    }
+    if payload.cash_account_code.is_some() == payload.wallet_id.is_some() {
+        return Err(AppError::Validation(
+            "provide exactly one of cash_account_code or wallet_id".into(),
+        ));
+    }
+
+    let issue_date = payload.issue_date.unwrap_or_else(|| Utc::now().date_naive());
+    if payload.due_date.is_some_and(|due| due < issue_date) {
+        return Err(AppError::Validation("due_date cannot be earlier than issue_date".into()));
+    }
+    let amount = MoneyMinor(payload.principal_minor);
+    let mut tx = state.pool.begin().await?;
+
+    if let Some(key) = payload.idempotency_key.as_deref() {
+        if let Some(existing) = sqlx::query_as::<_, EmployeeLoan>(
+            "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND idempotency_key = $2",
+        )
+        .bind(user.0.company_id)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            let existing_cash_code = if existing.wallet_id.is_none() {
+                Some(sqlx::query_scalar::<_, String>(
+                    "SELECT code FROM accounting.account WHERE company_id = $1 AND id = $2",
+                )
+                .bind(user.0.company_id)
+                .bind(existing.cash_account_id)
+                .fetch_one(&mut *tx)
+                .await?)
+            } else { None };
+            let requested_cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
+            if existing.employee_id != payload.employee_id
+                || existing.principal_minor != payload.principal_minor
+                || existing.issue_date != issue_date
+                || existing.due_date != payload.due_date
+                || existing.monthly_installment_minor != payload.monthly_installment_minor
+                || existing.auto_deduct != payload.auto_deduct.unwrap_or(true)
+                || existing.wallet_id != payload.wallet_id
+                || existing.reference != payload.reference
+                || existing_cash_code.as_deref().is_some_and(|code| code != requested_cash_code)
+            {
+                return Err(AppError::Conflict("idempotency key was already used for a different employee loan".into()));
+            }
+            tx.commit().await?;
+            return Ok((StatusCode::OK, Json(existing)));
+        }
+    }
+
+    let employee = sqlx::query_as::<_, Employee>(
+        "SELECT * FROM payroll.employee WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(payload.employee_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("employee {}", payload.employee_id)))?;
+    if employee.status == "TERMINATED" {
+        return Err(AppError::Conflict("cannot issue a loan to a terminated employee".into()));
+    }
+    let project_id = employee.project_id;
+    let cost_center_id = employee.cost_center_id;
+    if project_id.is_none() && cost_center_id.is_none() {
+        return Err(AppError::MissingDimension);
+    }
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
+
+    let funding = if let Some(wallet_id) = payload.wallet_id {
+        let wallet = sqlx::query_as::<_, (Uuid, String, String, String)>(
+            "SELECT account_id, wallet_type, status, name FROM wallets.wallet WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("wallet {wallet_id}")))?;
+        if wallet.2 != "ACTIVE" {
+            return Err(AppError::Conflict("wallet is not active".into()));
+        }
+        if wallet.1 == "CUSTODIAL" {
+            let balance = account_balance(&mut tx, wallet.0).await?;
+            if balance < amount.0 {
+                return Err(AppError::Conflict(format!(
+                    "wallet {} has insufficient funds ({} < {})", wallet.3, balance, amount.0
+                )));
+            }
+        }
+        (wallet.0, Some(wallet_id), wallet.1)
+    } else {
+        let code = payload.cash_account_code.as_deref().unwrap_or("1001");
+        let account = yl_accounting::accounts::by_code(&mut *tx, user.0.company_id, code).await?;
+        yl_accounting::accounts::validate_account(&account, user.0.company_id)?;
+        (account.id, None, "CASH_ACCOUNT".to_string())
+    };
+
+    let loan_no = yl_accounting::posting::next_sequence(
+        &mut *tx, user.0.company_id, "employee_loan", "ELOAN-", 6
+    ).await?;
+    let loan_id = Uuid::now_v7();
+    let party = Some(PartyRef::Employee(employee.id));
+    let description = payload.note.clone()
+        .unwrap_or_else(|| format!("Employee loan {loan_no} — {}", employee.full_name));
+    let dims = (project_id, cost_center_id);
+    let journal_lines = vec![
+        JournalLineCommand::debit(AccountRole::EmployeeLoan, amount)
+            .with_dimensions(dims.0, dims.1)
+            .with_party(party.clone())
+            .with_description(description.clone()),
+        JournalLineCommand::credit_account(funding.0, amount)
+            .with_dimensions(dims.0, dims.1)
+            .with_party(party)
+            .with_description(description.clone()),
+    ];
+    let command = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Advance,
+        posting_date: issue_date,
+        source_type: "EMPLOYEE_LOAN".to_string(),
+        source_id: loan_id,
+        reversal_of_id: None,
+        description,
+        currency: Currency::AFN,
+        lines: journal_lines,
+    };
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &command).await?;
+    let loan = sqlx::query_as::<_, EmployeeLoan>(
+        r#"
+        INSERT INTO payroll.employee_loan
+            (id, company_id, employee_id, project_id, cost_center_id, loan_no,
+             issue_date, due_date, principal_minor, balance_minor,
+             monthly_installment_minor, auto_deduct, currency, status,
+             cash_account_id, wallet_id, journal_id, reference, note,
+             idempotency_key, created_by, approved_by, approved_at, posted_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,'AFN','ACTIVE',
+                $12,$13,$14,$15,$16,$17,$18,$18,now(),now())
+        RETURNING *
+        "#,
+    )
+    .bind(loan_id)
+    .bind(user.0.company_id)
+    .bind(employee.id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .bind(&loan_no)
+    .bind(issue_date)
+    .bind(payload.due_date)
+    .bind(amount.0)
+    .bind(payload.monthly_installment_minor)
+    .bind(payload.auto_deduct.unwrap_or(true))
+    .bind(funding.0)
+    .bind(funding.1)
+    .bind(journal.entry.id)
+    .bind(&payload.reference)
+    .bind(&payload.note)
+    .bind(&payload.idempotency_key)
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if let Some(wallet_id) = funding.1 {
+        let signed = if funding.2 == "PERSONAL" { amount.0 } else { -amount.0 };
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id,
+                 idempotency_key, created_by)
+            VALUES ($1,$2,'EMPLOYEE_LOAN',$3,$4,$5,$6,$7,'EMPLOYEE_LOAN',$8,$9,$10)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(signed)
+        .bind(journal.entry.id)
+        .bind(project_id)
+        .bind(cost_center_id)
+        .bind(format!("Employee loan {loan_no}"))
+        .bind(loan_id)
+        .bind(payload.idempotency_key.as_ref().map(|key| format!("{key}:wallet")))
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(loan)))
+}
+
+pub async fn list_employee_loans(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<EmployeeLoanListQuery>,
+) -> AppResult<Json<Vec<EmployeeLoan>>> {
+    require(&user.0, "cashAdvance:view")?;
+    require_company_wide_project_scope(&user.0)?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let rows = sqlx::query_as::<_, EmployeeLoan>(
+        r#"
+        SELECT * FROM payroll.employee_loan
+        WHERE company_id = $1
+          AND ($2::uuid IS NULL OR employee_id = $2)
+          AND ($3::text IS NULL OR status = $3)
+        ORDER BY issue_date DESC, created_at DESC, id DESC
+        LIMIT $4
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(query.employee_id)
+    .bind(query.status.as_deref())
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn reverse_employee_loan(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<EmployeeLoan>> {
+    require(&user.0, "cashAdvance:approve")?;
+    require_company_wide_project_scope(&user.0)?;
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+    let loan = sqlx::query_as::<_, EmployeeLoan>(
+        "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("employee loan {id}")))?;
+    if loan.status != "ACTIVE" || loan.balance_minor != loan.principal_minor {
+        return Err(AppError::Conflict("employee loan with repayments or payroll recoveries cannot be reversed".into()));
+    }
+    let active_allocations: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'ACTIVE'",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let posted_repayments: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'POSTED'",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active_allocations > 0 || posted_repayments > 0 {
+        return Err(AppError::Conflict("employee loan has repayment history and cannot be reversed".into()));
+    }
+    let original_journal_id = loan.journal_id
+        .ok_or_else(|| AppError::Conflict("employee loan has no journal".into()))?;
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx, user.0.company_id, user.0.user_id, original_journal_id,
+        reversal_date, &reason,
+    ).await?;
+    if let Some(wallet_id) = loan.wallet_id {
+        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+            r#"
+            SELECT amount_minor, project_id, cost_center_id, description
+            FROM wallets.wallet_transaction
+            WHERE company_id = $1 AND wallet_id = $2
+              AND source_type = 'EMPLOYEE_LOAN' AND source_id = $3
+              AND transaction_type = 'EMPLOYEE_LOAN'
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Conflict("employee loan wallet transaction is missing".into()))?;
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id, created_by)
+            VALUES ($1,$2,'REVERSAL',$3,$4,$5,$6,$7,'EMPLOYEE_LOAN_REVERSAL',$8,$9)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(-original.0)
+        .bind(reversal.entry.id)
+        .bind(original.1)
+        .bind(original.2)
+        .bind(format!("Reversal of employee loan {} — {}", loan.loan_no, original.3))
+        .bind(id)
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let updated = sqlx::query_as::<_, EmployeeLoan>(
+        r#"
+        UPDATE payroll.employee_loan
+        SET status = 'CANCELLED', balance_minor = 0, reversal_journal_id = $3,
+            reversed_at = now(), reversal_reason = $4, version = version + 1
+        WHERE company_id = $1 AND id = $2
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .bind(reversal.entry.id)
+    .bind(reason)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(updated))
+}
+
+pub async fn create_employee_loan_repayment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(loan_id): Path<Uuid>,
+    Json(payload): Json<CreateEmployeeLoanRepayment>,
+) -> AppResult<(StatusCode, Json<EmployeeLoanRepayment>)> {
+    require(&user.0, "cashAdvance:create")?;
+    require_company_wide_project_scope(&user.0)?;
+    if payload.amount_minor <= 0 {
+        return Err(AppError::Validation("amount_minor must be positive".into()));
+    }
+    if payload.cash_account_code.is_some() == payload.wallet_id.is_some() {
+        return Err(AppError::Validation(
+            "provide exactly one of cash_account_code or wallet_id".into(),
+        ));
+    }
+    let repayment_date = payload.repayment_date.unwrap_or_else(|| Utc::now().date_naive());
+    let mut tx = state.pool.begin().await?;
+
+    if let Some(key) = payload.idempotency_key.as_deref() {
+        if let Some(existing) = sqlx::query_as::<_, EmployeeLoanRepayment>(
+            "SELECT * FROM payroll.employee_loan_repayment WHERE company_id = $1 AND idempotency_key = $2",
+        )
+        .bind(user.0.company_id)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            if existing.employee_loan_id != loan_id
+                || existing.amount_minor != payload.amount_minor
+                || existing.repayment_date != repayment_date
+                || existing.wallet_id != payload.wallet_id
+                || existing.reference != payload.reference
+            {
+                return Err(AppError::Conflict("idempotency key was already used for a different loan repayment".into()));
+            }
+            tx.commit().await?;
+            return Ok((StatusCode::OK, Json(existing)));
+        }
+    }
+
+    let loan = sqlx::query_as::<_, EmployeeLoan>(
+        "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("employee loan {loan_id}")))?;
+    if loan.status != "ACTIVE" || loan.balance_minor <= 0 {
+        return Err(AppError::Conflict("only an active employee loan can receive repayments".into()));
+    }
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_minor),0)::bigint FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'PENDING'",
+    )
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let available = loan.balance_minor.checked_sub(pending)
+        .ok_or_else(|| AppError::Conflict("pending repayments exceed loan balance".into()))?;
+    if payload.amount_minor > available {
+        return Err(AppError::Conflict("repayment exceeds the unreserved outstanding loan balance".into()));
+    }
+
+    let funding = if let Some(wallet_id) = payload.wallet_id {
+        let wallet = sqlx::query_as::<_, (Uuid, String, String)>(
+            "SELECT account_id, wallet_type, status FROM wallets.wallet WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("wallet {wallet_id}")))?;
+        if wallet.2 != "ACTIVE" {
+            return Err(AppError::Conflict("wallet is not active".into()));
+        }
+        (wallet.0, Some(wallet_id), wallet.1)
+    } else {
+        let code = payload.cash_account_code.as_deref().unwrap_or("1001");
+        let account = yl_accounting::accounts::by_code(&mut *tx, user.0.company_id, code).await?;
+        yl_accounting::accounts::validate_account(&account, user.0.company_id)?;
+        (account.id, None, "CASH_ACCOUNT".to_string())
+    };
+
+    let amount = MoneyMinor(payload.amount_minor);
+    let repayment_no = yl_accounting::posting::next_sequence(
+        &mut *tx, user.0.company_id, "employee_loan_repayment", "ELRP-", 6
+    ).await?;
+    let repayment_id = Uuid::now_v7();
+    let description = payload.note.clone()
+        .unwrap_or_else(|| format!("Repayment {repayment_no} for employee loan {}", loan.loan_no));
+    let dims = (loan.project_id, loan.cost_center_id);
+    let party = Some(PartyRef::Employee(loan.employee_id));
+    let journal_lines = vec![
+        JournalLineCommand::debit_account(funding.0, amount)
+            .with_dimensions(dims.0, dims.1)
+            .with_party(party.clone())
+            .with_description(description.clone()),
+        JournalLineCommand::credit(AccountRole::EmployeeLoan, amount)
+            .with_dimensions(dims.0, dims.1)
+            .with_party(party)
+            .with_description(description.clone()),
+    ];
+    let command = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Payment,
+        posting_date: repayment_date,
+        source_type: "EMPLOYEE_LOAN_REPAYMENT".to_string(),
+        source_id: repayment_id,
+        reversal_of_id: None,
+        description: description.clone(),
+        currency: Currency::AFN,
+        lines: journal_lines,
+    };
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &command).await?;
+    let new_balance = loan.balance_minor.checked_sub(amount.0)
+        .ok_or_else(|| AppError::Validation("employee loan balance overflow".into()))?;
+    let new_status = if new_balance == 0 { "PAID" } else { "ACTIVE" };
+    let repayment = sqlx::query_as::<_, EmployeeLoanRepayment>(
+        r#"
+        INSERT INTO payroll.employee_loan_repayment
+            (id, company_id, employee_loan_id, employee_id, repayment_no,
+             repayment_date, amount_minor, cash_account_id, wallet_id, journal_id,
+             status, reference, note, idempotency_key, created_by, approved_by,
+             approved_at, posted_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'POSTED',$11,$12,$13,$14,$14,now(),now())
+        RETURNING *
+        "#,
+    )
+    .bind(repayment_id)
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .bind(loan.employee_id)
+    .bind(&repayment_no)
+    .bind(repayment_date)
+    .bind(amount.0)
+    .bind(funding.0)
+    .bind(funding.1)
+    .bind(journal.entry.id)
+    .bind(&payload.reference)
+    .bind(&payload.note)
+    .bind(&payload.idempotency_key)
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE payroll.employee_loan SET balance_minor = $3, status = $4, version = version + 1 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .bind(new_balance)
+    .bind(new_status)
+    .execute(&mut *tx)
+    .await?;
+
+    if let Some(wallet_id) = funding.1 {
+        let signed = if funding.2 == "PERSONAL" { -amount.0 } else { amount.0 };
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id,
+                 idempotency_key, created_by)
+            VALUES ($1,$2,'EMPLOYEE_LOAN_REPAYMENT',$3,$4,$5,$6,$7,
+                    'EMPLOYEE_LOAN_REPAYMENT',$8,$9,$10)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(signed)
+        .bind(journal.entry.id)
+        .bind(dims.0)
+        .bind(dims.1)
+        .bind(description)
+        .bind(repayment_id)
+        .bind(payload.idempotency_key.as_ref().map(|key| format!("{key}:wallet")))
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(repayment)))
+}
+
+pub async fn list_employee_loan_repayments(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(loan_id): Path<Uuid>,
+    Query(query): Query<EmployeeLoanRepaymentListQuery>,
+) -> AppResult<Json<Vec<EmployeeLoanRepayment>>> {
+    require(&user.0, "cashAdvance:view")?;
+    require_company_wide_project_scope(&user.0)?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let rows = sqlx::query_as::<_, EmployeeLoanRepayment>(
+        r#"
+        SELECT * FROM payroll.employee_loan_repayment
+        WHERE company_id = $1 AND employee_loan_id = $2
+        ORDER BY repayment_date DESC, created_at DESC, id DESC
+        LIMIT $3
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn reverse_employee_loan_repayment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((loan_id, repayment_id)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<EmployeeLoanRepayment>> {
+    require(&user.0, "cashAdvance:approve")?;
+    require_company_wide_project_scope(&user.0)?;
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+    let repayment = sqlx::query_as::<_, EmployeeLoanRepayment>(
+        "SELECT * FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND id = $3 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .bind(repayment_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("employee loan repayment {repayment_id}")))?;
+    if repayment.status != "POSTED" {
+        return Err(AppError::Conflict("only posted loan repayments can be reversed".into()));
+    }
+    let loan = sqlx::query_as::<_, EmployeeLoan>(
+        "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if loan.status == "CANCELLED" {
+        return Err(AppError::Conflict("cannot reverse a repayment on a cancelled loan".into()));
+    }
+    let new_balance = loan.balance_minor.checked_add(repayment.amount_minor)
+        .ok_or_else(|| AppError::Validation("employee loan balance overflow".into()))?;
+    if new_balance > loan.principal_minor {
+        return Err(AppError::Conflict("repayment reversal would exceed original loan principal".into()));
+    }
+    let original_journal_id = repayment.journal_id
+        .ok_or_else(|| AppError::Conflict("loan repayment has no journal".into()))?;
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx, user.0.company_id, user.0.user_id, original_journal_id,
+        reversal_date, &reason,
+    ).await?;
+    if let Some(wallet_id) = repayment.wallet_id {
+        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+            r#"
+            SELECT amount_minor, project_id, cost_center_id, description
+            FROM wallets.wallet_transaction
+            WHERE company_id = $1 AND wallet_id = $2
+              AND source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $3
+              AND transaction_type = 'EMPLOYEE_LOAN_REPAYMENT'
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(repayment_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Conflict("employee loan repayment wallet transaction is missing".into()))?;
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id, created_by)
+            VALUES ($1,$2,'REVERSAL',$3,$4,$5,$6,$7,'EMPLOYEE_LOAN_REPAYMENT_REVERSAL',$8,$9)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(-original.0)
+        .bind(reversal.entry.id)
+        .bind(original.1)
+        .bind(original.2)
+        .bind(format!("Reversal of repayment {} — {}", repayment.repayment_no, original.3))
+        .bind(repayment_id)
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let loan_status = if new_balance == 0 { "PAID" } else { "ACTIVE" };
+    sqlx::query(
+        "UPDATE payroll.employee_loan SET balance_minor = $3, status = $4, version = version + 1 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .bind(new_balance)
+    .bind(loan_status)
+    .execute(&mut *tx)
+    .await?;
+    let updated = sqlx::query_as::<_, EmployeeLoanRepayment>(
+        r#"
+        UPDATE payroll.employee_loan_repayment
+        SET status = 'REVERSED', reversal_journal_id = $4, reversed_at = now(),
+            reversal_reason = $5, version = version + 1
+        WHERE company_id = $1 AND employee_loan_id = $2 AND id = $3
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(loan_id)
+    .bind(repayment_id)
+    .bind(reversal.entry.id)
+    .bind(reason)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(updated))
+}
+
 pub async fn list_employees(
     State(state): State<AppState>,
     user: CurrentUser,
