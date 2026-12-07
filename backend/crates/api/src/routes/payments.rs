@@ -234,7 +234,9 @@ pub async fn create_payment(
         .iter()
         .try_fold(0i64, |acc, a| acc.checked_add(a.amount_minor))
         .ok_or_else(|| AppError::Validation("allocation total overflow".to_string()))?;
-    if allocation_total + unallocated != payload.total_minor {
+    let allocated_with_unallocated = allocation_total.checked_add(unallocated)
+        .ok_or_else(|| AppError::Validation("allocation total overflow".to_string()))?;
+    if allocated_with_unallocated != payload.total_minor {
         return Err(AppError::Validation(
             "allocations + unallocated_minor must equal total_minor".to_string(),
         ));
@@ -354,7 +356,8 @@ pub async fn create_payment(
                         allocation.target_id
                     )));
                 }
-                let outstanding = net_minor - paid_minor;
+                let outstanding = net_minor.checked_sub(paid_minor)
+                    .ok_or_else(|| AppError::Conflict("invalid claim outstanding balance".into()))?;
                 if allocation.amount_minor > outstanding {
                     return Err(AppError::Validation(format!(
                         "claim {} payment exceeds outstanding ({})",
@@ -410,7 +413,8 @@ pub async fn create_payment(
                         allocation.target_id
                     )));
                 }
-                let outstanding = total_minor - paid_minor;
+                let outstanding = total_minor.checked_sub(paid_minor)
+                    .ok_or_else(|| AppError::Conflict("invalid supplier invoice outstanding balance".into()))?;
                 if allocation.amount_minor > outstanding {
                     return Err(AppError::Validation(format!(
                         "supplier invoice {} payment exceeds outstanding ({})",
