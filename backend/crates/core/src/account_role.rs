@@ -232,3 +232,14 @@ impl Default for AccountRole {
         AccountRole::Cash
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AccountRole, NormalBalance, RootType};
+
+    #[test]
+    fn employee_loan_is_an_asset_receivable_with_debit_normal_balance() {
+        assert_eq!(AccountRole::EmployeeLoan.root_type(), RootType::Asset);
+        assert_eq!(AccountRole::EmployeeLoan.normal_balance(), NormalBalance::Debit);
+    }
+}
