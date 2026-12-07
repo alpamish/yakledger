@@ -417,10 +417,26 @@ pub async fn create_employee_advance(
         .fetch_optional(&mut *tx)
         .await?
         {
+            let existing_cash_code = if payload.wallet_id.is_none() {
+                Some(sqlx::query_scalar::<_, String>(
+                    "SELECT code FROM accounting.account WHERE company_id = $1 AND id = $2",
+                )
+                .bind(user.0.company_id)
+                .bind(existing.cash_account_id)
+                .fetch_one(&mut *tx)
+                .await?)
+            } else {
+                None
+            };
+            let requested_cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
             if existing.employee_id != payload.employee_id
                 || existing.amount_minor != payload.amount_minor
                 || existing.advance_date != date
                 || existing.wallet_id != payload.wallet_id
+                || existing.reference != payload.reference
+                || payload.project_id.is_some_and(|value| existing.project_id != Some(value))
+                || payload.cost_center_id.is_some_and(|value| existing.cost_center_id != Some(value))
+                || existing_cash_code.as_deref().is_some_and(|value| value != requested_cash_code)
             {
                 return Err(AppError::Conflict("idempotency key was already used for a different employee advance".into()));
             }
