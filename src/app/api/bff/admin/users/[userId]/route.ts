@@ -24,12 +24,17 @@ async function authHeaders(json = false): Promise<Record<string, string>> {
 
 async function rollbackLegacyUser(
   legacyUserId: string,
-  previous: { name: string; role: string },
+  previous: { name: string; role: string; status: string; authVersion: number },
 ): Promise<boolean> {
   try {
     await db.user.update({
       where: { id: legacyUserId },
-      data: { name: previous.name, role: previous.role },
+      data: {
+        name: previous.name,
+        role: previous.role,
+        status: previous.status,
+        authVersion: previous.authVersion,
+      },
     });
     return true;
   } catch (error) {
@@ -87,10 +92,15 @@ export async function PATCH(
   }
 
   let legacyPrevious: { name: string; role: string } | null = null;
-  if (target.legacy_user_id && (parsed.data.full_name !== undefined || parsed.data.role_code !== undefined)) {
+  if (
+    target.legacy_user_id &&
+    (parsed.data.full_name !== undefined ||
+      parsed.data.role_code !== undefined ||
+      parsed.data.status !== undefined)
+  ) {
     const legacyUser = await db.user.findUnique({
       where: { id: target.legacy_user_id },
-      select: { id: true, name: true, role: true, email: true },
+      select: { id: true, name: true, role: true, email: true, status: true, authVersion: true },
     });
     if (!legacyUser) {
       return NextResponse.json(
@@ -102,7 +112,8 @@ export async function PATCH(
     const canonicalRole = target.is_super_admin ? "ADMIN" : target.role_code;
     if (
       legacyUser.role !== canonicalRole ||
-      legacyUser.email.toLowerCase() !== String(target.email).toLowerCase()
+      legacyUser.email.toLowerCase() !== String(target.email).toLowerCase() ||
+      legacyUser.status !== target.status
     ) {
       return NextResponse.json(
         { success: false, error: "Legacy and canonical account details have diverged; repair the identity link before editing" },
@@ -110,13 +121,23 @@ export async function PATCH(
       );
     }
 
-    legacyPrevious = { name: legacyUser.name, role: legacyUser.role };
+    legacyPrevious = {
+      name: legacyUser.name,
+      role: legacyUser.role,
+      status: legacyUser.status,
+      authVersion: legacyUser.authVersion,
+    };
     try {
       await db.user.update({
         where: { id: legacyUser.id },
         data: {
           ...(parsed.data.full_name !== undefined ? { name: parsed.data.full_name } : {}),
           ...(parsed.data.role_code !== undefined ? { role: parsed.data.role_code } : {}),
+          ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
+          ...((
+            (parsed.data.role_code !== undefined && parsed.data.role_code !== legacyUser.role) ||
+            (parsed.data.status !== undefined && parsed.data.status !== legacyUser.status)
+          ) ? { authVersion: { increment: 1 } } : {}),
         },
       });
     } catch (error) {
