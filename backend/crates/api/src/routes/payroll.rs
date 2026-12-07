@@ -2927,7 +2927,10 @@ mod attendance_payroll_policy_tests {
 
     #[tokio::test]
     async fn posted_payroll_accrual_keeps_expense_payable_and_advance_offsets_per_project() {
-        use super::{build_payroll_accrual_journal_lines, PayrollLine};
+        use super::{
+            build_payroll_accrual_journal_lines, build_payroll_payment_journal_lines,
+            plan_payroll_payment_allocations, PayrollLine,
+        };
         use sqlx::PgPool;
         use uuid::Uuid;
         use yl_core::Currency;
