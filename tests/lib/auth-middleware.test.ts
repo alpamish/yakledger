@@ -37,6 +37,8 @@ const canonicalUser = {
   is_super_admin: false,
   role_code: "USER",
   legacy_user_id: "legacy-cuid",
+  company_id: "company-1",
+  projects_all: true,
 };
 
 const fetchMock = vi.fn();
@@ -67,6 +69,7 @@ describe("legacy route canonical identity enforcement", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("rejects legacy JWTs without a live Rust access cookie", async () => {
@@ -142,6 +145,45 @@ describe("legacy route canonical identity enforcement", () => {
       new Response(JSON.stringify(canonicalUser), { status: 200 }),
     );
     expect(await getAuthenticatedUser(request())).toBeNull();
+  });
+
+  it("allows legacy compatibility only for the configured company with full project scope in production", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("YL_LEGACY_COMPANY_ID", "company-1");
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(canonicalUser), { status: 200 }),
+    );
+    expect(await getAuthenticatedUser(request())).toEqual(legacyUser);
+  });
+
+  it("rejects legacy compatibility for a different company in production", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("YL_LEGACY_COMPANY_ID", "company-2");
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(canonicalUser), { status: 200 }),
+    );
+    expect(await getAuthenticatedUser(request())).toBeNull();
+    expect(db.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects project-scoped users from legacy routes in production", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("YL_LEGACY_COMPANY_ID", "company-1");
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ ...canonicalUser, projects_all: false }), { status: 200 }),
+    );
+    expect(await getAuthenticatedUser(request())).toBeNull();
+    expect(db.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the legacy company is not configured in production", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("YL_LEGACY_COMPANY_ID", "");
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(canonicalUser), { status: 200 }),
+    );
+    expect(await getAuthenticatedUser(request())).toBeNull();
+    expect(db.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("accepts only a matching mapped identity, role, and email", async () => {
