@@ -633,11 +633,8 @@ async fn contractor_contracts_claims_and_claim_transitions_are_project_scoped() 
         project_a,
         &[
             "contractors:view",
-            "contractors:manage",
-            "contractors.claim.view",
-            "contractors.claim.submit",
-            "contractors.claim.verify",
-            "contractors.claim.finance_review",
+            "contractors:claims:view",
+            "contractors:claims:approve",
         ],
     );
 
