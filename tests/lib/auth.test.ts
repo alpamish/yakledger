@@ -19,6 +19,12 @@ describe("auth.generateToken / verifyToken", () => {
     expect(verified).toMatchObject(payload);
   });
 
+  it("limits transition-era legacy tokens to the same 15-minute lifetime as their cookie", () => {
+    const token = generateToken(payload);
+    const decoded = jwt.decode(token) as { iat: number; exp: number };
+    expect(decoded.exp - decoded.iat).toBe(15 * 60);
+  });
+
   it("returns null for a token signed with the historical hard-coded fallback", () => {
     const token = jwt.sign(payload, "yakhshi-ledger-secret-key-2024");
     expect(verifyToken(token)).toBeNull();
