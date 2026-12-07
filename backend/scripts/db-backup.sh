@@ -13,6 +13,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/pg-connection-env.sh"
 load_pg_connection
 
+TEMP_FILE=""
+TEMP_MANIFEST=""
+cleanup() {
+    [[ -z "$TEMP_FILE" ]] || rm -f "$TEMP_FILE"
+    [[ -z "$TEMP_MANIFEST" ]] || rm -f "$TEMP_MANIFEST"
+    cleanup_pg_connection
+}
+trap cleanup EXIT
+
 BACKUP_DIR="${BACKUP_DIR:-$SCRIPT_DIR/../var/backups/postgres}"
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
@@ -27,12 +36,6 @@ BACKUP_FILE="$BACKUP_DIR/yakledger-pg-$TIMESTAMP.dump"
 TEMP_FILE="$BACKUP_FILE.part"
 MANIFEST_FILE="$BACKUP_FILE.manifest.json"
 TEMP_MANIFEST="$MANIFEST_FILE.part"
-
-cleanup() {
-    rm -f "$TEMP_FILE" "$TEMP_MANIFEST"
-    cleanup_pg_connection
-}
-trap cleanup EXIT
 
 echo "== backing up PostgreSQL database '$PGDATABASE' ==" >&2
 pg_dump \
