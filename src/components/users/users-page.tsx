@@ -151,7 +151,7 @@ export function UsersPage() {
         return;
       }
       const body = await res.json();
-      const items = Array.isArray(body.data) ? body.data : [];
+      const items = Array.isArray(body) ? body : Array.isArray(body.data) ? body.data : [];
       setUsers(items.map((item: {
         id: string;
         email: string;
