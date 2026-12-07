@@ -2280,6 +2280,28 @@ fn plan_payroll_payment_allocations(
     Ok(allocations)
 }
 
+fn payroll_payment_balance_after_reversal(
+    current_paid_minor: i64,
+    reversed_amount_minor: i64,
+    net_payable_minor: i64,
+) -> AppResult<(i64, &'static str)> {
+    let paid = current_paid_minor.checked_sub(reversed_amount_minor)
+        .ok_or_else(|| AppError::Conflict(
+            "payroll line paid balance is lower than the payment allocation being reversed".into(),
+        ))?;
+    if paid > net_payable_minor {
+        return Err(AppError::Conflict("remaining payroll payments exceed line net payable".into()));
+    }
+    let status = if paid >= net_payable_minor {
+        "PAID"
+    } else if paid > 0 {
+        "PARTIAL"
+    } else {
+        "UNPAID"
+    };
+    Ok((paid, status))
+}
+
 fn build_payroll_payment_journal_lines(
     allocations: &[PayrollPaymentAllocationPlan],
     salary_payable_account_id: Uuid,
@@ -2735,18 +2757,11 @@ pub async fn reverse_payroll_payment(
         .bind(run.id)
         .fetch_one(&mut *tx)
         .await?;
-        let paid = current_paid.checked_sub(reversed_amount)
-            .ok_or_else(|| AppError::Conflict("payroll line paid balance is lower than the payment allocation being reversed".into()))?;
-        if paid > net_payable {
-            return Err(AppError::Conflict("remaining payroll payments exceed line net payable".into()));
-        }
-        let status = if paid >= net_payable {
-            "PAID"
-        } else if paid > 0 {
-            "PARTIAL"
-        } else {
-            "UNPAID"
-        };
+        let (paid, status) = payroll_payment_balance_after_reversal(
+            current_paid,
+            reversed_amount,
+            net_payable,
+        )?;
         sqlx::query("UPDATE payroll.payroll_line SET paid_minor = $2, payment_status = $3 WHERE id = $1")
             .bind(line_id)
             .bind(paid)
@@ -2831,6 +2846,23 @@ mod attendance_payroll_policy_tests {
     use super::prorated_salary_minor;
     use chrono::NaiveDate;
     use yl_core::errors::AppError;
+
+    #[test]
+    fn payment_reversal_subtracts_only_its_own_allocation_and_preserves_legacy_paid_amounts() {
+        use super::payroll_payment_balance_after_reversal;
+
+        // 5,000 from another payment or a pre-allocation legacy payment stays
+        // applied when the 10,000 payment being reversed is removed.
+        assert_eq!(
+            payroll_payment_balance_after_reversal(15_000, 10_000, 20_000).unwrap(),
+            (5_000, "PARTIAL")
+        );
+        assert_eq!(
+            payroll_payment_balance_after_reversal(10_000, 10_000, 20_000).unwrap(),
+            (0, "UNPAID")
+        );
+        assert!(payroll_payment_balance_after_reversal(5_000, 10_000, 20_000).is_err());
+    }
 
     #[test]
     fn payroll_payment_allocations_respect_employee_and_remaining_net_payable() {
