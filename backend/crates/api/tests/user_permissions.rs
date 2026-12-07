@@ -87,7 +87,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
         Path(target_id),
     ).await.expect("list permissions");
     let create_permission = listed.0.iter().find(|p| p.code == "expenses:create").expect("create permission");
-    assert!(create_permission.granted);
+    assert_eq!(create_permission.granted, None);
     assert!(create_permission.role_granted);
     assert_eq!(create_permission.override_effect, None);
 
@@ -108,7 +108,7 @@ async fn per_user_permission_overrides_are_company_scoped_audited_and_least_priv
         Path(target_id),
     ).await.expect("list after deny");
     let create_permission = after_deny.0.iter().find(|p| p.code == "expenses:create").expect("create permission");
-    assert!(!create_permission.granted);
+    assert_eq!(create_permission.granted, Some(false));
     assert!(create_permission.role_granted);
     assert_eq!(create_permission.override_effect.as_deref(), Some("DENY"));
 
