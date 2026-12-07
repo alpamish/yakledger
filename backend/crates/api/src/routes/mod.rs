@@ -40,6 +40,7 @@ pub fn router() -> Router<AppState> {
             get(auth::list_legacy_identity_mappings).post(auth::create_legacy_identity_mapping),
         )
         .route("/admin/users", get(auth::list_company_users).post(auth::create_company_user))
+        .route("/admin/users/{user_id}", patch(auth::users::update_company_user))
         .route(
             "/admin/users/{user_id}/permissions",
             get(auth::permissions::list_user_permissions)
