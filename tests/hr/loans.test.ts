@@ -229,7 +229,7 @@ describe("Loans (Plan-payroll.pdf §1)", () => {
     });
 
     it("caps the deduction at the net salary; the remainder stays on the loan", async () => {
-      // 30,000 AFN loan against a 25,000 AFN salary.
+      // 30,000 AFN loan against June's 31-day-prorated salary.
       await loanService.create(
         { employeeId: emp.id, principalMinor: toMinor(30000), issueDate: "2026-05-01" },
         admin
@@ -242,7 +242,7 @@ describe("Loans (Plan-payroll.pdf §1)", () => {
       await approvePayroll(payroll.id, admin.id);
 
       const loan = await db.loan.findFirst({ where: { employeeId: emp.id } });
-      expect(loan!.balanceMinor).toBe(toMinor(5000));
+      expect(loan!.balanceMinor).toBe(toMinor(30000) - GROSS);
       expect(loan!.status).toBe("ACTIVE");
 
       const line = await db.payrollLine.findFirst({ where: { payrollId: payroll.id } });

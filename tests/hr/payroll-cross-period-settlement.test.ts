@@ -100,10 +100,10 @@ describe("Cross-period payroll settlement", () => {
     const july = await generateAndApprove(emp.id, user.id, PERIODS.july);
     const august = await generateAndApprove(emp.id, user.id, PERIODS.august);
 
-    // June 25,000; July 25,000 + June's open 25,000; August 25,000 + July's 50,000.
+    // June is prorated to 30/31; later 31-day months retain the full monthly salary.
     expect(june.lines[0].netPayMinor).toBe(JUNE_GROSS);
-    expect(july.lines[0].netPayMinor).toBe(toMinor(50000));
-    expect(august.lines[0].netPayMinor).toBe(toMinor(75000));
+    expect(july.lines[0].netPayMinor).toBe(JUNE_GROSS + toMinor(25000));
+    expect(august.lines[0].netPayMinor).toBe(JUNE_GROSS + toMinor(50000));
 
     // Pay "August" fully: the money settles June, then July, then August,
     // because each later payroll's net embedded the earlier open balance.
