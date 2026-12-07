@@ -2004,7 +2004,6 @@ pub async fn generate_payroll_run(
     let mut generated = 0i64;
     let mut skipped = 0i64;
     let mut errors: Vec<serde_json::Value> = Vec::new();
-    let mut lines_out: Vec<PayrollLine> = Vec::new();
 
     for emp in &employees {
         if emp.status == "TERMINATED" {
@@ -2107,9 +2106,8 @@ pub async fn generate_payroll_run(
         .await;
 
         match inserted {
-            Ok(Some(line)) => {
+            Ok(Some(_line)) => {
                 generated += 1;
-                lines_out.push(line);
             }
             Ok(None) => {
                 skipped += 1;
