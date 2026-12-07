@@ -397,7 +397,10 @@ export interface ContractSummaryReport {
   totals: Omit<
     ContractSummaryRow,
     "contractId" | "contractNumber" | "title" | "projectName" | "status" | "contractorId" | "contractorName" | "paymentCycle" | "nextDueDate"
-  >;
+  > & {
+    rawOutstanding: number;
+    receivableAdjustment: number;
+  };
 }
 
 // ── Machinery & project ops reports (Phase 6, Batch B) ─────────────────────
