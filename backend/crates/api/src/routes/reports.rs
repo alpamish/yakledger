@@ -16,7 +16,7 @@ use yl_accounting::reconciliation::{
     reconcile_salary_payable, reconcile_supplier_payable, reconcile_wallets, reconcile_employee_loans, full_reconciliation,
     SubledgerReconciliationLine,
 };
-use yl_core::errors::AppResult;
+use yl_core::errors::{AppError, AppResult};
 
 use crate::app::AppState;
 use crate::auth_ext::{require, require_company_wide_project_scope, CurrentUser};
@@ -82,6 +82,15 @@ async fn contractor_receivable_settlement(
 fn default_from() -> NaiveDate {
     let today = Utc::now().date_naive();
     NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
+}
+
+fn reconciliation_snapshot_date(requested: Option<NaiveDate>, today: NaiveDate) -> AppResult<NaiveDate> {
+    if requested.is_some_and(|date| date != today) {
+        return Err(AppError::Validation(
+            "historical reconciliation snapshots are not supported; this endpoint reports current subledger state".into(),
+        ));
+    }
+    Ok(today)
 }
 
 /// Return CSV or JSON based on the `format` query parameter. When `format=csv`
@@ -218,7 +227,10 @@ pub async fn reconciliation_full(
 ) -> AppResult<Response> {
     require(&user.0, "reports:view")?;
     require_company_wide_project_scope(&user.0)?;
-    let as_of = query.as_of.unwrap_or_else(|| Utc::now().date_naive());
+    // Reconciliation currently compares live subledger balances with the
+    // current posted GL. Do not label that live snapshot with an arbitrary
+    // historical date until all subledgers support event-based as-of queries.
+    let as_of = reconciliation_snapshot_date(query.as_of, Utc::now().date_naive())?;
 
     let mut conn = state.pool.acquire().await?;
     let report = full_reconciliation(&mut conn, user.0.company_id, as_of).await?;
@@ -239,6 +251,7 @@ pub async fn reconciliation_full(
     } else {
         Ok(Json(serde_json::json!({
             "as_of": report.as_of,
+            "snapshot_basis": "current_posted_subledger_state",
             "lines": report.lines,
             "reconciled": report.reconciled,
             "contractor_receivable_settlement": contractor_settlement,
@@ -324,4 +337,19 @@ pub async fn reconciliation_wallets(
     require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(reconcile_wallets(&mut conn, user.0.company_id).await?))
+}
+
+#[cfg(test)]
+mod reconciliation_snapshot_tests {
+    use super::reconciliation_snapshot_date;
+    use chrono::NaiveDate;
+
+    #[test]
+    fn current_reconciliation_rejects_historical_as_of_labels() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        assert_eq!(reconciliation_snapshot_date(None, today).unwrap(), today);
+        assert_eq!(reconciliation_snapshot_date(Some(today), today).unwrap(), today);
+        let yesterday = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+        assert!(reconciliation_snapshot_date(Some(yesterday), today).is_err());
+    }
 }
