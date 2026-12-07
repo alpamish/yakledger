@@ -102,6 +102,44 @@ function clearToken(): void {
   localStorage.removeItem("auth_token");
 }
 
+type RefreshResult = { ok: boolean; token: string | null };
+let refreshPromise: Promise<RefreshResult> | null = null;
+
+/** Rotate the HttpOnly Rust session and refresh the short-lived legacy JWT. */
+function refreshSession(): Promise<RefreshResult> {
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    try {
+      const response = await fetch(`${API_BASE}/bff/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        clearToken();
+        return { ok: false, token: null };
+      }
+
+      const body = await response.json().catch(() => ({}));
+      const token = typeof body.token === "string" && body.token.length > 0
+        ? body.token
+        : null;
+      if (token) setToken(token);
+      else clearToken();
+
+      return { ok: true, token };
+    } catch {
+      clearToken();
+      return { ok: false, token: null };
+    }
+  })().finally(() => {
+    refreshPromise = null;
+  });
+
+  return refreshPromise;
+}
+
 // API error class
 export class ApiError extends Error {
   status: number;
@@ -134,14 +172,41 @@ async function request<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}${endpoint}`, {
+  let response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers,
   });
 
+  const skipRefresh = [
+    "/auth/login",
+    "/auth/register",
+    "/bff/auth/refresh",
+    "/bff/auth/logout",
+  ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
+
+  if (response.status === 401 && !skipRefresh) {
+    const refreshed = await refreshSession();
+    if (refreshed.ok) {
+      const retryHeaders = { ...headers };
+      if (refreshed.token) {
+        retryHeaders.Authorization = `Bearer ${refreshed.token}`;
+      } else {
+        delete retryHeaders.Authorization;
+      }
+      response = await fetch(`${API_BASE}${endpoint}`, {
+        ...options,
+        headers: retryHeaders,
+      });
+    }
+  }
+
   if (response.status === 401) {
     clearToken();
-    if (typeof window !== "undefined") {
+    if (
+      typeof window !== "undefined" &&
+      endpoint !== "/auth/login" &&
+      endpoint !== "/bff/auth/logout"
+    ) {
       window.location.href = "/";
     }
     throw new ApiError("Unauthorized", 401);
@@ -205,6 +270,8 @@ export const authApi = {
     });
     if (result.data?.token) {
       setToken(result.data.token);
+    } else {
+      clearToken();
     }
     return result;
   },
