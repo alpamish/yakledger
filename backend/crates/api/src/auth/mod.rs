@@ -111,6 +111,49 @@ pub struct CreatedCompanyUser {
     pub created_at: chrono::DateTime<Utc>,
 }
 
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct CompanyUserSummary {
+    pub id: uuid::Uuid,
+    pub email: String,
+    pub full_name: String,
+    pub status: String,
+    pub is_super_admin: bool,
+    pub role_code: Option<String>,
+    pub created_at: chrono::DateTime<Utc>,
+}
+
+pub async fn list_company_users(
+    State(state): State<AppState>,
+    actor: crate::auth_ext::CurrentUser,
+) -> AppResult<Json<Vec<CompanyUserSummary>>> {
+    if !actor.0.is_super_admin {
+        return Err(AppError::Forbidden);
+    }
+
+    let users = sqlx::query_as::<_, CompanyUserSummary>(
+        r#"
+        SELECT u.id, u.email::text AS email, u.full_name, u.status, u.is_super_admin,
+               role.code AS role_code, u.created_at
+          FROM core.app_user u
+          LEFT JOIN LATERAL (
+              SELECT r.code
+                FROM core.user_role ur
+                JOIN core.role r ON r.id = ur.role_id AND r.company_id = u.company_id
+               WHERE ur.user_id = u.id
+               ORDER BY r.code
+               LIMIT 1
+          ) role ON true
+         WHERE u.company_id = $1
+         ORDER BY u.created_at DESC
+        "#,
+    )
+    .bind(actor.0.company_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(users))
+}
+
 /// Create a tenant user through the canonical Rust identity store.
 /// Provisioning is restricted to company super administrators; ADMIN and
 /// super-admin grants cannot be assigned through this endpoint.
