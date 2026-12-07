@@ -10,8 +10,8 @@ import { toMinor } from "@/lib/money";
 
 // Expected overtime pay for a 25,000 AFN salary with a 07:00–18:00 schedule
 // minus a 60 minute break (10 paid daily hours), at the default 1.25 rate:
-// hourly = round(2,500,000 / 30 / 10) = 8333 minor → 4h = 8333 * 1.25 * 4.
-const HOURLY_MINOR = Math.round(toMinor(25000) / 30 / 10);
+// hourly = round(2,500,000 / 31 / 10) = 8333 minor → 4h = 8333 * 1.25 * 4.
+const HOURLY_MINOR = Math.round(toMinor(25000) / 31 / 10);
 const OVERTIME_4H_MINOR = Math.round(HOURLY_MINOR * 1.25 * 4);
 
 async function makeUser(role: string, email: string) {
