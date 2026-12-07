@@ -995,7 +995,7 @@ pub async fn approve_budget(
 
     // A new approved version supersedes the previous approved version for
     // exactly the same project and accounting period.
-    sqlx::query(
+    let superseded = sqlx::query_as::<_, (Uuid, i32)>(
         r#"
         UPDATE projects.project_budget
         SET status = 'SUPERSEDED'
@@ -1005,6 +1005,7 @@ pub async fn approve_budget(
           AND period_end = $4
           AND status = 'APPROVED'
           AND id <> $5
+        RETURNING id, version_no
         "#,
     )
     .bind(user.0.company_id)
@@ -1012,8 +1013,26 @@ pub async fn approve_budget(
     .bind(target.period_start)
     .bind(target.period_end)
     .bind(budget_id)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+
+    for (superseded_id, superseded_version) in superseded {
+        sqlx::query(
+            r#"
+            INSERT INTO core.audit_event
+                (company_id, actor_id, action, entity_type, entity_id, before, after)
+            VALUES ($1, $2, 'PROJECT_BUDGET_SUPERSEDED', 'PROJECT_BUDGET', $3,
+                    jsonb_build_object('status', 'APPROVED', 'version_no', $4::integer),
+                    jsonb_build_object('status', 'SUPERSEDED', 'version_no', $4::integer))
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(user.0.user_id)
+        .bind(superseded_id)
+        .bind(superseded_version)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     let updated = sqlx::query(
         r#"
