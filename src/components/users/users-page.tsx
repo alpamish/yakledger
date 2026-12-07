@@ -413,7 +413,7 @@ export function UsersPage() {
             User Management
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Create canonical company users and manage role-based access. Editing and deletion are temporarily restricted during the identity migration.
+            Create and manage canonical company users, roles, project memberships, and permissions. Accounts are disabled rather than hard-deleted.
           </p>
         </div>
         <div className="flex items-center gap-2">
