@@ -4836,7 +4836,7 @@ mod attendance_payroll_policy_tests {
                 jwt_access_ttl: Duration::from_secs(60),
             },
         });
-        let user = CurrentUser(AuthUser {
+        let auth_user = AuthUser {
             user_id: actor,
             company_id: company,
             email: format!("lrt-{suffix}@test.local"),
@@ -4847,7 +4847,7 @@ mod attendance_payroll_policy_tests {
                 "cashAdvance:approve".into(),
             ]),
             project_scope: ProjectScope { all: true, ids: Vec::new() },
-        });
+        };
 
         let issue = CreateEmployeeLoan {
             employee_id: employee,
@@ -4863,14 +4863,14 @@ mod attendance_payroll_policy_tests {
             idempotency_key: Some(format!("loan-{suffix}")),
         };
         let (created_status, Json(loan)) = create_employee_loan(
-            state.clone(), user.clone(), Json(issue.clone())
+            state.clone(), CurrentUser(auth_user.clone()), Json(issue.clone())
         ).await.expect("issue employee loan");
         assert_eq!(created_status, StatusCode::CREATED);
         assert_eq!(loan.status, "ACTIVE");
         assert_eq!(loan.balance_minor, 10_000);
 
         let (replay_status, Json(replayed_loan)) = create_employee_loan(
-            state.clone(), user.clone(), Json(issue.clone())
+            state.clone(), CurrentUser(auth_user.clone()), Json(issue.clone())
         ).await.expect("replay loan issue");
         assert_eq!(replay_status, StatusCode::OK);
         assert_eq!(replayed_loan.id, loan.id);
@@ -4878,7 +4878,7 @@ mod attendance_payroll_policy_tests {
         let mut changed_issue = issue.clone();
         changed_issue.note = Some("changed note".into());
         assert!(create_employee_loan(
-            state.clone(), user.clone(), Json(changed_issue)
+            state.clone(), CurrentUser(auth_user.clone()), Json(changed_issue)
         ).await.is_err(), "same loan idempotency key with a changed note must conflict");
 
         let repayment_request = CreateEmployeeLoanRepayment {
@@ -4891,13 +4891,13 @@ mod attendance_payroll_policy_tests {
             idempotency_key: Some(format!("repayment-{suffix}")),
         };
         let (repayment_status, Json(repayment)) = create_employee_loan_repayment(
-            state.clone(), user.clone(), Path(loan.id), Json(repayment_request.clone())
+            state.clone(), CurrentUser(auth_user.clone()), Path(loan.id), Json(repayment_request.clone())
         ).await.expect("record repayment");
         assert_eq!(repayment_status, StatusCode::CREATED);
         assert_eq!(repayment.status, "POSTED");
 
         let (repayment_replay_status, Json(replayed_repayment)) = create_employee_loan_repayment(
-            state.clone(), user.clone(), Path(loan.id), Json(repayment_request.clone())
+            state.clone(), CurrentUser(auth_user.clone()), Path(loan.id), Json(repayment_request.clone())
         ).await.expect("replay repayment");
         assert_eq!(repayment_replay_status, StatusCode::OK);
         assert_eq!(replayed_repayment.id, repayment.id);
@@ -4905,7 +4905,7 @@ mod attendance_payroll_policy_tests {
         let mut changed_repayment = repayment_request.clone();
         changed_repayment.note = Some("changed repayment note".into());
         assert!(create_employee_loan_repayment(
-            state.clone(), user.clone(), Path(loan.id), Json(changed_repayment)
+            state.clone(), CurrentUser(auth_user.clone()), Path(loan.id), Json(changed_repayment)
         ).await.is_err(), "same repayment idempotency key with a changed note must conflict");
 
         let balance_after_repayment: i64 = sqlx::query_scalar(
@@ -4918,7 +4918,7 @@ mod attendance_payroll_policy_tests {
             reason: Some("test repayment reversal".into()),
         };
         let Json(reversed_repayment) = reverse_employee_loan_repayment(
-            state.clone(), user.clone(), Path((loan.id, repayment.id)), Json(super::ReverseJournal { reversal_date: Some(end), reason: Some("test repayment reversal".into()) })
+            state.clone(), CurrentUser(auth_user.clone()), Path((loan.id, repayment.id)), Json(super::ReverseJournal { reversal_date: Some(end), reason: Some("test repayment reversal".into()) })
         ).await.expect("reverse repayment");
         assert_eq!(reversed_repayment.status, "REVERSED");
 
@@ -4928,11 +4928,11 @@ mod attendance_payroll_policy_tests {
         assert_eq!(balance_after_reversal, 10_000);
 
         assert!(reverse_employee_loan_repayment(
-            state.clone(), user.clone(), Path((loan.id, repayment.id)), Json(reverse_payload)
+            state.clone(), CurrentUser(auth_user.clone()), Path((loan.id, repayment.id)), Json(reverse_payload)
         ).await.is_err(), "a repayment reversal must not be applied twice");
 
         let Json(cancelled_loan) = reverse_employee_loan(
-            state.clone(), user.clone(), Path(loan.id),
+            state.clone(), CurrentUser(auth_user.clone()), Path(loan.id),
             Json(super::ReverseJournal {
                 reversal_date: Some(end),
                 reason: Some("test loan reversal".into()),
@@ -4942,7 +4942,7 @@ mod attendance_payroll_policy_tests {
         assert_eq!(cancelled_loan.balance_minor, 0);
 
         assert!(reverse_employee_loan(
-            state, user, Path(loan.id),
+            state, CurrentUser(auth_user), Path(loan.id),
             Json(super::ReverseJournal { reversal_date: Some(end), reason: Some("duplicate".into()) })
         ).await.is_err(), "a loan reversal must not be applied twice");
 
