@@ -188,6 +188,7 @@ pub fn router() -> Router<AppState> {
             "/payroll/advances",
             get(payroll::list_employee_advances).post(payroll::create_employee_advance),
         )
+        .route("/payroll/advances/{id}/reverse", post(payroll::reverse_employee_advance))
         .route(
             "/payroll/employees",
             get(payroll::list_employees).post(payroll::create_employee),
