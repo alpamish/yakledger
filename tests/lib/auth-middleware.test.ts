@@ -1,11 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth-middleware";
-import { getTokenFromHeaders, verifyToken } from "@/lib/auth";
+import { verifyToken } from "@/lib/auth";
 import { db } from "@/lib/db";
 
 vi.mock("@/lib/auth", () => ({
-  getTokenFromHeaders: vi.fn(),
   verifyToken: vi.fn(),
 }));
 
@@ -44,8 +43,9 @@ const fetchMock = vi.fn();
 function request(withAccessCookie = true) {
   return new NextRequest("http://localhost/api/expenses", {
     headers: {
-      authorization: "Bearer legacy-token",
-      ...(withAccessCookie ? { cookie: "yl_at=rust-access-token" } : {}),
+      cookie: withAccessCookie
+        ? "yl_at=rust-access-token; auth_token=legacy-token"
+        : "auth_token=legacy-token",
     },
   });
 }
@@ -55,7 +55,6 @@ describe("legacy route canonical identity enforcement", () => {
     vi.clearAllMocks();
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
-    vi.mocked(getTokenFromHeaders).mockReturnValue("legacy-token");
     vi.mocked(verifyToken).mockReturnValue({
       userId: "legacy-cuid",
       email: "user@example.com",
@@ -63,6 +62,10 @@ describe("legacy route canonical identity enforcement", () => {
       tokenVersion: 0,
     });
     vi.mocked(db.user.findUnique).mockResolvedValue(legacyUser as never);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("rejects legacy JWTs without a live Rust access cookie", async () => {
