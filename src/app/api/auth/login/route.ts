@@ -11,6 +11,7 @@ import { db } from "@/lib/db";
 const loginSchema = z.object({
   email: z.string().email("Invalid email address"),
   password: z.string().min(1, "Password is required"),
+  company_code: z.string().trim().min(1).max(64).optional(),
 });
 
 /**
@@ -38,13 +39,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { email, password } = result.data;
+    const { email, password, company_code } = result.data;
 
     // Call the Rust API for cookie-based session auth.
     const rustResponse = await fetch(rustApiUrl("/api/v1/auth/login"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, ...(company_code ? { company_code } : {}) }),
     });
 
     if (!rustResponse.ok) {
