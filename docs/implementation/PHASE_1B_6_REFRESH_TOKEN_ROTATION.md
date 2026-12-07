@@ -61,9 +61,9 @@ The suite uses the isolated PostgreSQL test database configured by Rust CI.
 - Rust CI run **47685653996** passed, including workspace checks, PostgreSQL installation, isolated database creation, all SQLx migrations, and the full workspace test suite. The six auth integration tests all passed.
   - https://github.com/alpamish/yakledger/actions/runs/47685653996
 - Frontend CI run **47684800838** passed application typecheck, test typecheck, and the full Vitest suite after the BFF cookie changes.
-  - https://github.com/alpamish/yakledger/actions/runs/47684800838
+  - https://github.com/alpamish/yakledger/actions/runs/47766751115
 - The final Rust CI run after the import-only cleanup also passed:
-  - https://github.com/alpamish/yakledger/actions/runs/47686118830
+  - https://github.com/alpamish/yakledger/actions/runs/47763969322
 
 ## Deployment notes
 
@@ -83,3 +83,8 @@ This completes the refresh-token rotation work only. Phase 1B.5 project-scope ro
 The latest integrated Rust CI run [47761811054](https://github.com/alpamish/yakledger/actions/runs/47761811054) passed the full workspace and PostgreSQL integration suite after the identity/permission bridge changes. The latest frontend CI run [47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279) passed application typecheck, test typecheck, and full Vitest after the BFF route/cookie updates.
 
 The refresh-token design remains as documented above; no production environment or existing session data was changed.
+
+
+## Final integrated validation — 2026-12-07
+
+The latest integrated Rust run [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322) passed all six PostgreSQL-backed session-expiry/refresh-rotation tests, all SQLx migrations, and the complete Rust workspace test suite. The latest frontend run [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) passed the full Vitest suite and both TypeScript checks.
