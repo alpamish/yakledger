@@ -63,7 +63,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useExpenseStore } from "@/hooks/use-expense-store";
-import { getToken } from "@/services/api";
+import { usersApi, projectsApi } from "@/services/api";
 import type { Role } from "@/types/expense";
 import { ROLES, ROLE_LABELS } from "@/types/expense";
 
@@ -170,23 +170,8 @@ export function UsersPage() {
 
   const fetchUsers = useCallback(async () => {
     try {
-      const res = await fetch("/api/bff/admin/users", { cache: "no-store" });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        toast.error(body.error ?? "Failed to load users");
-        return;
-      }
-      const body = await res.json();
-      const items = Array.isArray(body) ? body : Array.isArray(body.data) ? body.data : [];
-      setUsers(items.map((item: {
-        id: string;
-        email: string;
-        full_name: string;
-        role_code: string | null;
-        is_super_admin: boolean;
-        legacy_user_id: string | null;
-        created_at: string;
-      }) => ({
+      const items = await usersApi.getAll();
+      setUsers(items.map((item) => ({
         id: item.id,
         email: item.email,
         name: item.full_name,
@@ -197,45 +182,33 @@ export function UsersPage() {
         legacyUserId: item.legacy_user_id,
         isSuperAdmin: item.is_super_admin,
       })));
-    } catch {
-      toast.error("Failed to load users");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load users");
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, []);;
 
   const fetchProjects = useCallback(async () => {
     try {
-      const res = await fetch("/api/bff/projects", { cache: "no-store" });
-      if (!res.ok) return;
-      const body = await res.json();
-      const items = Array.isArray(body) ? body : Array.isArray(body.data) ? body.data : [];
-      setProjectOptions(items.map((project: { id: string; code: string; name: string }) => ({
-        id: project.id,
-        code: project.code,
-        name: project.name,
-      })));
+      const items = await projectsApi.list();
+      setProjectOptions(items);
     } catch {
       // Project selection is optional; the backend still enforces company scope.
     }
-  }, []);
+  }, []);;
 
   const fetchLegacyCandidates = useCallback(async () => {
     setLoadingLegacyCandidates(true);
     try {
-      const res = await fetch("/api/bff/admin/identity-mappings", { cache: "no-store" });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(body.error ?? "Failed to load legacy accounts");
-        return;
-      }
+      const body = await usersApi.getLegacyCandidates();
       setLegacyCandidates(body.legacy_users ?? []);
-    } catch {
-      toast.error("Failed to load legacy accounts");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load legacy accounts");
     } finally {
       setLoadingLegacyCandidates(false);
     }
-  }, []);
+  }, []);;
 
   const handleLinkLegacyIdentity = async () => {
     if (!selectedLegacyId || !selectedRustId) {
@@ -244,26 +217,17 @@ export function UsersPage() {
     }
     setMappingBusy(true);
     try {
-      const res = await fetch("/api/bff/admin/identity-mappings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          legacy_user_id: selectedLegacyId,
-          rust_user_id: selectedRustId,
-        }),
+      await usersApi.linkLegacyIdentity({
+        legacy_user_id: selectedLegacyId,
+        rust_user_id: selectedRustId,
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(body.error ?? "Failed to link identity");
-        return;
-      }
       toast.success("Legacy identity linked; permission overrides were migrated");
       setMappingOpen(false);
       setSelectedLegacyId("");
       setSelectedRustId("");
       await Promise.all([fetchUsers(), fetchLegacyCandidates()]);
-    } catch {
-      toast.error("Failed to link identity");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to link identity");
     } finally {
       setMappingBusy(false);
     }
@@ -298,29 +262,20 @@ export function UsersPage() {
     }
     setCreating(true);
     try {
-      const res = await fetch("/api/bff/admin/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          full_name: newName,
-          email: newEmail,
-          password: newPassword,
-          role_code: newRole,
-          project_ids: newProjectIds,
-          project_role: "VIEWER",
-        }),
+      await usersApi.create({
+        full_name: newName,
+        email: newEmail,
+        password: newPassword,
+        role_code: newRole,
+        project_ids: newProjectIds,
+        project_role: "VIEWER",
       });
-      const body = await res.json();
-      if (res.ok) {
-        toast.success("User created in the canonical Rust account store");
-        setCreateOpen(false);
-        resetCreateForm();
-        fetchUsers();
-      } else {
-        toast.error(body.error ?? "Failed to create user");
-      }
-    } catch {
-      toast.error("Failed to create user");
+      toast.success("User created in the canonical Rust account store");
+      setCreateOpen(false);
+      resetCreateForm();
+      fetchUsers();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to create user");
     } finally {
       setCreating(false);
     }
@@ -334,62 +289,35 @@ export function UsersPage() {
     setPermUser(user);
     setLoadingPerms(true);
     try {
-      const legacyUrl = user.legacyUserId
-        ? `/api/users/${user.legacyUserId}/permissions`
-        : null;
-      const token = legacyUrl ? getToken() : null;
-      const url = legacyUrl ?? `/api/bff/admin/users/${user.id}/permissions`;
-      const res = await fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        cache: "no-store",
-      });
-      if (res.ok) {
-        const body = await res.json();
-        const items = Array.isArray(body) ? body : body.data ?? [];
-        setPermissions(items.map((item: {
-          id?: string;
-          code?: string;
-          name?: string;
-          label: string;
-          description?: string | null;
-          module: string;
-          granted: boolean | null;
-          roleGranted?: boolean;
-          role_granted?: boolean;
-        }) => ({
-          id: item.id ?? item.code ?? item.name ?? "",
-          name: item.name ?? item.code ?? "",
-          label: item.label,
-          description: item.description ?? null,
-          module: item.module,
-          granted: item.granted,
-          roleGranted: item.roleGranted ?? item.role_granted ?? false,
-        })));
-      } else {
-        const body = await res.json().catch(() => ({}));
-        toast.error(body.error ?? "Failed to load permissions");
-      }
-    } catch {
-      toast.error("Failed to load permissions");
+      const items = await usersApi.getPermissions(user.id, user.legacyUserId);
+      setPermissions(items.map((item) => ({
+        id: item.id ?? item.code ?? item.name ?? "",
+        name: item.name ?? item.code ?? "",
+        label: item.label,
+        description: item.description ?? null,
+        module: item.module,
+        granted: item.granted,
+        roleGranted: item.roleGranted ?? item.role_granted ?? false,
+      })));
+      setPermOpen(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load permissions");
     } finally {
       setLoadingPerms(false);
     }
   };
 
+
   const togglePermission = async (perm: PermissionItem) => {
     if (!permUser) return;
 
     let newGranted: boolean | null;
-    let method: "PUT" | "DELETE" = "PUT";
     if (perm.granted === null) {
-      // Override the inherited role value with its inverse.
       newGranted = !perm.roleGranted;
     } else if (perm.granted === true) {
       newGranted = false;
     } else {
-      // Remove an explicit DENY and return to the role default.
       newGranted = null;
-      method = "DELETE";
     }
 
     setPermissions((prev) =>
@@ -397,41 +325,28 @@ export function UsersPage() {
     );
 
     try {
-      const legacyUrl = permUser.legacyUserId
-        ? `/api/users/${permUser.legacyUserId}/permissions`
-        : null;
-      const token = legacyUrl ? getToken() : null;
-      const url = legacyUrl ?? `/api/bff/admin/users/${permUser.id}/permissions`;
-      const canonicalBody = method === "DELETE"
-        ? { permission_code: perm.name }
-        : { permission_code: perm.name, granted: newGranted };
-      const requestBody = legacyUrl
-        ? (method === "DELETE"
-            ? { permissionName: perm.name }
-            : { permissionName: perm.name, granted: newGranted })
-        : canonicalBody;
-      const res = await fetch(url, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(requestBody),
-      });
-      if (!res.ok) {
-        setPermissions((prev) =>
-          prev.map((p) => (p.id === perm.id ? { ...p, granted: perm.granted } : p))
+      if (newGranted === null) {
+        await usersApi.clearPermission(
+          permUser.id,
+          perm.name,
+          permUser.legacyUserId,
         );
-        const err = await res.json().catch(() => ({}));
-        toast.error(err.error ?? "Failed to update permission");
+      } else {
+        await usersApi.setPermission(
+          permUser.id,
+          perm.name,
+          newGranted,
+          permUser.legacyUserId,
+        );
       }
-    } catch {
+    } catch (error) {
       setPermissions((prev) =>
         prev.map((p) => (p.id === perm.id ? { ...p, granted: perm.granted } : p))
       );
-      toast.error("Failed to update permission");
+      toast.error(error instanceof Error ? error.message : "Failed to update permission");
     }
   };
+
 
   const toggleModule = (module: string) => {
     setExpandedModules((prev) => {
