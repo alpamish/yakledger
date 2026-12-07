@@ -36,6 +36,8 @@ export async function getAuthenticatedUser(request: NextRequest) {
     is_super_admin?: boolean;
     role_code?: string | null;
     legacy_user_id?: string | null;
+    company_id?: string;
+    projects_all?: boolean;
   };
   try {
     const response = await fetch(rustApiUrl("/api/v1/auth/me"), {
@@ -47,6 +49,21 @@ export async function getAuthenticatedUser(request: NextRequest) {
   } catch {
     // Fail closed if canonical session validation is unavailable.
     return null;
+  }
+
+  // The Prisma compatibility schema is single-company and has no project
+  // foreign keys. In production, expose legacy routes only to the explicitly
+  // designated legacy company and only to users with company-wide project
+  // scope. Project-scoped users must use the Rust BFF routes.
+  if (process.env.NODE_ENV === "production") {
+    const legacyCompanyId = process.env.YL_LEGACY_COMPANY_ID;
+    if (
+      !legacyCompanyId ||
+      canonical.company_id !== legacyCompanyId ||
+      canonical.projects_all !== true
+    ) {
+      return null;
+    }
   }
 
   const canonicalRole = canonical.is_super_admin
