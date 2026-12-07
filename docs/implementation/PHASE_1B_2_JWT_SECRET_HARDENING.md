@@ -1,6 +1,6 @@
 # Phase 1B.2 — Legacy JWT Secret Hardening
 
-**Status:** IMPLEMENTED — frontend CI validation pending  
+**Status:** IMPLEMENTED AND VALIDATED — latest frontend CI passed  
 **Branch:** `phase1b/auth-security-audit`  
 **Scope:** Remove the hard-coded JWT fallback, enforce minimum secret configuration, and keep Rust opaque sessions separate from legacy JWT verification.
 
@@ -47,10 +47,7 @@ Rust opaque session cookies remain a separate authentication mechanism and are n
 
 ## Validation
 
-The frontend GitHub Actions workflow was triggered for commit `33475b9`:
-https://github.com/alpamish/yakledger/actions/runs/47675451062
-
-At report creation, dependency installation was still running. This checkpoint must not be marked validated until Prisma generation, application typecheck, test typecheck and the Vitest suite all pass. No local machine commands were run.
+Latest integrated frontend validation passed: [run 47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115). Prisma generation, application typecheck, test typecheck, and the full Vitest suite all succeeded. The latest integrated Rust validation also passed: [run 47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322).
 
 ## Out of scope
 
