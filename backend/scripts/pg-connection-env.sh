@@ -34,7 +34,7 @@ password = unquote(parsed.password or "")
 database = unquote(parsed.path.lstrip("/").split("/", 1)[0])
 if not user or not database:
     raise SystemExit("DATABASE_URL must include a username and database name")
-if any("\n" in value or "\r" in value or "\t" in value for value in (host, user, database)):
+if any("\n" in value or "\r" in value or "\t" in value for value in (host, user, database, password)):
     raise SystemExit("DATABASE_URL contains unsupported control characters")
 
 def pgpass_escape(value: str) -> str:
