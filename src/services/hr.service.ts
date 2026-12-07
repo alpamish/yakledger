@@ -2104,6 +2104,8 @@ export async function refreshPayrollAttendance(
     { ...line, ...adj }
   );
   const changed =
+    att.baseSalaryMinor !== line.baseSalaryMinor ||
+    att.workDays !== line.workDays ||
     att.attendanceDays !== line.attendanceDays ||
     att.overtimeHours !== line.overtimeHours ||
     att.overtimePayMinor !== line.overtimePayMinor ||
