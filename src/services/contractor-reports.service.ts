@@ -136,6 +136,9 @@ export async function getStatementReport(
     totalsByType[g.type] = round2(g._sum.amount ?? 0);
   }
 
+  const rawCurrentBalance = await recomputeBalance(contractorId);
+  const currentBalance = adjustContractorReceivable(rawCurrentBalance);
+
   return {
     contractorId,
     contractorName: contractor.contractorName,
@@ -143,9 +146,9 @@ export async function getStatementReport(
     to,
     openingBalance,
     closingBalance: running,
-    currentBalance: adjustContractorReceivable(await recomputeBalance(contractorId)),
-    rawCurrentBalance: await recomputeBalance(contractorId),
-    receivableAdjustment: round2((await recomputeBalance(contractorId)) - adjustContractorReceivable(await recomputeBalance(contractorId))),
+    currentBalance,
+    rawCurrentBalance,
+    receivableAdjustment: round2(rawCurrentBalance - currentBalance),
     lines,
     totalsByType,
     totalInPeriod: round2(running - openingBalance),
