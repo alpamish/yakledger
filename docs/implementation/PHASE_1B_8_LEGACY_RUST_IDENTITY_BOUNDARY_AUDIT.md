@@ -118,3 +118,20 @@ The identity boundary has been moved toward the approved Rust/PostgreSQL authori
 - A dedicated account-linking UI and Rust user edit/delete endpoints remain future work. New Rust-only users are intentionally restricted to migrated Rust endpoints until a legacy identity is linked.
 
 This audit is now implemented to the extent described above; it is not a Phase 1B closure certification.
+
+
+## Implementation update — canonical identity bridge
+
+The recommended Rust/PostgreSQL identity authority has now been implemented:
+
+- Rust user provisioning and lifecycle APIs are the canonical account-management path.
+- Existing Prisma users can be linked explicitly by a super-admin through the admin UI. Linking requires active accounts and matching email/role/super-admin semantics; email is a verification constraint, never an automatic linking key.
+- New Prisma-only self-registration is disabled. New users are created through Rust.
+- Legacy routes require both the HttpOnly legacy cookie and a live Rust access session. The authenticated Rust identity must map to the JWT subject, and role, email, account status, and token version must match.
+- Role/status changes synchronize the mapped Prisma compatibility record and increment its token version. Rust account disable revokes active Rust sessions.
+- Login, refresh, and `/auth/me` continue to work for Rust-only users or during a Prisma outage; legacy compatibility is simply unavailable and stale legacy cookies are cleared.
+- Rust-only users can receive per-user permission overrides without a Prisma identity.
+
+The Rust integration tests passed in [run 47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322). Frontend validation is tracked by [run 47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115); its typechecks passed and Vitest was still running at the time of this update.
+
+The hybrid boundary remains transitional: Prisma stays as a compatibility store until legacy Next.js business routes are migrated. Cross-store updates use compensating writes and fail closed on detected drift; they are not a distributed atomic transaction. No production users or databases were changed.
