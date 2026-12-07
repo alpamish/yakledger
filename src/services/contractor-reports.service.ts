@@ -225,10 +225,15 @@ export async function getPayableAgingReport(
   const rows: PayableAgingRow[] = [...byContractor.entries()]
     .map(([contractorId, r]) => {
       const adjusted = adjustContractorReceivable(r.total);
+      const rawBuckets = { ...r.buckets };
+      const buckets = adjusted === 0
+        ? { current: 0, "0-30": 0, "31-60": 0, "61-90": 0, "90+": 0 }
+        : rawBuckets;
       return {
         contractorId,
         contractorName: r.name,
-        buckets: r.buckets,
+        buckets,
+        rawBuckets,
         total: adjusted,
         rawTotal: r.total,
         receivableAdjustment: round2(r.total - adjusted),
@@ -236,13 +241,22 @@ export async function getPayableAgingReport(
       };
     })
     .sort((a, b) => b.total - a.total);
+  const rawTotals = { ...totals };
+  const adjustedTotals = {
+    current: round2(rows.reduce((sum, row) => sum + row.buckets.current, 0)),
+    "0-30": round2(rows.reduce((sum, row) => sum + row.buckets["0-30"], 0)),
+    "31-60": round2(rows.reduce((sum, row) => sum + row.buckets["31-60"], 0)),
+    "61-90": round2(rows.reduce((sum, row) => sum + row.buckets["61-90"], 0)),
+    "90+": round2(rows.reduce((sum, row) => sum + row.buckets["90+"], 0)),
+  };
   const rawGrandTotal = round2(rows.reduce((sum, row) => sum + row.rawTotal, 0));
   const adjustedGrandTotal = round2(rows.reduce((sum, row) => sum + row.total, 0));
 
   return {
     asOf: asOfDate.toISOString(),
     rows,
-    totals,
+    totals: adjustedTotals,
+    rawTotals,
     grandTotal: adjustedGrandTotal,
     rawGrandTotal,
     receivableAdjustment: round2(rawGrandTotal - adjustedGrandTotal),
