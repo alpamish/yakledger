@@ -81,12 +81,12 @@ export async function POST(request: NextRequest) {
     const legacyUser = rustBody.legacy_user_id
       ? await db.user.findUnique({
           where: { id: rustBody.legacy_user_id },
-          select: { id: true, email: true, name: true, role: true },
+          select: { id: true, email: true, name: true, role: true, status: true, authVersion: true },
         })
       : null;
 
     const legacyRoleMatches = Boolean(
-      legacyUser && rustBody.role_code && legacyUser.role === rustBody.role_code
+      legacyUser && legacyUser.status === "ACTIVE" && rustBody.role_code && legacyUser.role === rustBody.role_code
     );
     const compatibleLegacyUser = legacyRoleMatches ? legacyUser : null;
     const legacyToken = compatibleLegacyUser
@@ -94,6 +94,7 @@ export async function POST(request: NextRequest) {
           userId: compatibleLegacyUser.id,
           email: compatibleLegacyUser.email,
           role: compatibleLegacyUser.role,
+          tokenVersion: compatibleLegacyUser.authVersion,
         })
       : null;
 
