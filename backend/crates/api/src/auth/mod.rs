@@ -4,6 +4,7 @@
 //! JavaScript.
 
 pub mod permissions;
+pub mod users;
 
 use axum::{
     extract::{Path, State, Json, Extension},
