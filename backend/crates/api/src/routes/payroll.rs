@@ -780,15 +780,17 @@ pub async fn generate_payroll_run(
         validate_project_dimensions_in_company(&mut tx, user.0.company_id, emp.project_id, emp.cost_center_id).await?;
         let snapshot = emp.salary_minor;
         // base = round(snapshot * work_days / days_per_month)
-        let attendance = sqlx::query_as::<_, (i64, i64)>(
+        let attendance = sqlx::query_as::<_, (i64, i64, i64, i64)>(
             r#"
-            SELECT COUNT(*)::bigint, COALESCE(SUM(f.paid_half_days), 0)::bigint
+            SELECT COUNT(*)::bigint,
+                   COUNT(*) FILTER (WHERE ar.approval_status = 'PENDING')::bigint,
+                   COUNT(*) FILTER (WHERE ar.approval_status = 'APPROVED')::bigint,
+                   COALESCE(SUM(f.paid_half_days) FILTER (WHERE ar.approval_status = 'APPROVED'), 0)::bigint
             FROM payroll.attendance_record ar
             JOIN payroll.attendance_pay_factor f
               ON f.policy_version = ar.policy_version AND f.status = ar.status
             WHERE ar.company_id = $1 AND ar.employee_id = $2
               AND ar.attendance_date BETWEEN $3 AND $4
-              AND ar.approval_status = 'APPROVED'
               AND ar.policy_version = $5
             "#,
         )
@@ -799,8 +801,14 @@ pub async fn generate_payroll_run(
         .bind(ATTENDANCE_POLICY_VERSION)
         .fetch_one(&mut *tx)
         .await?;
+        if attendance.1 > 0 {
+            return Err(AppError::Conflict(format!(
+                "employee {} has pending attendance records; approve or reject them before generating payroll",
+                emp.code
+            )));
+        }
         let attendance_half_days = if attendance.0 > 0 {
-            i32::try_from(attendance.1).map_err(|_| AppError::Validation("attendance total exceeds supported range".into()))?
+            i32::try_from(attendance.3).map_err(|_| AppError::Validation("attendance total exceeds supported range".into()))?
         } else {
             work_days.checked_mul(ATTENDANCE_HALF_DAY_UNITS)
                 .ok_or_else(|| AppError::Validation("attendance total overflow".into()))?
