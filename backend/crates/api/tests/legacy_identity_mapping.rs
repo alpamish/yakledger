@@ -1,14 +1,16 @@
 //! PostgreSQL integration tests for the explicit legacy identity bridge.
 
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{Json, extract::{Path, State}, http::StatusCode};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 use yl_api::{
     app::AppState,
-    auth::{CreateLegacyIdentityMapping, LegacyPermissionOverride},
+    auth::{
+        ClearLegacyPermissionOverride, CreateLegacyIdentityMapping, LegacyPermissionOverride,
+        clear_legacy_user_permission, create_legacy_identity_mapping,
+        list_legacy_identity_mappings, set_legacy_user_permission,
+    },
     auth_ext::CurrentUser,
-    auth::create_legacy_identity_mapping,
-    auth::list_legacy_identity_mappings,
 };
 use yl_core::{
     config::Config,
@@ -125,6 +127,52 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
             ("expenses:reverse".to_string(), "GRANT".to_string()),
         ]
     );
+
+    let set_status = set_legacy_user_permission(
+        state.clone(),
+        actor(admin, company_a, true),
+        Path(legacy_id.clone()),
+        Json(LegacyPermissionOverride {
+            permission_code: "expenses:reverse".to_string(),
+            granted: false,
+        }),
+    ).await.expect("set mapped-user override");
+    assert_eq!(set_status, StatusCode::NO_CONTENT);
+
+    let updated_effect: String = sqlx::query_scalar(
+        "SELECT effect FROM core.user_permission_override WHERE user_id = $1 AND permission_code = 'expenses:reverse'",
+    )
+    .bind(target)
+    .fetch_one(&pool).await.expect("updated override");
+    assert_eq!(updated_effect, "DENY");
+
+    let clear_status = clear_legacy_user_permission(
+        state.clone(),
+        actor(admin, company_a, true),
+        Path(legacy_id.clone()),
+        Json(ClearLegacyPermissionOverride {
+            permission_code: "expenses:reverse".to_string(),
+        }),
+    ).await.expect("clear mapped-user override");
+    assert_eq!(clear_status, StatusCode::NO_CONTENT);
+
+    let cleared_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.user_permission_override WHERE user_id = $1 AND permission_code = 'expenses:reverse'",
+    )
+    .bind(target)
+    .fetch_one(&pool).await.expect("cleared override count");
+    assert_eq!(cleared_count, 0);
+
+    let forbidden_override = set_legacy_user_permission(
+        state.clone(),
+        actor(target, company_a, false),
+        Path(legacy_id.clone()),
+        Json(LegacyPermissionOverride {
+            permission_code: "expenses:reverse".to_string(),
+            granted: true,
+        }),
+    ).await;
+    assert!(matches!(forbidden_override, Err(AppError::Forbidden)));
 
     let listed = list_legacy_identity_mappings(
         state.clone(),
