@@ -36,6 +36,8 @@ pub struct LoginResponse {
     pub email: String,
     pub company_id: String,
     pub legacy_user_id: Option<String>,
+    pub is_super_admin: bool,
+    pub role_code: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -48,6 +50,7 @@ pub struct MeResponse {
     pub projects_all: bool,
     pub project_ids: Vec<String>,
     pub legacy_user_id: Option<String>,
+    pub role_code: Option<String>,
 }
 
 /// Build a JSON response carrying multiple `Set-Cookie` headers.
@@ -389,7 +392,7 @@ pub async fn login(
     let company_code = payload.company_code.as_deref().map(str::trim).filter(|value| !value.is_empty());
     let mut matching_users = sqlx::query(
         r#"
-        SELECT u.id, u.company_id, u.email, u.password_hash, u.status
+        SELECT u.id, u.company_id, u.email, u.password_hash, u.status, u.is_super_admin
         FROM core.app_user u
         JOIN core.company c ON c.id = u.company_id
         WHERE u.email = $1
@@ -411,6 +414,21 @@ pub async fn login(
     let user_id: uuid::Uuid = user.try_get("id")?;
     let company_id: uuid::Uuid = user.try_get("company_id")?;
     let email: String = user.try_get("email")?;
+    let is_super_admin: bool = user.try_get("is_super_admin")?;
+    let role_code: Option<String> = sqlx::query_scalar(
+        r#"
+        SELECT r.code
+          FROM core.user_role ur
+          JOIN core.role r ON r.id = ur.role_id AND r.company_id = $2
+         WHERE ur.user_id = $1
+         ORDER BY r.code
+         LIMIT 1
+        "#,
+    )
+    .bind(user_id)
+    .bind(company_id)
+    .fetch_optional(&state.pool)
+    .await?;
     let status: String = user.try_get("status").unwrap_or_default();
     if status != "ACTIVE" {
         warn!(user_id = %user_id, "login: user not active");
@@ -486,6 +504,8 @@ pub async fn login(
             email,
             company_id: company_id.to_string(),
             legacy_user_id,
+            is_super_admin,
+            role_code,
         },
     )
 }
@@ -547,6 +567,20 @@ pub async fn me(
     .bind(auth_user.company_id)
     .fetch_optional(&state.pool)
     .await?;
+    let role_code: Option<String> = sqlx::query_scalar(
+        r#"
+        SELECT r.code
+          FROM core.user_role ur
+          JOIN core.role r ON r.id = ur.role_id AND r.company_id = $2
+         WHERE ur.user_id = $1
+         ORDER BY r.code
+         LIMIT 1
+        "#,
+    )
+    .bind(auth_user.user_id)
+    .bind(auth_user.company_id)
+    .fetch_optional(&state.pool)
+    .await?;
 
     Ok(axum::Json(MeResponse {
         user_id: auth_user.user_id.to_string(),
@@ -557,6 +591,7 @@ pub async fn me(
         projects_all: auth_user.project_scope.all,
         project_ids: auth_user.project_scope.ids.iter().map(|id| id.to_string()).collect(),
         legacy_user_id,
+        role_code,
     }))
 }
 
