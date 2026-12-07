@@ -11,6 +11,8 @@ WorkingDirectory=/opt/yakledger/backend
 EnvironmentFile=/etc/yakledger/backend.env
 Environment=BACKUP_DIR=/var/lib/yakledger/backups/postgres
 Environment=BACKUP_RETENTION_DAYS=30
+StateDirectory=yakledger
+StateDirectoryMode=0700
 UMask=0077
 ExecStart=/opt/yakledger/backend/scripts/db-backup.sh
 Nice=10
@@ -28,4 +30,4 @@ RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 CapabilityBoundingSet=
-ReadWritePaths=/var/lib/yakledger/backups/postgres
+ReadWritePaths=/var/lib/yakledger
