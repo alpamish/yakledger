@@ -174,6 +174,7 @@ impl AccountRole {
             | AccountRole::EmployeeAdvance
             | AccountRole::SupplierAdvance
             | AccountRole::ContractorReceivable
+            | AccountRole::EmployeeLoan
             | AccountRole::InventoryMaterials
             | AccountRole::InventoryFuel
             | AccountRole::FixedAsset
@@ -182,8 +183,7 @@ impl AccountRole {
             | AccountRole::AccountsPayableSupplier
             | AccountRole::ExpensePayable
             | AccountRole::RetentionPayable
-            | AccountRole::SalaryPayable
-            | AccountRole::EmployeeLoan => RootType::Liability,
+            | AccountRole::SalaryPayable => RootType::Liability,
             AccountRole::OpeningBalanceEquity
             | AccountRole::RetainedEarnings => RootType::Equity,
             AccountRole::ContractRevenue
