@@ -83,6 +83,7 @@ fn cookie_json_response(
 pub struct CreateLegacyIdentityMapping {
     pub legacy_user_id: String,
     pub rust_user_id: uuid::Uuid,
+    pub legacy_role: String,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -331,16 +332,45 @@ pub async fn create_legacy_identity_mapping(
         ));
     }
 
+    let legacy_role = payload.legacy_role.trim().to_uppercase();
+    if !matches!(
+        legacy_role.as_str(),
+        "ADMIN" | "MANAGER" | "USER" | "WATCHER" | "TIMESHEET_USER" | "EXPENSE_USER" | "DATA_ENTRY"
+    ) {
+        return Err(AppError::Validation("legacy_role is not a supported canonical role".to_string()));
+    }
+
     let mut tx = state.pool.begin().await?;
-    let target_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM core.app_user WHERE id = $1 AND company_id = $2)",
+    let target: Option<bool> = sqlx::query_scalar(
+        "SELECT is_super_admin FROM core.app_user WHERE id = $1 AND company_id = $2",
     )
     .bind(payload.rust_user_id)
     .bind(user.0.company_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(target_is_super_admin) = target else {
+        return Err(AppError::NotFound("Rust user in this company".to_string()));
+    };
+
+    // A legacy principal is linked only when its role exactly matches the
+    // canonical Rust role and the super-admin flag has the same semantics.
+    let role_matches: bool = sqlx::query_scalar(
+        r#"
+        SELECT count(*) = 1 AND COALESCE(bool_or(r.code = $3), false)
+          FROM core.user_role ur
+          JOIN core.role r ON r.id = ur.role_id AND r.company_id = $2
+         WHERE ur.user_id = $1
+        "#,
+    )
+    .bind(payload.rust_user_id)
+    .bind(user.0.company_id)
+    .bind(&legacy_role)
     .fetch_one(&mut *tx)
     .await?;
-    if !target_exists {
-        return Err(AppError::NotFound("Rust user in this company".to_string()));
+    if !role_matches || target_is_super_admin != (legacy_role == "ADMIN") {
+        return Err(AppError::Validation(
+            "legacy and Rust roles must match exactly before linking identities".to_string(),
+        ));
     }
 
     let mapping = sqlx::query_as::<_, LegacyIdentityMapping>(
