@@ -1666,33 +1666,48 @@ async fn reverse_employee_advance_allocations(
     .fetch_all(&mut **tx)
     .await?;
 
-    for (allocation_id, advance_id, amount_minor) in allocations {
-        let (recovered, amount,): (i64, i64) = sqlx::query_as(
-            "SELECT recovered_minor, amount_minor FROM payroll.employee_advance WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    let mut affected_advances = std::collections::BTreeSet::new();
+    for (allocation_id, advance_id, _amount_minor) in allocations {
+        sqlx::query(
+            "UPDATE payroll.employee_advance_allocation SET status = 'REVERSED', reversed_at = now() WHERE id = $1",
+        )
+        .bind(allocation_id)
+        .execute(&mut **tx)
+        .await?;
+        affected_advances.insert(advance_id);
+    }
+
+    // Recalculate from all still-active allocations. A simple subtraction is
+    // incorrect when a later payroll has already recovered another part of
+    // the same advance and an earlier payroll is subsequently reversed.
+    for advance_id in affected_advances {
+        let (amount,): (i64,) = sqlx::query_as(
+            "SELECT amount_minor FROM payroll.employee_advance WHERE company_id = $1 AND id = $2 FOR UPDATE",
         )
         .bind(company_id)
         .bind(advance_id)
         .fetch_one(&mut **tx)
         .await?;
-        let restored = recovered.checked_sub(amount_minor)
-            .ok_or_else(|| AppError::Validation("employee advance reversal underflow".into()))?;
-        if restored < 0 || restored > amount {
-            return Err(AppError::Validation("employee advance reversal exceeds balance".into()));
+        let recovered: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_advance_allocation WHERE company_id = $1 AND employee_advance_id = $2 AND status = 'ACTIVE'",
+        )
+        .bind(company_id)
+        .bind(advance_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        if recovered < 0 || recovered > amount {
+            return Err(AppError::Validation("active employee advance allocations exceed the advance".into()));
         }
-        let status = if restored == 0 { "OPEN" } else { "PARTIALLY_RECOVERED" };
+        let status = if recovered == 0 { "OPEN" }
+            else if recovered == amount { "RECOVERED" }
+            else { "PARTIALLY_RECOVERED" };
         sqlx::query(
             "UPDATE payroll.employee_advance SET recovered_minor = $2, status = $3, version = version + 1 WHERE company_id = $1 AND id = $4",
         )
         .bind(company_id)
-        .bind(restored)
+        .bind(recovered)
         .bind(status)
         .bind(advance_id)
-        .execute(&mut **tx)
-        .await?;
-        sqlx::query(
-            "UPDATE payroll.employee_advance_allocation SET status = 'REVERSED', reversed_at = now() WHERE id = $1",
-        )
-        .bind(allocation_id)
         .execute(&mut **tx)
         .await?;
     }
