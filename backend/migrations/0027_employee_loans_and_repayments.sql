@@ -18,6 +18,9 @@ CREATE TABLE payroll.employee_loan (
     cash_account_id             UUID NOT NULL REFERENCES accounting.account(id),
     wallet_id                   UUID REFERENCES wallets.wallet(id),
     journal_id                  UUID REFERENCES accounting.journal_entry(id),
+    reversal_journal_id         UUID REFERENCES accounting.journal_entry(id),
+    reversed_at                 TIMESTAMPTZ,
+    reversal_reason             TEXT,
     reference                   TEXT,
     note                        TEXT,
     idempotency_key             TEXT,
@@ -31,9 +34,12 @@ CREATE TABLE payroll.employee_loan (
     UNIQUE (company_id, idempotency_key),
     CHECK (due_date IS NULL OR due_date >= issue_date),
     CHECK (project_id IS NOT NULL OR cost_center_id IS NOT NULL),
-    CHECK ((status = 'PENDING' AND journal_id IS NULL AND approved_at IS NULL)
+    CHECK ((status = 'PENDING' AND journal_id IS NULL AND approved_at IS NULL AND reversal_journal_id IS NULL)
         OR (status = 'REJECTED' AND journal_id IS NULL)
-        OR (status IN ('ACTIVE','PAID','CANCELLED') AND journal_id IS NOT NULL))
+        OR (status IN ('ACTIVE','PAID') AND journal_id IS NOT NULL AND reversal_journal_id IS NULL)
+        OR (status = 'CANCELLED' AND journal_id IS NOT NULL AND reversal_journal_id IS NOT NULL AND reversed_at IS NOT NULL)),
+    CHECK (status <> 'PAID' OR balance_minor = 0),
+    CHECK (status <> 'CANCELLED' OR balance_minor = 0)
 );
 CREATE INDEX idx_employee_loan_employee_status
     ON payroll.employee_loan (company_id, employee_id, status, issue_date);
