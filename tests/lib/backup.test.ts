@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
-import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -57,6 +57,7 @@ describe("backup engine (no data loss)", () => {
     expect(res.manifest.integrity).toBe("verified");
     expect(res.manifest.rowCounts["User"]).toBe(2);
     expect(res.manifest.rowCounts["Expense"]).toBe(3);
+    expect(res.manifest.rowCounts["EmployeeLoan"]).toBe(1);
     expect(res.manifest.compressedSize).toBeGreaterThan(0);
     expect(res.file.endsWith(".sqlite.gz")).toBe(true);
     expect(
@@ -68,6 +69,62 @@ describe("backup engine (no data loss)", () => {
     const backups = await listBackups(workDir);
     expect(backups.length).toBeGreaterThanOrEqual(1);
     expect(backups[0].name).toContain("yakledger-");
+  });
+
+  it("rejects tampered archives and paths outside the backup directory", async () => {
+    const original = await createBackup({ dir: workDir, liveDbPath: dbPath, reason: "tamper-test" });
+
+    const tampered = join(workDir, "tampered.sqlite.gz");
+    copyFileSync(original.file, tampered);
+    const manifest = { ...original.manifest, name: "tampered.sqlite.gz" };
+    writeFileSync(join(workDir, "tampered.manifest.json"), JSON.stringify(manifest));
+    const bytes = readFileSync(tampered);
+    bytes[bytes.length - 1] ^= 0xff;
+    writeFileSync(tampered, bytes);
+    await expect(
+      restoreBackup(tampered, { dir: workDir, liveDbPath: dbPath })
+    ).rejects.toThrow(/checksum|size/i);
+
+    const outside = join(tmpdir(), `yakledger-outside-${Date.now()}.sqlite.gz`);
+    copyFileSync(original.file, outside);
+    try {
+      await expect(
+        restoreBackup(outside, { dir: workDir, liveDbPath: dbPath })
+      ).rejects.toThrow(/inside the configured backup directory/i);
+    } finally {
+      rmSync(outside, { force: true });
+    }
+  });
+
+  it("rolls back to the guard backup when reconnect fails after the swap", async () => {
+    const before = new Database(dbPath);
+    before.exec(`INSERT INTO "Expense" (id,"userId",amount) VALUES ('e-rollback','u2',321);`);
+    before.close();
+
+    const target = await createBackup({ dir: workDir, liveDbPath: dbPath, reason: "rollback-target" });
+    const live = new Database(dbPath);
+    live.exec(`INSERT INTO "Expense" (id,"userId",amount) VALUES ('e-after-target','u1',654);`);
+    live.close();
+
+    let reconnectCalls = 0;
+    await expect(
+      restoreBackup(target.file, {
+        dir: workDir,
+        liveDbPath: dbPath,
+        afterSwap: async () => {
+          reconnectCalls += 1;
+          if (reconnectCalls === 1) throw new Error("simulated reconnect failure");
+        },
+      })
+    ).rejects.toThrow(/Restore failed/);
+
+    expect(reconnectCalls).toBe(2);
+    const verified = await verifyDatabase(dbPath);
+    expect(verified.ok).toBe(true);
+    const restored = new Database(dbPath, { readonly: true });
+    const count = restored.prepare(`SELECT COUNT(*) AS n FROM "Expense"`).get() as { n: number };
+    restored.close();
+    expect(count.n).toBe(5);
   });
 
   it("round-trips a restore with a guard snapshot and no data loss", async () => {
