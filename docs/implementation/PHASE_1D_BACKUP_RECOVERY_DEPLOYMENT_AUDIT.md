@@ -6,7 +6,7 @@
 | Scope | Backup, restore, disaster recovery, release/deployment operations |
 | Safety | No production database access, writes, restores, or deployment |
 | Runtime constraint | Native services and PostgreSQL tools only; no Docker/container dependency |
-| Status | Audit findings confirmed; implementation checkpoints not yet closed |
+| Status | Backup/recovery code and CI validation implemented; production operations remain gated by explicit recovery-policy decisions |
 
 ## 1. Purpose and boundaries
 
@@ -20,6 +20,8 @@ YakLedger currently has two database tracks that must not be conflated:
 The backup policy and evidence must identify which store is being protected. A successful SQLite backup is not evidence that the Rust PostgreSQL database is backed up.
 
 ## 2. Existing implementation inventory
+
+> This section records the pre-implementation baseline and its findings. Remediation and current evidence are recorded in §7; do not interpret the historical gap list below as the current branch state.
 
 ### 2.1 SQLite backup path
 
@@ -101,4 +103,24 @@ Confirmed gaps:
 
 ## 6. Exit decision
 
-**1D.1 audit is complete.** The current backup code is not yet production-recovery-ready for both database tracks. The next implementation step is 1D.2/1D.3: replace the PostgreSQL restore fallback with a fail-closed scratch-database backup/restore flow, then prove it with a dynamic restore drill. SQLite hardening and the native deployment runbook follow.
+**The Phase 1D implementation and CI restore-validation path are complete at source level.** This is not authorization to deploy or restore production. Operational disaster-recovery readiness remains conditional on selecting encrypted offsite storage and key recovery, agreeing measurable RPO/RTO targets, installing the reviewed systemd templates in an approved maintenance window, and performing representative production-sized drills. No production database was accessed or changed.
+
+## 7. Implementation progress (2026-12-07)
+
+- **1D.1 — audit and database ownership boundary: complete.** SQLite/Prisma and PostgreSQL/SQLx remain separate backup targets. The Next.js backup engine rejects PostgreSQL URLs rather than routing them into SQLite verification. The native deployment runbook and environment examples document separate connection variables and backup ownership.
+- **1D.2 — PostgreSQL backup: implemented.** backend/scripts/db-backup.sh creates a custom-format pg_dump, validates the archive with pg_restore --list, writes a SHA-256/size/version manifest, publishes files atomically, uses mode-0700 backup directories and mode-0600 artifacts, and applies configurable retention (30 days by default). pg-connection-env.sh parses percent-encoded URI credentials and SSL parameters, writes credentials to a private temporary libpq passfile rather than command arguments, supports the source and scratch database names, and cleans up temporary credentials.
+- **1D.3 — PostgreSQL restore: implemented.** db-restore.sh accepts only backup files and manifests inside the configured backup directory, verifies manifest type/name/database/size/SHA-256 before database creation, and restores only to a unique scratch database. It uses pg_restore --exit-on-error --single-transaction; the unsafe schema-remapping fallback is removed. Restore failures clean up the scratch database; successful scratch databases are retained for the caller to inspect and drop.
+- **1D.4 — PostgreSQL restore drill: implemented.** db-restore-drill.sh discovers all application schemas and base tables, compares every table row count, constraints (including validation state), indexes, and the full SQLx migration history (version, description, checksum, success, execution time, and installation timestamp). It compares financial invariants, including posted journal header balance and journal-line totals, payroll net/paid bounds, contractor claims, supplier invoices, advance/loan bounds, and fixed-asset depreciation. It reports backup size and measured drill duration without claiming an RTO. The drill also proves that tampered-checksum archives and backup paths outside the configured directory are rejected.
+- **1D.5 — SQLite backup/restore hardening: implemented.** The SQLite path verifies manifest checksum and sizes before touching the live database, confines restore inputs and manifests to the configured backup directory, requires administrator re-authentication in both CLI and API flows, creates a guard backup, reconnects and verifies after swap, and attempts guard rollback on post-swap failure. Retention tier parsing and safe minimum-retention behavior are corrected. Tests cover checksum tampering, path traversal, guard rollback, guard artifact preservation, and the PostgreSQL-URL rejection boundary.
+- **1D.6 — backup operations and deployment runbook: documented; operator choices remain open.** Native systemd templates exist for the Rust API and separate daily SQLite/PostgreSQL backup timers. The runbook covers protected environment files, backup gates, migration execution at API startup, readiness checks, application rollback, and scratch-only recovery. The timers are examples and have not been installed or enabled. No encrypted offsite provider or key-escrow design has been selected; RPO/RTO values remain intentionally unspecified.
+- **1D.7 — integrated validation: passed.** Rust CI [47872167928](https://github.com/alpamish/yakledger/actions/runs/47872167928) passed workspace compilation, native PostgreSQL setup, isolated SQLx migration application, the full Rust workspace test suite, and the PostgreSQL backup/restore drill. Frontend CI [47872167667](https://github.com/alpamish/yakledger/actions/runs/47872167667) passed application and test typechecks plus the full Vitest suite. Both successful runs validated commit 8346ac5c3408be03fbb0f5e5ff9a9720b14fca86.
+
+### Remaining operational gates
+
+1. Choose an encrypted offsite backup destination, separate credentials, retention, and key escrow/recovery. Local-only backups are not disaster recovery.
+2. Agree business RPO/RTO targets and measure them with repeated drills using representative production-sized data.
+3. Review and install the systemd templates only during an approved deployment window; do not enable the sample timers automatically.
+4. Before any production recovery, approve the window, stop writers, verify the backup and scratch restore, take a final guard backup, and follow a separately reviewed live-restore procedure.
+5. Inspect historical rows covered by Phase 1C NOT VALID constraints before validating them. Historical reconciliation as_of snapshots remain unsupported until event history exists.
+
+**Safety status:** no production backup, restore, migration, deployment, service restart, timer activation, or PR merge was performed. PR #1 remains open and draft.
