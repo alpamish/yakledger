@@ -18,6 +18,7 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/bff-auth", () => ({
   ACCESS_COOKIE: "yl_at",
+  LEGACY_TOKEN_COOKIE: "auth_token",
   rustApiUrl: (path: string) => `http://rust.test${path}`,
 }));
 
