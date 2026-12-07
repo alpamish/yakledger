@@ -94,6 +94,30 @@ describe("legacy route canonical identity enforcement", () => {
     expect(db.user.findUnique).not.toHaveBeenCalled();
   });
 
+  it("rejects a legacy JWT issued before the account token version changed", async () => {
+    vi.mocked(verifyToken).mockReturnValue({
+      userId: "legacy-cuid",
+      email: "user@example.com",
+      role: "USER",
+      tokenVersion: 1,
+    });
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(canonicalUser), { status: 200 }),
+    );
+    expect(await getAuthenticatedUser(request())).toBeNull();
+  });
+
+  it("rejects a disabled legacy compatibility account", async () => {
+    vi.mocked(db.user.findUnique).mockResolvedValue({
+      ...legacyUser,
+      status: "DISABLED",
+    } as never);
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(canonicalUser), { status: 200 }),
+    );
+    expect(await getAuthenticatedUser(request())).toBeNull();
+  });
+
   it("accepts only a matching mapped identity, role, and email", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify(canonicalUser), { status: 200 }),
