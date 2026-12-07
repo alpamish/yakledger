@@ -1059,7 +1059,7 @@ pub async fn approve_budget(
         INSERT INTO core.audit_event
             (company_id, actor_id, action, entity_type, entity_id, before, after)
         VALUES ($1, $2, 'PROJECT_BUDGET_APPROVED', 'PROJECT_BUDGET', $3,
-                jsonb_build_object('status', 'DRAFT', 'version_no', $4,
+                jsonb_build_object('status', 'DRAFT', 'version_no', $4::integer,
                                    'period_start', to_jsonb($5::date), 'period_end', to_jsonb($6::date)),
                 jsonb_build_object('status', 'APPROVED', 'version_no', $4,
                                    'period_start', $5, 'period_end', $6))
