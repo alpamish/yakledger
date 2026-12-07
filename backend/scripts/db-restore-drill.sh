@@ -214,16 +214,7 @@ echo "--- step 5: compare SQLx migration history ---"
 migration_inventory() {
     local database="$1"
     psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
-        --tuples-only --no-align --field-separator=echo
-
-END_EPOCH="$(date +%s)"
-ELAPSED=$((END_EPOCH - START_EPOCH))
-BACKUP_BYTES="$(stat -c '%s' "$BACKUP_FILE")"
-echo "backup bytes: $BACKUP_BYTES"
-echo "elapsed seconds: $ELAPSED (measured restore-drill duration; not an RTO commitment)"
-echo "finished: $(date -u -Is)"
-echo "===== RESTORE DRILL: PASS ====="
-\\t' --command="
+        --tuples-only --no-align --field-separator=$'\t' --command="
         SELECT version, description, encode(checksum, 'hex'), success,
                execution_time,
                to_char(installed_on AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US')
