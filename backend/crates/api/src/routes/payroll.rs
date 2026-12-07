@@ -228,6 +228,24 @@ pub struct ReviseAttendanceRecord {
 const ATTENDANCE_POLICY_VERSION: i32 = 1;
 const ATTENDANCE_HALF_DAY_UNITS: i32 = 2;
 
+fn new_payroll_days_per_month(requested: Option<i32>) -> AppResult<i32> {
+    match requested {
+        None | Some(31) => Ok(31),
+        Some(_) => Err(AppError::Validation(
+            "new payroll runs must use the fixed 31-day monthly basis".into(),
+        )),
+    }
+}
+
+fn ensure_no_pending_attendance(pending_count: i64, employee_code: &str) -> AppResult<()> {
+    if pending_count > 0 {
+        return Err(AppError::Conflict(format!(
+            "employee {employee_code} has pending attendance records; approve or reject them before generating payroll"
+        )));
+    }
+    Ok(())
+}
+
 fn prorated_salary_minor(salary_minor: i64, attendance_half_days: i32, days_per_month: i32) -> AppResult<i64> {
     if salary_minor < 0 || attendance_half_days < 0 || days_per_month <= 0 {
         return Err(AppError::Validation("invalid payroll proration inputs".into()));
@@ -403,11 +421,12 @@ pub async fn create_attendance_record(
     if !employee_exists {
         return Err(AppError::NotFound(format!("active employee {}", payload.employee_id)));
     }
-    let id: Uuid = sqlx::query_scalar(
+    let id = sqlx::query_scalar::<_, Uuid>(
         r#"
         INSERT INTO payroll.attendance_record
             (company_id, employee_id, attendance_date, status, notes, policy_version, created_by)
         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (company_id, employee_id, attendance_date) DO NOTHING
         RETURNING id
         "#,
     )
@@ -418,8 +437,11 @@ pub async fn create_attendance_record(
     .bind(&payload.notes)
     .bind(ATTENDANCE_POLICY_VERSION)
     .bind(user.0.user_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict(
+        "attendance already exists for this employee and date".into(),
+    ))?;
     let query = format!("{} WHERE ar.company_id = $1 AND ar.id = $2", attendance_record_select());
     let record = sqlx::query_as::<_, AttendanceRecord>(&query)
         .bind(user.0.company_id)
@@ -596,11 +618,7 @@ pub async fn create_payroll_run(
         Some("FINAL_SETTLEMENT") => "FINAL_SETTLEMENT",
         _ => "STANDARD",
     };
-    let days_per_month = match payload.days_per_month {
-        Some(28) => 28,
-        Some(30) => 30, Some(31) | None => 31,
-        Some(_) => return Err(AppError::Validation("days_per_month must be 28, 30 or 31".into())),
-    };
+    let days_per_month = new_payroll_days_per_month(payload.days_per_month)?;
 
     let mut tx = state.pool.begin().await?;
     let run_no = match payload.run_no.as_deref() {
@@ -729,11 +747,7 @@ pub async fn generate_payroll_run(
         Some("STANDARD") | None => "STANDARD",
         Some(_) => return Err(AppError::Validation("invalid run_type".into())),
     };
-    let days_per_month = match payload.days_per_month {
-        Some(28) => 28i32,
-        Some(30) => 30i32, Some(31) | None => 31i32,
-        Some(_) => return Err(AppError::Validation("days_per_month must be 28, 30 or 31".into())),
-    };
+    let days_per_month = new_payroll_days_per_month(payload.days_per_month)?;
 
     let period_days = (payload.period_end - payload.period_start).num_days() + 1;
     let default_work_days = period_days.clamp(0, days_per_month as i64) as i32;
@@ -849,12 +863,7 @@ pub async fn generate_payroll_run(
         .bind(ATTENDANCE_POLICY_VERSION)
         .fetch_one(&mut *tx)
         .await?;
-        if attendance.1 > 0 {
-            return Err(AppError::Conflict(format!(
-                "employee {} has pending attendance records; approve or reject them before generating payroll",
-                emp.code
-            )));
-        }
+        ensure_no_pending_attendance(attendance.1, &emp.code)?;
         let attendance_half_days = if attendance.0 > 0 {
             i32::try_from(attendance.3).map_err(|_| AppError::Validation("attendance total exceeds supported range".into()))?
         } else {
@@ -1875,6 +1884,31 @@ mod attendance_payroll_policy_tests {
     fn thirty_one_days_and_half_day_units_are_exact() {
         assert_eq!(prorated_salary_minor(31_000, 31, 31).unwrap(), 15_500);
         assert_eq!(prorated_salary_minor(31_000, 62, 31).unwrap(), 31_000);
+    }
+
+    #[test]
+    fn new_payroll_runs_are_fixed_to_thirty_one_days() {
+        use super::new_payroll_days_per_month;
+        assert_eq!(new_payroll_days_per_month(None).unwrap(), 31);
+        assert_eq!(new_payroll_days_per_month(Some(31)).unwrap(), 31);
+        assert!(matches!(
+            new_payroll_days_per_month(Some(30)),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            new_payroll_days_per_month(Some(28)),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn payroll_generation_rejects_pending_attendance() {
+        use super::ensure_no_pending_attendance;
+        assert!(ensure_no_pending_attendance(0, "EMP-1").is_ok());
+        assert!(matches!(
+            ensure_no_pending_attendance(1, "EMP-1"),
+            Err(AppError::Conflict(_))
+        ));
     }
 
     #[test]

@@ -4,6 +4,8 @@
 
 ALTER TABLE payroll.payroll_run
     DROP CONSTRAINT IF EXISTS payroll_payroll_run_days_per_month_check;
+ALTER TABLE payroll.payroll_run ALTER COLUMN days_per_month SET DEFAULT 31;
+
 ALTER TABLE payroll.payroll_run
     ADD CONSTRAINT payroll_run_days_per_month_policy_check
     CHECK (days_per_month IN (28, 30, 31));
