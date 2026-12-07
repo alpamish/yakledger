@@ -19,7 +19,7 @@ pub struct UserPermissionView {
     pub code: String,
     pub module: String,
     pub label: String,
-    pub granted: bool,
+    pub granted: Option<bool>,
     pub role_granted: bool,
     pub override_effect: Option<String>,
 }
@@ -62,15 +62,9 @@ pub async fn list_user_permissions(
         r#"
         SELECT p.code, p.module, p.description AS label,
                CASE
-                 WHEN $2::boolean THEN true
                  WHEN uo.effect = 'GRANT' THEN true
                  WHEN uo.effect = 'DENY' THEN false
-                 ELSE EXISTS (
-                     SELECT 1
-                       FROM core.user_role ur
-                       JOIN core.role_permission rp ON rp.role_id = ur.role_id
-                      WHERE ur.user_id = $1 AND rp.permission_code = p.code
-                 )
+                 ELSE NULL
                END AS granted,
                CASE
                  WHEN $2::boolean THEN true
