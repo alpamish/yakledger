@@ -33,6 +33,7 @@ export function generateToken(payload: {
   userId: string;
   email: string;
   role: string;
+  tokenVersion?: number;
 }): string {
   return jwt.sign(payload, getJwtSecret(), { expiresIn: "15m" });
 }
@@ -41,6 +42,7 @@ export function verifyToken(token: string): {
   userId: string;
   email: string;
   role: string;
+  tokenVersion?: number;
 } | null {
   const secret = getJwtSecret();
   try {
@@ -48,6 +50,7 @@ export function verifyToken(token: string): {
       userId: string;
       email: string;
       role: string;
+      tokenVersion?: number;
     };
   } catch {
     return null;
