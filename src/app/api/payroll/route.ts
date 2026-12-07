@@ -188,7 +188,6 @@ export async function POST(request: NextRequest) {
           deductionsMinor: d.deductionsMinor ? toMinor(d.deductionsMinor) : 0,
           walletId: d.walletId,
           deductExpenses: d.deductExpenses,
-          workDays: d.workDays,
           daysPerMonth: d.daysPerMonth,
           type: d.type,
         })
