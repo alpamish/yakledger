@@ -1,6 +1,6 @@
 # Phase 1B.3 — Project Membership Snapshot Fail-Closed
 
-**Status:** IMPLEMENTED — native Rust/PostgreSQL CI pending  
+**Status:** IMPLEMENTED AND VALIDATED — native Rust/PostgreSQL CI passed  
 **Branch:** `phase1b/auth-security-audit`
 
 ## Changes
@@ -19,12 +19,10 @@
 
 ## Validation
 
-Rust workflow is triggered by the latest backend commit and must pass `cargo check --workspace --locked` and `cargo test --workspace --locked` against native PostgreSQL with `YL_TEST_DATABASE_REQUIRED=1`.
-
-Frontend validation also passed for Phase 1B.2: https://github.com/alpamish/yakledger/actions/runs/47675451062
+The latest integrated Rust workflow [47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322) passed workspace checks, native PostgreSQL setup, SQLx migrations, and the full Rust workspace/integration test suite. Frontend validation also passed in [47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115).
 
 ## Scope limitation
 
-This checkpoint hardens construction of the authenticated project-membership snapshot. It does **not** yet prove that every business route filters list queries and authorizes every direct-ID read/write. Those route-level controls remain a separate checkpoint and must be tested route by route before claiming project-scope enforcement complete.
+This checkpoint hardens construction of the authenticated project-membership snapshot. It does **not** yet prove that every business route filters list queries and authorizes every direct-ID read/write. Those route-level controls were completed in Phase 1B.5 and are documented in `PHASE_1B_5_RUST_PROJECT_SCOPE_ROUTE_AUDIT.md`.
 
 No local machine commands or production database operations were performed.
