@@ -72,6 +72,114 @@ fn cookie_json_response(
     Ok(response)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CreateLegacyIdentityMapping {
+    pub legacy_user_id: String,
+    pub rust_user_id: uuid::Uuid,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct LegacyIdentityMapping {
+    pub legacy_user_id: String,
+    pub rust_user_id: uuid::Uuid,
+    pub company_id: uuid::Uuid,
+    pub mapped_by: uuid::Uuid,
+    pub created_at: chrono::DateTime<Utc>,
+}
+
+/// List explicit legacy identity links for the authenticated company.
+/// Only a Rust super administrator may inspect identity mappings.
+pub async fn list_legacy_identity_mappings(
+    State(state): State<AppState>,
+    user: crate::auth_ext::CurrentUser,
+) -> AppResult<Json<Vec<LegacyIdentityMapping>>> {
+    if !user.0.is_super_admin {
+        return Err(AppError::Forbidden);
+    }
+
+    let rows = sqlx::query_as::<_, LegacyIdentityMapping>(
+        r#"
+        SELECT legacy_user_id, rust_user_id, company_id, mapped_by, created_at
+          FROM core.legacy_identity_map
+         WHERE company_id = $1
+         ORDER BY created_at DESC
+        "#,
+    )
+    .bind(user.0.company_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(rows))
+}
+
+/// Create an explicit identity link. Email addresses are deliberately not
+/// accepted as identifiers; both IDs must already exist in their own stores.
+pub async fn create_legacy_identity_mapping(
+    State(state): State<AppState>,
+    user: crate::auth_ext::CurrentUser,
+    Json(payload): Json<CreateLegacyIdentityMapping>,
+) -> AppResult<(StatusCode, Json<LegacyIdentityMapping>)> {
+    if !user.0.is_super_admin {
+        return Err(AppError::Forbidden);
+    }
+
+    let legacy_user_id = payload.legacy_user_id.trim();
+    if legacy_user_id.is_empty() || legacy_user_id.len() > 128 {
+        return Err(AppError::Validation(
+            "legacy_user_id must contain 1 to 128 characters".to_string(),
+        ));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let target_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM core.app_user WHERE id = $1 AND company_id = $2)",
+    )
+    .bind(payload.rust_user_id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !target_exists {
+        return Err(AppError::NotFound("Rust user in this company".to_string()));
+    }
+
+    let mapping = sqlx::query_as::<_, LegacyIdentityMapping>(
+        r#"
+        INSERT INTO core.legacy_identity_map
+            (legacy_user_id, rust_user_id, company_id, mapped_by)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT DO NOTHING
+        RETURNING legacy_user_id, rust_user_id, company_id, mapped_by, created_at
+        "#,
+    )
+    .bind(legacy_user_id)
+    .bind(payload.rust_user_id)
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict(
+        "legacy user or Rust user is already linked".to_string(),
+    ))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, after)
+        VALUES ($1, $2, 'IDENTITY_MAPPED', 'LEGACY_IDENTITY_MAPPING', $3,
+                jsonb_build_object('legacy_user_id', $4, 'rust_user_id', $3))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(payload.rust_user_id)
+    .bind(legacy_user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(mapping)))
+}
+
 /// POST /api/v1/auth/login
 pub async fn login(
     State(state): State<AppState>,
