@@ -51,6 +51,9 @@ export async function GET(request: NextRequest) {
     ? await db.user.findUnique({
         where: { id: body.legacy_user_id },
         select: { id: true, email: true, name: true, role: true, avatar: true, status: true, authVersion: true },
+      }).catch((error) => {
+        console.error("Legacy compatibility lookup failed during Rust session check", error);
+        return null;
       })
     : null;
   const canonicalRole = body.is_super_admin ? "ADMIN" : body.role_code;
