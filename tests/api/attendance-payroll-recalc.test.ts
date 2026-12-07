@@ -83,7 +83,10 @@ describe("Attendance routes recalculate affected payrolls (Plan-payroll.pdf §1)
     let line = await lineOf(lineId);
     expect(line!.attendanceDays).toBe(1);
     expect(line!.overtimeHours).toBe(4);
-    expect(line!.grossPayMinor).toBeGreaterThan(toMinor(25000));
+    expect(line!.grossPayMinor).toBe(
+      Math.round(toMinor(25000) / 31) +
+      Math.round(Math.round(toMinor(25000) / 31 / 10) * 1.25 * 4)
+    );
 
     // A non-admin creates attendance → PENDING → nothing moves.
     const pendingRes = await createAttendance(

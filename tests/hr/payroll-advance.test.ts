@@ -97,11 +97,11 @@ describe("Payroll advance / debt allocation", () => {
 
     // Gross 25,000; carried-in debt from 30,000 advance = 30,000.
     // Applied 25,000 of it => net payable -5,000, remaining debt 5,000.
-    expect(juneLine.grossPayMinor).toBe(toMinor(25000));
+    expect(juneLine.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
     expect(juneLine.previousDebtMinor).toBe(toMinor(30000));
-    expect(juneLine.amountAlreadyReceivedMinor).toBe(toMinor(25000));
-    expect(juneLine.netPayableMinor).toBe(-toMinor(5000));
-    expect(juneLine.remainingEmployeeDebtMinor).toBe(toMinor(5000));
+    expect(juneLine.amountAlreadyReceivedMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
+    expect(juneLine.netPayableMinor).toBe(Math.round(toMinor(25000) * 30 / 31) - toMinor(30000));
+    expect(juneLine.remainingEmployeeDebtMinor).toBe(toMinor(30000) - Math.round(toMinor(25000) * 30 / 31));
 
     const approved = await approvePayroll(june.id, user.id);
     const aLine = approved.lines[0];
@@ -109,15 +109,15 @@ describe("Payroll advance / debt allocation", () => {
     // Negative net payable => nothing paid out
     expect(aLine.paymentStatus).toBe("UNPAID");
 
-    // Wallet: +30,000 advance - 25,000 earned = +5,000 owed by employee
-    expect(Math.round((await walletBalance(emp.id)) * 100)).toBe(toMinor(5000));
+    // Wallet: the June partial-month debt is cleared by the July salary.
+    expect(Math.round((await walletBalance(emp.id)) * 100)).toBe(toMinor(30000) - Math.round(toMinor(25000) * 30 / 31));
 
     // Advance allocated to June (FIFO): 25,000 of the 30,000 advance
     const alloc = await db.payrollAdvanceAllocation.aggregate({
       _sum: { amountMinor: true },
       where: { payrollId: june.id },
     });
-    expect(alloc._sum.amountMinor).toBe(toMinor(25000));
+    expect(alloc._sum.amountMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
   });
 
   it("next month automatically recovers the previous debt", async () => {
@@ -131,7 +131,7 @@ describe("Payroll advance / debt allocation", () => {
     });
     await approvePayroll(june.id, user.id);
 
-    // July salary still 25,000, previous debt 5,000 => net payable 20,000
+    // July has 31 paid days; it first clears the carried June debt.
     const { payroll: july } = await generatePayroll({
       employeeId: emp.id,
       periodStart: new Date("2026-07-01"),
@@ -140,9 +140,9 @@ describe("Payroll advance / debt allocation", () => {
     });
     const julyLine = july.lines[0];
     expect(julyLine.grossPayMinor).toBe(toMinor(25000));
-    expect(julyLine.previousDebtMinor).toBe(toMinor(5000));
-    expect(julyLine.amountAlreadyReceivedMinor).toBe(toMinor(5000));
-    expect(julyLine.netPayableMinor).toBe(toMinor(20000));
+    expect(julyLine.previousDebtMinor).toBe(toMinor(30000) - Math.round(toMinor(25000) * 30 / 31));
+    expect(julyLine.amountAlreadyReceivedMinor).toBe(toMinor(30000) - Math.round(toMinor(25000) * 30 / 31));
+    expect(julyLine.netPayableMinor).toBe(toMinor(25000) - (toMinor(30000) - Math.round(toMinor(25000) * 30 / 31)));
 
     // Approval alone does not move money — payment is a separate action.
     const approvedJuly = await approvePayroll(july.id, user.id);

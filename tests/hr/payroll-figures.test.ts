@@ -242,11 +242,11 @@ describe("Payroll with allowances, bonuses, deductions", () => {
 
     const line = payroll.lines[0];
     // gross = baseSalary + overtime + allowances + bonuses - deductions
-    // = 25000 + 0 + 2000 + 1000 - 500 = 27500
+    // June has 30 paid calendar days over the fixed 31-day salary divisor.
     expect(line.allowancesMinor).toBe(toMinor(2000));
     expect(line.bonusesMinor).toBe(toMinor(1000));
     expect(line.deductionsMinor).toBe(toMinor(500));
-    expect(line.grossPayMinor).toBe(toMinor(27500));
+    expect(line.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31) + toMinor(2500));
   });
 
   it("generates payroll for multiple employees in batch", async () => {

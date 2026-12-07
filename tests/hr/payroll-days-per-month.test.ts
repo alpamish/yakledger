@@ -12,7 +12,7 @@ async function makeEmployee(userId: string) {
     data: {
       fullName: "31 Day Policy Employee",
       fatherName: "F",
-      phoneNumber: `070${String(Date.now()).slice(-7)}`,
+      phoneNumber: `070${String(Date.now() + Math.floor(Math.random() * 100000)).slice(-7)}`,
       jobTitle: "Driver",
       department: "LABOR",
       employmentType: "FULL_TIME",

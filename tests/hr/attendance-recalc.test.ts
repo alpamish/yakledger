@@ -96,7 +96,7 @@ describe("Attendance changes recalculate payroll (Plan-payroll.pdf §1)", () => 
   it("refreshes a draft payroll in place when attendance is approved", async () => {
     const { payroll, line } = await juneLine(emp.id, user.id);
     expect(line.attendanceDays).toBe(0);
-    expect(line.grossPayMinor).toBe(toMinor(25000));
+    expect(line.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
 
     await addAttendance(emp.id, "2026-06-10", { userId: user.id, overtimeHours: 4 });
     await addAttendance(emp.id, "2026-06-11", { userId: user.id });
@@ -117,7 +117,7 @@ describe("Attendance changes recalculate payroll (Plan-payroll.pdf §1)", () => 
     expect(updated!.attendanceDays).toBe(3.5);
     expect(updated!.overtimeHours).toBe(4);
     expect(updated!.overtimePayMinor).toBe(OVERTIME_4H_MINOR);
-    expect(updated!.grossPayMinor).toBe(toMinor(25000) + OVERTIME_4H_MINOR);
+    expect(updated!.grossPayMinor).toBe(Math.round(toMinor(25000) * 3.5 / 31) + OVERTIME_4H_MINOR);
 
     const audit = await db.payrollAuditLog.findFirst({
       where: { payrollId: payroll.id, action: "ATTENDANCE_RECALCULATED" },
@@ -147,9 +147,9 @@ describe("Attendance changes recalculate payroll (Plan-payroll.pdf §1)", () => 
     expect(reloaded!.lines[0].overtimeHours).toBe(2);
     expect(reloaded!.lines[0].overtimePayMinor).toBe(Math.round(HOURLY_MINOR * 1.25 * 2));
     expect(reloaded!.lines[0].grossPayMinor).toBe(
-      toMinor(25000) + Math.round(HOURLY_MINOR * 1.25 * 2)
+      Math.round(toMinor(25000) / 31) + Math.round(HOURLY_MINOR * 1.25 * 2)
     );
-    expect(line.grossPayMinor).toBe(toMinor(25000));
+    expect(line.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
   });
 
   it("leaves a fully paid payroll untouched", async () => {
@@ -175,7 +175,7 @@ describe("Attendance changes recalculate payroll (Plan-payroll.pdf §1)", () => 
     });
     expect(reloaded!.status).toBe("PAID");
     expect(reloaded!.lines[0].attendanceDays).toBe(0);
-    expect(reloaded!.lines[0].grossPayMinor).toBe(toMinor(25000));
+    expect(reloaded!.lines[0].grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
   });
 
   it("ignores attendance that is not approved", async () => {
@@ -196,7 +196,7 @@ describe("Attendance changes recalculate payroll (Plan-payroll.pdf §1)", () => 
 
     const updated = await db.payrollLine.findUnique({ where: { id: line.id } });
     expect(updated!.attendanceDays).toBe(0);
-    expect(updated!.grossPayMinor).toBe(toMinor(25000));
+    expect(updated!.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
     expect(payroll.status).toBe("DRAFT");
   });
 
@@ -226,14 +226,14 @@ describe("Attendance changes recalculate payroll (Plan-payroll.pdf §1)", () => 
     expect(approvedLine.attendanceDays).toBe(1);
     expect(approvedLine.overtimeHours).toBe(4);
     expect(approvedLine.overtimePayMinor).toBe(OVERTIME_4H_MINOR);
-    expect(approvedLine.grossPayMinor).toBe(toMinor(25000) + OVERTIME_4H_MINOR);
+    expect(approvedLine.grossPayMinor).toBe(Math.round(toMinor(25000) / 31) + OVERTIME_4H_MINOR);
     expect(approvedLine.grossPayMinor).not.toBe(line.grossPayMinor);
 
     const entry = await db.accountingEntry.findFirst({
       where: { payrollId: payroll.id, type: "PAYROLL_APPROVAL" },
       orderBy: { createdAt: "desc" },
     });
-    expect(entry!.amountMinor).toBe(-(toMinor(25000) + OVERTIME_4H_MINOR));
+    expect(entry!.amountMinor).toBe(-(Math.round(toMinor(25000) / 31) + OVERTIME_4H_MINOR));
   });
 
   it("picks up attendance approved between a revert and re-approval", async () => {
