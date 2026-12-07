@@ -212,7 +212,7 @@ pub async fn create_category(
     user: CurrentUser,
     Json(payload): Json<CreateCategory>,
 ) -> AppResult<(StatusCode, Json<AssetCategory>)> {
-    require(&user.0, "assets:manage")?;
+    require(&user.0, "assets:create")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.useful_life_months <= 0 {
@@ -313,7 +313,7 @@ pub async fn create_asset(
     user: CurrentUser,
     Json(payload): Json<CreateAsset>,
 ) -> AppResult<(StatusCode, Json<FixedAsset>)> {
-    require(&user.0, "assets:manage")?;
+    require(&user.0, "assets:create")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.cost_minor <= 0 {
@@ -575,7 +575,7 @@ pub async fn create_depreciation_run(
     user: CurrentUser,
     Json(payload): Json<CreateDepreciationRun>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "assets.depreciate")?;
+    require(&user.0, "assets:depreciate")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.period_end < payload.period_start {
@@ -771,7 +771,7 @@ pub async fn reverse_depreciation_run(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "assets.depreciate")?;
+    require(&user.0, "assets:depreciate")?;
 
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
@@ -880,7 +880,7 @@ pub async fn dispose_asset(
     Path(id): Path<Uuid>,
     Json(payload): Json<DisposeAsset>,
 ) -> AppResult<Json<FixedAsset>> {
-    require(&user.0, "assets.dispose")?;
+    require(&user.0, "assets:dispose")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.proceeds_minor < 0 {
