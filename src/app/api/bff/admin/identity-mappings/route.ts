@@ -80,6 +80,13 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+  const permissionOverrides = await db.userPermission.findMany({
+    where: { userId: legacyUser.id },
+    select: {
+      granted: true,
+      permission: { select: { name: true } },
+    },
+  });
 
   const headers = await rustAuthHeaders(true);
   const response = await fetch(
@@ -87,7 +94,14 @@ export async function POST(request: NextRequest) {
     {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...parsed.data, legacy_role: legacyRole.data }),
+      body: JSON.stringify({
+        ...parsed.data,
+        legacy_role: legacyRole.data,
+        permission_overrides: permissionOverrides.map((override) => ({
+          permission_code: override.permission.name,
+          granted: override.granted,
+        })),
+      }),
       cache: "no-store",
     }
   );
