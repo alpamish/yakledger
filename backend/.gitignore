@@ -2,7 +2,7 @@
 .env
 *.env
 .env.*
-!/backend/.env.example
+!.env.example
 
 # Database backup artifacts must never be committed.
 /var/backups/
