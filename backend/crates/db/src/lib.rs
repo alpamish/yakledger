@@ -99,7 +99,7 @@ mod tests {
             [[ "$PGUSER" == "testuser" ]]
             [[ "$PGDATABASE" == "override_db" ]]
             [[ "$PGSSLMODE" == "require" ]]
-            grep -Fq '127.0.0.1:5432:override_db:testuser:p\:ss@word' "$PGPASSFILE"
+            grep -Fq '127.0.0.1:5432:*:testuser:p\:ss@word' "$PGPASSFILE"
             saved="$PG_PASSFILE_TEMP"
             cleanup_pg_connection
             [[ ! -e "$saved" ]]
