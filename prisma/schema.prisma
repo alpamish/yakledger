@@ -355,7 +355,7 @@ model Payroll {
   status             String                         @default("DRAFT")
   // STANDARD | FINAL_SETTLEMENT
   type               String                         @default("STANDARD")
-  // Month base used for salary proration this run: 28 or 30 days. Extra
+  // Month base used for salary proration this run: 31 days for new runs; historical
   // worked days beyond the base are paid via PayrollLine.extraDaysPayMinor.
   daysPerMonth       Int                            @default(31)
   // Sum of posted PayrollPayment.amountMinor (integer minor units).
