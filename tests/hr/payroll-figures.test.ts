@@ -383,9 +383,9 @@ describe("computePaidDailyHours edge cases", () => {
     // 08:00 → 17:00 = 9 hours, no break = 9 paid hours
     // Overtime = 2 hours (explicit)
     expect(line.overtimeHours).toBe(2);
-    // hourly = round(2500000 / 31 / 9) = 8960
-    // ot pay = round(8960 * 1.25 * 2) = 22400
-    expect(line.overtimePayMinor).toBe(22400);
+    // hourly = round(2500000 / 31 / 9) = 8961
+    // ot pay = round(8961 * 1.25 * 2) = 22403
+    expect(line.overtimePayMinor).toBe(22403);
   });
 });
 
