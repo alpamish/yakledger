@@ -1,7 +1,7 @@
 //! Route registry: mounts all feature route modules under /api/v1.
 
 use axum::{
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
     Router,
 };
 
@@ -61,6 +61,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/projects/{id}",
             get(projects::get_project).patch(projects::update_project),
+        )
+        .route(
+            "/projects/{id}/members",
+            get(projects::list_project_members).put(projects::upsert_project_member),
+        )
+        .route(
+            "/projects/{id}/members/{user_id}",
+            delete(projects::remove_project_member),
         )
         .route(
             "/cost-centers",
