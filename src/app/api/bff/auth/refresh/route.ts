@@ -128,6 +128,7 @@ export async function POST(request: NextRequest) {
 
   const response = NextResponse.json({
     success: true,
+    token: legacyToken,
     legacy_compatibility: legacyCompatibility,
     user_id: rustBody.user_id,
     company_id: rustBody.company_id,
