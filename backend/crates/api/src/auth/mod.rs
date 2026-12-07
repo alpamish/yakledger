@@ -133,6 +133,7 @@ pub struct CompanyUserSummary {
     pub status: String,
     pub is_super_admin: bool,
     pub role_code: Option<String>,
+    pub legacy_user_id: Option<String>,
     pub created_at: chrono::DateTime<Utc>,
 }
 
@@ -145,7 +146,7 @@ pub async fn list_company_users(
     let users = sqlx::query_as::<_, CompanyUserSummary>(
         r#"
         SELECT u.id, u.email::text AS email, u.full_name, u.status, u.is_super_admin,
-               role.code AS role_code, u.created_at
+               role.code AS role_code, lim.legacy_user_id, u.created_at
           FROM core.app_user u
           LEFT JOIN LATERAL (
               SELECT r.code
@@ -155,6 +156,8 @@ pub async fn list_company_users(
                ORDER BY r.code
                LIMIT 1
           ) role ON true
+          LEFT JOIN core.legacy_identity_map lim
+            ON lim.rust_user_id = u.id AND lim.company_id = u.company_id
          WHERE u.company_id = $1
          ORDER BY u.created_at DESC
         "#,
