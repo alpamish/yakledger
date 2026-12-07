@@ -114,10 +114,12 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
     try {
       const response = await authApi.login({ email, password });
       if (response.data) {
-        setToken(response.data.token);
+        const token = response.data.token ?? null;
+        if (token) setToken(token);
+        else clearToken();
         set({
           user: response.data.user,
-          token: response.data.token,
+          token,
           isAuthenticated: true,
           isLoadingAuth: false,
         });
@@ -135,10 +137,12 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
     try {
       const response = await authApi.register({ email, name, password });
       if (response.data) {
-        setToken(response.data.token);
+        const token = response.data.token ?? null;
+        if (token) setToken(token);
+        else clearToken();
         set({
           user: response.data.user,
-          token: response.data.token,
+          token,
           isAuthenticated: true,
           isLoadingAuth: false,
         });
