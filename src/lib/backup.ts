@@ -571,6 +571,7 @@ export async function restoreBackup(
     throw new Error("Backup manifest is invalid JSON.");
   }
   const isLatestPointer = basename(gzPath) === "latest.sqlite.gz";
+  const restoredFrom = isLatestPointer ? manifest.name : gzPath;
   if (
     manifest.kind !== "sqlite" ||
     manifest.integrity !== "verified" ||
@@ -628,7 +629,7 @@ export async function restoreBackup(
     }
 
     return {
-      restoredFrom: gzPath,
+      restoredFrom,
       guardBackup: guard.file,
       verified,
       liveVerified,
