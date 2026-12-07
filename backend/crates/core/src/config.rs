@@ -39,35 +39,35 @@ impl Config {
         // Production injects real env vars; this exists for developer ergonomics.
         load_dotenv();
 
-        let environment_name = env::var("YL_ENV").unwrap_or_else(|_| "development".to_string());
-        let environment = match environment_name.trim().to_ascii_lowercase().as_str() {
-            "" | "dev" | "development" => Environment::Development,
-            "staging" => Environment::Staging,
-            "prod" | "production" => Environment::Production,
-            other => anyhow::bail!(
-                "YL_ENV must be development, staging, or production (received '{other}')"
-            ),
-        };
+        let environment_name = env::var("YL_ENV")
+            .map_err(|_| anyhow::anyhow!("YL_ENV is required; set development, staging, or production explicitly"))?;
+        let environment = parse_environment(&environment_name)?;
+        let cors_origins = env::var("YL_CORS_ORIGINS").ok();
+        validate_production_cors_origins(&environment, cors_origins.as_deref())?;
 
         // Never silently connect to a fallback database. A typo or missing
         // deployment secret must stop startup rather than target an unintended DB.
         let database_url = env::var("DATABASE_URL")
             .map_err(|_| anyhow::anyhow!("DATABASE_URL is required; configure the PostgreSQL connection explicitly"))?;
-        let database_max_connections: u32 = env::var("YL_DB_MAX_CONNECTIONS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(10);
-        let bind_addr = env::var("YL_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+        let database_max_connections: u32 = match env::var("YL_DB_MAX_CONNECTIONS") {
+            Ok(value) => value.parse().map_err(|_| anyhow::anyhow!("YL_DB_MAX_CONNECTIONS must be a positive integer"))?,
+            Err(_) => 10,
+        };
+        let bind_addr = env::var("YL_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
         let public_base_url = env::var("PUBLIC_BASE_URL")
             .unwrap_or_else(|_| "http://localhost:8080".to_string());
         let session_cookie_name =
             env::var("YL_SESSION_COOKIE").unwrap_or_else(|_| "yl_at".to_string());
-        let session_ttl = parse_secs(env::var("YL_SESSION_TTL").ok().as_deref(), 15 * 60);
+        let session_ttl = parse_secs(env::var("YL_SESSION_TTL").ok().as_deref(), 15 * 60, "YL_SESSION_TTL")?;
         let refresh_token_ttl =
-            parse_secs(env::var("YL_REFRESH_TTL").ok().as_deref(), 30 * 24 * 60 * 60);
-        let cookie_secure =
-            env::var("YL_COOKIE_SECURE").map(|v| v == "1" || v == "true").unwrap_or(false);
-        let jwt_access_ttl = parse_secs(env::var("YL_JWT_ACCESS_TTL").ok().as_deref(), 15 * 60);
+            parse_secs(env::var("YL_REFRESH_TTL").ok().as_deref(), 30 * 24 * 60 * 60, "YL_REFRESH_TTL")?;
+        let cookie_secure = match env::var("YL_COOKIE_SECURE") {
+            Ok(value) if value == "1" || value.eq_ignore_ascii_case("true") => true,
+            Ok(value) if value == "0" || value.eq_ignore_ascii_case("false") => false,
+            Ok(_) => anyhow::bail!("YL_COOKIE_SECURE must be true or false"),
+            Err(_) => false,
+        };
+        let jwt_access_ttl = parse_secs(env::var("YL_JWT_ACCESS_TTL").ok().as_deref(), 15 * 60, "YL_JWT_ACCESS_TTL")?;
 
         let config = Self {
             environment,
@@ -95,6 +95,14 @@ impl Config {
     fn validate(&self) -> anyhow::Result<()> {
         if self.database_url.is_empty() {
             anyhow::bail!("DATABASE_URL is required");
+        }
+        if !self.database_url.starts_with("postgres://")
+            && !self.database_url.starts_with("postgresql://")
+        {
+            anyhow::bail!("Rust backend DATABASE_URL must be a PostgreSQL URL");
+        }
+        if self.database_max_connections == 0 {
+            anyhow::bail!("YL_DB_MAX_CONNECTIONS must be greater than zero");
         }
         if self.public_base_url.is_empty() {
             anyhow::bail!("PUBLIC_BASE_URL is required");
@@ -137,11 +145,52 @@ impl Default for Config {
     }
 }
 
-fn parse_secs(value: Option<&str>, default_secs: u64) -> Duration {
-    value
-        .and_then(|v| v.parse::<u64>().ok())
-        .map(Duration::from_secs)
-        .unwrap_or(Duration::from_secs(default_secs))
+fn parse_environment(value: &str) -> anyhow::Result<Environment> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "dev" | "development" => Ok(Environment::Development),
+        "staging" => Ok(Environment::Staging),
+        "prod" | "production" => Ok(Environment::Production),
+        other => anyhow::bail!(
+            "YL_ENV must be development, staging, or production (received '{other}')"
+        ),
+    }
+}
+
+fn validate_production_cors_origins(
+    environment: &Environment,
+    raw_origins: Option<&str>,
+) -> anyhow::Result<()> {
+    if *environment != Environment::Production {
+        return Ok(());
+    }
+    let raw_origins = raw_origins.ok_or_else(|| {
+        anyhow::anyhow!("YL_CORS_ORIGINS must be explicitly configured in production")
+    })?;
+    let origins: Vec<&str> = raw_origins
+        .split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .collect();
+    if origins.is_empty()
+        || origins.iter().any(|origin| {
+            !origin.starts_with("https://") || origin.contains('*') || origin == &"null"
+        })
+    {
+        anyhow::bail!(
+            "production YL_CORS_ORIGINS must contain explicit HTTPS origins without wildcards"
+        );
+    }
+    Ok(())
+}
+
+fn parse_secs(value: Option<&str>, default_secs: u64, name: &str) -> anyhow::Result<Duration> {
+    let seconds = match value {
+        Some(raw) => raw
+            .parse::<u64>()
+            .map_err(|_| anyhow::anyhow!("{name} must be a non-negative integer"))?,
+        None => default_secs,
+    };
+    Ok(Duration::from_secs(seconds))
 }
 
 /// Minimal `.env` loader (no external crate). Looks in the current directory
