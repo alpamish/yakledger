@@ -880,6 +880,7 @@ pub async fn create_employee_loan(
                 || existing.auto_deduct != payload.auto_deduct.unwrap_or(true)
                 || existing.wallet_id != payload.wallet_id
                 || existing.reference != payload.reference
+                || existing.note != payload.note
                 || existing_cash_code.as_deref().is_some_and(|code| code != requested_cash_code)
             {
                 return Err(AppError::Conflict("idempotency key was already used for a different employee loan".into()));
