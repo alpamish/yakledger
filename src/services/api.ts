@@ -312,6 +312,17 @@ export const usersApi = {
     "/bff/admin/users",
   ),
 
+  getLegacyCandidates: async (): Promise<{
+    legacy_users: Array<{ id: string; email: string; name: string; role: string }>;
+  }> => request("/bff/admin/identity-mappings"),
+
+  linkLegacyIdentity: async (data: { legacy_user_id: string; rust_user_id: string }) =>
+    mutate<unknown>(
+      "/bff/admin/identity-mappings",
+      { method: "POST", body: JSON.stringify(data) },
+      "/bff/admin/users",
+    ),
+
   getPermissions: async (
     userId: string,
     legacyUserId?: string | null,
