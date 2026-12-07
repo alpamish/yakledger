@@ -321,15 +321,6 @@ export const usersApi = {
     "/bff/admin/users",
   ),
 
-  update: async (
-    userId: string,
-    data: { full_name?: string; role_code?: string; status?: "ACTIVE" | "DISABLED" },
-  ) => mutate<unknown>(
-    `/bff/admin/users/${userId}`,
-    { method: "PATCH", body: JSON.stringify(data) },
-    "/bff/admin/users",
-  ),
-
 
   getLegacyCandidates: async (): Promise<{
     legacy_users: Array<{ id: string; email: string; name: string; role: string }>;
