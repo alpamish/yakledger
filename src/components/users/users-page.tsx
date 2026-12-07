@@ -144,7 +144,7 @@ function getRoleColor(role: string): string {
 }
 
 export function UsersPage() {
-  const { canView, canCreate, canManagePermissions } = usePermissions();
+  const { canView, canCreate, canEdit, canManagePermissions } = usePermissions();
   const currentUser = useExpenseStore((state) => state.user);
   const isSuperAdmin = currentUser?.role === "ADMIN";
 
