@@ -23,7 +23,7 @@ SCRATCH_DB=""
 KEEP_SCRATCH=0
 cleanup() {
     if [[ "$KEEP_SCRATCH" -eq 0 && -n "$SCRATCH_DB" ]]; then
-        dropdb --maintenance-db=postgres --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
+        dropdb --maintenance-db="$PGDATABASE" --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
     fi
     cleanup_pg_connection
 }
@@ -89,7 +89,7 @@ pg_restore --list "$BACKUP_FILE" >/dev/null
 SCRATCH_DB="yl_restore_$(date -u +%Y%m%d%H%M%S)_$"
 
 echo "== creating isolated restore database '$SCRATCH_DB' ==" >&2
-if ! createdb --maintenance-db=postgres --template=template0 "$SCRATCH_DB"; then
+if ! createdb --maintenance-db="$PGDATABASE" --template=template0 "$SCRATCH_DB"; then
     echo "ERROR: cannot create a scratch database; restore drill fails closed (no schema fallback)." >&2
     exit 1
 fi
