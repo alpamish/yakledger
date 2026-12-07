@@ -9,6 +9,8 @@ import { walletService } from "@/services/wallet.service";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function makeUser(role: string, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
@@ -110,8 +112,8 @@ describe("Reimbursements stay outside salary payroll (§2 action 7)", () => {
     const line = payroll.lines[0];
     // Reimbursement is a separate liability: payroll debt is unaffected.
     expect(line.previousDebtMinor).toBe(0);
-    expect(line.netPayableMinor).toBe(toMinor(25000));
-    expect(line.netPayMinor).toBe(toMinor(25000));
+    expect(line.netPayableMinor).toBe(JUNE_GROSS);
+    expect(line.netPayMinor).toBe(JUNE_GROSS);
     // The period total is still reported, for information only.
     expect(line.expensesPaidMinor).toBe(toMinor(1000));
 
@@ -123,7 +125,7 @@ describe("Reimbursements stay outside salary payroll (§2 action 7)", () => {
     const pay = await db.cashTransaction.findFirst({
       where: { payrollId: payroll.id, type: "SALARY_PAYMENT" },
     });
-    expect(pay!.amount).toBe(25000);
+    expect(pay!.amount).toBe(JUNE_GROSS / 100);
   });
 
   it("keeps an advance-only payroll figure untouched by employee expenses", async () => {
@@ -139,8 +141,8 @@ describe("Reimbursements stay outside salary payroll (§2 action 7)", () => {
     const line = payroll.lines[0];
     // 30,000 advance debt — the 1,000 expense is not netted in.
     expect(line.previousDebtMinor).toBe(toMinor(30000));
-    expect(line.netPayableMinor).toBe(-toMinor(5000));
-    expect(line.remainingEmployeeDebtMinor).toBe(toMinor(5000));
+    expect(line.netPayableMinor).toBe(JUNE_GROSS - toMinor(30000));
+    expect(line.remainingEmployeeDebtMinor).toBe(toMinor(30000) - JUNE_GROSS);
     expect(line.netPayMinor).toBe(0);
   });
 

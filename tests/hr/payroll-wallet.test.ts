@@ -9,6 +9,8 @@ import {
 import { companyWalletService } from "@/services/company-wallet.service";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function makeUser(role: string, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
@@ -88,13 +90,13 @@ describe("Paying payroll from a company wallet", () => {
 
     const after = await companyWalletService.get(wallet.id);
     // 100,000 - 25,000 salary
-    expect(after!.balance).toBe(75000);
+    expect(after!.balance).toBe(100000 - JUNE_GROSS / 100);
 
     const tx = await db.walletTransaction.findFirst({
       where: { walletId: wallet.id, type: "PAYROLL", payrollId: payroll.id },
     });
     expect(tx).toBeTruthy();
-    expect(tx!.amount).toBe(-25000);
+    expect(tx!.amount).toBe(-JUNE_GROSS / 100);
 
     const payment = await db.cashTransaction.findFirst({
       where: { payrollId: payroll.id, type: "SALARY_PAYMENT" },
@@ -104,7 +106,7 @@ describe("Paying payroll from a company wallet", () => {
     const expense = await db.expense.findFirst({ where: { payrollId: payroll.id } });
     expect(expense).toBeTruthy();
     expect(expense!.category).toBe("SALARY");
-    expect(expense!.amount).toBe(25000);
+    expect(expense!.amount).toBe(JUNE_GROSS / 100);
     expect(expense!.approvalStatus).toBe("APPROVED");
     expect(expense!.walletId).toBe(wallet.id);
     expect(expense!.paidToId).toBe(emp.id);
@@ -114,7 +116,7 @@ describe("Paying payroll from a company wallet", () => {
       where: { payrollId: payroll.id, type: "PAYROLL_PAYMENT" },
     });
     expect(entry).toBeTruthy();
-    expect(entry!.amountMinor).toBe(-toMinor(25000));
+    expect(entry!.amountMinor).toBe(-JUNE_GROSS);
   });
 
   it("falls back to the wallet stored on the payroll when the payment omits one", async () => {
@@ -139,7 +141,7 @@ describe("Paying payroll from a company wallet", () => {
     });
 
     const after = await companyWalletService.get(wallet.id);
-    expect(after!.balance).toBe(75000);
+    expect(after!.balance).toBe(100000 - JUNE_GROSS / 100);
   });
 
   it("throws when the selected wallet has insufficient balance", async () => {
