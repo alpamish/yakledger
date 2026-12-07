@@ -44,6 +44,7 @@ const RUST_PREFIXES = [
   "/assets",
   "/claims",
   "/company",
+  "/contracts",
   "/contractors",
   "/expenses",
   "/inventory",
