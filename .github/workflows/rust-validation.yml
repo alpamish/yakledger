@@ -78,6 +78,16 @@ jobs:
           YL_TEST_DATABASE_REQUIRED: "1"
         run: cargo test --workspace --locked
 
+      - name: PostgreSQL backup and restore drill
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
+          BACKUP_DIR: /tmp/yakledger-pg-backups
+        run: |
+          for script in scripts/pg-connection-env.sh scripts/db-backup.sh scripts/db-restore.sh scripts/db-restore-drill.sh; do
+            bash -n "$script"
+          done
+          bash scripts/db-restore-drill.sh
+
       - name: Commit generated Cargo.lock
         if: github.event_name == 'push' && github.ref == 'refs/heads/phase1a/engineering-foundations'
         working-directory: .
