@@ -239,8 +239,11 @@ export interface StatementReport {
 export interface PayableAgingRow {
   contractorId: string;
   contractorName: string;
+  /** Bucket amounts after applying the contractor-level receivable threshold. */
   buckets: Record<"current" | "0-30" | "31-60" | "61-90" | "90+", number>;
-  /** Adjusted contractor-level receivable. Bucket values remain raw aging detail. */
+  /** Original bucket amounts retained for audit explanation. */
+  rawBuckets: Record<"current" | "0-30" | "31-60" | "61-90" | "90+", number>;
+  /** Adjusted contractor-level receivable. */
   total: number;
   rawTotal: number;
   receivableAdjustment: number;
@@ -250,7 +253,9 @@ export interface PayableAgingRow {
 export interface PayableAgingReport {
   asOf: string;
   rows: PayableAgingRow[];
+  /** Adjusted bucket totals across contractors. */
   totals: Record<"current" | "0-30" | "31-60" | "61-90" | "90+", number>;
+  rawTotals: Record<"current" | "0-30" | "31-60" | "61-90" | "90+", number>;
   /** Sum of adjusted contractor-level receivables. */
   grandTotal: number;
   rawGrandTotal: number;
