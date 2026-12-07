@@ -163,16 +163,18 @@ describe("backup engine (no data loss)", () => {
     ).toBe(4);
     live.close();
 
-    const beforeCount = (await listBackups(workDir)).length;
     const result = await restoreBackup(originalName, {
       dir: workDir,
       liveDbPath: dbPath,
     });
     expect(result.verified.ok).toBe(true);
 
-    // A guard backup must have been taken before the restore.
+    // A guard backup must have been taken before the restore. Rotation may
+    // remove older archives, so assert the guard artifact itself, not count.
     const after = await listBackups(workDir);
-    expect(after.length).toBeGreaterThan(beforeCount);
+    const guardName = result.guardBackup.split("/").pop();
+    expect(existsSync(result.guardBackup)).toBe(true);
+    expect(after.some((backup) => backup.name === guardName)).toBe(true);
 
     // Restored DB matches the backed-up state (3), not the mutated one (4).
     const restored = new Database(dbPath, { readonly: true });
