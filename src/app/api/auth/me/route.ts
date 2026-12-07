@@ -59,7 +59,8 @@ export async function GET(request: NextRequest) {
     mappedLegacyUser.status === "ACTIVE" &&
     canonicalRole &&
     mappedLegacyUser.role === canonicalRole &&
-    (mappedLegacyUser.role === "ADMIN") === body.is_super_admin
+    (mappedLegacyUser.role === "ADMIN") === body.is_super_admin &&
+    mappedLegacyUser.email.toLowerCase() === body.email.toLowerCase()
       ? mappedLegacyUser
       : null;
 
