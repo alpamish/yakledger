@@ -2523,7 +2523,8 @@ mod attendance_payroll_policy_tests {
         use super::{build_payroll_accrual_journal_lines, PayrollLine};
         use sqlx::PgPool;
         use uuid::Uuid;
-        use yl_domain::{Currency, JournalCommand, JournalType};
+        use yl_core::Currency;
+        use yl_domain::{JournalCommand, JournalType};
 
         let url = std::env::var("YL_TEST_DATABASE_URL")
             .expect("Rust CI must provide an isolated PostgreSQL database");
