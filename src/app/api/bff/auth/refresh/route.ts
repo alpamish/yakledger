@@ -102,7 +102,12 @@ export async function POST(request: NextRequest) {
           where: { id: me.legacy_user_id },
           select: { id: true, email: true, name: true, role: true, status: true, authVersion: true },
         });
-        if (legacyUser && legacyUser.status === "ACTIVE" && legacyUser.role === me.role_code) {
+        if (
+          legacyUser &&
+          legacyUser.status === "ACTIVE" &&
+          legacyUser.role === me.role_code &&
+          legacyUser.email.toLowerCase() === String(me.email ?? "").toLowerCase()
+        ) {
           legacyToken = generateToken({
             userId: legacyUser.id,
             email: legacyUser.email,
@@ -121,7 +126,6 @@ export async function POST(request: NextRequest) {
 
   const response = NextResponse.json({
     success: true,
-    token: legacyToken,
     legacy_compatibility: legacyCompatibility,
     user_id: rustBody.user_id,
     company_id: rustBody.company_id,
