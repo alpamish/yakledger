@@ -2786,6 +2786,11 @@ pub async fn reverse_payroll_payment(
         .bind(payment.id)
         .fetch_all(&mut *tx)
         .await?;
+        if wallet_rows.len() != allocations.len() {
+            return Err(AppError::Conflict(
+                "wallet ledger entries do not match payroll payment allocations".into(),
+            ));
+        }
         for (amount_minor, project_id, cost_center_id, description) in wallet_rows {
             sqlx::query(
                 r#"
