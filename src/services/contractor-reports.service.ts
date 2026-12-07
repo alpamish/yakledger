@@ -734,6 +734,10 @@ export async function getContractSummaryReport(
     row.baseValue = round2(row.revisedValue - row.variationsTotal);
   }
 
+  // Keep contract rows raw: the AFN 1,000 rule is a contractor-level settlement
+  // and cannot be correctly allocated to individual contracts. The separate
+  // receivableAdjustments collection below applies it after aggregating all
+  // contracts owned by each contractor.
   for (const claim of claims) {
     const row = byContract.get(claim.contractId);
     if (!row) continue; // claim on a contract deleted out of scope
