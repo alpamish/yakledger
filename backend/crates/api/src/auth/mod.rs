@@ -33,6 +33,7 @@ pub struct LoginResponse {
     pub user_id: String,
     pub email: String,
     pub company_id: String,
+    pub legacy_user_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,6 +45,7 @@ pub struct MeResponse {
     pub permissions: Vec<String>,
     pub projects_all: bool,
     pub project_ids: Vec<String>,
+    pub legacy_user_id: Option<String>,
 }
 
 /// Build a JSON response carrying multiple `Set-Cookie` headers.
@@ -260,6 +262,14 @@ pub async fn login(
         state.config.refresh_token_ttl.as_secs()
     );
 
+    let legacy_user_id: Option<String> = sqlx::query_scalar(
+        "SELECT legacy_user_id FROM core.legacy_identity_map WHERE rust_user_id = $1 AND company_id = $2",
+    )
+    .bind(user_id)
+    .bind(company_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
     cookie_json_response(
         StatusCode::OK,
         &[access_cookie, refresh_cookie],
@@ -267,6 +277,7 @@ pub async fn login(
             user_id: user_id.to_string(),
             email,
             company_id: company_id.to_string(),
+            legacy_user_id,
         },
     )
 }
@@ -316,9 +327,20 @@ pub async fn logout(
 }
 
 /// GET /api/v1/auth/me
-pub async fn me(user: crate::auth_ext::CurrentUser) -> axum::Json<MeResponse> {
+pub async fn me(
+    State(state): State<AppState>,
+    user: crate::auth_ext::CurrentUser,
+) -> AppResult<axum::Json<MeResponse>> {
     let auth_user = user.0;
-    axum::Json(MeResponse {
+    let legacy_user_id: Option<String> = sqlx::query_scalar(
+        "SELECT legacy_user_id FROM core.legacy_identity_map WHERE rust_user_id = $1 AND company_id = $2",
+    )
+    .bind(auth_user.user_id)
+    .bind(auth_user.company_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    Ok(axum::Json(MeResponse {
         user_id: auth_user.user_id.to_string(),
         email: auth_user.email,
         company_id: auth_user.company_id.to_string(),
@@ -326,7 +348,8 @@ pub async fn me(user: crate::auth_ext::CurrentUser) -> axum::Json<MeResponse> {
         permissions: auth_user.permissions.0.clone(),
         projects_all: auth_user.project_scope.all,
         project_ids: auth_user.project_scope.ids.iter().map(|id| id.to_string()).collect(),
-    })
+        legacy_user_id,
+    }))
 }
 
 /// POST /api/v1/auth/refresh — rotate the refresh credential and issue
