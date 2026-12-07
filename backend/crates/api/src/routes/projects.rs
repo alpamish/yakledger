@@ -1081,6 +1081,6 @@ mod project_patch_tests {
         )
         .expect("value patch");
         assert!(matches!(set.manager_id, Some(Some(_))));
-        assert!(matches!(set.description.as_deref(), Some(Some("site project"))));
+        assert!(matches!(set.description, Some(Some(value)) if value == "site project"));
     }
 }
