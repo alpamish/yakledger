@@ -1,4 +1,4 @@
-import { matchesRoutePrefix } from "@/lib/bff-routing";
+import { isRustRoute, matchesRoutePrefix } from "@/lib/bff-routing";
 
 describe("matchesRoutePrefix", () => {
   it("matches the exact route prefix", () => {
@@ -22,5 +22,19 @@ describe("matchesRoutePrefix", () => {
 
   it("normalizes a missing leading slash", () => {
     expect(matchesRoutePrefix("expenses/123", "/expenses")).toBe(true);
+  });
+});
+
+
+describe("isRustRoute", () => {
+  it("routes canonical contracts endpoints to Rust", () => {
+    expect(isRustRoute("/contracts")).toBe(true);
+    expect(isRustRoute("/contracts/contract-id")).toBe(true);
+    expect(isRustRoute("/contracts-archive")).toBe(false);
+  });
+
+  it("does not classify unrelated legacy endpoints as Rust routes", () => {
+    expect(isRustRoute("/contractor-claims")).toBe(false);
+    expect(isRustRoute("/contractor-payments")).toBe(false);
   });
 });
