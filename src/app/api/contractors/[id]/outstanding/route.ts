@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
-import { getOutstandingByContractor, getAging } from "@/services/contractor-ledger.service";
+import { getOutstandingByContractor, getAging, recomputeBalance } from "@/services/contractor-ledger.service";
+import { adjustContractorReceivable } from "@/lib/contractor-financials";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -33,10 +34,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     const [outstanding, aging, balance] = await Promise.all([
       getOutstandingByContractor(id),
       getAging(id, asOf),
-      db.contractorLedgerEntry.aggregate({
-        _sum: { amount: true },
-        where: { contractorId: id },
-      }),
+      recomputeBalance(id),
     ]);
 
     return NextResponse.json({
@@ -45,7 +43,9 @@ export async function GET(request: NextRequest, { params }: Params) {
         contractor,
         ...outstanding,
         aging,
-        balance: Math.round((balance._sum.amount ?? 0) * 100) / 100,
+        balance: adjustContractorReceivable(balance),
+        rawBalance: balance,
+        receivableAdjustment: Math.round((balance - adjustContractorReceivable(balance)) * 100) / 100,
       },
     });
   } catch (error) {
