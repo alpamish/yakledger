@@ -124,12 +124,14 @@ describe("/api/attendance/bulk", () => {
     expect(await db.attendance.count({ where: { employeeId: emp.id } })).toBe(0);
   });
 
-  it("rejects unknown statuses", async () => {
+  it("accepts SICK as a valid half-pay attendance status", async () => {
     const res = await post(s.adminToken, [
       { employeeId: emp.id, date: "2026-09-14", status: "SICK" },
     ]);
-    expect(res.status).toBe(400);
-    expect(await db.attendance.count({ where: { employeeId: emp.id } })).toBe(0);
+    expect(res.status).toBe(200);
+    const saved = await db.attendance.findFirstOrThrow({ where: { employeeId: emp.id } });
+    expect(saved.status).toBe("SICK");
+    expect(saved.approvalStatus).toBe("APPROVED");
   });
 
   it("lets a DATA_ENTRY user mark attendance (employees:attendance:manage)", async () => {
