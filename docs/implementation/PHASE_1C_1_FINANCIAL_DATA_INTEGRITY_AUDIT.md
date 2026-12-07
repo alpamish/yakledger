@@ -98,6 +98,13 @@ Highest-risk findings:
 | 1C.7 | Money overflow, constraints, reconciliations | Property/boundary tests and database-backed reconciliation |
 | 1C.8 | Integrated validation and closure | Rust/PostgreSQL CI + frontend CI; documented legacy/Rust ownership boundary |
 
+## 4. Implementation progress (2026-12-07)
+
+- **1C.2 claim arithmetic and retention lifecycle:** implemented. Claim totals/net calculations now use checked arithmetic; percentage calculation errors fail closed; partial retention releases have unique source IDs and required idempotency keys; reversal posts reversals for every unreversed retention release and preserves recovery/release audit rows. Migration `0022_claim_retention_release_integrity.sql` adds release idempotency and reversal metadata. Unit and PostgreSQL schema/idempotency tests are included. Rust/PostgreSQL CI [47778141651](https://github.com/alpamish/yakledger/actions/runs/47778141651) passed workspace checks, migration application, and all tests at commit `239ebcc1b3daa88bb6f310a3542c75a9a96f22cd`.
+- **1C.3 contractor advance FIFO concurrency:** implemented row locking in deterministic FIFO order and conditional updates; a PostgreSQL two-transaction regression test verifies that a second claim reads the first claim's committed outstanding balance. Rust CI [47778874937](https://github.com/alpamish/yakledger/actions/runs/47778874937) is running.
+- **1C.4 contractor receivable threshold:** implemented a shared minor-unit helper and applied it to the machinery contractor financial report. Unit and report-level boundary tests cover negative, sub-AFN-1,000, exactly AFN 1,000, and above-threshold values. Frontend CI [47779257493](https://github.com/alpamish/yakledger/actions/runs/47779257493) is running.
+- No payroll changes have been made yet; the 31-day and attendance policy remains for checkpoint 1C.5.
+
 ## 4. Safety and migration boundaries
 
 - Keep work on `phase1c/financial-data-integrity`; do not merge to `main-branch`.
