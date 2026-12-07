@@ -6,6 +6,7 @@ import {
   getSetCookieHeaders,
 } from "@/lib/bff-auth";
 import { generateToken } from "@/lib/auth";
+import { db } from "@/lib/db";
 
 const loginSchema = z.object({
   email: z.string().email("Invalid email address"),
@@ -65,27 +66,41 @@ export async function POST(request: NextRequest) {
       user_id: string;
       email: string;
       company_id: string;
+      legacy_user_id: string | null;
     };
 
     // Forward the Rust HttpOnly cookies (yl_at, yl_rt).
     const rustSetCookies = getSetCookieHeaders(rustResponse.headers);
 
-    // Mint a short-lived legacy JWT for transition-era clients.
-    const legacyToken = generateToken({
-      userId: rustBody.user_id,
-      email: rustBody.email,
-      role: "user",
-    });
+    // Legacy endpoints use Prisma CUIDs, not Rust UUIDs. Only issue a
+    // compatibility JWT when an explicit, administrator-created mapping
+    // resolves to an existing legacy user. Never fall back to email matching.
+    const legacyUser = rustBody.legacy_user_id
+      ? await db.user.findUnique({
+          where: { id: rustBody.legacy_user_id },
+          select: { id: true, email: true, name: true, role: true },
+        })
+      : null;
+
+    const legacyToken = legacyUser
+      ? generateToken({
+          userId: legacyUser.id,
+          email: legacyUser.email,
+          role: legacyUser.role,
+        })
+      : null;
 
     const response = NextResponse.json({
       success: true,
       data: {
-        token: legacyToken,
+        ...(legacyToken ? { token: legacyToken } : {}),
+        legacy_compatibility: Boolean(legacyUser),
         user: {
-          id: rustBody.user_id,
+          id: legacyUser?.id ?? rustBody.user_id,
+          rust_user_id: rustBody.user_id,
           email: rustBody.email,
-          name: rustBody.email,
-          role: "user",
+          name: legacyUser?.name ?? rustBody.email,
+          role: legacyUser?.role ?? "USER",
         },
       },
       message: "Login successful",
@@ -94,10 +109,12 @@ export async function POST(request: NextRequest) {
     for (const cookie of rustSetCookies) {
       response.headers.append("set-cookie", cookie);
     }
-    response.headers.append(
-      "set-cookie",
-      setLegacyTokenCookie(legacyToken)["Set-Cookie"]
-    );
+    if (legacyToken) {
+      response.headers.append(
+        "set-cookie",
+        setLegacyTokenCookie(legacyToken)["Set-Cookie"]
+      );
+    }
 
     return response;
   } catch (error) {
