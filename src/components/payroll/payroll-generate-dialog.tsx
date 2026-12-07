@@ -121,10 +121,6 @@ export function PayrollGenerateDialog({
     }
   }, [open, form]);
 
-  const periodStart = form.watch("periodStart");
-  const periodEnd = form.watch("periodEnd");
-  const daysPerMonth = 31;
-
   // For a single-employee scope, show what the employee paid out of pocket
   // during the period so the user knows what the toggle would deduct.
   const singleEmployeeId = employeeIds?.length === 1 ? employeeIds[0] : undefined;
