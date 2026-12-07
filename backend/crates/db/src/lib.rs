@@ -99,7 +99,7 @@ mod tests {
             [[ "$PGUSER" == "testuser" ]]
             [[ "$PGDATABASE" == "testdb" ]]
             [[ "$PGSSLMODE" == "require" ]]
-            grep -Fq '127.0.0.1:5432:testdb:testuser:p\\:ss@word' "$PGPASSFILE"
+            grep -Fq '127.0.0.1:5432:testdb:testuser:p\:ss@word' "$PGPASSFILE"
             saved="$PG_PASSFILE_TEMP"
             cleanup_pg_connection
             [[ ! -e "$saved" ]]
