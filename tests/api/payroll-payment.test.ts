@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { toMinor } from "@/lib/money";
 
 const PAYROLL_PARAMS = (id: string) => ({ params: Promise.resolve({ id }) });
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
 
 describe("Payroll approval is separate from payment (Plan-payroll.pdf §2 action 6)", () => {
   let s: SeedResult;
@@ -84,7 +85,7 @@ describe("Payroll approval is separate from payment (Plan-payroll.pdf §2 action
       where: { payrollId: payroll.id, type: "PAYROLL_APPROVAL" },
     });
     expect(entry).toBeTruthy();
-    expect(entry!.amountMinor).toBe(-toMinor(25000));
+    expect(entry!.amountMinor).toBe(-JUNE_GROSS);
     expect(entry!.postedById).toBe(TEST_ADMIN.id);
   });
 
@@ -103,13 +104,13 @@ describe("Payroll approval is separate from payment (Plan-payroll.pdf §2 action
     expect(first.body.data.lines[0].paymentStatus).toBe("PARTIALLY_PAID");
 
     const second = await pay(payroll.id, {
-      amountMinor: toMinor(15000),
+      amountMinor: JUNE_GROSS - toMinor(10000),
       paymentMethod: "BANK_TRANSFER",
       reference: "TRF-1",
     });
     expect(second.status).toBe(200);
     expect(second.body.data.status).toBe("PAID");
-    expect(second.body.data.totalPaidMinor).toBe(toMinor(25000));
+    expect(second.body.data.totalPaidMinor).toBe(JUNE_GROSS);
     expect(second.body.data.lines[0].paymentStatus).toBe("PAID");
 
     // Each payment is its own transaction, ledger row and accounting entry.
@@ -118,19 +119,19 @@ describe("Payroll approval is separate from payment (Plan-payroll.pdf §2 action
       orderBy: { paidAt: "asc" },
     });
     expect(payments.map((p) => p.paymentMethod)).toEqual(["CASH", "BANK_TRANSFER"]);
-    expect(payments.map((p) => p.amountMinor)).toEqual([toMinor(10000), toMinor(15000)]);
+    expect(payments.map((p) => p.amountMinor)).toEqual([toMinor(10000), JUNE_GROSS - toMinor(10000)]);
 
     const salaryTxns = await db.cashTransaction.findMany({
       where: { payrollId: payroll.id, type: "SALARY_PAYMENT" },
     });
     expect(salaryTxns).toHaveLength(2);
-    expect(salaryTxns.reduce((sum, t) => sum + t.amount, 0)).toBe(25000);
+    expect(salaryTxns.reduce((sum, t) => sum + t.amount, 0)).toBe(JUNE_GROSS / 100);
 
     const entries = await db.accountingEntry.findMany({
       where: { payrollId: payroll.id, type: "PAYROLL_PAYMENT" },
     });
     expect(entries).toHaveLength(2);
-    expect(entries.reduce((sum, e) => sum + e.amountMinor, 0)).toBe(-toMinor(25000));
+    expect(entries.reduce((sum, e) => sum + e.amountMinor, 0)).toBe(-JUNE_GROSS);
 
     // Paying an already settled payroll is rejected.
     const third = await pay(payroll.id, { amountMinor: toMinor(1000), paymentMethod: "CASH" });
