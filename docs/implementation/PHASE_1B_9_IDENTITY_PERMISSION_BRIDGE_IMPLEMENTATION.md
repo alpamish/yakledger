@@ -1,7 +1,7 @@
 # Phase 1B.9 — Canonical Identity and Permission Bridge
 
 **Branch:** `phase1b/auth-security-audit`  
-**Status:** IMPLEMENTED WITH DOCUMENTED LIFECYCLE LIMITATIONS  
+**Status:** IMPLEMENTED AND VALIDATED — Rust and frontend CI passed  
 **Date:** 2026-12-07  
 **Scope:** Move identity authority to Rust/PostgreSQL while keeping the existing Next.js permission vocabulary as the shared canonical catalogue.
 
@@ -69,13 +69,13 @@
 
 **Frontend CI: PASS**
 
-[Run 47766168544](https://github.com/alpamish/yakledger/actions/runs/47766168544)
+[Run 47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115)
 - Prisma client generation passed.
 - Application TypeScript check passed.
 - Test TypeScript check passed.
 - Full Vitest suite passed.
 
-Earlier frontend baseline: [run 47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279) passed the full Vitest suite before the final HttpOnly-cookie and lifecycle hardening additions.
+The final integrated frontend run includes the HttpOnly-cookie, token-version, user lifecycle, and identity-linking changes.
 
 ## 7. Deployment requirements
 
