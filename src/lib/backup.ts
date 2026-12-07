@@ -194,9 +194,11 @@ export class PostgresBackupSource implements BackupSource {
 
 export function getBackupSource(dbPath = resolveDbPath()): BackupSource {
   const url = process.env.DATABASE_URL ?? "";
-  // SQLite is the primary/operational database. Only route to Postgres when an
-  // explicit Postgres URL is configured; otherwise default to SQLite.
-  if (url.startsWith("postgres")) return new PostgresBackupSource();
+  if (url.startsWith("postgres")) {
+    throw new Error(
+      "The Next.js backup engine supports SQLite only. Use backend/scripts/db-backup.sh for the Rust PostgreSQL database."
+    );
+  }
   return new SqliteBackupSource(dbPath);
 }
 
@@ -332,21 +334,26 @@ export async function createBackup(
   options: CreateBackupOptions = {}
 ): Promise<BackupResult> {
   const dir = options.dir ?? backupDir();
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
 
   const source = getBackupSource(options.liveDbPath ?? resolveDbPath());
-  const tmpDir = join(tmpdir(), "yakledger-backup");
-  mkdirSync(tmpDir, { recursive: true });
-
-  const ts = timestamp();
+  // Keep temporary files on the same filesystem as the destination so final
+  // renames are atomic, and use a private unique directory for concurrent runs.
+  const tmpDir = mkdtempSync(join(dir, ".yakledger-backup-"));
+  const ts = `${timestamp()}-${randomBytes(4).toString("hex")}`;
   const baseName = `yakledger-${ts}`;
   const partPath = join(tmpDir, `${baseName}.sqlite.part`);
+  const gzTmp = join(tmpDir, `${baseName}.sqlite.gz.part`);
   const gzPath = join(dir, `${baseName}.sqlite.gz`);
+  const manifestTmp = join(tmpDir, `${baseName}.manifest.json.part`);
   const latestGz = join(dir, "latest.sqlite.gz");
   const latestManifest = join(dir, "latest.manifest.json");
+  const latestGzTmp = join(tmpDir, "latest.sqlite.gz.part");
+  const latestManifestTmp = join(tmpDir, "latest.manifest.json.part");
 
   try {
-    // 1. Consistent, no-data-loss snapshot via online backup API.
+    // 1. Consistent snapshot via SQLite's online backup API.
     await source.snapshotTo(partPath);
 
     // 2. Verify BEFORE we trust or publish the file.
@@ -358,55 +365,54 @@ export async function createBackup(
       );
     }
 
-    // 3. Compress + checksum.
-    const raw = readFileSync(partPath);
-    const compressed = await gzipBuffer(raw);
-    const digest = sha256(raw);
+    // 3. Stream compression and hashing so large databases do not need to be
+    // materialized in memory.
+    await pipeline(
+      createReadStream(partPath),
+      createGzip({ level: 9 }),
+      createWriteStream(gzTmp, { mode: 0o600 })
+    );
+    const digest = await sha256File(partPath);
+    const originalSize = statSync(partPath).size;
+    const compressedSize = statSync(gzTmp).size;
 
-    // 4. Atomic publish: write to temp, then rename into place.
-    const gzTmp = `${gzPath}.part`;
-    writeFileSync(gzTmp, compressed);
+    // 4. Publish the archive and manifest atomically.
     renameSync(gzTmp, gzPath);
-
     const manifest: BackupManifest = {
       name: basename(gzPath),
       createdAt: new Date().toISOString(),
       kind: source.kind,
-      originalSize: raw.length,
-      compressedSize: compressed.length,
+      originalSize,
+      compressedSize,
       sha256: digest,
       sqliteVersion: verification.sqliteVersion,
       rowCounts: verification.rowCounts,
       integrity: "verified",
       reason: options.reason,
     };
-    const manifestTmp = `${manifestPathFor(gzPath)}.part`;
-    writeFileSync(manifestTmp, JSON.stringify(manifest, null, 2));
+    writeFileSync(manifestTmp, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     renameSync(manifestTmp, manifestPathFor(gzPath));
 
-    // 5. Refresh "latest" pointer atomically.
-    copyFileSync(gzPath, `${latestGz}.part`);
-    renameSync(`${latestGz}.part`, latestGz);
-    copyFileSync(manifestPathFor(gzPath), `${latestManifest}.part`);
-    renameSync(`${latestManifest}.part`, latestManifest);
+    // 5. Refresh the latest pointers atomically.
+    copyFileSync(gzPath, latestGzTmp);
+    chmodSync(latestGzTmp, 0o600);
+    renameSync(latestGzTmp, latestGz);
+    copyFileSync(manifestPathFor(gzPath), latestManifestTmp);
+    chmodSync(latestManifestTmp, 0o600);
+    renameSync(latestManifestTmp, latestManifest);
 
-    // 6. Optional offsite push.
+    // 6. Optional offsite push. Local is the only implemented uploader today.
     const uploader = createUploader();
     if (uploader.upload) {
       await uploader.upload(gzPath, manifestPathFor(gzPath));
     }
 
-    // 7. Rotate old backups.
+    // 7. Rotate old backups only after a verified new backup is published.
     const rotated = await rotateBackups({ dir });
-
     return { file: gzPath, manifest, verification, rotated: rotated.removed };
   } finally {
     source.close();
-    try {
-      if (existsSync(partPath)) rmSync(partPath);
-    } catch {
-      /* noop */
-    }
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
