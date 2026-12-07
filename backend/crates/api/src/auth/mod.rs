@@ -95,6 +95,10 @@ pub struct CreateCompanyUser {
     pub full_name: String,
     pub password: String,
     pub role_code: String,
+    #[serde(default)]
+    pub project_ids: Vec<uuid::Uuid>,
+    #[serde(default)]
+    pub project_role: Option<String>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -139,8 +143,33 @@ pub async fn create_company_user(
         return Err(AppError::Validation("a non-admin company role is required".to_string()));
     }
 
+    if payload.project_ids.len() > 100 {
+        return Err(AppError::Validation("no more than 100 project memberships may be assigned at once".to_string()));
+    }
+    let mut unique_projects = std::collections::HashSet::new();
+    if payload.project_ids.iter().any(|id| !unique_projects.insert(*id)) {
+        return Err(AppError::Validation("project_ids must not contain duplicates".to_string()));
+    }
+    let project_role = payload.project_role.as_deref().unwrap_or("VIEWER");
+    if !matches!(project_role, "MANAGER" | "ENGINEER" | "FINANCE" | "VIEWER") {
+        return Err(AppError::Validation("project_role must be MANAGER, ENGINEER, FINANCE, or VIEWER".to_string()));
+    }
+
     let password_hash = session::hash_password(&payload.password)?;
     let mut tx = state.pool.begin().await?;
+
+    if !payload.project_ids.is_empty() {
+        let matching_projects: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM projects.project WHERE company_id = $1 AND id = ANY($2)",
+        )
+        .bind(actor.0.company_id)
+        .bind(&payload.project_ids)
+        .fetch_one(&mut *tx)
+        .await?;
+        if matching_projects != payload.project_ids.len() as i64 {
+            return Err(AppError::Validation("every project_id must belong to this company".to_string()));
+        }
+    }
 
     let role_id: Option<uuid::Uuid> = sqlx::query_scalar(
         "SELECT id FROM core.role WHERE company_id = $1 AND code = $2",
@@ -179,6 +208,17 @@ pub async fn create_company_user(
     .bind(role_id)
     .execute(&mut *tx)
     .await?;
+
+    for project_id in &payload.project_ids {
+        sqlx::query(
+            "INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, $3)",
+        )
+        .bind(project_id)
+        .bind(created.id)
+        .bind(project_role)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     sqlx::query(
         r#"
