@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { ACCESS_COOKIE, rustApiUrl } from "@/lib/bff-auth";
+import { db } from "@/lib/db";
 
 /**
  * Auth me — proxies to the Rust API (`GET /api/v1/auth/me`), forwarding the
@@ -42,7 +43,15 @@ export async function GET(request: NextRequest) {
     permissions: string[];
     projects_all: boolean;
     project_ids: string[];
+    legacy_user_id: string | null;
   };
+
+  const legacyUser = body.legacy_user_id
+    ? await db.user.findUnique({
+        where: { id: body.legacy_user_id },
+        select: { id: true, email: true, name: true, role: true, avatar: true },
+      })
+    : null;
 
   const permissions: Record<string, boolean> = {};
   for (const p of body.permissions) permissions[p] = true;
@@ -51,11 +60,14 @@ export async function GET(request: NextRequest) {
     success: true,
     data: {
       user: {
-        id: body.user_id,
+        id: legacyUser?.id ?? body.user_id,
+        rust_user_id: body.user_id,
         email: body.email,
-        name: body.email,
-        role: body.is_super_admin ? "super_admin" : "user",
+        name: legacyUser?.name ?? body.email,
+        role: legacyUser?.role ?? "USER",
+        avatar: legacyUser?.avatar ?? null,
         company_id: body.company_id,
+        legacy_compatibility: Boolean(legacyUser),
       },
       permissions,
     },
