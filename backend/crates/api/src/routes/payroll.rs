@@ -4650,11 +4650,11 @@ mod attendance_payroll_policy_tests {
             .expect("Rust CI must provide an isolated PostgreSQL database");
         let pool = sqlx::PgPool::connect(&url).await.expect("connect test database");
         let expected = vec![
-            "ck_claim_paid_not_over_net",
-            "ck_supplier_invoice_paid_not_over_total",
-            "ck_payroll_run_paid_not_over_net",
-            "ck_payroll_line_paid_not_over_net_payable",
-            "ck_fixed_asset_depreciation_not_over_depreciable",
+            "ck_claim_paid_not_over_net".to_string(),
+            "ck_supplier_invoice_paid_not_over_total".to_string(),
+            "ck_payroll_run_paid_not_over_net".to_string(),
+            "ck_payroll_line_paid_not_over_net_payable".to_string(),
+            "ck_fixed_asset_depreciation_not_over_depreciable".to_string(),
         ];
         let rows = sqlx::query_as::<_, (String, bool)>(
             "SELECT conname, convalidated FROM pg_constraint WHERE conname = ANY($1::text[])",
