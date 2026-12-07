@@ -9,6 +9,7 @@ import {
   restoreBackup,
   verifyDatabase,
   resolveDbPath,
+  retention,
 } from "@/lib/backup";
 
 let workDir: string;
@@ -46,6 +47,22 @@ describe("backup engine (no data loss)", () => {
   it("resolves the live db path from DATABASE_URL", () => {
     const p = resolveDbPath("file:./db/custom.db");
     expect(p).toContain("custom.db");
+  });
+
+  it("never configures retention to delete every recoverable backup", () => {
+    const previous = {
+      daily: process.env.BACKUP_RETENTION_DAILY,
+      weekly: process.env.BACKUP_RETENTION_WEEKLY,
+      monthly: process.env.BACKUP_RETENTION_MONTHLY,
+    };
+    process.env.BACKUP_RETENTION_DAILY = "0";
+    process.env.BACKUP_RETENTION_WEEKLY = "0";
+    process.env.BACKUP_RETENTION_MONTHLY = "0";
+    expect(retention()).toEqual({ daily: 1, weekly: 0, monthly: 0 });
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[`BACKUP_RETENTION_${key.toUpperCase()}`];
+      else process.env[`BACKUP_RETENTION_${key.toUpperCase()}`] = value;
+    }
   });
 
   it("creates a verified, compressed, manifest-backed backup", async () => {
