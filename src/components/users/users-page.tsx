@@ -257,20 +257,47 @@ export function UsersPage() {
   };
 
   const openPermissions = async (user: UserItem) => {
-    if (!user.legacyUserId) {
-      toast.info("Role defaults apply. Per-user overrides are available after the legacy identity is linked.");
+    if (user.isSuperAdmin) {
+      toast.info("Super administrators have all permissions.");
       return;
     }
     setPermUser(user);
     setLoadingPerms(true);
     try {
-      const token = getToken();
-      const res = await fetch(`/api/users/${user.legacyUserId}/permissions`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const legacyUrl = user.legacyUserId
+        ? `/api/users/${user.legacyUserId}/permissions`
+        : null;
+      const token = legacyUrl ? getToken() : null;
+      const url = legacyUrl ?? `/api/bff/admin/users/${user.id}/permissions`;
+      const res = await fetch(url, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: "no-store",
       });
       if (res.ok) {
         const body = await res.json();
-        setPermissions(body.data ?? []);
+        const items = Array.isArray(body) ? body : body.data ?? [];
+        setPermissions(items.map((item: {
+          id?: string;
+          code?: string;
+          name?: string;
+          label: string;
+          description?: string | null;
+          module: string;
+          granted: boolean | null;
+          roleGranted?: boolean;
+          role_granted?: boolean;
+        }) => ({
+          id: item.id ?? item.code ?? item.name ?? "",
+          name: item.name ?? item.code ?? "",
+          label: item.label,
+          description: item.description ?? null,
+          module: item.module,
+          granted: item.granted,
+          roleGranted: item.roleGranted ?? item.role_granted ?? false,
+        })));
+      } else {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error ?? "Failed to load permissions");
       }
     } catch {
       toast.error("Failed to load permissions");
@@ -302,11 +329,23 @@ export function UsersPage() {
     );
 
     try {
-      const token = getToken();
-      const res = await fetch(`/api/users/${permUser.legacyUserId}/permissions`, {
+      const legacyUrl = permUser.legacyUserId
+        ? `/api/users/${permUser.legacyUserId}/permissions`
+        : null;
+      const token = legacyUrl ? getToken() : null;
+      const url = legacyUrl ?? `/api/bff/admin/users/${permUser.id}/permissions`;
+      const canonicalBody = method === "DELETE"
+        ? { permission_code: perm.name }
+        : { permission_code: perm.name, granted: newGranted };
+      const requestBody = legacyUrl
+        ? (method === "DELETE"
+            ? { permissionName: perm.name }
+            : { permissionName: perm.name, granted: newGranted })
+        : canonicalBody;
+      const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify(body),
+        body: JSON.stringify(requestBody),
       });
       if (!res.ok) {
         setPermissions((prev) =>
@@ -473,15 +512,15 @@ export function UsersPage() {
                       <DropdownMenuContent align="end">
                         <DropdownMenuLabel>Actions</DropdownMenuLabel>
                         <DropdownMenuSeparator />
-                        {canManagePermissions("users") && user.legacyUserId && (
+                        {canManagePermissions("users") && !user.isSuperAdmin && (
                           <DropdownMenuItem onClick={() => openPermissions(user)}>
                             <Shield className="mr-2 h-4 w-4" />
                             Permissions
                           </DropdownMenuItem>
                         )}
-                        {!user.legacyUserId && (
+                        {user.isSuperAdmin && (
                           <DropdownMenuItem disabled>
-                            Role defaults (no legacy overrides)
+                            Super administrator — all permissions
                           </DropdownMenuItem>
                         )}
                       </DropdownMenuContent>
