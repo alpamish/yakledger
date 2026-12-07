@@ -18,10 +18,14 @@ START_EPOCH="$(date +%s)"
 BACKUP_FILE=""
 SCRATCH_DB=""
 TEMP_DIR=""
+TAMPERED_FILE=""
 
 cleanup() {
     if [[ -n "$SCRATCH_DB" ]]; then
         dropdb --maintenance-db="$PGDATABASE" --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$TAMPERED_FILE" ]]; then
+        rm -f "$TAMPERED_FILE" "$TAMPERED_FILE.manifest.json"
     fi
     if [[ -n "$TEMP_DIR" ]]; then
         rm -rf "$TEMP_DIR"
@@ -153,7 +157,40 @@ fi
 echo "backup: $BACKUP_FILE"
 echo
 
-echo "--- step 2: restore into an isolated scratch database ---"
+echo "--- step 2: prove checksum and path checks fail closed ---"
+TAMPERED_FILE="${BACKUP_FILE}.tampered"
+cp "$BACKUP_FILE" "$TAMPERED_FILE"
+cp "$BACKUP_FILE.manifest.json" "$TAMPERED_FILE.manifest.json"
+python3 - "$TAMPERED_FILE.manifest.json" "$(basename "$TAMPERED_FILE")" <<'PY'
+import json
+import sys
+
+manifest_path, filename = sys.argv[1:]
+with open(manifest_path, encoding="utf-8") as f:
+    manifest = json.load(f)
+manifest["file"] = filename
+with open(manifest_path, "w", encoding="utf-8") as f:
+    json.dump(manifest, f)
+    f.write("\n")
+PY
+if "$RESTORE_SCRIPT" "$TAMPERED_FILE" >/dev/null 2>&1; then
+    echo "ERROR: restore accepted a backup with a mismatched SHA-256." >&2
+    exit 1
+fi
+echo "tampered archive: correctly rejected"
+
+OUTSIDE_FILE="$TEMP_DIR/$(basename "$BACKUP_FILE")"
+cp "$BACKUP_FILE" "$OUTSIDE_FILE"
+if "$RESTORE_SCRIPT" "$OUTSIDE_FILE" >/dev/null 2>&1; then
+    echo "ERROR: restore accepted a path outside BACKUP_DIR." >&2
+    exit 1
+fi
+echo "outside backup path: correctly rejected"
+rm -f "$TAMPERED_FILE" "$TAMPERED_FILE.manifest.json"
+TAMPERED_FILE=""
+echo
+
+echo "--- step 3: restore into an isolated scratch database ---"
 RESTORE_OUTPUT="$("$RESTORE_SCRIPT" "$BACKUP_FILE")"
 SCRATCH_DB="$(printf '%s\n' "$RESTORE_OUTPUT" | sed -n 's/^DB://p' | tail -n 1)"
 if [[ -z "$SCRATCH_DB" ]]; then
@@ -163,7 +200,7 @@ fi
 echo "scratch database: $SCRATCH_DB"
 echo
 
-echo "--- step 3: compare schemas, constraints, indexes, and table row counts ---"
+echo "--- step 4: compare schemas, constraints, indexes, and table row counts ---"
 schema_inventory "$PGDATABASE" > "$TEMP_DIR/source.schemas"
 schema_inventory "$SCRATCH_DB" > "$TEMP_DIR/restored.schemas"
 if ! diff -u "$TEMP_DIR/source.schemas" "$TEMP_DIR/restored.schemas"; then
@@ -195,7 +232,7 @@ TABLES_CHECKED="$(wc -l < "$TEMP_DIR/source.counts" | tr -d ' ')"
 echo "verified base tables: $TABLES_CHECKED"
 echo
 
-echo "--- step 4: compare financial invariants ---"
+echo "--- step 5: compare financial invariants ---"
 financial_invariants "$PGDATABASE" | LC_ALL=C sort > "$TEMP_DIR/source.invariants"
 financial_invariants "$SCRATCH_DB" | LC_ALL=C sort > "$TEMP_DIR/restored.invariants"
 if ! diff -u "$TEMP_DIR/source.invariants" "$TEMP_DIR/restored.invariants"; then
@@ -210,7 +247,7 @@ else
 fi
 echo
 
-echo "--- step 5: compare SQLx migration history ---"
+echo "--- step 6: compare SQLx migration history ---"
 migration_inventory() {
     local database="$1"
     psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
