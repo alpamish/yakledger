@@ -392,6 +392,29 @@ fn ensure_no_pending_attendance(pending_count: i64, employee_code: &str) -> AppR
     Ok(())
 }
 
+fn effective_attendance_half_days(
+    total_records: i64,
+    approved_records: i64,
+    approved_paid_half_days: i64,
+    fallback_work_days: i32,
+) -> AppResult<i32> {
+    if total_records < 0 || approved_records < 0 || approved_records > total_records
+        || approved_paid_half_days < 0 || fallback_work_days < 0
+    {
+        return Err(AppError::Validation("invalid attendance aggregation".into()));
+    }
+    // Rejected records are deliberately excluded. If no records are approved,
+    // retain the explicit work-days fallback; an approved all-absent period is
+    // distinct and correctly produces zero paid half-days.
+    if approved_records == 0 {
+        return fallback_work_days
+            .checked_mul(ATTENDANCE_HALF_DAY_UNITS)
+            .ok_or_else(|| AppError::Validation("attendance total overflow".into()));
+    }
+    i32::try_from(approved_paid_half_days)
+        .map_err(|_| AppError::Validation("attendance total exceeds supported range".into()))
+}
+
 fn prorated_salary_minor(salary_minor: i64, attendance_half_days: i32, days_per_month: i32) -> AppResult<i64> {
     if salary_minor < 0 || attendance_half_days < 0 || days_per_month <= 0 {
         return Err(AppError::Validation("invalid payroll proration inputs".into()));
@@ -2020,12 +2043,12 @@ pub async fn generate_payroll_run(
         .fetch_one(&mut *tx)
         .await?;
         ensure_no_pending_attendance(attendance.1, &emp.code)?;
-        let attendance_half_days = if attendance.0 > 0 {
-            i32::try_from(attendance.3).map_err(|_| AppError::Validation("attendance total exceeds supported range".into()))?
-        } else {
-            work_days.checked_mul(ATTENDANCE_HALF_DAY_UNITS)
-                .ok_or_else(|| AppError::Validation("attendance total overflow".into()))?
-        };
+        let attendance_half_days = effective_attendance_half_days(
+            attendance.0,
+            attendance.2,
+            attendance.3,
+            work_days,
+        )?;
         let effective_work_days = attendance_half_days / ATTENDANCE_HALF_DAY_UNITS;
         let base = prorated_salary_minor(snapshot, attendance_half_days, days_per_month)?;
         let gross = base
@@ -3919,6 +3942,21 @@ mod attendance_payroll_policy_tests {
     use super::prorated_salary_minor;
     use chrono::NaiveDate;
     use yl_core::errors::AppError;
+
+    #[test]
+    fn rejected_attendance_does_not_zero_payroll_when_no_records_are_approved() {
+        use super::effective_attendance_half_days;
+
+        // No records and rejected-only records both use the explicit fallback.
+        assert_eq!(effective_attendance_half_days(0, 0, 0, 20).unwrap(), 40);
+        assert_eq!(effective_attendance_half_days(3, 0, 0, 20).unwrap(), 40);
+
+        // Approved records, including an approved all-absent period, own the result.
+        assert_eq!(effective_attendance_half_days(3, 2, 31, 20).unwrap(), 31);
+        assert_eq!(effective_attendance_half_days(2, 2, 0, 20).unwrap(), 0);
+        assert!(effective_attendance_half_days(1, 2, 2, 20).is_err());
+        assert!(effective_attendance_half_days(1, 1, -1, 20).is_err());
+    }
 
     #[test]
     fn payment_reversal_subtracts_only_its_own_allocation_and_preserves_legacy_paid_amounts() {
