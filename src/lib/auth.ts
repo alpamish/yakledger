@@ -64,5 +64,18 @@ export function getTokenFromHeaders(
   if (authHeader?.startsWith("Bearer ")) {
     return authHeader.substring(7);
   }
+
+  // The legacy compatibility JWT is also held in an HttpOnly cookie. This
+  // fallback allows server-side legacy routes to authenticate without making
+  // JavaScript read the cookie or relying on localStorage surviving reloads.
+  const cookieHeader = headers.get("cookie");
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const cookie = part.trim();
+    if (cookie.startsWith("auth_token=")) {
+      const value = cookie.slice("auth_token=".length);
+      return value || null;
+    }
+  }
   return null;
 }
