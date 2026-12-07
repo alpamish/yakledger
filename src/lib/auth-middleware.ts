@@ -43,7 +43,8 @@ export async function getAuthenticatedUser(request: NextRequest) {
   if (
     canonical.legacy_user_id !== payload.userId ||
     !canonicalRole ||
-    payload.role !== canonicalRole
+    payload.role !== canonicalRole ||
+    (payload.role === "ADMIN") !== Boolean(canonical.is_super_admin)
   ) {
     return null;
   }
