@@ -86,7 +86,7 @@ PY
 
 pg_restore --list "$BACKUP_FILE" >/dev/null
 
-SCRATCH_DB="yl_restore_$(date -u +%Y%m%d%H%M%S)_$"
+SCRATCH_DB="yl_restore_$(date -u +%Y%m%d%H%M%S)_${BASHPID}"
 
 echo "== creating isolated restore database '$SCRATCH_DB' ==" >&2
 if ! createdb --maintenance-db="$PGDATABASE" --template=template0 "$SCRATCH_DB"; then
