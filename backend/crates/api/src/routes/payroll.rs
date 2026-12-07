@@ -880,6 +880,16 @@ pub async fn create_employee_loan(
     let amount = MoneyMinor(payload.principal_minor);
     let mut tx = state.pool.begin().await?;
 
+    // Serialize all requests using the same company-scoped key, including
+    // malformed retries that target a different employee row.
+    if let Some(key) = payload.idempotency_key.as_deref() {
+        let lock_key = format!("{}:employee-loan:{}", user.0.company_id, key);
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(lock_key)
+            .execute(&mut *tx)
+            .await?;
+    }
+
     if let Some(key) = payload.idempotency_key.as_deref() {
         if let Some(existing) = sqlx::query_as::<_, EmployeeLoan>(
             "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND idempotency_key = $2",
@@ -1199,6 +1209,16 @@ pub async fn create_employee_loan_repayment(
     }
     let repayment_date = payload.repayment_date.unwrap_or_else(|| Utc::now().date_naive());
     let mut tx = state.pool.begin().await?;
+
+    // The same key is serialized company-wide, not merely by loan row, so a
+    // conflicting retry for another loan is reported as a proper conflict.
+    if let Some(key) = payload.idempotency_key.as_deref() {
+        let lock_key = format!("{}:employee-loan-repayment:{}", user.0.company_id, key);
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(lock_key)
+            .execute(&mut *tx)
+            .await?;
+    }
 
     if let Some(key) = payload.idempotency_key.as_deref() {
         if let Some(existing) = sqlx::query_as::<_, EmployeeLoanRepayment>(
