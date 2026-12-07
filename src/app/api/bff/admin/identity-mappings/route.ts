@@ -73,25 +73,46 @@ export async function GET() {
     return NextResponse.json(mappings ?? {}, { status: response.status });
   }
 
+  const rustUsersResponse = await fetch(
+    rustApiUrl("/api/v1/admin/users"),
+    { headers: auth.headers, cache: "no-store" },
+  );
+  const rustUsers = await rustUsersResponse.json().catch(() => null);
+  if (!rustUsersResponse.ok || !Array.isArray(rustUsers)) {
+    return NextResponse.json(
+      { success: false, error: "Could not load canonical Rust users" },
+      { status: rustUsersResponse.status || 502 },
+    );
+  }
+
   const mappedIds = new Set(
     (Array.isArray(mappings) ? mappings : []).map(
       (mapping: { legacy_user_id: string }) => mapping.legacy_user_id,
     ),
   );
+  const eligibleAccounts = new Set(
+    rustUsers
+      .filter((user: { status: string }) => user.status === "ACTIVE")
+      .map((user: { email: string; role_code: string | null; is_super_admin: boolean }) =>
+        `${user.email.toLowerCase()}|${user.is_super_admin ? "ADMIN" : user.role_code ?? "USER"}`
+      ),
+  );
   const allLegacyUsers = await db.user.findMany({
     select: { id: true, email: true, name: true, role: true, status: true },
     orderBy: { createdAt: "desc" },
   });
-  const legacyUsers = allLegacyUsers
-    .filter((user) => !mappedIds.has(user.id) && user.status === "ACTIVE")
-    .map((user) => ({ ...user, role: user.role }));
+  const legacyUsers = allLegacyUsers.filter((user) =>
+    !mappedIds.has(user.id) &&
+    user.status === "ACTIVE" &&
+    eligibleAccounts.has(`${user.email.toLowerCase()}|${user.role}`)
+  );
 
   return NextResponse.json({ mappings, legacy_users: legacyUsers });
 }
 
 /**
  * Link an existing Prisma CUID to an existing Rust UUID. The mapping is
- * explicit; no email matching or automatic linking is performed.
+ * explicit; matching email is required, but no automatic linking is performed.
  */
 export async function POST(request: NextRequest) {
   if (request.headers.get("origin") !== request.nextUrl.origin) {
