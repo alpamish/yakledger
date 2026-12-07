@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   createBackup,
   listBackups,
@@ -172,7 +172,7 @@ describe("backup engine (no data loss)", () => {
     // A guard backup must have been taken before the restore. Rotation may
     // remove older archives, so assert the guard artifact itself, not count.
     const after = await listBackups(workDir);
-    const guardName = result.guardBackup.split("/").pop();
+    const guardName = basename(result.guardBackup);
     expect(existsSync(result.guardBackup)).toBe(true);
     expect(after.some((backup) => backup.name === guardName)).toBe(true);
 
