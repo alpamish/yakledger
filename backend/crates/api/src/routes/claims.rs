@@ -1446,3 +1446,171 @@ mod claim_financial_arithmetic_tests {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod concurrent_advance_recovery_tests {
+    use super::open_advances_for_claim;
+    use chrono::NaiveDate;
+    use sqlx::postgres::PgPoolOptions;
+    use uuid::Uuid;
+
+    fn database_url() -> Option<String> {
+        std::env::var("YL_TEST_DATABASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    }
+
+    #[tokio::test]
+    async fn second_claim_reads_advance_balance_after_first_recovery_commits() {
+        let Some(url) = database_url() else {
+            if std::env::var("YL_TEST_DATABASE_REQUIRED").as_deref() == Ok("1") {
+                panic!("YL_TEST_DATABASE_REQUIRED is set but no test database URL is configured");
+            }
+            eprintln!("SKIP: no PostgreSQL test database configured");
+            return;
+        };
+        let pool = PgPoolOptions::new()
+            .max_connections(3)
+            .connect(&url)
+            .await
+            .expect("connect to isolated PostgreSQL test database");
+
+        let suffix = Uuid::now_v7().simple().to_string();
+        let company_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(format!("ADV-LOCK-{suffix}"))
+        .bind("Advance Lock Test Company")
+        .fetch_one(&pool)
+        .await
+        .expect("insert test company");
+        let project_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Advance Lock Project', 'AFN') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-LOCK-P-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test project");
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Advance Lock Contractor') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-LOCK-C-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test contractor");
+        let account_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO accounting.account
+                (company_id, code, name, root_type, account_type, normal_balance)
+            VALUES ($1, $2, 'Advance Lock Cash', 'ASSET', 'CASH', 'DEBIT')
+            RETURNING id
+            "#,
+        )
+        .bind(company_id)
+        .bind(format!("ADV-LOCK-A-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test cash account");
+        let advance_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO contractors.contractor_advance
+                (company_id, contractor_id, project_id, advance_no,
+                 advance_date, amount_minor, cash_account_id, status)
+            VALUES ($1, $2, $3, $4, $5, 1000, $6, 'OPEN')
+            RETURNING id
+            "#,
+        )
+        .bind(company_id)
+        .bind(contractor_id)
+        .bind(project_id)
+        .bind(format!("ADV-LOCK-N-{suffix}"))
+        .bind(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap())
+        .bind(account_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert test advance");
+
+        // The first posting transaction locks the advance row before it
+        // computes outstanding balance.
+        let mut first_tx = pool.begin().await.expect("begin first claim transaction");
+        let first_read = open_advances_for_claim(
+            &mut first_tx,
+            company_id,
+            contractor_id,
+            project_id,
+        )
+        .await
+        .expect("first claim locks the FIFO advance");
+        assert_eq!(first_read.len(), 1);
+        assert_eq!(first_read[0].recovered_minor, 0);
+
+        // A second claim blocks on the same row lock. After the first claim
+        // commits its recovery, PostgreSQL returns the updated row version.
+        let second_pool = pool.clone();
+        let second_task = tokio::spawn(async move {
+            let mut second_tx = second_pool.begin().await.expect("begin second claim transaction");
+            let rows = open_advances_for_claim(
+                &mut second_tx,
+                company_id,
+                contractor_id,
+                project_id,
+            )
+            .await
+            .expect("second claim reads the locked advance after commit");
+            second_tx.commit().await.expect("commit second claim read");
+            rows
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        sqlx::query(
+            r#"
+            UPDATE contractors.contractor_advance
+            SET recovered_minor = 600,
+                status = 'PARTIALLY_RECOVERED',
+                version = version + 1
+            WHERE id = $1 AND company_id = $2
+            "#,
+        )
+        .bind(advance_id)
+        .bind(company_id)
+        .execute(&mut *first_tx)
+        .await
+        .expect("first claim records recovery");
+        first_tx.commit().await.expect("commit first claim recovery");
+
+        let second_read = second_task.await.expect("second claim task completes");
+        assert_eq!(second_read.len(), 1);
+        assert_eq!(second_read[0].id, advance_id);
+        assert_eq!(second_read[0].amount_minor - second_read[0].recovered_minor, 400);
+
+        sqlx::query("DELETE FROM contractors.contractor_advance WHERE company_id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test advances");
+        sqlx::query("DELETE FROM contractors.contractor WHERE id = $1")
+            .bind(contractor_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contractor");
+        sqlx::query("DELETE FROM projects.project WHERE id = $1")
+            .bind(project_id)
+            .execute(&pool)
+            .await
+            .expect("delete test project");
+        sqlx::query("DELETE FROM accounting.account WHERE id = $1")
+            .bind(account_id)
+            .execute(&pool)
+            .await
+            .expect("delete test account");
+        sqlx::query("DELETE FROM core.company WHERE id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test company");
+        pool.close().await;
+    }
+}
