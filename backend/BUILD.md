@@ -84,7 +84,7 @@ DATABASE_URL="postgresql://yl:<password>@127.0.0.1:5432/yl" \
 ```
 
 The drill creates a backup, restores it into a unique scratch database,
-compares all base-table row counts and schema inventories, checks key financial
+compares all base-table row counts, schema/constraint/index inventories, checks key financial
 invariants and SQLx migration history, then drops the scratch database. The
 backup archive is retained. If scratch database creation or any verification
 step fails, the drill fails closed; there is no schema-remapping fallback.
