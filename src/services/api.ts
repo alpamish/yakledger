@@ -198,7 +198,7 @@ export const authApi = {
     return result;
   },
 
-  login: async (data: { email: string; password: string }): Promise<ApiResponse<AuthResponse>> => {
+  login: async (data: { email: string; password: string; company_code?: string }): Promise<ApiResponse<AuthResponse>> => {
     const result = await request<ApiResponse<AuthResponse>>("/auth/login", {
       method: "POST",
       body: JSON.stringify(data),
