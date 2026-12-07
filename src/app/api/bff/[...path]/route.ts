@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifyToken } from "@/lib/auth";
 import { ACCESS_COOKIE, REFRESH_COOKIE, LEGACY_TOKEN_COOKIE, rustApiUrl } from "@/lib/bff-auth";
-import { matchesRoutePrefix } from "@/lib/bff-routing";
+import { isRustRoute } from "@/lib/bff-routing";
 
 /**
  * BFF smart-routing catch-all (strangler-fig migration).
@@ -34,35 +34,6 @@ export async function DELETE(request: NextRequest) {
   return proxy(request);
 }
 
-// Modules whose backend now lives in Rust. Anything under these prefixes is
-// smart-routed to the Rust API; everything else stays on legacy Next.js.
-const RUST_PREFIXES = [
-  "/wallets",
-  "/auth",
-  "/me",
-  "/accounts",
-  "/assets",
-  "/claims",
-  "/company",
-  "/contracts",
-  "/contractors",
-  "/expenses",
-  "/inventory",
-  "/journals",
-  "/payments",
-  "/payroll",
-  "/procurement",
-  "/projects",
-  "/reports",
-  "/employees",
-  "/loans",
-  "/reimbursement",
-  "/machinery",
-  "/settings",
-  "/backup",
-  "/sync",
-];
-
 async function proxy(request: NextRequest) {
   const cookieStore = await cookies();
   const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
@@ -74,7 +45,7 @@ async function proxy(request: NextRequest) {
 
   // Route Rust-known prefixes to the Rust API (cookie auth); everything else
   // to legacy Next.js (Bearer auth).
-  const isRust = RUST_PREFIXES.some((p) => matchesRoutePrefix(pathSegments, p));
+  const isRust = isRustRoute(pathSegments);
   const upstreamUrl = isRust
     ? `${rustApiUrl(pathSegments)}${url.search}`
     : `http://localhost:3000/api${pathSegments}${url.search}`;
