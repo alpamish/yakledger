@@ -28,3 +28,19 @@ Do not close this checkpoint until the workflow passes all typechecks and Vitest
 ## Remaining security work
 
 This change only addresses BFF path classification and token separation. It does not prove all legacy routes have consistent authorization or all Rust operational routes enforce project scope.
+
+
+
+## Implementation update — 2026-12-07
+
+The BFF routing table now includes the migrated Rust modules: accounts, assets, claims, company, contractors, expenses, inventory, journals, payments, payroll, procurement, projects, reports, wallets, and the existing auth/employee/settings modules. Segment-boundary matching remains in place, so adding a prefix does not reintroduce lookalike route matching.
+
+The BFF also preserves the separate Rust access/refresh cookies and the legacy JWT boundary:
+- Rust opaque access and refresh credentials are forwarded only to Rust.
+- Refresh credentials are forwarded only for Rust refresh and logout operations.
+- Legacy JWTs are forwarded only to legacy Next.js endpoints after HS256 verification.
+- Legacy JWTs are issued only for explicitly linked identities whose Prisma role matches the canonical Rust role.
+
+Latest frontend validation: [run 47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279) passed application typecheck, test typecheck, and full Vitest.
+
+This update closes the previously pending frontend validation for Phase 1B.4. It does not certify every legacy API route or close Phase 1B as a whole.
