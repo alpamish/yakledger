@@ -847,6 +847,12 @@ pub async fn create_budget(
 
     let mut tx = state.pool.begin().await?;
     scoped_project(&mut tx, &user.0, project_id).await?;
+    // Serialize budget version allocation per project.
+    sqlx::query("SELECT id FROM projects.project WHERE company_id = $1 AND id = $2 FOR UPDATE")
+        .bind(user.0.company_id)
+        .bind(project_id)
+        .fetch_one(&mut *tx)
+        .await?;
 
     for line in &payload.lines {
         require_cost_center_in_company(&mut tx, user.0.company_id, line.cost_center_id).await?;
@@ -867,12 +873,14 @@ pub async fn create_budget(
         }
     }
 
-    let version_no = sqlx::query_scalar::<_, i32>(
-        "SELECT COALESCE(MAX(version_no), 0) + 1 FROM projects.project_budget WHERE project_id = $1",
+    let next_version = sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(MAX(version_no), 0)::bigint + 1 FROM projects.project_budget WHERE project_id = $1",
     )
     .bind(project_id)
     .fetch_one(&mut *tx)
     .await?;
+    let version_no = i32::try_from(next_version)
+        .map_err(|_| AppError::Validation("project budget version exceeds supported range".to_string()))?;
 
     let budget = sqlx::query_as::<_, Budget>(
         r#"
@@ -908,6 +916,27 @@ pub async fn create_budget(
         .await?;
     }
 
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, after)
+        VALUES ($1, $2, 'PROJECT_BUDGET_CREATED', 'PROJECT_BUDGET', $3,
+                jsonb_build_object(
+                    'project_id', $4, 'version_no', $5, 'period_start', $6,
+                    'period_end', $7, 'status', 'DRAFT'
+                ))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(budget.id)
+    .bind(project_id)
+    .bind(version_no)
+    .bind(payload.period_start)
+    .bind(payload.period_end)
+    .execute(&mut *tx)
+    .await?;
+
     let result = budget_with_lines(&mut tx, user.0.company_id, project_id, budget.id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(result)))
@@ -921,6 +950,57 @@ pub async fn approve_budget(
     require(&user.0, "projects:approve")?;
     let mut tx = state.pool.begin().await?;
     scoped_project(&mut tx, &user.0, project_id).await?;
+
+    // Project-level locking serializes approvals for the same project/period.
+    sqlx::query("SELECT id FROM projects.project WHERE company_id = $1 AND id = $2 FOR UPDATE")
+        .bind(user.0.company_id)
+        .bind(project_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+    let target = sqlx::query_as::<_, Budget>(
+        r#"
+        SELECT id, company_id, project_id, version_no, status, period_start,
+               period_end, approved_by, approved_at, created_at
+        FROM projects.project_budget
+        WHERE company_id = $1 AND project_id = $2 AND id = $3
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .bind(budget_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("budget {budget_id}")))?;
+
+    if target.status != "DRAFT" {
+        return Err(AppError::Conflict(
+            "only a DRAFT budget can be approved".to_string(),
+        ));
+    }
+
+    // A new approved version supersedes the previous approved version for
+    // exactly the same project and accounting period.
+    sqlx::query(
+        r#"
+        UPDATE projects.project_budget
+        SET status = 'SUPERSEDED'
+        WHERE company_id = $1
+          AND project_id = $2
+          AND period_start = $3
+          AND period_end = $4
+          AND status = 'APPROVED'
+          AND id <> $5
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .bind(target.period_start)
+    .bind(target.period_end)
+    .bind(budget_id)
+    .execute(&mut *tx)
+    .await?;
 
     let updated = sqlx::query(
         r#"
@@ -938,9 +1018,29 @@ pub async fn approve_budget(
 
     if updated.rows_affected() == 0 {
         return Err(AppError::Conflict(
-            "budget is not in DRAFT status or does not exist".to_string(),
+            "budget is no longer in DRAFT status".to_string(),
         ));
     }
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'PROJECT_BUDGET_APPROVED', 'PROJECT_BUDGET', $3,
+                jsonb_build_object('status', 'DRAFT', 'version_no', $4,
+                                   'period_start', $5, 'period_end', $6),
+                jsonb_build_object('status', 'APPROVED', 'version_no', $4,
+                                   'period_start', $5, 'period_end', $6))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(budget_id)
+    .bind(target.version_no)
+    .bind(target.period_start)
+    .bind(target.period_end)
+    .execute(&mut *tx)
+    .await?;
 
     let result = budget_with_lines(&mut tx, user.0.company_id, project_id, budget_id).await?;
     tx.commit().await?;
