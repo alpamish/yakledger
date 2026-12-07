@@ -27,7 +27,6 @@ RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 CapabilityBoundingSet=
-ReadWritePaths=/var/lib/yakledger
 
 [Install]
 WantedBy=multi-user.target
