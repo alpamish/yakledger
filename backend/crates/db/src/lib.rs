@@ -85,6 +85,106 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[tokio::test]
+    async fn postgres_backup_restore_drill_round_trips_an_isolated_database() {
+        use sqlx::postgres::PgConnectOptions;
+        use std::fs;
+        use std::process::Command;
+        use std::str::FromStr;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let Ok(base_url) = std::env::var("YL_TEST_DATABASE_URL") else {
+            return;
+        };
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let source_db = format!("yl_backup_drill_{}_{}", std::process::id(), suffix);
+        let admin_options = PgConnectOptions::from_str(&base_url)
+            .expect("valid CI PostgreSQL URL")
+            .database("postgres");
+        let admin_pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(admin_options)
+            .await
+            .expect("connect PostgreSQL maintenance database");
+
+        let create_sql = format!("CREATE DATABASE \"{source_db}\" TEMPLATE template0");
+        sqlx::query(&create_sql)
+            .execute(&admin_pool)
+            .await
+            .expect("create isolated restore-drill source database");
+
+        let result: anyhow::Result<()> = async {
+            let source_options = PgConnectOptions::from_str(&base_url)
+                .expect("valid CI PostgreSQL URL")
+                .database(&source_db);
+            let pool = sqlx::postgres::PgPoolOptions::new()
+                .max_connections(4)
+                .connect_with(source_options)
+                .await?;
+            let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../migrations");
+            run_migrations(&pool, migrations.to_str().expect("migration path is UTF-8")).await?;
+
+            let company_code = format!("DRILL-{}-{suffix}", std::process::id());
+            sqlx::query(
+                "INSERT INTO core.company (id, code, name) VALUES (gen_random_uuid(), $1, $2)",
+            )
+            .bind(company_code)
+            .bind("PostgreSQL backup restore drill")
+            .execute(&pool)
+            .await?;
+            pool.close().await;
+
+            let mut drill_url = base_url.split('?').next().unwrap_or(&base_url).to_string();
+            let existing_query = base_url.split_once('?').map(|(_, query)| query).unwrap_or("");
+            let retained: Vec<&str> = existing_query
+                .split('&')
+                .filter(|item| !item.is_empty() && !item.starts_with("dbname="))
+                .collect();
+            drill_url.push('?');
+            if !retained.is_empty() {
+                drill_url.push_str(&retained.join("&"));
+                drill_url.push('&');
+            }
+            drill_url.push_str("dbname=");
+            drill_url.push_str(&source_db);
+
+            let backup_dir = std::env::temp_dir().join(format!(
+                "yakledger-pg-drill-{}-{suffix}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&backup_dir)?;
+            let backend_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let script = backend_root.join("scripts/db-restore-drill.sh");
+            let output = Command::new("bash")
+                .arg(script)
+                .current_dir(&backend_root)
+                .env("DATABASE_URL", drill_url)
+                .env("BACKUP_DIR", &backup_dir)
+                .output()?;
+            if !output.status.success() {
+                anyhow::bail!(
+                    "PostgreSQL backup/restore drill failed. stdout: {} stderr: {}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            fs::remove_dir_all(&backup_dir)?;
+            Ok(())
+        }
+        .await;
+
+        let drop_sql = format!("DROP DATABASE IF EXISTS \"{source_db}\" WITH (FORCE)");
+        let drop_result = sqlx::query(&drop_sql).execute(&admin_pool).await;
+        admin_pool.close().await;
+        assert!(drop_result.is_ok(), "failed to drop isolated source database: {drop_result:?}");
+        assert!(result.is_ok(), "backup/restore drill failed: {result:?}");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn postgres_connection_helper_decodes_uri_and_escapes_pgpass() {
         use std::process::Command;
