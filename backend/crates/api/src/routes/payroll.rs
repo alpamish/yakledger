@@ -431,7 +431,7 @@ pub async fn create_employee_advance(
             let requested_cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
             if existing.employee_id != payload.employee_id
                 || existing.amount_minor != payload.amount_minor
-                || existing.advance_date != date
+                || payload.advance_date.is_some_and(|requested| existing.advance_date != requested)
                 || existing.wallet_id != payload.wallet_id
                 || existing.reference != payload.reference
                 || payload.project_id.is_some_and(|value| existing.project_id != Some(value))
