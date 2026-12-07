@@ -5,6 +5,8 @@ on:
     branches:
       - "phase1a/**"
       - "phase1b/**"
+      - "phase1c/**"
+      - "phase1d/**"
     paths:
       - "backend/**"
       - ".github/workflows/rust-validation.yml"
