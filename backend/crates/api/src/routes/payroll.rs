@@ -2313,12 +2313,14 @@ pub async fn approve_payroll_run(
     // Reserve/recover outstanding employee advances in FIFO order before
     // approval. This runs under row locks and shares the approval transaction.
     let advance_recovered = allocate_employee_advances_for_run(&mut tx, user.0.company_id, id, run.period_end).await?;
+    let loan_recovered = allocate_employee_loans_for_run(&mut tx, user.0.company_id, id, run.period_end).await?;
     let run = sqlx::query_as::<_, PayrollRun>(
         r#"
         UPDATE payroll.payroll_run
         SET status = 'APPROVED', approved_by = $3, approved_at = now(),
             advance_offset_minor = advance_offset_minor + $4,
-            net_minor = gross_minor - (advance_offset_minor + $4) - loan_offset_minor,
+            loan_offset_minor = loan_offset_minor + $5,
+            net_minor = gross_minor - (advance_offset_minor + $4) - (loan_offset_minor + $5),
             version = version + 1
         WHERE company_id = $1 AND id = $2
         RETURNING *
@@ -2328,6 +2330,7 @@ pub async fn approve_payroll_run(
     .bind(id)
     .bind(user.0.user_id)
     .bind(advance_recovered)
+    .bind(loan_recovered)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -2551,6 +2554,7 @@ pub async fn reverse_payroll_run(
     // Release recovered advances only after the accrual journal reversal has
     // succeeded; both actions commit atomically.
     reverse_employee_advance_allocations(&mut tx, user.0.company_id, id).await?;
+    reverse_employee_loan_allocations(&mut tx, user.0.company_id, id).await?;
 
     let run = sqlx::query_as::<_, PayrollRun>(
         r#"
