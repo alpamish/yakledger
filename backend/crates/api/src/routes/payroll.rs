@@ -392,7 +392,7 @@ pub async fn create_employee_advance(
     user: CurrentUser,
     Json(payload): Json<CreateEmployeeAdvance>,
 ) -> AppResult<(StatusCode, Json<EmployeeAdvance>)> {
-    require(&user.0, "employees:payroll:manage")?;
+    require(&user.0, "cashAdvance:create")?;
     require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
@@ -585,7 +585,7 @@ pub async fn reverse_employee_advance(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<EmployeeAdvance>> {
-    require(&user.0, "employees:payroll:reverse")?;
+    require(&user.0, "cashAdvance:approve")?;
     require_company_wide_project_scope(&user.0)?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
@@ -691,7 +691,7 @@ pub async fn list_employee_advances(
     user: CurrentUser,
     Query(query): Query<EmployeeAdvanceListQuery>,
 ) -> AppResult<Json<Vec<EmployeeAdvance>>> {
-    require(&user.0, "employees:payroll:view")?;
+    require(&user.0, "cashAdvance:view")?;
     require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, EmployeeAdvance>(
