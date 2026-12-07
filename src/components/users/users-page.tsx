@@ -57,6 +57,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -72,6 +73,12 @@ interface PermissionItem {
   module: string;
   granted: boolean | null;
   roleGranted: boolean;
+}
+
+interface ProjectOption {
+  id: string;
+  code: string;
+  name: string;
 }
 
 interface UserItem {
@@ -140,6 +147,8 @@ export function UsersPage() {
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState<Role>("USER");
+  const [projectOptions, setProjectOptions] = useState<ProjectOption[]>([]);
+  const [newProjectIds, setNewProjectIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
 
   const fetchUsers = useCallback(async () => {
@@ -176,17 +185,35 @@ export function UsersPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);;
+  }, []);
+
+  const fetchProjects = useCallback(async () => {
+    try {
+      const res = await fetch("/api/bff/projects", { cache: "no-store" });
+      if (!res.ok) return;
+      const body = await res.json();
+      const items = Array.isArray(body) ? body : Array.isArray(body.data) ? body.data : [];
+      setProjectOptions(items.map((project: { id: string; code: string; name: string }) => ({
+        id: project.id,
+        code: project.code,
+        name: project.name,
+      })));
+    } catch {
+      // Project selection is optional; the backend still enforces company scope.
+    }
+  }, []);
 
   useEffect(() => {
     fetchUsers();
-  }, [fetchUsers]);
+    fetchProjects();
+  }, [fetchUsers, fetchProjects]);
 
   const resetCreateForm = () => {
     setNewName("");
     setNewEmail("");
     setNewPassword("");
     setNewRole("USER");
+    setNewProjectIds([]);
   };
 
   const handleCreate = async () => {
@@ -208,6 +235,8 @@ export function UsersPage() {
           email: newEmail,
           password: newPassword,
           role_code: newRole,
+          project_ids: newProjectIds,
+          project_role: "VIEWER",
         }),
       });
       const body = await res.json();
@@ -356,6 +385,29 @@ export function UsersPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Project access</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Select the projects this user may access. Leave empty for no project membership.
+                  </p>
+                  <div className="max-h-36 space-y-2 overflow-y-auto rounded-md border p-3">
+                    {projectOptions.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">No accessible projects were returned.</p>
+                    ) : projectOptions.map((project) => (
+                      <label key={project.id} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={newProjectIds.includes(project.id)}
+                          onCheckedChange={(checked) => setNewProjectIds((current) =>
+                            checked
+                              ? [...current, project.id]
+                              : current.filter((id) => id !== project.id)
+                          )}
+                        />
+                        <span>{project.code} — {project.name}</span>
+                      </label>
+                    ))}
+                  </div>
                 </div>
               </div>
               <DialogFooter>
