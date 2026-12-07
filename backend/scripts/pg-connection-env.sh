@@ -31,7 +31,7 @@ host = parsed.hostname or query.get("host", [os.getenv("PGHOST", "localhost")])[
 port = parsed.port or int(query.get("port", [os.getenv("PGPORT", "5432")])[0])
 user = unquote(parsed.username or os.getenv("PGUSER", ""))
 password = unquote(parsed.password or "")
-database = unquote(parsed.path.lstrip("/").split("/", 1)[0])
+database = unquote(query.get("dbname", [parsed.path.lstrip("/").split("/", 1)[0]])[-1])
 if not user or not database:
     raise SystemExit("DATABASE_URL must include a username and database name")
 if any("\n" in value or "\r" in value or "\t" in value for value in (host, user, database, password)):
