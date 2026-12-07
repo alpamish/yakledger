@@ -482,6 +482,7 @@ pub async fn create_employee_advance(
     let advance_id = Uuid::now_v7();
     let description = payload.description.clone()
         .unwrap_or_else(|| format!("Advance {advance_no} to {}", employee.full_name));
+    let wallet_description = description.clone();
     let party = Some(PartyRef::Employee(employee.id));
     let dims = (project_id, cost_center_id);
     let lines = vec![
@@ -551,7 +552,7 @@ pub async fn create_employee_advance(
         .bind(journal.entry.id)
         .bind(project_id)
         .bind(cost_center_id)
-        .bind(&payload.description)
+        .bind(&wallet_description)
         .bind(advance.id)
         .bind(user.0.user_id)
         .execute(&mut *tx)
@@ -560,6 +561,113 @@ pub async fn create_employee_advance(
 
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(advance)))
+}
+
+pub async fn reverse_employee_advance(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<EmployeeAdvance>> {
+    require(&user.0, "employees:payroll:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
+
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+
+    let advance = sqlx::query_as::<_, EmployeeAdvance>(
+        "SELECT * FROM payroll.employee_advance WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("employee advance {id}")))?;
+
+    if advance.status == "REVERSED" {
+        return Err(AppError::Conflict("employee advance is already reversed".into()));
+    }
+    if advance.recovered_minor != 0 {
+        return Err(AppError::Conflict(
+            "reverse payroll recoveries before reversing this employee advance".into(),
+        ));
+    }
+    let active_allocations: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation WHERE company_id = $1 AND employee_advance_id = $2 AND status = 'ACTIVE'",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active_allocations > 0 {
+        return Err(AppError::Conflict("employee advance still has active payroll allocations".into()));
+    }
+
+    let journal_id = advance.journal_id
+        .ok_or_else(|| AppError::Conflict("employee advance has no journal".into()))?;
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        &reason,
+    )
+    .await?;
+
+    if let Some(wallet_id) = advance.wallet_id {
+        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+            r#"
+            SELECT amount_minor, project_id, cost_center_id, description
+            FROM wallets.wallet_transaction
+            WHERE company_id = $1 AND wallet_id = $2
+              AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $3
+              AND transaction_type = 'ADVANCE'
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Conflict("employee advance wallet transaction is missing".into()))?;
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id, created_by)
+            VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'EMPLOYEE_ADVANCE_REVERSAL', $8, $9)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(-original.0)
+        .bind(reversal.entry.id)
+        .bind(original.1)
+        .bind(original.2)
+        .bind(format!("Reversal of employee advance {} — {}", advance.advance_no, original.3))
+        .bind(id)
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let updated = sqlx::query_as::<_, EmployeeAdvance>(
+        r#"
+        UPDATE payroll.employee_advance
+        SET status = 'REVERSED', version = version + 1
+        WHERE company_id = $1 AND id = $2
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(updated))
 }
 
 pub async fn list_employee_advances(
