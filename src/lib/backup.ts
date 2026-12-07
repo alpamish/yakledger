@@ -421,7 +421,7 @@ export async function createBackup(
 // ---------------------------------------------------------------------------
 
 function tierOf(name: string): "daily" | "weekly" | "monthly" | "other" {
-  const m = name.match(/yakledger-(\d{4})-(\d{2})-(\d{2})-/);
+  const m = name.match(/yakledger-(\d{4})-(\d{2})-(\d{2})[_-]/);
   if (!m) return "other";
   const [, y, mo, d] = m;
   if (d === "01") return "monthly";
@@ -496,20 +496,11 @@ export async function rotateBackups(options: {
     if (keep.has(b.name)) continue;
     const gz = join(dir, b.name);
     const mp = manifestPathFor(gz);
-    const globals = [
-      join(dir, "global.sqlite.gz"),
-      join(dir, "global.manifest.json"),
-    ];
-    try {
-      if (existsSync(gz)) {
-        unlinkSync(gz);
-        removed.push(b.name);
-      }
-      if (existsSync(mp)) unlinkSync(mp);
-      globals.forEach((g) => existsSync(g) && unlinkSync(g));
-    } catch {
-      /* noop */
+    if (existsSync(gz)) {
+      unlinkSync(gz);
+      removed.push(b.name);
     }
+    if (existsSync(mp)) unlinkSync(mp);
   }
 
   const kept = backups.filter((b) => keep.has(b.name)).map((b) => b.name);
