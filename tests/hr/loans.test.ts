@@ -24,7 +24,8 @@ async function makeEmployee(userId: string) {
       jobTitle: "Driver",
       department: "LABOR",
       employmentType: "FULL_TIME",
-      hireDate: new Date("2026-01-01"),
+      // No hire date: these fixtures intentionally exercise the full 31-day
+      // monthly payroll basis, not partial-month hire-date proration.
       status: "ACTIVE",
       createdBy: userId,
       baseSalaryMinor: toMinor(25000),
