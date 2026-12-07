@@ -189,6 +189,50 @@ const PROJECT_COLUMNS: &str = "id, company_id, code, name, client_id, status, st
      manager_id, contract_value_minor, currency, default_cost_center_id, description, \
      created_at, updated_at, version";
 
+async fn require_active_company_user(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    user_id: Option<Uuid>,
+) -> AppResult<()> {
+    let Some(user_id) = user_id else { return Ok(()) };
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM core.app_user WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match status.as_deref() {
+        None => Err(AppError::NotFound("company user".to_string())),
+        Some("ACTIVE") => Ok(()),
+        Some(_) => Err(AppError::Conflict("project manager must be an active company user".to_string())),
+    }
+}
+
+fn valid_project_status(status: &str) -> bool {
+    matches!(status, "PLANNED" | "ACTIVE" | "SUSPENDED" | "COMPLETED" | "CLOSED" | "CANCELLED")
+}
+
+fn project_status_transition_allowed(from: &str, to: &str) -> bool {
+    if from == to {
+        return true;
+    }
+    matches!(
+        (from, to),
+        ("PLANNED", "ACTIVE" | "CANCELLED")
+            | ("ACTIVE", "SUSPENDED" | "COMPLETED" | "CANCELLED")
+            | ("SUSPENDED", "ACTIVE" | "CANCELLED")
+            | ("COMPLETED", "CLOSED")
+    )
+}
+
+fn validate_project_currency(currency: &str) -> AppResult<()> {
+    if currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return Err(AppError::Validation("currency must be a three-letter ISO code".to_string()));
+    }
+    Ok(())
+}
+
 // ── Project handlers ────────────────────────────────────────────────────
 
 pub async fn list_projects(
@@ -262,12 +306,33 @@ pub async fn create_project(
             return Err(AppError::Validation("end_date must be on/after start_date".to_string()));
         }
     }
+    if payload.contract_value_minor.unwrap_or(0) < 0 {
+        return Err(AppError::Validation("contract_value_minor cannot be negative".to_string()));
+    }
+    let status = payload.status.as_deref().unwrap_or("PLANNED");
+    if !valid_project_status(status) {
+        return Err(AppError::Validation("invalid project status".to_string()));
+    }
+    let currency = payload.currency.as_deref().unwrap_or("AFN").trim().to_ascii_uppercase();
+    validate_project_currency(&currency)?;
 
     let mut tx = state.pool.begin().await?;
     require_cost_center_in_company(&mut tx, user.0.company_id, payload.default_cost_center_id).await?;
+    require_active_company_user(&mut tx, user.0.company_id, payload.manager_id).await?;
+    if status == "ACTIVE" && (payload.manager_id.is_none() || payload.default_cost_center_id.is_none()) {
+        return Err(AppError::Validation(
+            "an ACTIVE project requires a manager and default cost center".to_string(),
+        ));
+    }
 
     let code = match payload.code.filter(|c| !c.trim().is_empty()) {
-        Some(code) => code,
+        Some(code) => {
+            let code = code.trim().to_string();
+            if code.len() > 64 {
+                return Err(AppError::Validation("project code cannot exceed 64 characters".to_string()));
+            }
+            code
+        }
         None => {
             yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "project", "PRJ-", 5)
                 .await?
@@ -286,15 +351,39 @@ pub async fn create_project(
     .bind(&code)
     .bind(payload.name.trim())
     .bind(payload.client_id)
-    .bind(payload.status)
+    .bind(Some(status))
     .bind(payload.start_date)
     .bind(payload.end_date)
     .bind(payload.manager_id)
     .bind(payload.contract_value_minor.unwrap_or(0))
-    .bind(payload.currency)
+    .bind(&currency)
     .bind(payload.default_cost_center_id)
     .bind(payload.description)
     .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, after)
+        VALUES ($1, $2, 'PROJECT_CREATED', 'PROJECT', $3,
+                jsonb_build_object(
+                    'code', $4, 'name', $5, 'status', $6, 'manager_id', $7::text,
+                    'contract_value_minor', $8, 'currency', $9, 'default_cost_center_id', $10::text
+                ))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(project.id)
+    .bind(&project.code)
+    .bind(&project.name)
+    .bind(&project.status)
+    .bind(project.manager_id)
+    .bind(project.contract_value_minor)
+    .bind(&project.currency)
+    .bind(project.default_cost_center_id)
+    .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;
