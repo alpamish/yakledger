@@ -58,4 +58,67 @@ mod tests {
         assert!(validate_max_connections(1).is_ok());
         assert!(validate_max_connections(10).is_ok());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn postgres_backup_scripts_have_valid_bash_syntax() {
+        use std::process::Command;
+
+        let scripts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+        for name in [
+            "pg-connection-env.sh",
+            "db-backup.sh",
+            "db-restore.sh",
+            "db-restore-drill.sh",
+        ] {
+            let output = Command::new("bash")
+                .arg("-n")
+                .arg(scripts.join(name))
+                .output()
+                .expect("bash must be available in the native Linux CI runner");
+            assert!(
+                output.status.success(),
+                "{name} has invalid shell syntax: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn postgres_connection_helper_decodes_uri_and_escapes_pgpass() {
+        use std::process::Command;
+
+        let helper = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/pg-connection-env.sh");
+        let script = r#"
+            source "$1"
+            load_pg_connection
+            [[ "$PGHOST" == "127.0.0.1" ]]
+            [[ "$PGPORT" == "5432" ]]
+            [[ "$PGUSER" == "testuser" ]]
+            [[ "$PGDATABASE" == "testdb" ]]
+            [[ "$PGSSLMODE" == "require" ]]
+            grep -Fq '127.0.0.1:5432:testdb:testuser:p\\:ss@word' "$PGPASSFILE"
+            saved="$PG_PASSFILE_TEMP"
+            cleanup_pg_connection
+            [[ ! -e "$saved" ]]
+        "#;
+        let output = Command::new("bash")
+            .arg("-c")
+            .arg(script)
+            .arg("pg-connection-test")
+            .arg(helper)
+            .env(
+                "DATABASE_URL",
+                "postgresql://testuser:p%3Ass%40word@127.0.0.1:5432/testdb?sslmode=require",
+            )
+            .output()
+            .expect("run PostgreSQL connection helper test");
+        assert!(
+            output.status.success(),
+            "connection helper failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
