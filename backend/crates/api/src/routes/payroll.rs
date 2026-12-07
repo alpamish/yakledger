@@ -2037,6 +2037,254 @@ async fn reverse_employee_advance_allocations(
     Ok(())
 }
 
+fn plan_employee_loan_recovery(
+    loans: &[(Uuid, i64, Option<i64>)],
+    available_minor: i64,
+) -> AppResult<Vec<(Uuid, i64, i64)>> {
+    if available_minor < 0 {
+        return Err(AppError::Validation("available payroll amount cannot be negative".into()));
+    }
+    let mut remaining = available_minor;
+    let mut plan = Vec::new();
+    for (loan_id, balance_minor, installment_minor) in loans {
+        if *balance_minor < 0 {
+            return Err(AppError::Validation("employee loan balance cannot be negative".into()));
+        }
+        if remaining == 0 {
+            break;
+        }
+        if *balance_minor == 0 {
+            continue;
+        }
+        let scheduled = installment_minor.unwrap_or(*balance_minor).min(*balance_minor);
+        if scheduled <= 0 {
+            continue;
+        }
+        let allocation = remaining.min(scheduled);
+        let new_balance = balance_minor.checked_sub(allocation)
+            .ok_or_else(|| AppError::Validation("employee loan recovery overflow".into()))?;
+        plan.push((*loan_id, allocation, new_balance));
+        remaining = remaining.checked_sub(allocation)
+            .ok_or_else(|| AppError::Validation("employee loan recovery overflow".into()))?;
+    }
+    Ok(plan)
+}
+
+async fn recompute_employee_loan_balance(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    loan_id: Uuid,
+) -> AppResult<i64> {
+    let (principal, current_status): (i64, String) = sqlx::query_as(
+        "SELECT principal_minor, status FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(company_id)
+    .bind(loan_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let payroll_recovered: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_allocation WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'ACTIVE'",
+    )
+    .bind(company_id)
+    .bind(loan_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let manual_recovered: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'POSTED'",
+    )
+    .bind(company_id)
+    .bind(loan_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let recovered = payroll_recovered.checked_add(manual_recovered)
+        .ok_or_else(|| AppError::Validation("employee loan recovered total overflow".into()))?;
+    let balance = principal.checked_sub(recovered)
+        .ok_or_else(|| AppError::Conflict("employee loan recoveries exceed principal".into()))?;
+    if balance < 0 || balance > principal {
+        return Err(AppError::Conflict("employee loan balance is outside principal bounds".into()));
+    }
+    if matches!(current_status.as_str(), "ACTIVE" | "PAID") {
+        let status = if balance == 0 { "PAID" } else { "ACTIVE" };
+        sqlx::query(
+            "UPDATE payroll.employee_loan SET balance_minor = $3, status = $4, version = version + 1 WHERE company_id = $1 AND id = $2",
+        )
+        .bind(company_id)
+        .bind(loan_id)
+        .bind(balance)
+        .bind(status)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(balance)
+}
+
+async fn allocate_employee_loans_for_run(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    run_id: Uuid,
+    period_end: NaiveDate,
+) -> AppResult<i64> {
+    let lines = sqlx::query_as::<_, (Uuid, Uuid, i64, i64, i64, i64, i64)>(
+        r#"
+        SELECT id, employee_id, gross_minor, advance_offset_minor,
+               loan_offset_minor, net_minor, paid_minor
+        FROM payroll.payroll_line
+        WHERE run_id = $1
+        ORDER BY employee_id, id
+        FOR UPDATE
+        "#,
+    )
+    .bind(run_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut total_recovered = 0i64;
+    for (line_id, employee_id, gross, advance_offset, existing_loan_offset, current_net, paid) in lines {
+        if paid > 0 {
+            return Err(AppError::Conflict(
+                "draft payroll line unexpectedly contains payments".into(),
+            ));
+        }
+        let available = current_net.max(0);
+        if available == 0 {
+            continue;
+        }
+
+        let loans = sqlx::query_as::<_, (Uuid, i64, Option<i64>)>(
+            r#"
+            SELECT id, balance_minor, monthly_installment_minor
+            FROM payroll.employee_loan
+            WHERE company_id = $1 AND employee_id = $2
+              AND issue_date <= $3 AND status = 'ACTIVE'
+              AND auto_deduct = TRUE AND balance_minor > 0
+            ORDER BY issue_date, created_at, id
+            FOR UPDATE
+            "#,
+        )
+        .bind(company_id)
+        .bind(employee_id)
+        .bind(period_end)
+        .fetch_all(&mut **tx)
+        .await?;
+
+        // Pending manual repayments reserve part of the balance so payroll
+        // cannot recover the same amount while a cash repayment awaits approval.
+        let mut effective_loans = Vec::with_capacity(loans.len());
+        for (loan_id, balance, installment) in &loans {
+            let pending: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'PENDING'",
+            )
+            .bind(company_id)
+            .bind(loan_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            let effective_balance = balance.checked_sub(pending)
+                .ok_or_else(|| AppError::Conflict("pending employee loan repayments exceed balance".into()))?;
+            if effective_balance < 0 {
+                return Err(AppError::Conflict("pending employee loan repayments exceed balance".into()));
+            }
+            effective_loans.push((*loan_id, effective_balance, *installment));
+        }
+
+        let plan = plan_employee_loan_recovery(&effective_loans, available)?;
+        let mut line_recovered = 0i64;
+        for (loan_id, allocation, _new_effective_balance) in plan {
+            let actual_balance = loans.iter()
+                .find(|(id, _, _)| *id == loan_id)
+                .map(|(_, balance, _)| *balance)
+                .ok_or_else(|| AppError::Validation("loan disappeared from FIFO plan".into()))?;
+            let new_balance = actual_balance.checked_sub(allocation)
+                .ok_or_else(|| AppError::Validation("employee loan balance overflow".into()))?;
+            if new_balance < 0 {
+                return Err(AppError::Conflict("employee loan recovery exceeds current balance".into()));
+            }
+            let new_status = if new_balance == 0 { "PAID" } else { "ACTIVE" };
+            sqlx::query(
+                "UPDATE payroll.employee_loan SET balance_minor = $3, status = $4, version = version + 1 WHERE company_id = $1 AND id = $2",
+            )
+            .bind(company_id)
+            .bind(loan_id)
+            .bind(new_balance)
+            .bind(new_status)
+            .execute(&mut **tx)
+            .await?;
+            sqlx::query(
+                r#"
+                INSERT INTO payroll.employee_loan_allocation
+                    (company_id, employee_loan_id, payroll_run_id, payroll_line_id, amount_minor)
+                VALUES ($1, $2, $3, $4, $5)
+                "#,
+            )
+            .bind(company_id)
+            .bind(loan_id)
+            .bind(run_id)
+            .bind(line_id)
+            .bind(allocation)
+            .execute(&mut **tx)
+            .await?;
+            line_recovered = line_recovered.checked_add(allocation)
+                .ok_or_else(|| AppError::Validation("payroll loan total overflow".into()))?;
+        }
+
+        if line_recovered > 0 {
+            let loan_offset = existing_loan_offset.checked_add(line_recovered)
+                .ok_or_else(|| AppError::Validation("payroll loan offset overflow".into()))?;
+            let net = gross.checked_sub(advance_offset)
+                .and_then(|value| value.checked_sub(loan_offset))
+                .ok_or_else(|| AppError::Validation("payroll net overflow".into()))?;
+            if net < 0 {
+                return Err(AppError::Validation("loan recovery exceeds employee net pay".into()));
+            }
+            sqlx::query(
+                "UPDATE payroll.payroll_line SET loan_offset_minor = $2, net_payable_minor = $3, net_minor = $3 WHERE id = $1",
+            )
+            .bind(line_id)
+            .bind(loan_offset)
+            .bind(net)
+            .execute(&mut **tx)
+            .await?;
+            total_recovered = total_recovered.checked_add(line_recovered)
+                .ok_or_else(|| AppError::Validation("payroll loan total overflow".into()))?;
+        }
+    }
+    Ok(total_recovered)
+}
+
+async fn reverse_employee_loan_allocations(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    run_id: Uuid,
+) -> AppResult<()> {
+    let allocations = sqlx::query_as::<_, (Uuid, Uuid)>(
+        r#"
+        SELECT id, employee_loan_id
+        FROM payroll.employee_loan_allocation
+        WHERE company_id = $1 AND payroll_run_id = $2 AND status = 'ACTIVE'
+        ORDER BY employee_loan_id, id
+        FOR UPDATE
+        "#,
+    )
+    .bind(company_id)
+    .bind(run_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut affected_loans = std::collections::BTreeSet::new();
+    for (allocation_id, loan_id) in allocations {
+        sqlx::query(
+            "UPDATE payroll.employee_loan_allocation SET status = 'REVERSED', reversed_at = now() WHERE id = $1",
+        )
+        .bind(allocation_id)
+        .execute(&mut **tx)
+        .await?;
+        affected_loans.insert(loan_id);
+    }
+    for loan_id in affected_loans {
+        recompute_employee_loan_balance(tx, company_id, loan_id).await?;
+    }
+    Ok(())
+}
+
 pub async fn approve_payroll_run(
     State(state): State<AppState>,
     user: CurrentUser,
