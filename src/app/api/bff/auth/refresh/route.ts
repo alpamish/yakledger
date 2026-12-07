@@ -100,13 +100,14 @@ export async function POST(request: NextRequest) {
       if (me.legacy_user_id && me.role_code) {
         const legacyUser = await db.user.findUnique({
           where: { id: me.legacy_user_id },
-          select: { id: true, email: true, name: true, role: true },
+          select: { id: true, email: true, name: true, role: true, status: true, authVersion: true },
         });
-        if (legacyUser && legacyUser.role === me.role_code) {
+        if (legacyUser && legacyUser.status === "ACTIVE" && legacyUser.role === me.role_code) {
           legacyToken = generateToken({
             userId: legacyUser.id,
             email: legacyUser.email,
             role: legacyUser.role,
+            tokenVersion: legacyUser.authVersion,
           });
           legacyCompatibility = true;
         }
