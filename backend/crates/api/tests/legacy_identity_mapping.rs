@@ -65,6 +65,7 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
     let company_b = company(&pool).await;
     let admin = user(&pool, company_a, true).await;
     let target = user(&pool, company_a, false).await;
+    let other_company_admin = user(&pool, company_b, true).await;
     let other_company_target = user(&pool, company_b, false).await;
     let state = State(AppState { pool: pool.clone(), config: Config::default() });
     let legacy_id = format!("legacy-cuid-{}", Uuid::now_v7().simple());
@@ -98,12 +99,13 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
     assert_eq!(listed.0.len(), 1);
     assert_eq!(listed.0[0].legacy_user_id, legacy_id);
 
+    let duplicate_target = user(&pool, company_a, false).await;
     let duplicate = create_legacy_identity_mapping(
         state.clone(),
         actor(admin, company_a, true),
         Json(CreateLegacyIdentityMapping {
             legacy_user_id: legacy_id.clone(),
-            rust_user_id: user(&pool, company_a, false).await,
+            rust_user_id: duplicate_target,
         }),
     ).await;
     assert!(matches!(duplicate, Err(AppError::Conflict(_))));
@@ -130,14 +132,16 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
 
     let other_company_list = list_legacy_identity_mappings(
         state,
-        actor(other_company_target, company_b, true),
+        actor(other_company_admin, company_b, true),
     ).await.expect("other company mapping list");
     assert!(other_company_list.0.is_empty());
 
+    sqlx::query("DELETE FROM core.legacy_identity_map WHERE company_id = ANY($1)")
+        .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup identity mappings");
     sqlx::query("DELETE FROM core.audit_event WHERE company_id = ANY($1)")
         .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup audit");
     sqlx::query("DELETE FROM core.app_user WHERE id = ANY($1)")
-        .bind(vec![admin, target, other_company_target]).execute(&pool).await.expect("cleanup users");
+        .bind(vec![admin, target, other_company_admin, other_company_target, duplicate_target]).execute(&pool).await.expect("cleanup users");
     sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
         .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup companies");
 }
