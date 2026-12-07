@@ -1,7 +1,7 @@
 //! Route registry: mounts all feature route modules under /api/v1.
 
 use axum::{
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post, put},
     Router,
 };
 
@@ -40,6 +40,10 @@ pub fn router() -> Router<AppState> {
             get(auth::list_legacy_identity_mappings).post(auth::create_legacy_identity_mapping),
         )
         .route("/admin/users", get(auth::list_company_users).post(auth::create_company_user))
+        .route(
+            "/admin/legacy-users/{legacy_user_id}/permissions",
+            put(auth::set_legacy_user_permission).delete(auth::clear_legacy_user_permission),
+        )
         // Company
         .route("/company", get(company::get_company))
         // Projects and dimensions
