@@ -417,7 +417,11 @@ pub async fn create_employee_advance(
         .fetch_optional(&mut *tx)
         .await?
         {
-            if existing.employee_id != payload.employee_id || existing.amount_minor != payload.amount_minor {
+            if existing.employee_id != payload.employee_id
+                || existing.amount_minor != payload.amount_minor
+                || existing.advance_date != date
+                || existing.wallet_id != payload.wallet_id
+            {
                 return Err(AppError::Conflict("idempotency key was already used for a different employee advance".into()));
             }
             tx.commit().await?;
