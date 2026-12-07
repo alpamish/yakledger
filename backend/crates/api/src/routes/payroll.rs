@@ -863,7 +863,7 @@ pub async fn create_employee_loan(
             let requested_cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
             if existing.employee_id != payload.employee_id
                 || existing.principal_minor != payload.principal_minor
-                || existing.issue_date != issue_date
+                || payload.issue_date.is_some_and(|requested| existing.issue_date != requested)
                 || existing.due_date != payload.due_date
                 || existing.monthly_installment_minor != payload.monthly_installment_minor
                 || existing.auto_deduct != payload.auto_deduct.unwrap_or(true)
@@ -1007,7 +1007,7 @@ pub async fn create_employee_loan(
         .bind(cost_center_id)
         .bind(format!("Employee loan {loan_no}"))
         .bind(loan_id)
-        .bind(payload.idempotency_key.as_ref().map(|key| format!("{key}:wallet")))
+        .bind(payload.idempotency_key.as_ref().map(|key| format!("employee-loan:{key}:wallet")))
         .bind(user.0.user_id)
         .execute(&mut *tx)
         .await?;
@@ -1171,11 +1171,22 @@ pub async fn create_employee_loan_repayment(
         .fetch_optional(&mut *tx)
         .await?
         {
+            let existing_cash_code = if existing.wallet_id.is_none() {
+                Some(sqlx::query_scalar::<_, String>(
+                    "SELECT code FROM accounting.account WHERE company_id = $1 AND id = $2",
+                )
+                .bind(user.0.company_id)
+                .bind(existing.cash_account_id)
+                .fetch_one(&mut *tx)
+                .await?)
+            } else { None };
+            let requested_cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
             if existing.employee_loan_id != loan_id
                 || existing.amount_minor != payload.amount_minor
-                || existing.repayment_date != repayment_date
+                || payload.repayment_date.is_some_and(|requested| existing.repayment_date != requested)
                 || existing.wallet_id != payload.wallet_id
                 || existing.reference != payload.reference
+                || existing_cash_code.as_deref().is_some_and(|code| code != requested_cash_code)
             {
                 return Err(AppError::Conflict("idempotency key was already used for a different loan repayment".into()));
             }
@@ -1319,7 +1330,7 @@ pub async fn create_employee_loan_repayment(
         .bind(dims.1)
         .bind(description)
         .bind(repayment_id)
-        .bind(payload.idempotency_key.as_ref().map(|key| format!("{key}:wallet")))
+        .bind(payload.idempotency_key.as_ref().map(|key| format!("employee-loan-repayment:{key}:wallet")))
         .bind(user.0.user_id)
         .execute(&mut *tx)
         .await?;
