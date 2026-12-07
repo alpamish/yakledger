@@ -69,19 +69,21 @@ case "$MANIFEST_REAL" in
 esac
 
 # Validate manifest type, filename, byte size, and SHA-256 before creating a DB.
-python3 - "$BACKUP_FILE" "$MANIFEST_FILE" <<'PY'
+python3 - "$BACKUP_FILE" "$MANIFEST_FILE" "$PGDATABASE" <<'PY'
 import hashlib
 import json
 import os
 import sys
 
-backup_path, manifest_path = sys.argv[1:3]
+backup_path, manifest_path, expected_database = sys.argv[1:4]
 with open(manifest_path, encoding="utf-8") as f:
     manifest = json.load(f)
 if manifest.get("kind") != "postgres" or manifest.get("format") != "postgresql-custom":
     raise SystemExit("ERROR: manifest is not a PostgreSQL custom-format backup")
 if manifest.get("file") != os.path.basename(backup_path):
     raise SystemExit("ERROR: manifest filename does not match backup")
+if manifest.get("database") != expected_database:
+    raise SystemExit("ERROR: backup manifest database does not match the configured source database")
 if manifest.get("size_bytes") != os.path.getsize(backup_path):
     raise SystemExit("ERROR: backup size does not match manifest")
 digest = hashlib.sha256()
