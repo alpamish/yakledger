@@ -372,7 +372,7 @@ export interface ContractSummaryRow {
   retentionBalance: number;
   advanceRecovered: number;
   paidAmount: number;
-  /** approvedNet − advanceRecovered − paidAmount (the claim engine's formula). */
+  /** Raw per-contract amount: approvedNet − advanceRecovered − paidAmount. The AFN 1,000 rule is applied across all contracts per contractor in receivableAdjustments. */
   outstanding: number;
   // Recurring payment schedule (MONTHLY/ANNUAL contracts; empty for one-off).
   /** Contract's payment cadence. */
