@@ -94,3 +94,51 @@ The Rust route registry exposes accounting, projects, expenses, journals, paymen
 ## Checkpoint boundary
 
 This is an audit finding, not a completed fix. The permission model is a security policy boundary, so implementation must preserve least privilege and must not invent broad permission equivalences. Phase 1B remains open. Phase 1B.5 project-scope enforcement and Phase 1B.6 refresh rotation have separate closure evidence.
+
+
+
+## Implementation update — 2026-12-07
+
+The original mismatch is now addressed in the Phase 1B branch.
+
+### Shared canonical source
+
+- Added `shared/permission-catalog.json` with **139 permission definitions**, role defaults, labels, and transitive dependencies.
+- `src/lib/permission-catalog.ts` now imports that shared file.
+- Rust bootstrap reads the same JSON using `include_str!`.
+- PostgreSQL migration `0021_canonical_permission_catalog.sql` seeds the canonical permission rows and company-scoped role defaults. Existing custom role grants are preserved; the migration adds missing defaults and does not delete existing grants.
+- The Prisma permission seed script consumes the same shared catalogue.
+
+### Rust route guard reconciliation
+
+- Replaced broad Rust `*:manage` checks with action-specific canonical permissions across accounting, assets, claims, contractors, expenses, inventory, payments, payroll, procurement, projects, suppliers, and wallets.
+- The Rust unit test enumerates the **65 distinct permission codes** currently used by route guards and verifies every code exists in the shared catalogue.
+- Least-privilege tests verify that the default USER role does not receive claim creation/approval/reversal, expense reversal, or wallet reversal; manager privileges are explicitly granted by the shared role definition.
+
+### Per-user overrides
+
+- Explicit legacy identity linking now requires the Rust role to match the Prisma role exactly and requires matching super-admin semantics.
+- During identity linking, existing Prisma per-user GRANT/DENY overrides are copied to `core.user_permission_override` in the same PostgreSQL transaction as the identity mapping.
+- Subsequent Prisma permission changes for mapped users are dual-written to Rust. Rust authorization checks `users:managePermissions`; the Next.js compatibility mirror is compensated if its write fails after a successful Rust update.
+- Unmapped legacy users remain in the legacy permission store until they are explicitly linked. Their overrides are copied at link time.
+
+### User provisioning
+
+- Rust/PostgreSQL is now the authority for new company users. SQLite-only registration and legacy user creation are disabled.
+- The admin user page now lists and creates users through Rust endpoints and supports assigning project memberships during creation.
+- Non-super-admin user creation requires `users:create`; the assigned role cannot contain permissions the actor does not hold. Project assignments must be within the actor's project scope, and non-super-admins can assign only VIEWER project membership.
+- User editing/deletion are intentionally disabled in the legacy Prisma routes until equivalent Rust lifecycle endpoints are implemented. The admin page hides those actions rather than mutating only one identity store.
+
+### Validation
+
+- Rust CI: [run 47761811054](https://github.com/alpamish/yakledger/actions/runs/47761811054) — workspace compilation, PostgreSQL migrations, and full Rust workspace/integration tests passed.
+- Frontend CI: [run 47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279) — application and test typechecks plus the full Vitest suite passed.
+
+### Remaining limitations
+
+- The legacy identity mapping operation is available through a super-admin-protected API; a dedicated UI workflow for linking existing accounts is still pending.
+- Rust user edit/delete lifecycle endpoints are not yet implemented. Their legacy Prisma-only equivalents return HTTP 410.
+- New Rust-only users intentionally receive no legacy JWT. They can use migrated Rust endpoints; legacy Next.js endpoints remain unavailable until a matching existing Prisma identity is explicitly linked.
+- Production deployment and existing SQLite permission seeding have not been performed. Before rollout, apply SQLx migrations and run `bun prisma/seed-permissions.ts` against the configured Prisma database.
+
+The permission vocabulary and default role grants are reconciled in code and CI. Phase 1B remains open for the remaining user lifecycle, route-coverage, deployment, and security checkpoints.
