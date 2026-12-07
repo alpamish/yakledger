@@ -168,6 +168,131 @@ pub async fn list_company_users(
     Ok(Json(users))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ClearLegacyPermissionOverride {
+    pub permission_code: String,
+}
+
+/// Set a canonical GRANT/DENY override for an already mapped legacy principal.
+/// The caller must hold users:managePermissions in the canonical Rust store.
+pub async fn set_legacy_user_permission(
+    State(state): State<AppState>,
+    actor: crate::auth_ext::CurrentUser,
+    Path(legacy_user_id): Path<String>,
+    Json(payload): Json<LegacyPermissionOverride>,
+) -> AppResult<StatusCode> {
+    crate::auth_ext::require(&actor.0, "users:managePermissions")?;
+    let permission_code = payload.permission_code.trim();
+    if permission_code.is_empty() || permission_code.len() > 128 {
+        return Err(AppError::Validation("permission_code must contain 1 to 128 characters".to_string()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let target_user_id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT rust_user_id FROM core.legacy_identity_map WHERE legacy_user_id = $1 AND company_id = $2",
+    )
+    .bind(&legacy_user_id)
+    .bind(actor.0.company_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let target_user_id = target_user_id
+        .ok_or_else(|| AppError::NotFound("mapped legacy user".to_string()))?;
+
+    let permission_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM core.permission WHERE code = $1)",
+    )
+    .bind(permission_code)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !permission_exists {
+        return Err(AppError::Validation("permission_code is not in the canonical catalogue".to_string()));
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.user_permission_override (user_id, permission_code, effect)
+        VALUES ($1, $2, CASE WHEN $3 THEN 'GRANT' ELSE 'DENY' END)
+        ON CONFLICT (user_id, permission_code)
+        DO UPDATE SET effect = EXCLUDED.effect
+        "#,
+    )
+    .bind(target_user_id)
+    .bind(permission_code)
+    .bind(payload.granted)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, after)
+        VALUES ($1, $2, 'PERMISSION_OVERRIDE_SET', 'USER_PERMISSION_OVERRIDE', $3,
+                jsonb_build_object('permission_code', $4, 'effect', CASE WHEN $5 THEN 'GRANT' ELSE 'DENY' END))
+        "#,
+    )
+    .bind(actor.0.company_id)
+    .bind(actor.0.user_id)
+    .bind(target_user_id)
+    .bind(permission_code)
+    .bind(payload.granted)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Remove a direct override so the user inherits the canonical role default.
+pub async fn clear_legacy_user_permission(
+    State(state): State<AppState>,
+    actor: crate::auth_ext::CurrentUser,
+    Path(legacy_user_id): Path<String>,
+    Json(payload): Json<ClearLegacyPermissionOverride>,
+) -> AppResult<StatusCode> {
+    crate::auth_ext::require(&actor.0, "users:managePermissions")?;
+    let permission_code = payload.permission_code.trim();
+    if permission_code.is_empty() || permission_code.len() > 128 {
+        return Err(AppError::Validation("permission_code must contain 1 to 128 characters".to_string()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let target_user_id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT rust_user_id FROM core.legacy_identity_map WHERE legacy_user_id = $1 AND company_id = $2",
+    )
+    .bind(&legacy_user_id)
+    .bind(actor.0.company_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let target_user_id = target_user_id
+        .ok_or_else(|| AppError::NotFound("mapped legacy user".to_string()))?;
+
+    sqlx::query(
+        "DELETE FROM core.user_permission_override WHERE user_id = $1 AND permission_code = $2",
+    )
+    .bind(target_user_id)
+    .bind(permission_code)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, after)
+        VALUES ($1, $2, 'PERMISSION_OVERRIDE_CLEARED', 'USER_PERMISSION_OVERRIDE', $3,
+                jsonb_build_object('permission_code', $4, 'effect', 'INHERIT'))
+        "#,
+    )
+    .bind(actor.0.company_id)
+    .bind(actor.0.user_id)
+    .bind(target_user_id)
+    .bind(permission_code)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Create a tenant user through the canonical Rust identity store.
 /// Provisioning is restricted to company super administrators; ADMIN and
 /// super-admin grants cannot be assigned through this endpoint.
