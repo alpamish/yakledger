@@ -356,7 +356,7 @@ pub async fn create_warehouse(
     user: CurrentUser,
     Json(payload): Json<CreateWarehouse>,
 ) -> AppResult<(StatusCode, Json<Warehouse>)> {
-    require(&user.0, "inventory:manage")?;
+    require(&user.0, "inventory:create")?;
 
     require_company_wide_project_scope(&user.0)?;
     let mut tx = state.pool.begin().await?;
@@ -394,7 +394,7 @@ pub async fn create_item(
     user: CurrentUser,
     Json(payload): Json<CreateItem>,
 ) -> AppResult<(StatusCode, Json<Item>)> {
-    require(&user.0, "inventory:manage")?;
+    require(&user.0, "inventory:create")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.name.trim().is_empty() {
@@ -481,7 +481,7 @@ pub async fn update_item(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateItem>,
 ) -> AppResult<Json<Item>> {
-    require(&user.0, "inventory:manage")?;
+    require(&user.0, "inventory:edit")?;
 
     require_company_wide_project_scope(&user.0)?;
     let item = sqlx::query_as::<_, Item>(&format!(
@@ -603,7 +603,7 @@ pub async fn issue_stock(
     user: CurrentUser,
     Json(payload): Json<IssueStock>,
 ) -> AppResult<(StatusCode, Json<StockMove>)> {
-    require(&user.0, "inventory:manage")?;
+    require(&user.0, "inventory:issue")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.quantity <= Decimal::ZERO {
@@ -758,7 +758,7 @@ pub async fn adjust_stock(
     user: CurrentUser,
     Json(payload): Json<AdjustStock>,
 ) -> AppResult<(StatusCode, Json<StockMove>)> {
-    require(&user.0, "inventory:manage")?;
+    require(&user.0, "inventory:adjust")?;
 
     require_company_wide_project_scope(&user.0)?;
     if payload.quantity <= Decimal::ZERO {
