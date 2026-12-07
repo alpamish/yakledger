@@ -4718,6 +4718,7 @@ mod attendance_payroll_policy_tests {
         let project = Uuid::now_v7();
         let employee = Uuid::now_v7();
         let cash = Uuid::now_v7();
+        let loan_receivable_account = Uuid::now_v7();
         let journal = Uuid::now_v7();
         let loan = Uuid::now_v7();
         let runs = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
@@ -4736,6 +4737,8 @@ mod attendance_payroll_policy_tests {
             .bind(employee).bind(company).bind(format!("LE-{suffix}")).bind(project).execute(&mut *tx).await.expect("employee");
         sqlx::query("INSERT INTO accounting.account (id, company_id, code, name, root_type, account_type, normal_balance) VALUES ($1,$2,$3,'Cash','ASSET','CASH','DEBIT')")
             .bind(cash).bind(company).bind(format!("CASH-{suffix}")).execute(&mut *tx).await.expect("cash account");
+        sqlx::query("INSERT INTO accounting.account (id, company_id, code, name, root_type, account_type, normal_balance) VALUES ($1,$2,$3,'Employee Loan Receivable','ASSET','RECEIVABLE','DEBIT')")
+            .bind(loan_receivable_account).bind(company).bind(format!("LOAN-REC-{suffix}")).execute(&mut *tx).await.expect("loan receivable account");
 
         let fiscal_year = Uuid::now_v7();
         let period = Uuid::now_v7();
@@ -4748,6 +4751,11 @@ mod attendance_payroll_policy_tests {
         )
             .bind(journal).bind(company).bind(format!("J-{suffix}")).bind(start).bind(period).bind(actor)
             .execute(&mut *tx).await.expect("balanced posted journal");
+        sqlx::query(
+            "INSERT INTO accounting.journal_line (journal_id, line_no, account_id, debit_minor, credit_minor, project_id, currency) VALUES ($1,1,$2,10000,0,$3,'AFN'),($1,2,$4,0,10000,$3,'AFN')",
+        )
+            .bind(journal).bind(loan_receivable_account).bind(project).bind(cash)
+            .execute(&mut *tx).await.expect("balanced loan journal lines");
 
         for (index, run) in runs.iter().enumerate() {
             sqlx::query(
