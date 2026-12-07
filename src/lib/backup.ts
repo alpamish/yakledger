@@ -108,11 +108,13 @@ export function retention(): {
     const parsed = Number(value);
     return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
   };
-  return {
-    daily: positiveInteger(process.env.BACKUP_RETENTION_DAILY, 7),
-    weekly: positiveInteger(process.env.BACKUP_RETENTION_WEEKLY, 4),
-    monthly: positiveInteger(process.env.BACKUP_RETENTION_MONTHLY, 6),
-  };
+  const daily = positiveInteger(process.env.BACKUP_RETENTION_DAILY, 7);
+  const weekly = positiveInteger(process.env.BACKUP_RETENTION_WEEKLY, 4);
+  const monthly = positiveInteger(process.env.BACKUP_RETENTION_MONTHLY, 6);
+  // Never allow configuration to rotate away every recoverable snapshot.
+  return daily + weekly + monthly === 0
+    ? { daily: 1, weekly: 0, monthly: 0 }
+    : { daily, weekly, monthly };
 }
 
 /**
