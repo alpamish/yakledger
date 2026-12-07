@@ -82,6 +82,9 @@ export async function POST(request: NextRequest) {
       ? await db.user.findUnique({
           where: { id: rustBody.legacy_user_id },
           select: { id: true, email: true, name: true, role: true, status: true, authVersion: true },
+        }).catch((error) => {
+          console.error("Legacy compatibility lookup failed during Rust login", error);
+          return null;
         })
       : null;
 
