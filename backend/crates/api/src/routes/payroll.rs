@@ -2519,6 +2519,201 @@ mod attendance_payroll_policy_tests {
     use yl_core::errors::AppError;
 
     #[tokio::test]
+    async fn posted_payroll_accrual_keeps_expense_payable_and_advance_offsets_per_project() {
+        use super::{build_payroll_accrual_journal_lines, PayrollLine};
+        use sqlx::PgPool;
+        use uuid::Uuid;
+        use yl_domain::{Currency, JournalCommand, JournalType};
+
+        let url = std::env::var("YL_TEST_DATABASE_URL")
+            .expect("Rust CI must provide an isolated PostgreSQL database");
+        let pool = PgPool::connect(&url).await.expect("connect test database");
+        let company_id = Uuid::now_v7();
+        let actor_id = Uuid::now_v7();
+        let project_a = Uuid::now_v7();
+        let project_b = Uuid::now_v7();
+        let employee_a = Uuid::now_v7();
+        let employee_b = Uuid::now_v7();
+        let suffix = company_id.simple().to_string();
+
+        let mut tx = pool.begin().await.expect("begin journal fixture");
+        sqlx::query("INSERT INTO core.company (id, code, name) VALUES ($1, $2, 'Payroll Dimension Test')")
+            .bind(company_id)
+            .bind(format!("DIM-{suffix}"))
+            .execute(&mut *tx)
+            .await
+            .expect("insert company");
+        sqlx::query("INSERT INTO core.app_user (id, company_id, email, password_hash, full_name) VALUES ($1, $2, $3, 'test-hash', 'Payroll Tester')")
+            .bind(actor_id)
+            .bind(company_id)
+            .bind(format!("payroll-{suffix}@test.local"))
+            .execute(&mut *tx)
+            .await
+            .expect("insert actor");
+        for (project_id, code, name) in [
+            (project_a, format!("A-{suffix}"), "Project A"),
+            (project_b, format!("B-{suffix}"), "Project B"),
+        ] {
+            sqlx::query("INSERT INTO projects.project (id, company_id, code, name, currency) VALUES ($1, $2, $3, $4, 'AFN')")
+                .bind(project_id)
+                .bind(company_id)
+                .bind(code)
+                .bind(name)
+                .execute(&mut *tx)
+                .await
+                .expect("insert project");
+        }
+
+        let cash_id = Uuid::now_v7();
+        let ar_id = Uuid::now_v7();
+        let ap_id = Uuid::now_v7();
+        let expense_id = Uuid::now_v7();
+        let salary_payable_id = Uuid::now_v7();
+        let employee_advance_id = Uuid::now_v7();
+        let retained_id = Uuid::now_v7();
+        let accounts = [
+            (cash_id, "CASH", "Cash", "ASSET", "CASH", "DEBIT"),
+            (ar_id, "AR", "Receivable", "ASSET", "RECEIVABLE", "DEBIT"),
+            (ap_id, "AP", "Payable", "LIABILITY", "PAYABLE", "CREDIT"),
+            (expense_id, "SAL-EXP", "Salary Expense", "EXPENSE", "EXPENSE", "DEBIT"),
+            (salary_payable_id, "SAL-PAY", "Salary Payable", "LIABILITY", "PAYABLE", "CREDIT"),
+            (employee_advance_id, "EMP-ADV", "Employee Advance", "ASSET", "GENERAL", "DEBIT"),
+            (retained_id, "RETAINED", "Retained Earnings", "EQUITY", "GENERAL", "CREDIT"),
+        ];
+        for (id, code, name, root, account_type, normal) in accounts {
+            sqlx::query("INSERT INTO accounting.account (id, company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+                .bind(id)
+                .bind(company_id)
+                .bind(format!("{code}-{suffix}"))
+                .bind(name)
+                .bind(root)
+                .bind(account_type)
+                .bind(normal)
+                .execute(&mut *tx)
+                .await
+                .expect("insert chart account");
+        }
+        sqlx::query(
+            r#"
+            INSERT INTO accounting.company_account_default
+                (company_id, cash_account_id, ar_account_id, ap_account_id,
+                 salary_expense_account_id, salary_payable_account_id,
+                 employee_advance_account_id, retained_earnings_account_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            "#,
+        )
+        .bind(company_id)
+        .bind(cash_id)
+        .bind(ar_id)
+        .bind(ap_id)
+        .bind(expense_id)
+        .bind(salary_payable_id)
+        .bind(employee_advance_id)
+        .bind(retained_id)
+        .execute(&mut *tx)
+        .await
+        .expect("insert account defaults");
+
+        let fiscal_year_id = Uuid::now_v7();
+        sqlx::query("INSERT INTO accounting.fiscal_year (id, company_id, code, start_date, end_date) VALUES ($1, $2, $3, DATE '2026-01-01', DATE '2026-12-31')")
+            .bind(fiscal_year_id)
+            .bind(company_id)
+            .bind(format!("FY-{suffix}"))
+            .execute(&mut *tx)
+            .await
+            .expect("insert fiscal year");
+        sqlx::query("INSERT INTO accounting.accounting_period (company_id, fiscal_year_id, period_no, start_date, end_date, status) VALUES ($1, $2, 1, DATE '2026-01-01', DATE '2026-12-31', 'OPEN')")
+            .bind(company_id)
+            .bind(fiscal_year_id)
+            .execute(&mut *tx)
+            .await
+            .expect("insert accounting period");
+
+        for (employee_id, project_id, code, name) in [
+            (employee_a, project_a, "EMP-A", "Employee A"),
+            (employee_b, project_b, "EMP-B", "Employee B"),
+        ] {
+            sqlx::query("INSERT INTO payroll.employee (id, company_id, code, full_name, salary_minor, currency, project_id, status) VALUES ($1, $2, $3, $4, 25000, 'AFN', $5, 'ACTIVE')")
+                .bind(employee_id)
+                .bind(company_id)
+                .bind(format!("{code}-{suffix}"))
+                .bind(name)
+                .bind(project_id)
+                .execute(&mut *tx)
+                .await
+                .expect("insert employee");
+        }
+
+        let lines = vec![
+            PayrollLine {
+                id: Uuid::now_v7(), run_id: Uuid::now_v7(), employee_id: employee_a,
+                full_name: "Employee A".into(), project_id: Some(project_a), cost_center_id: None,
+                base_salary_minor: 10_000, salary_snapshot_minor: 10_000, work_days: 31,
+                attendance_half_days: 62, allowances_minor: 0, bonuses_minor: 0,
+                deductions_minor: 0, gross_minor: 10_000, advance_offset_minor: 2_000,
+                loan_offset_minor: 0, net_payable_minor: 8_000, net_minor: 8_000,
+                paid_minor: 0, payment_status: "UNPAID".into(),
+            },
+            PayrollLine {
+                id: Uuid::now_v7(), run_id: Uuid::now_v7(), employee_id: employee_b,
+                full_name: "Employee B".into(), project_id: Some(project_b), cost_center_id: None,
+                base_salary_minor: 15_000, salary_snapshot_minor: 15_000, work_days: 31,
+                attendance_half_days: 62, allowances_minor: 0, bonuses_minor: 0,
+                deductions_minor: 0, gross_minor: 15_000, advance_offset_minor: 3_000,
+                loan_offset_minor: 0, net_payable_minor: 12_000, net_minor: 12_000,
+                paid_minor: 0, payment_status: "UNPAID".into(),
+            },
+        ];
+        let journal_lines = build_payroll_accrual_journal_lines(
+            &lines, salary_payable_id, expense_id, "PAY-DIM-TEST"
+        );
+        let command = JournalCommand {
+            company_id,
+            journal_type: JournalType::PayrollAccrual,
+            posting_date: NaiveDate::from_ymd_opt(2026, 6, 30).unwrap(),
+            source_type: "PAYROLL_DIMENSION_TEST".to_string(),
+            source_id: Uuid::now_v7(),
+            reversal_of_id: None,
+            description: "Payroll multi-project dimension test".to_string(),
+            currency: Currency::AFN,
+            lines: journal_lines,
+        };
+        let posted = yl_accounting::posting::post(&mut *tx, actor_id, &command)
+            .await
+            .expect("post multi-project payroll journal");
+
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, i64, i64)>(
+            r#"
+            SELECT project_id, account_id,
+                   COALESCE(SUM(debit_minor), 0)::bigint,
+                   COALESCE(SUM(credit_minor), 0)::bigint
+            FROM accounting.journal_line
+            WHERE journal_id = $1
+            GROUP BY project_id, account_id
+            "#,
+        )
+        .bind(posted.entry.id)
+        .fetch_all(&mut *tx)
+        .await
+        .expect("read posted journal dimensions");
+        let lookup = |project: Uuid, account: Uuid| {
+            rows.iter()
+                .find(|(project_id, account_id, _, _)| *project_id == project && *account_id == account)
+                .map(|(_, _, debit, credit)| (*debit, *credit))
+                .unwrap_or((0, 0))
+        };
+        assert_eq!(lookup(project_a, expense_id), (10_000, 0));
+        assert_eq!(lookup(project_a, salary_payable_id), (2_000, 10_000));
+        assert_eq!(lookup(project_a, employee_advance_id), (0, 2_000));
+        assert_eq!(lookup(project_b, expense_id), (15_000, 0));
+        assert_eq!(lookup(project_b, salary_payable_id), (3_000, 15_000));
+        assert_eq!(lookup(project_b, employee_advance_id), (0, 3_000));
+
+        tx.commit().await.expect("commit posted payroll journal");
+        pool.close().await;
+    }
+
+    #[tokio::test]
     async fn concurrent_payroll_approvals_serialize_fifo_recovery_and_reversal() {
         use super::{allocate_employee_advances_for_run, reverse_employee_advance_allocations};
         use sqlx::PgPool;
