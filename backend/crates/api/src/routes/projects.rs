@@ -383,8 +383,8 @@ pub async fn create_project(
             (company_id, actor_id, action, entity_type, entity_id, after)
         VALUES ($1, $2, 'PROJECT_CREATED', 'PROJECT', $3,
                 jsonb_build_object(
-                    'code', $4, 'name', $5, 'status', $6, 'manager_id', $7,
-                    'contract_value_minor', $8, 'currency', $9, 'default_cost_center_id', $10
+                    'code', $4, 'name', $5, 'status', $6, 'manager_id', to_jsonb($7::uuid),
+                    'contract_value_minor', $8, 'currency', $9, 'default_cost_center_id', to_jsonb($10::uuid)
                 ))
         "#,
     )
@@ -481,14 +481,14 @@ pub async fn update_project(
         VALUES (
             $1, $2, 'PROJECT_UPDATED', 'PROJECT', $3,
             jsonb_build_object(
-                'name', $4, 'status', $5, 'manager_id', $6,
-                'contract_value_minor', $7, 'default_cost_center_id', $8,
-                'start_date', $9, 'end_date', $10, 'description', $11
+                'name', $4, 'status', $5, 'manager_id', to_jsonb($6::uuid),
+                'contract_value_minor', $7, 'default_cost_center_id', to_jsonb($8::uuid),
+                'start_date', to_jsonb($9::date), 'end_date', to_jsonb($10::date), 'description', $11::text
             ),
             jsonb_build_object(
-                'name', $12, 'status', $13, 'manager_id', $14,
-                'contract_value_minor', $15, 'default_cost_center_id', $16,
-                'start_date', $17, 'end_date', $18, 'description', $19
+                'name', $12, 'status', $13, 'manager_id', to_jsonb($14::uuid),
+                'contract_value_minor', $15, 'default_cost_center_id', to_jsonb($16::uuid),
+                'start_date', to_jsonb($17::date), 'end_date', to_jsonb($18::date), 'description', $19::text
             )
         )
         "#,
@@ -620,8 +620,8 @@ pub async fn upsert_project_member(
         VALUES (
             $1, $2, 'PROJECT_MEMBER_UPSERTED', 'PROJECT', $3,
             CASE WHEN $5::text IS NULL THEN NULL
-                 ELSE jsonb_build_object('user_id', $4, 'role', $5) END,
-            jsonb_build_object('user_id', $4, 'role', $6)
+                 ELSE jsonb_build_object('user_id', to_jsonb($4::uuid), 'role', $5::text) END,
+            jsonb_build_object('user_id', to_jsonb($4::uuid), 'role', $6::text)
         )
         "#,
     )
@@ -688,7 +688,7 @@ pub async fn remove_project_member(
         INSERT INTO core.audit_event
             (company_id, actor_id, action, entity_type, entity_id, before, after)
         VALUES ($1, $2, 'PROJECT_MEMBER_REMOVED', 'PROJECT', $3,
-                jsonb_build_object('user_id', $4, 'role', $5), NULL)
+                jsonb_build_object('user_id', to_jsonb($4::uuid), 'role', $5::text), NULL)
         "#,
     )
     .bind(user.0.company_id)
@@ -935,8 +935,8 @@ pub async fn create_budget(
             (company_id, actor_id, action, entity_type, entity_id, after)
         VALUES ($1, $2, 'PROJECT_BUDGET_CREATED', 'PROJECT_BUDGET', $3,
                 jsonb_build_object(
-                    'project_id', $4, 'version_no', $5, 'period_start', $6,
-                    'period_end', $7, 'status', 'DRAFT'
+                    'project_id', to_jsonb($4::uuid), 'version_no', $5::integer,
+                    'period_start', to_jsonb($6::date), 'period_end', to_jsonb($7::date), 'status', 'DRAFT'
                 ))
         "#,
     )
@@ -1041,7 +1041,7 @@ pub async fn approve_budget(
             (company_id, actor_id, action, entity_type, entity_id, before, after)
         VALUES ($1, $2, 'PROJECT_BUDGET_APPROVED', 'PROJECT_BUDGET', $3,
                 jsonb_build_object('status', 'DRAFT', 'version_no', $4,
-                                   'period_start', $5, 'period_end', $6),
+                                   'period_start', to_jsonb($5::date), 'period_end', to_jsonb($6::date)),
                 jsonb_build_object('status', 'APPROVED', 'version_no', $4,
                                    'period_start', $5, 'period_end', $6))
         "#,
