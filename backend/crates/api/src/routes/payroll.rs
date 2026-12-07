@@ -53,6 +53,7 @@ pub struct PayrollRun {
     #[serde(rename = "type")]
     pub run_type: String,
     pub days_per_month: i32,
+    pub attendance_policy_version: i32,
     pub wallet_id: Option<Uuid>,
     pub gross_minor: i64,
     pub advance_offset_minor: i64,
@@ -73,6 +74,7 @@ pub struct PayrollLine {
     pub base_salary_minor: i64,
     pub salary_snapshot_minor: i64,
     pub work_days: i32,
+    pub attendance_half_days: i32,
     pub allowances_minor: i64,
     pub bonuses_minor: i64,
     pub deductions_minor: i64,
@@ -176,6 +178,60 @@ pub struct PayPayroll {
     pub method: Option<String>,
     pub reference: Option<String>,
     pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct AttendanceRecord {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub employee_id: Uuid,
+    pub attendance_date: NaiveDate,
+    pub status: String,
+    pub notes: Option<String>,
+    pub approval_status: String,
+    pub policy_version: i32,
+    pub paid_half_days: i16,
+    pub created_by: Option<Uuid>,
+    pub approved_by: Option<Uuid>,
+    pub approved_at: Option<chrono::DateTime<Utc>>,
+    pub approval_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateAttendanceRecord {
+    pub employee_id: Uuid,
+    pub attendance_date: NaiveDate,
+    pub status: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AttendanceListQuery {
+    pub employee_id: Option<Uuid>,
+    pub period_start: Option<NaiveDate>,
+    pub period_end: Option<NaiveDate>,
+    pub approval_status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AttendanceApproval {
+    pub note: Option<String>,
+}
+
+
+const ATTENDANCE_POLICY_VERSION: i32 = 1;
+const ATTENDANCE_HALF_DAY_UNITS: i32 = 2;
+
+fn prorated_salary_minor(salary_minor: i64, attendance_half_days: i32, days_per_month: i32) -> AppResult<i64> {
+    if salary_minor < 0 || attendance_half_days < 0 || days_per_month <= 0 {
+        return Err(AppError::Validation("invalid payroll proration inputs".into()));
+    }
+    let denominator = (days_per_month as i128) * (ATTENDANCE_HALF_DAY_UNITS as i128);
+    let numerator = (salary_minor as i128) * (attendance_half_days as i128);
+    let rounded = numerator.checked_add(denominator / 2)
+        .ok_or_else(|| AppError::Validation("payroll proration overflow".into()))?
+        / denominator;
+    i64::try_from(rounded).map_err(|_| AppError::Validation("payroll proration exceeds supported range".into()))
 }
 
 // ── Employee handlers ───────────────────────────────────────────────────────
@@ -328,8 +384,8 @@ pub async fn create_payroll_run(
     };
     let days_per_month = match payload.days_per_month {
         Some(28) => 28,
-        Some(30) | None => 30,
-        Some(_) => return Err(AppError::Validation("days_per_month must be 28 or 30".into())),
+        Some(30) => 30, Some(31) | None => 31,
+        Some(_) => return Err(AppError::Validation("days_per_month must be 28, 30 or 31".into())),
     };
 
     let mut tx = state.pool.begin().await?;
@@ -461,8 +517,8 @@ pub async fn generate_payroll_run(
     };
     let days_per_month = match payload.days_per_month {
         Some(28) => 28i32,
-        Some(30) | None => 30i32,
-        Some(_) => return Err(AppError::Validation("days_per_month must be 28 or 30".into())),
+        Some(30) => 30i32, Some(31) | None => 31i32,
+        Some(_) => return Err(AppError::Validation("days_per_month must be 28, 30 or 31".into())),
     };
 
     let period_days = (payload.period_end - payload.period_start).num_days() + 1;
@@ -672,7 +728,7 @@ pub async fn generate_payroll_run(
         r#"
         SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
                pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
-               pl.work_days, pl.allowances_minor, pl.bonuses_minor,
+               pl.work_days, pl.attendance_half_days, pl.allowances_minor, pl.bonuses_minor,
                pl.deductions_minor, pl.gross_minor, pl.advance_offset_minor,
                pl.loan_offset_minor, pl.net_payable_minor, pl.net_minor,
                pl.paid_minor, pl.payment_status
@@ -805,7 +861,7 @@ pub async fn patch_payroll_line(
         r#"
         SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
                pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
-               pl.work_days, pl.allowances_minor, pl.bonuses_minor,
+               pl.work_days, pl.attendance_half_days, pl.allowances_minor, pl.bonuses_minor,
                pl.deductions_minor, pl.gross_minor, pl.advance_offset_minor,
                pl.loan_offset_minor, pl.net_payable_minor, pl.net_minor,
                pl.paid_minor, pl.payment_status
@@ -889,7 +945,7 @@ pub async fn patch_payroll_line(
         r#"
         SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
                pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
-               pl.work_days, pl.allowances_minor, pl.bonuses_minor,
+               pl.work_days, pl.attendance_half_days, pl.allowances_minor, pl.bonuses_minor,
                pl.deductions_minor, pl.gross_minor, pl.advance_offset_minor,
                pl.loan_offset_minor, pl.net_payable_minor, pl.net_minor,
                pl.paid_minor, pl.payment_status
@@ -951,7 +1007,7 @@ pub async fn get_payroll_run(
         r#"
         SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
                pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
-               pl.work_days, pl.allowances_minor, pl.bonuses_minor,
+               pl.work_days, pl.attendance_half_days, pl.allowances_minor, pl.bonuses_minor,
                pl.deductions_minor, pl.gross_minor, pl.advance_offset_minor,
                pl.loan_offset_minor, pl.net_payable_minor, pl.net_minor,
                pl.paid_minor, pl.payment_status
@@ -1043,7 +1099,7 @@ pub async fn post_payroll_run(
         r#"
         SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
                pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
-               pl.work_days, pl.allowances_minor, pl.bonuses_minor,
+               pl.work_days, pl.attendance_half_days, pl.allowances_minor, pl.bonuses_minor,
                pl.deductions_minor, pl.gross_minor, pl.advance_offset_minor,
                pl.loan_offset_minor, pl.net_payable_minor, pl.net_minor,
                pl.paid_minor, pl.payment_status
@@ -1288,7 +1344,7 @@ pub async fn pay_payroll(
         r#"
         SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
                pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
-               pl.work_days, pl.allowances_minor, pl.bonuses_minor,
+               pl.work_days, pl.attendance_half_days, pl.allowances_minor, pl.bonuses_minor,
                pl.deductions_minor, pl.gross_minor, pl.advance_offset_minor,
                pl.loan_offset_minor, pl.net_payable_minor, pl.net_minor,
                pl.paid_minor, pl.payment_status
@@ -1443,7 +1499,7 @@ pub async fn pay_payroll(
         r#"
         SELECT pl.id, pl.run_id, pl.employee_id, e.full_name, pl.project_id,
                pl.cost_center_id, pl.base_salary_minor, pl.salary_snapshot_minor,
-               pl.work_days, pl.allowances_minor, pl.bonuses_minor,
+               pl.work_days, pl.attendance_half_days, pl.allowances_minor, pl.bonuses_minor,
                pl.deductions_minor, pl.gross_minor, pl.advance_offset_minor,
                pl.loan_offset_minor, pl.net_payable_minor, pl.net_minor,
                pl.paid_minor, pl.payment_status
