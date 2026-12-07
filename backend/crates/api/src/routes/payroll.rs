@@ -222,7 +222,7 @@ pub struct CreateEmployeeAdvance {
     pub idempotency_key: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct CreateEmployeeLoan {
     pub employee_id: Uuid,
     pub issue_date: Option<NaiveDate>,
@@ -237,7 +237,7 @@ pub struct CreateEmployeeLoan {
     pub idempotency_key: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct CreateEmployeeLoanRepayment {
     pub repayment_date: Option<NaiveDate>,
     pub amount_minor: i64,
@@ -4773,7 +4773,7 @@ mod attendance_payroll_policy_tests {
         use super::{
             create_employee_loan, create_employee_loan_repayment, reverse_employee_loan,
             reverse_employee_loan_repayment, CreateEmployeeLoan, CreateEmployeeLoanRepayment,
-            CurrentUser, EmployeeLoan, EmployeeLoanRepayment,
+            CurrentUser,
         };
         use axum::{extract::{Path, State}, http::StatusCode, Json};
         use chrono::NaiveDate;
