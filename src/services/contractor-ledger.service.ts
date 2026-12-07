@@ -9,6 +9,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
+import { adjustContractorReceivable } from "@/lib/contractor-financials";
 
 type DbClient = Prisma.TransactionClient | typeof db;
 
@@ -128,7 +129,9 @@ export async function getStatement(
     page,
     pageSize,
     totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    balance: await recomputeBalance(contractorId),
+    balance: adjustContractorReceivable(await recomputeBalance(contractorId)),
+    rawBalance: await recomputeBalance(contractorId),
+    receivableAdjustment: round2((await recomputeBalance(contractorId)) - adjustContractorReceivable(await recomputeBalance(contractorId))),
   };
 }
 
@@ -181,9 +184,13 @@ export async function getOutstandingByContractor(contractorId: string) {
     status: c.status,
   }));
 
+  const rawTotalOutstanding = round2(rows.reduce((s, r) => s + r.outstanding, 0));
+  const totalOutstanding = adjustContractorReceivable(rawTotalOutstanding);
   return {
     claims: rows,
-    totalOutstanding: round2(rows.reduce((s, r) => s + r.outstanding, 0)),
+    totalOutstanding,
+    rawTotalOutstanding,
+    receivableAdjustment: round2(rawTotalOutstanding - totalOutstanding),
     totalRetention: round2(rows.reduce((s, r) => s + r.retentionAmount, 0)),
   };
 }
@@ -198,7 +205,7 @@ export interface AgingBucket {
 export async function getAging(
   contractorId: string,
   currentDate: Date = new Date()
-): Promise<{ buckets: AgingBucket[]; total: number }> {
+): Promise<{ buckets: AgingBucket[]; total: number; rawTotal: number; receivableAdjustment: number }> {
   const { claims } = await getOutstandingByContractor(contractorId);
 
   const buckets: Record<AgingBucket["bucket"], { amount: number; claimNumbers: string[] }> = {
@@ -220,10 +227,14 @@ export async function getAging(
     buckets[bucket].claimNumbers.push(c.claimNumber);
   }
 
+  const rawTotal = round2(claims.reduce((s, c) => s + c.outstanding, 0));
+  const total = adjustContractorReceivable(rawTotal);
   return {
     buckets: (Object.entries(buckets) as [AgingBucket["bucket"], { amount: number; claimNumbers: string[] }][]).map(
       ([bucket, v]) => ({ bucket, ...v })
     ),
-    total: round2(claims.reduce((s, c) => s + c.outstanding, 0)),
+    total,
+    rawTotal,
+    receivableAdjustment: round2(rawTotal - total),
   };
 }
