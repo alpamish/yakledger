@@ -71,10 +71,12 @@ Before a release:
    location before a production migration. Offsite/encrypted replication is
    not implemented by this repository yet.
 
-Apply SQLx migrations from the backend directory with the release's migration
-binary after the backup gate. Do not run migrations against a production
-database until the operator has confirmed the target URL and maintenance
-window.
+The Rust API applies SQLx migrations during startup. Therefore the
+approved API service start/restart is also the migration execution point.
+Review the exact pending migration files and obtain the backup/maintenance
+window approval before restarting the production service. Do not run a second
+manual migration command unless a separately reviewed operational procedure
+requires it.
 
 ## 5. Native systemd templates
 
