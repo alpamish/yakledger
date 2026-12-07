@@ -76,6 +76,17 @@ chmod 600 "$TEMP_FILE" "$TEMP_MANIFEST"
 mv "$TEMP_FILE" "$BACKUP_FILE"
 mv "$TEMP_MANIFEST" "$MANIFEST_FILE"
 
-echo "== verified backup published ==" >&2
+RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
+if [[ ! "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: BACKUP_RETENTION_DAYS must be a positive integer." >&2
+    exit 1
+fi
+ROTATED=0
+while IFS= read -r -d '' old_backup; do
+    rm -f "$old_backup" "$old_backup.manifest.json"
+    ROTATED=$((ROTATED + 1))
+done < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'yakledger-pg-*.dump' -mtime "+$RETENTION_DAYS" -print0)
+
+echo "== verified backup published (retention=$RETENTION_DAYS days, rotated=$ROTATED) ==" >&2
 ls -lh "$BACKUP_FILE" "$MANIFEST_FILE" >&2
 printf '%s\n' "$BACKUP_FILE"
