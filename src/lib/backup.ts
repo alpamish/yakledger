@@ -337,10 +337,10 @@ export async function createBackup(
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
 
-  const source = getBackupSource(options.liveDbPath ?? resolveDbPath());
   // Keep temporary files on the same filesystem as the destination so final
   // renames are atomic, and use a private unique directory for concurrent runs.
   const tmpDir = mkdtempSync(join(dir, ".yakledger-backup-"));
+  let source: BackupSource | undefined;
   const ts = `${timestamp()}-${randomBytes(4).toString("hex")}`;
   const baseName = `yakledger-${ts}`;
   const partPath = join(tmpDir, `${baseName}.sqlite.part`);
@@ -353,6 +353,7 @@ export async function createBackup(
   const latestManifestTmp = join(tmpDir, "latest.manifest.json.part");
 
   try {
+    source = getBackupSource(options.liveDbPath ?? resolveDbPath());
     // 1. Consistent snapshot via SQLite's online backup API.
     await source.snapshotTo(partPath);
 
@@ -411,7 +412,7 @@ export async function createBackup(
     const rotated = await rotateBackups({ dir });
     return { file: gzPath, manifest, verification, rotated: rotated.removed };
   } finally {
-    source.close();
+    source?.close();
     rmSync(tmpDir, { recursive: true, force: true });
   }
 }
