@@ -1209,6 +1209,7 @@ pub async fn create_employee_loan_repayment(
                 || payload.repayment_date.is_some_and(|requested| existing.repayment_date != requested)
                 || existing.wallet_id != payload.wallet_id
                 || existing.reference != payload.reference
+                || existing.note != payload.note
                 || existing_cash_code.as_deref().is_some_and(|code| code != requested_cash_code)
             {
                 return Err(AppError::Conflict("idempotency key was already used for a different loan repayment".into()));
