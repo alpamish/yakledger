@@ -62,6 +62,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useExpenseStore } from "@/hooks/use-expense-store";
 import { getToken } from "@/services/api";
 import type { Role } from "@/types/expense";
 import { ROLES, ROLE_LABELS } from "@/types/expense";
@@ -80,6 +81,13 @@ interface ProjectOption {
   id: string;
   code: string;
   name: string;
+}
+
+interface LegacyUserCandidate {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
 }
 
 interface UserItem {
@@ -133,11 +141,19 @@ function getRoleColor(role: string): string {
 
 export function UsersPage() {
   const { canView, canCreate, canManagePermissions } = usePermissions();
+  const currentUser = useExpenseStore((state) => state.user);
+  const isSuperAdmin = currentUser?.role === "ADMIN";
 
   if (!canView('users')) return null;
   const [users, setUsers] = useState<UserItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
+  const [mappingOpen, setMappingOpen] = useState(false);
+  const [legacyCandidates, setLegacyCandidates] = useState<LegacyUserCandidate[]>([]);
+  const [selectedLegacyId, setSelectedLegacyId] = useState("");
+  const [selectedRustId, setSelectedRustId] = useState("");
+  const [loadingLegacyCandidates, setLoadingLegacyCandidates] = useState(false);
+  const [mappingBusy, setMappingBusy] = useState(false);
   const [permUser, setPermUser] = useState<UserItem | null>(null);
   const [permissions, setPermissions] = useState<PermissionItem[]>([]);
   const [loadingPerms, setLoadingPerms] = useState(false);
@@ -204,10 +220,64 @@ export function UsersPage() {
     }
   }, []);
 
+  const fetchLegacyCandidates = useCallback(async () => {
+    setLoadingLegacyCandidates(true);
+    try {
+      const res = await fetch("/api/bff/admin/identity-mappings", { cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(body.error ?? "Failed to load legacy accounts");
+        return;
+      }
+      setLegacyCandidates(body.legacy_users ?? []);
+    } catch {
+      toast.error("Failed to load legacy accounts");
+    } finally {
+      setLoadingLegacyCandidates(false);
+    }
+  }, []);
+
+  const handleLinkLegacyIdentity = async () => {
+    if (!selectedLegacyId || !selectedRustId) {
+      toast.error("Select both a legacy account and a canonical Rust user");
+      return;
+    }
+    setMappingBusy(true);
+    try {
+      const res = await fetch("/api/bff/admin/identity-mappings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          legacy_user_id: selectedLegacyId,
+          rust_user_id: selectedRustId,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(body.error ?? "Failed to link identity");
+        return;
+      }
+      toast.success("Legacy identity linked; permission overrides were migrated");
+      setMappingOpen(false);
+      setSelectedLegacyId("");
+      setSelectedRustId("");
+      await Promise.all([fetchUsers(), fetchLegacyCandidates()]);
+    } catch {
+      toast.error("Failed to link identity");
+    } finally {
+      setMappingBusy(false);
+    }
+  };
+
+
   useEffect(() => {
     fetchUsers();
     fetchProjects();
   }, [fetchUsers, fetchProjects]);
+
+  useEffect(() => {
+    if (isSuperAdmin) fetchLegacyCandidates();
+  }, [isSuperAdmin, fetchLegacyCandidates]);
 
   const resetCreateForm = () => {
     setNewName("");
@@ -388,79 +458,144 @@ export function UsersPage() {
             Create canonical company users and manage role-based access. Editing and deletion are temporarily restricted during the identity migration.
           </p>
         </div>
-        {canCreate("users") && (
-          <Dialog open={createOpen} onOpenChange={(open) => { setCreateOpen(open); if (!open) resetCreateForm(); }}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="mr-2 h-4 w-4" />
-                Add User
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create User</DialogTitle>
-                <DialogDescription>Add a new user to the system</DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4 py-4">
-                <div className="space-y-2">
-                  <Label>Name</Label>
-                  <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Full name" />
-                </div>
-                <div className="space-y-2">
-                  <Label>Email</Label>
-                  <Input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="email@example.com" type="email" />
-                </div>
-                <div className="space-y-2">
-                  <Label>Password</Label>
-                  <Input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 12 characters" type="password" />
-                </div>
-                <div className="space-y-2">
-                  <Label>Role</Label>
-                  <Select value={newRole} onValueChange={(v) => setNewRole(v as Role)}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {ROLES.filter((r) => r !== "ADMIN").map((r) => (
-                        <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Project access</Label>
-                  <p className="text-xs text-muted-foreground">
-                    Select the projects this user may access. Leave empty for no project membership.
-                  </p>
-                  <div className="max-h-36 space-y-2 overflow-y-auto rounded-md border p-3">
-                    {projectOptions.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">No accessible projects were returned.</p>
-                    ) : projectOptions.map((project) => (
-                      <label key={project.id} className="flex items-center gap-2 text-sm">
-                        <Checkbox
-                          checked={newProjectIds.includes(project.id)}
-                          onCheckedChange={(checked) => setNewProjectIds((current) =>
-                            checked
-                              ? [...current, project.id]
-                              : current.filter((id) => id !== project.id)
-                          )}
-                        />
-                        <span>{project.code} — {project.name}</span>
-                      </label>
-                    ))}
+        <div className="flex items-center gap-2">
+          {isSuperAdmin && (
+            <Dialog open={mappingOpen} onOpenChange={(open) => {
+              setMappingOpen(open);
+              if (open) fetchLegacyCandidates();
+              if (!open) {
+                setSelectedLegacyId("");
+                setSelectedRustId("");
+              }
+            }}>
+              <DialogTrigger asChild>
+                <Button variant="outline">Link legacy account</Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Link existing legacy identity</DialogTitle>
+                  <DialogDescription>
+                    Choose the existing legacy account and its matching Rust user. Email addresses are not used to auto-link accounts. Roles must match exactly.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div className="space-y-2">
+                    <Label>Legacy account</Label>
+                    <Select value={selectedLegacyId} onValueChange={(value) => {
+                      setSelectedLegacyId(value);
+                      setSelectedRustId("");
+                    }}>
+                      <SelectTrigger><SelectValue placeholder="Select legacy account" /></SelectTrigger>
+                      <SelectContent>
+                        {legacyCandidates.map((candidate) => (
+                          <SelectItem key={candidate.id} value={candidate.id}>
+                            {candidate.email} — {candidate.name} ({candidate.role})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {loadingLegacyCandidates && <p className="text-xs text-muted-foreground">Loading legacy accounts…</p>}
+                    {!loadingLegacyCandidates && legacyCandidates.length === 0 && (
+                      <p className="text-xs text-muted-foreground">No unmapped legacy accounts were found.</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Canonical Rust user</Label>
+                    <Select value={selectedRustId} onValueChange={setSelectedRustId} disabled={!selectedLegacyId}>
+                      <SelectTrigger><SelectValue placeholder="Select matching Rust user" /></SelectTrigger>
+                      <SelectContent>
+                        {users.filter((candidate) =>
+                          !candidate.legacyUserId &&
+                          candidate.role === legacyCandidates.find((legacy) => legacy.id === selectedLegacyId)?.role
+                        ).map((candidate) => (
+                          <SelectItem key={candidate.id} value={candidate.id}>
+                            {candidate.email} — {candidate.name} ({candidate.role})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
-              </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-                <Button onClick={handleCreate} disabled={creating}>
-                  {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Create
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setMappingOpen(false)}>Cancel</Button>
+                  <Button onClick={handleLinkLegacyIdentity} disabled={mappingBusy || !selectedLegacyId || !selectedRustId}>
+                    {mappingBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    Link identity
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+          {canCreate("users") && (
+            <Dialog open={createOpen} onOpenChange={(open) => { setCreateOpen(open); if (!open) resetCreateForm(); }}>
+              <DialogTrigger asChild>
+                <Button>
+                  <Plus className="mr-2 h-4 w-4" />
+                  Add User
                 </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        )}
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Create User</DialogTitle>
+                  <DialogDescription>Add a new user to the system</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div className="space-y-2">
+                    <Label>Name</Label>
+                    <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Full name" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Email</Label>
+                    <Input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="email@example.com" type="email" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Password</Label>
+                    <Input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 12 characters" type="password" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Role</Label>
+                    <Select value={newRole} onValueChange={(v) => setNewRole(v as Role)}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {ROLES.filter((r) => r !== "ADMIN").map((r) => (
+                          <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Project access</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Select the projects this user may access. Leave empty for no project membership.
+                    </p>
+                    <div className="max-h-36 space-y-2 overflow-y-auto rounded-md border p-3">
+                      {projectOptions.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">No accessible projects were returned.</p>
+                      ) : projectOptions.map((project) => (
+                        <label key={project.id} className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={newProjectIds.includes(project.id)}
+                            onCheckedChange={(checked) => setNewProjectIds((current) =>
+                              checked ? [...current, project.id] : current.filter((id) => id !== project.id)
+                            )}
+                          />
+                          <span>{project.code} — {project.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+                  <Button onClick={handleCreate} disabled={creating}>
+                    {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    Create
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+        </div>
       </div>
 
       <Card>
