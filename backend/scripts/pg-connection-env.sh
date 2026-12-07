@@ -11,9 +11,17 @@ load_pg_connection() {
     fi
 
     local env_file pass_file
-    env_file="$(mktemp "${TMPDIR:-/tmp}/yakledger-pg-env.XXXXXX")"
-    pass_file="$(mktemp "${TMPDIR:-/tmp}/yakledger-pgpass.XXXXXX")"
-    chmod 600 "$env_file" "$pass_file"
+    if ! env_file="$(mktemp "${TMPDIR:-/tmp}/yakledger-pg-env.XXXXXX")"; then
+        return 1
+    fi
+    if ! pass_file="$(mktemp "${TMPDIR:-/tmp}/yakledger-pgpass.XXXXXX")"; then
+        rm -f "$env_file"
+        return 1
+    fi
+    if ! chmod 600 "$env_file" "$pass_file"; then
+        rm -f "$env_file" "$pass_file"
+        return 1
+    fi
 
     if ! python3 - "$env_file" "$pass_file" <<'PY'
 import os
