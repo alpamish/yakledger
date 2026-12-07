@@ -5,6 +5,12 @@ describe("matchesRoutePrefix", () => {
     expect(matchesRoutePrefix("/expenses", "/expenses")).toBe(true);
   });
 
+  it("matches Rust contracts routes without matching lookalike paths", () => {
+    expect(matchesRoutePrefix("/contracts", "/contracts")).toBe(true);
+    expect(matchesRoutePrefix("/contracts/123", "/contracts")).toBe(true);
+    expect(matchesRoutePrefix("/contracts-archive", "/contracts")).toBe(false);
+  });
+
   it("matches nested routes", () => {
     expect(matchesRoutePrefix("/expenses/123/reverse", "/expenses")).toBe(true);
   });
