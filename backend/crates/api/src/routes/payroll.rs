@@ -614,11 +614,33 @@ pub async fn generate_payroll_run(
         validate_project_dimensions_in_company(&mut tx, user.0.company_id, emp.project_id, emp.cost_center_id).await?;
         let snapshot = emp.salary_minor;
         // base = round(snapshot * work_days / days_per_month)
-        let base = if days_per_month > 0 && work_days > 0 {
-            (snapshot * work_days as i64) / days_per_month as i64
+        let attendance = sqlx::query_as::<_, (i64, i64)>(
+            r#"
+            SELECT COUNT(*)::bigint, COALESCE(SUM(f.paid_half_days), 0)::bigint
+            FROM payroll.attendance_record ar
+            JOIN payroll.attendance_pay_factor f
+              ON f.policy_version = ar.policy_version AND f.status = ar.status
+            WHERE ar.company_id = $1 AND ar.employee_id = $2
+              AND ar.attendance_date BETWEEN $3 AND $4
+              AND ar.approval_status = 'APPROVED'
+              AND ar.policy_version = $5
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(emp.id)
+        .bind(payload.period_start)
+        .bind(payload.period_end)
+        .bind(ATTENDANCE_POLICY_VERSION)
+        .fetch_one(&mut *tx)
+        .await?;
+        let attendance_half_days = if attendance.0 > 0 {
+            i32::try_from(attendance.1).map_err(|_| AppError::Validation("attendance total exceeds supported range".into()))?
         } else {
-            0i64
+            work_days.checked_mul(ATTENDANCE_HALF_DAY_UNITS)
+                .ok_or_else(|| AppError::Validation("attendance total overflow".into()))?
         };
+        let effective_work_days = attendance_half_days / ATTENDANCE_HALF_DAY_UNITS;
+        let base = prorated_salary_minor(snapshot, attendance_half_days, days_per_month)?;
         let gross = base
             .checked_add(allowances)
             .and_then(|g| g.checked_add(bonuses))
@@ -646,14 +668,14 @@ pub async fn generate_payroll_run(
             r#"
             INSERT INTO payroll.payroll_line
                 (run_id, employee_id, project_id, cost_center_id,
-                 base_salary_minor, salary_snapshot_minor, work_days,
+                 base_salary_minor, salary_snapshot_minor, work_days, attendance_half_days,
                  allowances_minor, bonuses_minor, deductions_minor,
                  gross_minor, advance_offset_minor, loan_offset_minor,
                  net_payable_minor, net_minor, payment_status)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, 0, $11, $11, 'UNPAID')
-            RETURNING id, run_id, employee_id, $12::text AS full_name, project_id,
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0, 0, $12, $12, 'UNPAID')
+            RETURNING id, run_id, employee_id, $13::text AS full_name, project_id,
                       cost_center_id, base_salary_minor, salary_snapshot_minor,
-                      work_days, allowances_minor, bonuses_minor, deductions_minor,
+                      work_days, attendance_half_days, allowances_minor, bonuses_minor, deductions_minor,
                       gross_minor, advance_offset_minor, loan_offset_minor,
                       net_payable_minor, net_minor, paid_minor, payment_status
             "#,
@@ -664,7 +686,8 @@ pub async fn generate_payroll_run(
         .bind(emp.cost_center_id)
         .bind(base)
         .bind(snapshot)
-        .bind(work_days)
+        .bind(effective_work_days)
+        .bind(attendance_half_days)
         .bind(allowances)
         .bind(bonuses)
         .bind(deductions)
@@ -882,19 +905,18 @@ pub async fn patch_payroll_line(
         ));
     }
 
-    let work_days = payload
-        .work_days
-        .unwrap_or(line.work_days)
-        .clamp(0, run.days_per_month);
+    let work_days = payload.work_days.unwrap_or(line.work_days).clamp(0, run.days_per_month);
+    let attendance_half_days = if payload.work_days.is_some() {
+        work_days.checked_mul(ATTENDANCE_HALF_DAY_UNITS)
+            .ok_or_else(|| AppError::Validation("attendance total overflow".into()))?
+    } else {
+        line.attendance_half_days
+    };
     let allowances = payload.allowances_minor.unwrap_or(line.allowances_minor);
     let bonuses = payload.bonuses_minor.unwrap_or(line.bonuses_minor);
     let deductions = payload.deductions_minor.unwrap_or(line.deductions_minor);
 
-    let base = if run.days_per_month > 0 && work_days > 0 {
-        (line.salary_snapshot_minor * work_days as i64) / run.days_per_month as i64
-    } else {
-        0i64
-    };
+    let base = prorated_salary_minor(line.salary_snapshot_minor, attendance_half_days, run.days_per_month)?;
     let gross = base
         .checked_add(allowances)
         .and_then(|g| g.checked_add(bonuses))
@@ -908,14 +930,16 @@ pub async fn patch_payroll_line(
     sqlx::query(
         r#"
         UPDATE payroll.payroll_line
-        SET work_days = $2, allowances_minor = $3, bonuses_minor = $4,
-            deductions_minor = $5, base_salary_minor = $6, gross_minor = $7,
-            net_payable_minor = $8, net_minor = $9
+        SET work_days = $2, attendance_half_days = $3,
+            allowances_minor = $4, bonuses_minor = $5,
+            deductions_minor = $6, base_salary_minor = $7, gross_minor = $8,
+            net_payable_minor = $9, net_minor = $10
         WHERE id = $1
         "#,
     )
     .bind(line_id)
     .bind(work_days)
+    .bind(attendance_half_days)
     .bind(allowances)
     .bind(bonuses)
     .bind(deductions)
