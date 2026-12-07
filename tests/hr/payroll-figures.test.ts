@@ -343,7 +343,7 @@ describe("computePaidDailyHours edge cases", () => {
 
     const line = payroll.lines[0];
     // 22:00 → 06:00 = 8 hours (crosses midnight, adds 1440 min)
-    // hourly = round(2500000 / 30 / 8) = 10417
+    // hourly = round(2500000 / 31 / 8) = 10081
     // No overtime in this case (just 8 hours worked = paid daily hours)
     expect(line.overtimePayMinor).toBe(0);
   });
@@ -383,7 +383,7 @@ describe("computePaidDailyHours edge cases", () => {
     // 08:00 → 17:00 = 9 hours, no break = 9 paid hours
     // Overtime = 2 hours (explicit)
     expect(line.overtimeHours).toBe(2);
-    // hourly = round(2500000 / 30 / 9) = 9259
+    // hourly = round(2500000 / 31 / 9) = 8960
     // ot pay = round(9259 * 1.25 * 2) = 23148
     expect(line.overtimePayMinor).toBe(23148);
   });
