@@ -383,8 +383,8 @@ pub async fn create_project(
             (company_id, actor_id, action, entity_type, entity_id, after)
         VALUES ($1, $2, 'PROJECT_CREATED', 'PROJECT', $3,
                 jsonb_build_object(
-                    'code', $4, 'name', $5, 'status', $6, 'manager_id', to_jsonb($7::uuid),
-                    'contract_value_minor', $8, 'currency', $9, 'default_cost_center_id', to_jsonb($10::uuid)
+                    'code', $4::text, 'name', $5::text, 'status', $6::text, 'manager_id', to_jsonb($7::uuid),
+                    'contract_value_minor', $8::bigint, 'currency', $9::text, 'default_cost_center_id', to_jsonb($10::uuid)
                 ))
         "#,
     )
@@ -481,13 +481,13 @@ pub async fn update_project(
         VALUES (
             $1, $2, 'PROJECT_UPDATED', 'PROJECT', $3,
             jsonb_build_object(
-                'name', $4, 'status', $5, 'manager_id', to_jsonb($6::uuid),
-                'contract_value_minor', $7, 'default_cost_center_id', to_jsonb($8::uuid),
+                'name', $4::text, 'status', $5::text, 'manager_id', to_jsonb($6::uuid),
+                'contract_value_minor', $7::bigint, 'default_cost_center_id', to_jsonb($8::uuid),
                 'start_date', to_jsonb($9::date), 'end_date', to_jsonb($10::date), 'description', $11::text
             ),
             jsonb_build_object(
-                'name', $12, 'status', $13, 'manager_id', to_jsonb($14::uuid),
-                'contract_value_minor', $15, 'default_cost_center_id', to_jsonb($16::uuid),
+                'name', $12::text, 'status', $13::text, 'manager_id', to_jsonb($14::uuid),
+                'contract_value_minor', $15::bigint, 'default_cost_center_id', to_jsonb($16::uuid),
                 'start_date', to_jsonb($17::date), 'end_date', to_jsonb($18::date), 'description', $19::text
             )
         )
