@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
-import { verifyToken, getTokenFromHeaders } from "./auth";
+import { verifyToken } from "./auth";
 import { db } from "./db";
-import { ACCESS_COOKIE, rustApiUrl } from "./bff-auth";
+import { ACCESS_COOKIE, LEGACY_TOKEN_COOKIE, rustApiUrl } from "./bff-auth";
 
 /**
  * Legacy Next.js routes are compatibility-only. Every legacy JWT must still
@@ -10,7 +10,7 @@ import { ACCESS_COOKIE, rustApiUrl } from "./bff-auth";
  * legacy role claims aligned with the canonical account.
  */
 export async function getAuthenticatedUser(request: NextRequest) {
-  const token = getTokenFromHeaders(request.headers);
+  const token = request.cookies.get(LEGACY_TOKEN_COOKIE)?.value;
   if (!token) return null;
 
   const payload = verifyToken(token);
