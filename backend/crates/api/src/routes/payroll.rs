@@ -2421,6 +2421,38 @@ mod attendance_payroll_policy_tests {
     }
 
     #[tokio::test]
+    async fn database_contains_auditable_employee_advance_allocations() {
+        let url = std::env::var("YL_TEST_DATABASE_URL")
+            .expect("Rust CI must provide an isolated PostgreSQL database");
+        let pool = sqlx::PgPool::connect(&url).await.expect("connect test database");
+        let columns = sqlx::query_scalar::<_, String>(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'payroll' AND table_name = 'employee_advance_allocation'",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("read employee advance allocation schema");
+        for required in [
+            "company_id",
+            "employee_advance_id",
+            "payroll_run_id",
+            "payroll_line_id",
+            "amount_minor",
+            "status",
+            "reversed_at",
+        ] {
+            assert!(columns.iter().any(|column| column == required), "missing allocation column {required}");
+        }
+        let unique_guard: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'payroll' AND tablename = 'employee_advance_allocation' AND indexdef ILIKE '%UNIQUE%employee_advance_id%payroll_run_id%')",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("read allocation uniqueness index");
+        assert!(unique_guard, "advance/run pair must be unique for replay safety");
+        pool.close().await;
+    }
+
+    #[tokio::test]
     async fn database_contains_explicit_versioned_attendance_factors() {
         let url = std::env::var("YL_TEST_DATABASE_URL")
             .expect("Rust CI must provide an isolated PostgreSQL database");
