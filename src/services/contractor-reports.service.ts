@@ -13,6 +13,7 @@ import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { round2 } from "@/lib/money";
 import { recomputeBalance } from "@/services/contractor-ledger.service";
+import { adjustContractorReceivable } from "@/lib/contractor-financials";
 import type {
   AdvanceRecoveryReport,
   AdvanceRecoveryReportRow,
@@ -142,7 +143,9 @@ export async function getStatementReport(
     to,
     openingBalance,
     closingBalance: running,
-    currentBalance: await recomputeBalance(contractorId),
+    currentBalance: adjustContractorReceivable(await recomputeBalance(contractorId)),
+    rawCurrentBalance: await recomputeBalance(contractorId),
+    receivableAdjustment: round2((await recomputeBalance(contractorId)) - adjustContractorReceivable(await recomputeBalance(contractorId))),
     lines,
     totalsByType,
     totalInPeriod: round2(running - openingBalance),
@@ -218,16 +221,30 @@ export async function getPayableAgingReport(
   }
 
   const rows: PayableAgingRow[] = [...byContractor.entries()]
-    .map(([contractorId, r]) => ({
-      contractorId,
-      contractorName: r.name,
-      buckets: r.buckets,
-      total: r.total,
-      claimCount: r.claimCount,
-    }))
+    .map(([contractorId, r]) => {
+      const adjusted = adjustContractorReceivable(r.total);
+      return {
+        contractorId,
+        contractorName: r.name,
+        buckets: r.buckets,
+        total: adjusted,
+        rawTotal: r.total,
+        receivableAdjustment: round2(r.total - adjusted),
+        claimCount: r.claimCount,
+      };
+    })
     .sort((a, b) => b.total - a.total);
+  const rawGrandTotal = grandTotal;
+  const adjustedGrandTotal = round2(rows.reduce((sum, row) => sum + row.total, 0));
 
-  return { asOf: asOfDate.toISOString(), rows, totals, grandTotal };
+  return {
+    asOf: asOfDate.toISOString(),
+    rows,
+    totals,
+    grandTotal: adjustedGrandTotal,
+    rawGrandTotal,
+    receivableAdjustment: round2(rawGrandTotal - adjustedGrandTotal),
+  };
 }
 
 // ── Retention held / released ───────────────────────────────────────────────
@@ -499,6 +516,8 @@ export async function getClaimsPaymentsReport(
     netAmount: 0,
     paidAmount: 0,
     outstanding: 0,
+    rawOutstanding: 0,
+    receivableAdjustment: 0,
     paymentCount: 0,
     paymentsTotal: 0,
     reversedTotal: 0,
@@ -522,7 +541,7 @@ export async function getClaimsPaymentsReport(
     a.deductionsTotal = round2(a.deductionsTotal + c.deductionsTotal);
     a.netAmount = round2(a.netAmount + c.netAmount);
     a.paidAmount = round2(a.paidAmount + c.paidAmount);
-    a.outstanding = round2(a.outstanding + (c.netAmount - c.advanceRecoveryTotal - c.paidAmount));
+    a.rawOutstanding = round2(a.rawOutstanding + (c.netAmount - c.advanceRecoveryTotal - c.paidAmount));
   }
 
   // Reversed payments (status REVERSED) are excluded from net paid — they are
@@ -538,7 +557,16 @@ export async function getClaimsPaymentsReport(
   }
 
   const rows: ClaimsPaymentsReportRow[] = [...byContractor.entries()]
-    .map(([contractorId, r]) => ({ contractorId, contractorName: r.name, ...r.agg }))
+    .map(([contractorId, r]) => {
+      const adjusted = adjustContractorReceivable(r.agg.rawOutstanding);
+      return {
+        contractorId,
+        contractorName: r.name,
+        ...r.agg,
+        outstanding: adjusted,
+        receivableAdjustment: round2(r.agg.rawOutstanding - adjusted),
+      };
+    })
     .sort((a, b) => b.netAmount - a.netAmount);
 
   const totals = empty();
@@ -550,6 +578,8 @@ export async function getClaimsPaymentsReport(
     totals.netAmount = round2(totals.netAmount + r.netAmount);
     totals.paidAmount = round2(totals.paidAmount + r.paidAmount);
     totals.outstanding = round2(totals.outstanding + r.outstanding);
+    totals.rawOutstanding = round2(totals.rawOutstanding + r.rawOutstanding);
+    totals.receivableAdjustment = round2(totals.receivableAdjustment + r.receivableAdjustment);
     totals.paymentCount += r.paymentCount;
     totals.paymentsTotal = round2(totals.paymentsTotal + r.paymentsTotal);
     totals.reversedTotal = round2(totals.reversedTotal + r.reversedTotal);
@@ -732,10 +762,33 @@ export async function getContractSummaryReport(
   const sum = (k: keyof Omit<ContractSummaryRow, "contractId" | "contractNumber" | "title" | "projectName" | "status" | "contractorId" | "contractorName" | "paymentCycle" | "nextDueDate">) =>
     round2(rows.reduce((s, r) => s + (r[k] as number), 0));
 
+  const byContractorReceivable = new Map<string, { contractorName: string; rawOutstanding: number }>();
+  for (const row of rows) {
+    const current = byContractorReceivable.get(row.contractorId) ?? {
+      contractorName: row.contractorName,
+      rawOutstanding: 0,
+    };
+    current.rawOutstanding = round2(current.rawOutstanding + row.outstanding);
+    byContractorReceivable.set(row.contractorId, current);
+  }
+  const receivableAdjustments = [...byContractorReceivable.entries()].map(([contractorId, value]) => {
+    const outstanding = adjustContractorReceivable(value.rawOutstanding);
+    return {
+      contractorId,
+      contractorName: value.contractorName,
+      rawOutstanding: value.rawOutstanding,
+      outstanding,
+      receivableAdjustment: round2(value.rawOutstanding - outstanding),
+    };
+  });
+  const rawOutstandingTotal = round2(receivableAdjustments.reduce((sum, row) => sum + row.rawOutstanding, 0));
+  const adjustedOutstandingTotal = round2(receivableAdjustments.reduce((sum, row) => sum + row.outstanding, 0));
+
   return {
     from,
     to,
     rows,
+    receivableAdjustments,
     totals: {
       baseValue: sum("baseValue"),
       variationCount: rows.reduce((s, r) => s + r.variationCount, 0),
@@ -750,7 +803,9 @@ export async function getContractSummaryReport(
       retentionBalance: sum("retentionBalance"),
       advanceRecovered: sum("advanceRecovered"),
       paidAmount: sum("paidAmount"),
-      outstanding: sum("outstanding"),
+      outstanding: adjustedOutstandingTotal,
+      rawOutstanding: rawOutstandingTotal,
+      receivableAdjustment: round2(rawOutstandingTotal - adjustedOutstandingTotal),
       scheduledTotal: sum("scheduledTotal"),
       scheduledBilled: sum("scheduledBilled"),
     },
