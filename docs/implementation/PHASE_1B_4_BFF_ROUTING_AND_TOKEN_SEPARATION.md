@@ -1,6 +1,6 @@
 # Phase 1B.4 — BFF Route Boundary and Token Separation
 
-**Status:** IMPLEMENTED — frontend CI pending  
+**Status:** IMPLEMENTED AND VALIDATED — latest frontend CI passed  
 **Branch:** `phase1b/auth-security-audit`
 
 ## Changes
@@ -20,10 +20,7 @@
 
 ## Validation
 
-Frontend validation was triggered on this branch after the change:
-https://github.com/alpamish/yakledger/actions/runs/47676748772
-
-Do not close this checkpoint until the workflow passes all typechecks and Vitest.
+Latest integrated frontend validation passed: [run 47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115), including application/test typechecks and the full Vitest suite.
 
 ## Remaining security work
 
@@ -41,6 +38,6 @@ The BFF also preserves the separate Rust access/refresh cookies and the legacy J
 - Legacy JWTs are forwarded only to legacy Next.js endpoints after HS256 verification.
 - Legacy JWTs are issued only for explicitly linked identities whose Prisma role matches the canonical Rust role.
 
-Latest frontend validation: [run 47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279) passed application typecheck, test typecheck, and full Vitest.
+Latest frontend validation: [run 47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) passed application typecheck, test typecheck, and full Vitest.
 
 This update closes the previously pending frontend validation for Phase 1B.4. It does not certify every legacy API route or close Phase 1B as a whole.
