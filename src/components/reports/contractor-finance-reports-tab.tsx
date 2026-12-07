@@ -856,8 +856,9 @@ export function ContractorFinanceReportsTab({
                               <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.approvedNet)}</td>
                               <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.retentionBalance)}</td>
                               <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.paidAmount)}</td>
-                              <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.outstanding)}</td>
+                              <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.rawOutstanding)}</td>
                               <td className={`${td} text-right`}>
+
                                 {contractSummary.totals.scheduledTotal > 0
                                   ? `${formatCurrency(contractSummary.totals.scheduledBilled)} / ${formatCurrency(contractSummary.totals.scheduledTotal)}`
                                   : '—'}
