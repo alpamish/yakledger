@@ -2525,7 +2525,7 @@ pub async fn pay_payroll(
     .bind(funding_account.0)
     .bind(funding_account.2)
     .bind(journal.entry.id)
-    .bind(payload.method.as_deref().unwrap_or("CASH"))
+    .bind(payload.method.as_deref().unwrap_or(if funding_account.2.is_some() { "WALLET" } else { "CASH" }))
     .bind(&payload.reference)
     .bind(&payload.idempotency_key)
     .bind(user.0.user_id)
