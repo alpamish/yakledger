@@ -85,11 +85,13 @@ export async function POST(request: NextRequest) {
         })
       : null;
 
+    const canonicalRole = rustBody.is_super_admin ? "ADMIN" : rustBody.role_code;
     const legacyRoleMatches = Boolean(
       legacyUser &&
       legacyUser.status === "ACTIVE" &&
-      rustBody.role_code &&
-      legacyUser.role === rustBody.role_code &&
+      canonicalRole &&
+      legacyUser.role === canonicalRole &&
+      (legacyUser.role === "ADMIN") === rustBody.is_super_admin &&
       legacyUser.email.toLowerCase() === rustBody.email.toLowerCase()
     );
     const compatibleLegacyUser = legacyRoleMatches ? legacyUser : null;
