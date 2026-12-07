@@ -89,6 +89,21 @@ SELECT 'unbalanced_posted_journals', count(*)::bigint
 FROM accounting.journal_entry
 WHERE status = 'POSTED' AND total_debit_minor <> total_credit_minor
 UNION ALL
+SELECT 'posted_journal_line_totals_mismatch', count(*)::bigint
+FROM accounting.journal_entry e
+LEFT JOIN (
+    SELECT journal_id,
+           COALESCE(SUM(debit_minor), 0) AS debit_total,
+           COALESCE(SUM(credit_minor), 0) AS credit_total
+    FROM accounting.journal_line
+    GROUP BY journal_id
+) l ON l.journal_id = e.id
+WHERE e.status = 'POSTED'
+  AND (
+      COALESCE(l.debit_total, 0) <> e.total_debit_minor::numeric
+      OR COALESCE(l.credit_total, 0) <> e.total_credit_minor::numeric
+  )
+UNION ALL
 SELECT 'payroll_run_net_formula', count(*)::bigint
 FROM payroll.payroll_run
 WHERE net_minor <> gross_minor - advance_offset_minor - loan_offset_minor
@@ -196,13 +211,34 @@ fi
 echo
 
 echo "--- step 5: compare SQLx migration history ---"
-SOURCE_MIGRATIONS="$(psql --no-psqlrc --dbname="$PGDATABASE" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT count(*)::bigint || ':' || COALESCE(max(version), 0)::text FROM _sqlx_migrations")"
-RESTORED_MIGRATIONS="$(psql --no-psqlrc --dbname="$SCRATCH_DB" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT count(*)::bigint || ':' || COALESCE(max(version), 0)::text FROM _sqlx_migrations")"
-if [[ "$SOURCE_MIGRATIONS" != "$RESTORED_MIGRATIONS" ]]; then
-    echo "ERROR: SQLx migration history differs: source=$SOURCE_MIGRATIONS restored=$RESTORED_MIGRATIONS" >&2
+migration_inventory() {
+    local database="$1"
+    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
+        --tuples-only --no-align --field-separator=echo
+
+END_EPOCH="$(date +%s)"
+ELAPSED=$((END_EPOCH - START_EPOCH))
+BACKUP_BYTES="$(stat -c '%s' "$BACKUP_FILE")"
+echo "backup bytes: $BACKUP_BYTES"
+echo "elapsed seconds: $ELAPSED (measured restore-drill duration; not an RTO commitment)"
+echo "finished: $(date -u -Is)"
+echo "===== RESTORE DRILL: PASS ====="
+\\t' --command="
+        SELECT version, description, encode(checksum, 'hex'), success,
+               execution_time,
+               to_char(installed_on AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US')
+        FROM _sqlx_migrations
+        ORDER BY version"
+}
+
+migration_inventory "$PGDATABASE" > "$TEMP_DIR/source.migrations"
+migration_inventory "$SCRATCH_DB" > "$TEMP_DIR/restored.migrations"
+if ! diff -u "$TEMP_DIR/source.migrations" "$TEMP_DIR/restored.migrations"; then
+    echo "ERROR: SQLx migration history differs after restore." >&2
     exit 1
 fi
-echo "SQLx migrations: $SOURCE_MIGRATIONS"
+MIGRATIONS_CHECKED="$(wc -l < "$TEMP_DIR/source.migrations" | tr -d ' ')"
+echo "SQLx migrations verified: $MIGRATIONS_CHECKED"
 echo
 
 END_EPOCH="$(date +%s)"
