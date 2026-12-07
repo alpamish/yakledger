@@ -925,8 +925,10 @@ pub async fn dispose_asset(
             (asset.project_id, asset.cost_center_id)
         };
 
-    let net_book_value = asset.cost_minor - asset.accumulated_depreciation_minor;
-    let gain = payload.proceeds_minor - net_book_value;
+    let net_book_value = asset.cost_minor.checked_sub(asset.accumulated_depreciation_minor)
+        .ok_or_else(|| AppError::Validation("asset net book value exceeds supported money range".into()))?;
+    let gain = payload.proceeds_minor.checked_sub(net_book_value)
+        .ok_or_else(|| AppError::Validation("asset disposal gain/loss exceeds supported money range".into()))?;
     let description = format!(
         "Disposal {} — {}{}",
         asset.asset_no,
