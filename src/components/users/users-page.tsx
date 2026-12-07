@@ -14,6 +14,9 @@ import {
   ChevronRight,
   X,
   Check,
+  Pencil,
+  UserCheck,
+  UserX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -100,6 +103,7 @@ interface UserItem {
   updatedAt: string;
   legacyUserId: string | null;
   isSuperAdmin: boolean;
+  status: "ACTIVE" | "DISABLED" | "LOCKED";
   userPermissions?: { id: string; permission: { name: string }; granted: boolean }[];
 }
 
@@ -155,6 +159,10 @@ export function UsersPage() {
   const [loadingLegacyCandidates, setLoadingLegacyCandidates] = useState(false);
   const [mappingBusy, setMappingBusy] = useState(false);
   const [permUser, setPermUser] = useState<UserItem | null>(null);
+  const [editingUser, setEditingUser] = useState<UserItem | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editRole, setEditRole] = useState<Role>("USER");
+  const [savingUser, setSavingUser] = useState(false);
   const [permissions, setPermissions] = useState<PermissionItem[]>([]);
   const [loadingPerms, setLoadingPerms] = useState(false);
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
@@ -181,6 +189,7 @@ export function UsersPage() {
         updatedAt: item.created_at,
         legacyUserId: item.legacy_user_id,
         isSuperAdmin: item.is_super_admin,
+        status: item.status,
       })));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to load users");
@@ -249,6 +258,59 @@ export function UsersPage() {
     setNewPassword("");
     setNewRole("USER");
     setNewProjectIds([]);
+  };
+
+  const openEditUser = (user: UserItem) => {
+    setEditingUser(user);
+    setEditName(user.name);
+    setEditRole(user.role === "ADMIN" ? "USER" : user.role);
+  };
+
+  const handleUpdateUser = async () => {
+    if (!editingUser) return;
+    setSavingUser(true);
+    try {
+      const res = await fetch(`/api/bff/admin/users/${editingUser.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: editName,
+          role_code: editRole,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(body.error ?? "Failed to update user");
+        return;
+      }
+      toast.success("User updated");
+      setEditingUser(null);
+      await fetchUsers();
+    } catch {
+      toast.error("Failed to update user");
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleToggleUserStatus = async (user: UserItem) => {
+    const nextStatus = user.status === "ACTIVE" ? "DISABLED" : "ACTIVE";
+    try {
+      const res = await fetch(`/api/bff/admin/users/${user.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(body.error ?? "Failed to update account status");
+        return;
+      }
+      toast.success(nextStatus === "DISABLED" ? "User disabled and sessions revoked" : "User reactivated");
+      await fetchUsers();
+    } catch {
+      toast.error("Failed to update account status");
+    }
   };
 
   const handleCreate = async () => {
@@ -525,6 +587,7 @@ export function UsersPage() {
                 <TableHead>Name</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Status</TableHead>
                 <TableHead>Auth</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead className="w-[100px]">Actions</TableHead>
@@ -533,7 +596,7 @@ export function UsersPage() {
             <TableBody>
               {users.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
                     No users found
                   </TableCell>
                 </TableRow>
@@ -545,6 +608,11 @@ export function UsersPage() {
                   <TableCell>
                     <Badge className={getRoleColor(user.role)} variant="secondary">
                       {ROLE_LABELS[user.role] ?? user.role}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="secondary" className={user.status === "ACTIVE" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400" : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"}>
+                      {user.status}
                     </Badge>
                   </TableCell>
                   <TableCell>
@@ -563,6 +631,22 @@ export function UsersPage() {
                       <DropdownMenuContent align="end">
                         <DropdownMenuLabel>Actions</DropdownMenuLabel>
                         <DropdownMenuSeparator />
+                        {canEdit("users") && !user.isSuperAdmin && (
+                          <DropdownMenuItem onClick={() => openEditUser(user)}>
+                            <Pencil className="mr-2 h-4 w-4" />
+                            Edit user
+                          </DropdownMenuItem>
+                        )}
+                        {canEdit("users") && !user.isSuperAdmin && user.id !== currentUser?.id && (
+                          <DropdownMenuItem onClick={() => handleToggleUserStatus(user)}>
+                            {user.status === "ACTIVE" ? (
+                              <UserX className="mr-2 h-4 w-4" />
+                            ) : (
+                              <UserCheck className="mr-2 h-4 w-4" />
+                            )}
+                            {user.status === "ACTIVE" ? "Disable account" : "Reactivate account"}
+                          </DropdownMenuItem>
+                        )}
                         {canManagePermissions("users") && !user.isSuperAdmin && (
                           <DropdownMenuItem onClick={() => openPermissions(user)}>
                             <Shield className="mr-2 h-4 w-4" />
@@ -571,7 +655,7 @@ export function UsersPage() {
                         )}
                         {user.isSuperAdmin && (
                           <DropdownMenuItem disabled>
-                            Super administrator — all permissions
+                            Super administrator — protected account
                           </DropdownMenuItem>
                         )}
                       </DropdownMenuContent>
@@ -583,6 +667,40 @@ export function UsersPage() {
           </Table>
         </CardContent>
       </Card>
+
+      {/* Edit User Dialog */}
+      <Dialog open={!!editingUser} onOpenChange={(open) => { if (!open) setEditingUser(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit user</DialogTitle>
+            <DialogDescription>Update the canonical user's profile and company role.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label>Full name</Label>
+              <Input value={editName} onChange={(event) => setEditName(event.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label>Role</Label>
+              <Select value={editRole} onValueChange={(value) => setEditRole(value as Role)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ROLES.filter((role) => role !== "ADMIN").map((role) => (
+                    <SelectItem key={role} value={role}>{ROLE_LABELS[role]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingUser(null)}>Cancel</Button>
+            <Button onClick={handleUpdateUser} disabled={savingUser || editName.trim().length < 2}>
+              {savingUser && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Save changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Permissions Dialog */}
       <Dialog open={!!permUser} onOpenChange={(open) => { if (!open) setPermUser(null); }}>
