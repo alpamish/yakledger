@@ -342,6 +342,7 @@ export function UsersPage() {
         roleGranted: item.roleGranted ?? item.role_granted ?? false,
       })));
     } catch (error) {
+      setPermUser(null);
       toast.error(error instanceof Error ? error.message : "Failed to load permissions");
     } finally {
       setLoadingPerms(false);
