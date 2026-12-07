@@ -39,14 +39,20 @@ impl Config {
         // Production injects real env vars; this exists for developer ergonomics.
         load_dotenv();
 
-        let environment = match env::var("YL_ENV").unwrap_or_default().as_str() {
+        let environment_name = env::var("YL_ENV").unwrap_or_else(|_| "development".to_string());
+        let environment = match environment_name.trim().to_ascii_lowercase().as_str() {
+            "" | "dev" | "development" => Environment::Development,
             "staging" => Environment::Staging,
             "prod" | "production" => Environment::Production,
-            _ => Environment::Development,
+            other => anyhow::bail!(
+                "YL_ENV must be development, staging, or production (received '{other}')"
+            ),
         };
 
-        let database_url =
-            env::var("DATABASE_URL").unwrap_or_else(|_| "postgresql://yl:yl@localhost:5432/yl".to_string());
+        // Never silently connect to a fallback database. A typo or missing
+        // deployment secret must stop startup rather than target an unintended DB.
+        let database_url = env::var("DATABASE_URL")
+            .map_err(|_| anyhow::anyhow!("DATABASE_URL is required; configure the PostgreSQL connection explicitly"))?;
         let database_max_connections: u32 = env::var("YL_DB_MAX_CONNECTIONS")
             .ok()
             .and_then(|v| v.parse().ok())
