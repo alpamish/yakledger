@@ -2128,19 +2128,14 @@ pub async fn generate_payroll_run(
         }
     }
 
-    // Roll up run totals.
-    let mut total_gross = 0i64;
-    for l in &lines_out {
-        total_gross = total_gross.checked_add(l.gross_minor).unwrap_or(total_gross);
-    }
-    // Also include any pre-existing lines (none expected for a fresh run) by re-querying.
-    let agg = sqlx::query_as::<_, (i64,)>(
+    // Re-query the persisted lines so retries and pre-existing draft lines are
+    // included. PostgreSQL SUM(bigint)::bigint fails closed if the total overflows.
+    let total_gross: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(gross_minor),0)::bigint FROM payroll.payroll_line WHERE run_id = $1",
     )
     .bind(run.id)
     .fetch_one(&mut *tx)
     .await?;
-    total_gross = agg.0;
 
     let run = sqlx::query_as::<_, PayrollRun>(
         r#"
@@ -3052,13 +3047,21 @@ pub async fn approve_payroll_run(
     // approval. This runs under row locks and shares the approval transaction.
     let advance_recovered = allocate_employee_advances_for_run(&mut tx, user.0.company_id, id, run.period_end).await?;
     let loan_recovered = allocate_employee_loans_for_run(&mut tx, user.0.company_id, id, run.period_end).await?;
+    let total_advance_offset = run.advance_offset_minor.checked_add(advance_recovered)
+        .ok_or_else(|| AppError::Validation("payroll advance offset overflow".into()))?;
+    let total_loan_offset = run.loan_offset_minor.checked_add(loan_recovered)
+        .ok_or_else(|| AppError::Validation("payroll loan offset overflow".into()))?;
+    let net_minor = run.gross_minor.checked_sub(total_advance_offset)
+        .and_then(|value| value.checked_sub(total_loan_offset))
+        .filter(|value| *value >= 0)
+        .ok_or_else(|| AppError::Validation("payroll recovery offsets exceed gross payable".into()))?;
     let run = sqlx::query_as::<_, PayrollRun>(
         r#"
         UPDATE payroll.payroll_run
         SET status = 'APPROVED', approved_by = $3, approved_at = now(),
-            advance_offset_minor = advance_offset_minor + $4,
-            loan_offset_minor = loan_offset_minor + $5,
-            net_minor = gross_minor - (advance_offset_minor + $4) - (loan_offset_minor + $5),
+            advance_offset_minor = $4,
+            loan_offset_minor = $5,
+            net_minor = $6,
             version = version + 1
         WHERE company_id = $1 AND id = $2
         RETURNING *
@@ -3067,8 +3070,9 @@ pub async fn approve_payroll_run(
     .bind(user.0.company_id)
     .bind(id)
     .bind(user.0.user_id)
-    .bind(advance_recovered)
-    .bind(loan_recovered)
+    .bind(total_advance_offset)
+    .bind(total_loan_offset)
+    .bind(net_minor)
     .fetch_one(&mut *tx)
     .await?;
 
