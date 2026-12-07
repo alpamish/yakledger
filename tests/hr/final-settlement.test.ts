@@ -62,8 +62,8 @@ describe("Final settlement payroll type (Plan-payroll.pdf §2 action 12)", () =>
     });
 
     const line = payroll.lines[0];
-    // June 1 → June 20 inclusive = 20 of 30 days.
-    expect(line.baseSalaryMinor).toBe(Math.round((toMinor(25000) * 20) / 30));
+    // June 1 → June 20 inclusive = 20 days, using a 31-day divisor.
+    expect(line.baseSalaryMinor).toBe(Math.round((toMinor(25000) * 20) / 31));
     expect(line.grossPayMinor).toBe(line.baseSalaryMinor);
   });
 
@@ -84,9 +84,9 @@ describe("Final settlement payroll type (Plan-payroll.pdf §2 action 12)", () =>
       createdById: user.id,
     });
 
-    // June 10 → June 20 inclusive = 11 of 30 days.
+    // June 10 → June 20 inclusive = 11 days, using a 31-day divisor.
     expect(payroll.lines[0].baseSalaryMinor).toBe(
-      Math.round((toMinor(25000) * 11) / 30)
+      Math.round((toMinor(25000) * 11) / 31)
     );
   });
 
@@ -168,7 +168,7 @@ describe("Final settlement payroll type (Plan-payroll.pdf §2 action 12)", () =>
     expect(payroll!.type).toBe("FINAL_SETTLEMENT");
     // Salary stops at June 15.
     expect(payroll!.lines[0].baseSalaryMinor).toBe(
-      Math.round((toMinor(25000) * 15) / 30)
+      Math.round((toMinor(25000) * 15) / 31)
     );
   });
 });

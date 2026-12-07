@@ -56,7 +56,7 @@ async function junePayroll(empId: string, createdById: string) {
   return payroll;
 }
 
-const GROSS = toMinor(25000); // full-month June salary
+const GROSS = Math.round(toMinor(25000) * 30 / 31); // June's 30 calendar days on a fixed 31-day divisor
 
 describe("Loans (Plan-payroll.pdf §1)", () => {
   let admin: any;
