@@ -175,6 +175,13 @@ pub fn router() -> Router<AppState> {
         .route("/claims/{id}/post", post(claims::post_claim))
         .route("/claims/{id}/retention-release", post(claims::release_retention))
         .route("/claims/{id}/reverse", post(claims::reverse_claim))
+        // Payroll attendance (new Rust policy; legacy Prisma records remain untouched)
+        .route(
+            "/payroll/attendance",
+            get(payroll::list_attendance_records).post(payroll::create_attendance_record),
+        )
+        .route("/payroll/attendance/{id}/approve", post(payroll::approve_attendance_record))
+        .route("/payroll/attendance/{id}/reject", post(payroll::reject_attendance_record))
         // Payroll
         .route(
             "/payroll/employees",
