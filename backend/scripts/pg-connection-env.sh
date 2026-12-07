@@ -15,13 +15,14 @@ load_pg_connection() {
     pass_file="$(mktemp "${TMPDIR:-/tmp}/yakledger-pgpass.XXXXXX")"
     chmod 600 "$env_file" "$pass_file"
 
-    if ! python3 - "$DATABASE_URL" "$env_file" "$pass_file" <<'PY'
+    if ! python3 - "$env_file" "$pass_file" <<'PY'
 import os
 import shlex
 import sys
 from urllib.parse import parse_qs, unquote, urlsplit
 
-url, env_path, pass_path = sys.argv[1:4]
+url = os.environ["DATABASE_URL"]
+env_path, pass_path = sys.argv[1:3]
 parsed = urlsplit(url)
 if parsed.scheme not in ("postgres", "postgresql"):
     raise SystemExit("DATABASE_URL must use postgres:// or postgresql://")
