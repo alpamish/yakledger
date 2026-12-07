@@ -397,13 +397,14 @@ pub async fn create_legacy_identity_mapping(
         INSERT INTO core.audit_event
             (company_id, actor_id, action, entity_type, entity_id, after)
         VALUES ($1, $2, 'IDENTITY_MAPPED', 'LEGACY_IDENTITY_MAPPING', $3,
-                jsonb_build_object('legacy_user_id', $4, 'rust_user_id', $3))
+                jsonb_build_object('legacy_user_id', $4, 'rust_user_id', $3, 'legacy_role', $5))
         "#,
     )
     .bind(user.0.company_id)
     .bind(user.0.user_id)
     .bind(payload.rust_user_id)
     .bind(legacy_user_id)
+    .bind(&legacy_role)
     .execute(&mut *tx)
     .await?;
 
