@@ -1240,3 +1240,149 @@ async fn project_master_validates_company_managers_lifecycle_and_nullable_clears
         .expect("cleanup project master companies");
 }
 
+#[tokio::test]
+async fn project_budget_versions_are_serialized_and_approval_supersedes_previous_version() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = insert_company(&pool, "BUDGET-VERSION").await;
+    let actor_id = insert_user(&pool, company_id).await;
+    let project_id = insert_project(&pool, company_id, "BUDGET-VERSION-PROJECT").await;
+    let account_id = insert_expense_account(&pool, company_id).await;
+
+    sqlx::query(
+        "INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'MANAGER')",
+    )
+    .bind(project_id)
+    .bind(actor_id)
+    .execute(&pool)
+    .await
+    .expect("assign budget manager");
+
+    let state = AppState {
+        pool: pool.clone(),
+        config: Config::default(),
+    };
+    let auth = scoped_user(
+        company_id,
+        actor_id,
+        project_id,
+        &["projects:view", "projects:budgets:create", "projects:approve"],
+    );
+    let create = || {
+        projects::CreateBudget {
+            period_start: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            period_end: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+            lines: vec![projects::BudgetLineRequest {
+                account_id,
+                cost_center_id: None,
+                amount_minor: 500_000,
+                control_action: Some("STOP".to_string()),
+            }],
+        }
+    };
+
+    let (first, second) = tokio::join!(
+        projects::create_budget(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(project_id),
+            Json(create()),
+        ),
+        projects::create_budget(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(project_id),
+            Json(create()),
+        ),
+    );
+    let (_, Json(first)) = first.expect("first concurrent budget create");
+    let (_, Json(second)) = second.expect("second concurrent budget create");
+    let mut versions = vec![first.budget.version_no, second.budget.version_no];
+    versions.sort_unstable();
+    assert_eq!(versions, vec![1, 2], "concurrent creates must receive unique sequential versions");
+
+    let first_approval = projects::approve_budget(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path((project_id, first.budget.id)),
+    )
+    .await
+    .expect("approve first budget version");
+    assert_eq!(first_approval.0.status, "APPROVED");
+
+    let second_approval = projects::approve_budget(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path((project_id, second.budget.id)),
+    )
+    .await
+    .expect("approve second budget version");
+    assert_eq!(second_approval.0.status, "APPROVED");
+
+    let statuses: Vec<(i32, String)> = sqlx::query_as(
+        "SELECT version_no, status FROM projects.project_budget WHERE project_id = $1 ORDER BY version_no",
+    )
+    .bind(project_id)
+    .fetch_all(&pool)
+    .await
+    .expect("read budget version statuses");
+    assert_eq!(statuses.len(), 2);
+    assert_eq!(statuses.iter().filter(|(_, status)| status == "APPROVED").count(), 1);
+    assert_eq!(statuses.iter().filter(|(_, status)| status == "SUPERSEDED").count(), 1);
+
+    assert!(matches!(
+        projects::approve_budget(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path((project_id, first.budget.id)),
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ), "a superseded version cannot be approved again");
+
+    let audit_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint
+        FROM core.audit_event
+        WHERE company_id = $1
+          AND entity_type = 'PROJECT_BUDGET'
+          AND action IN ('PROJECT_BUDGET_CREATED', 'PROJECT_BUDGET_APPROVED', 'PROJECT_BUDGET_SUPERSEDED')
+        "#,
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count project budget audit events");
+    assert_eq!(audit_count, 5);
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup budget audit events");
+    sqlx::query("DELETE FROM projects.project_budget WHERE project_id = $1")
+        .bind(project_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup project budgets");
+    sqlx::query("DELETE FROM projects.project WHERE id = $1")
+        .bind(project_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup budget project");
+    sqlx::query("DELETE FROM accounting.account WHERE id = $1")
+        .bind(account_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup budget account");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(actor_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup budget user");
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup budget company");
+}
+
