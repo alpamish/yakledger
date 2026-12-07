@@ -26,11 +26,9 @@ CREATE ROLE yl LOGIN PASSWORD '<password>';
 CREATE DATABASE yl OWNER yl;
 ```
 
-Then set `backend/.env`:
-
-```
-DATABASE_URL="postgresql://yl:<password>@localhost:5432/yl"
-```
+Then copy `backend/.env.example` to `backend/.env` and set a real
+`DATABASE_URL`. `YL_ENV` and `DATABASE_URL` are required; startup no longer
+silently selects a fallback database. Development binds to loopback by default.
 
 ### Fallback — private cluster (no sudo)
 
@@ -166,9 +164,10 @@ database level; corrections are reversals.
 
 ## CORS
 
-Credentials cannot be combined with `*`. Default allowed origins are
-`http://localhost:3000` and `http://127.0.0.1:3000`. Override with
-`YL_CORS_ORIGINS` (comma-separated).
+Credentials cannot be combined with `*`. Development defaults allow
+`http://localhost:3000` and `http://127.0.0.1:3000`. Production requires an
+explicit comma-separated `YL_CORS_ORIGINS` list containing HTTPS origins only;
+wildcards, paths, and missing production origins fail startup.
 
 ## Next.js BFF
 
