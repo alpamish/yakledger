@@ -254,7 +254,7 @@ pub async fn create_contractor(
     user: CurrentUser,
     Json(payload): Json<CreateContractor>,
 ) -> AppResult<(StatusCode, Json<Contractor>)> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contractors:create")?;
     require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
@@ -339,7 +339,7 @@ pub async fn update_contractor(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateContractor>,
 ) -> AppResult<Json<Contractor>> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contractors:edit")?;
     require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
@@ -387,7 +387,7 @@ pub async fn add_compliance_doc(
     Path(id): Path<Uuid>,
     Json(payload): Json<CreateComplianceDoc>,
 ) -> AppResult<(StatusCode, Json<ComplianceDoc>)> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contractors:authorize")?;
     require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
@@ -478,7 +478,7 @@ pub async fn create_contract(
     user: CurrentUser,
     Json(payload): Json<CreateContract>,
 ) -> AppResult<(StatusCode, Json<Contract>)> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contracts:create")?;
 
     if payload.base_value_minor < 0 {
         return Err(AppError::Validation("base_value_minor must be non-negative".into()));
@@ -588,7 +588,7 @@ pub async fn create_advance(
     user: CurrentUser,
     Json(payload): Json<CreateAdvance>,
 ) -> AppResult<(StatusCode, Json<ContractorAdvance>)> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contractors:advances:create")?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
