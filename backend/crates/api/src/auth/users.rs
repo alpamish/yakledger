@@ -115,9 +115,22 @@ pub async fn update_company_user(
 
         if !actor.0.is_super_admin {
             let assigned_permissions: Vec<String> = sqlx::query_scalar(
-                "SELECT permission_code FROM core.role_permission WHERE role_id = $1",
+                r#"
+                (SELECT permission_code
+                   FROM core.role_permission
+                  WHERE role_id = $1
+                 UNION
+                 SELECT permission_code
+                   FROM core.user_permission_override
+                  WHERE user_id = $2 AND effect = 'GRANT')
+                EXCEPT
+                SELECT permission_code
+                  FROM core.user_permission_override
+                 WHERE user_id = $2 AND effect = 'DENY'
+                "#,
             )
             .bind(role_id)
+            .bind(target_id)
             .fetch_all(&mut *tx)
             .await?;
             if assigned_permissions.iter().any(|permission| {
