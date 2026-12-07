@@ -219,7 +219,9 @@ export async function getAging(
   };
 
   for (const c of claims) {
-    if (c.outstanding <= 0) continue;
+    // Negative claims are credits and must reduce their age bucket; skipping them
+    // makes the aging buckets disagree with the contractor's net receivable.
+    if (c.outstanding === 0) continue;
     const ageDays = Math.floor(
       (currentDate.getTime() - c.periodEnd.getTime()) / (1000 * 60 * 60 * 24)
     );
