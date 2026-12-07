@@ -414,6 +414,14 @@ pub async fn update_project(
     require(&user.0, "projects:edit")?;
 
     let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+    sqlx::query("SELECT id FROM projects.project WHERE company_id = $1 AND id = $2 FOR UPDATE")
+        .bind(user.0.company_id)
+        .bind(project_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    // Re-read after acquiring the row lock so status transitions and nullable
+    // field updates are evaluated against the latest committed project state.
     let current = scoped_project(&mut tx, &user.0, project_id).await?;
 
     if payload.name.as_ref().is_some_and(|name| name.trim().is_empty()) {
