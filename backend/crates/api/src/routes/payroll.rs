@@ -1835,5 +1835,35 @@ mod attendance_payroll_policy_tests {
             Err(AppError::Validation(_))
         ));
     }
+
+    #[tokio::test]
+    async fn database_contains_explicit_versioned_attendance_factors() {
+        let url = std::env::var("YL_TEST_DATABASE_URL")
+            .expect("Rust CI must provide an isolated PostgreSQL database");
+        let pool = sqlx::PgPool::connect(&url).await.expect("connect test database");
+        let rows = sqlx::query_as::<_, (String, i16)>(
+            "SELECT status, paid_half_days FROM payroll.attendance_pay_factor WHERE policy_version = 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("read attendance policy mapping");
+        for (status, expected) in [
+            ("PRESENT", 2),
+            ("SICK", 1),
+            ("HALF_DAY", 1),
+            ("HOLIDAY", 2),
+            ("OFF_DAY", 2),
+            ("ABSENT", 0),
+            ("LEAVE", 0),
+        ] {
+            assert_eq!(
+                rows.iter().find(|(found, _)| found == status).map(|(_, factor)| *factor),
+                Some(expected),
+                "unexpected paid-day factor for {status}",
+            );
+        }
+        pool.close().await;
+    }
+
 }
 
