@@ -5,7 +5,7 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{Datelike, NaiveDate, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use yl_accounting::model::{
@@ -39,6 +39,44 @@ pub struct GeneralLedgerQuery {
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
     pub account_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContractorReceivableSettlement {
+    /// Raw contractor-level receivables aggregated before applying the rule.
+    pub raw_receivable_minor: i64,
+    /// Sum of each contractor's balance after the AFN 1,000 threshold.
+    pub adjusted_receivable_minor: i64,
+    pub adjustment_minor: i64,
+}
+
+async fn contractor_receivable_settlement(
+    conn: &mut sqlx::PgConnection,
+    company_id: Uuid,
+) -> AppResult<ContractorReceivableSettlement> {
+    let (raw, adjusted) = sqlx::query_as::<_, (i64, i64)>(
+        r#"
+        SELECT
+            COALESCE(SUM(contractor_total_minor), 0)::bigint AS raw_total,
+            COALESCE(SUM(CASE WHEN contractor_total_minor < 100000
+                              THEN 0 ELSE contractor_total_minor END), 0)::bigint AS adjusted_total
+        FROM (
+            SELECT contractor_id,
+                   SUM(net_minor - paid_minor)::bigint AS contractor_total_minor
+            FROM contractors.claim
+            WHERE company_id = $1 AND status = 'POSTED'
+            GROUP BY contractor_id
+        ) contractor_balances
+        "#,
+    )
+    .bind(company_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(ContractorReceivableSettlement {
+        raw_receivable_minor: raw,
+        adjusted_receivable_minor: adjusted,
+        adjustment_minor: raw - adjusted,
+    })
 }
 
 fn default_from() -> NaiveDate {
@@ -184,6 +222,7 @@ pub async fn reconciliation_full(
 
     let mut conn = state.pool.acquire().await?;
     let report = full_reconciliation(&mut conn, user.0.company_id, as_of).await?;
+    let contractor_settlement = contractor_receivable_settlement(&mut conn, user.0.company_id).await?;
 
     if query.format.as_deref() == Some("csv") {
         Ok((
@@ -198,7 +237,12 @@ pub async fn reconciliation_full(
         )
             .into_response())
     } else {
-        Ok(Json(report).into_response())
+        Ok(Json(serde_json::json!({
+            "as_of": report.as_of,
+            "lines": report.lines,
+            "reconciled": report.reconciled,
+            "contractor_receivable_settlement": contractor_settlement,
+        })).into_response())
     }
 }
 
@@ -217,13 +261,15 @@ pub async fn reconciliation_supplier(
 pub async fn reconciliation_contractor(
     State(state): State<AppState>,
     user: CurrentUser,
-) -> AppResult<Json<SubledgerReconciliationLine>> {
+) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "reports:view")?;
     require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
-    Ok(Json(
-        reconcile_contractor_payable(&mut conn, user.0.company_id).await?,
-    ))
+    let line = reconcile_contractor_payable(&mut conn, user.0.company_id).await?;
+    let settlement = contractor_receivable_settlement(&mut conn, user.0.company_id).await?;
+    let mut response = serde_json::to_value(line)?;
+    response["contractor_receivable_settlement"] = serde_json::to_value(settlement)?;
+    Ok(Json(response))
 }
 
 pub async fn reconciliation_retention(
