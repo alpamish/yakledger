@@ -201,7 +201,7 @@ pub async fn create_wallet(
     user: CurrentUser,
     Json(payload): Json<CreateWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
-    require(&user.0, "wallets:manage")?;
+    require(&user.0, "wallets:create")?;
     require_company_wide_project_scope(&user.0)?;
 
     let wallet_type = payload.wallet_type.trim().to_ascii_uppercase();
@@ -397,7 +397,7 @@ pub async fn fund_wallet(
     user: CurrentUser,
     Json(payload): Json<FundWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
-    require(&user.0, "wallets:manage")?;
+    require(&user.0, "wallets:fund")?;
     require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
@@ -519,7 +519,7 @@ pub async fn reimburse_wallet(
     user: CurrentUser,
     Json(payload): Json<ReimburseWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
-    require(&user.0, "wallets:manage")?;
+    require(&user.0, "wallets:reimburse")?;
     require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
@@ -653,7 +653,7 @@ pub async fn reverse_wallet_transaction(
     Path(transaction_id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
-    require(&user.0, "wallets:manage")?;
+    require(&user.0, "wallets:reverse")?;
     require_company_wide_project_scope(&user.0)?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
@@ -725,7 +725,7 @@ pub async fn update_wallet(
     Path(wallet_id): Path<Uuid>,
     Json(payload): Json<UpdateWallet>,
 ) -> AppResult<Json<Wallet>> {
-    require(&user.0, "wallets:manage")?;
+    require(&user.0, "wallets:edit")?;
     require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
@@ -784,7 +784,7 @@ pub async fn deactivate_wallet(
     user: CurrentUser,
     Path(wallet_id): Path<Uuid>,
 ) -> AppResult<Json<Wallet>> {
-    require(&user.0, "wallets:manage")?;
+    require(&user.0, "wallets:edit")?;
     require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
@@ -831,7 +831,7 @@ pub async fn adjust_wallet(
     Path(wallet_id): Path<Uuid>,
     Json(payload): Json<AdjustWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
-    require(&user.0, "wallets:manage")?;
+    require(&user.0, "wallets:adjust")?;
     require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor == 0 {
@@ -963,7 +963,7 @@ pub async fn transfer_wallet(
     user: CurrentUser,
     Json(payload): Json<TransferWallet>,
 ) -> AppResult<(StatusCode, Json<Vec<Wallet>>)> {
-    require(&user.0, "wallets:manage")?;
+    require(&user.0, "wallets:transfer")?;
     require_company_wide_project_scope(&user.0)?;
 
     if payload.amount_minor <= 0 {
