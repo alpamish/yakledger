@@ -91,7 +91,7 @@ pub async fn create_expense(
     user: CurrentUser,
     Json(payload): Json<CreateExpense>,
 ) -> AppResult<(StatusCode, Json<Expense>)> {
-    require(&user.0, "expenses:manage")?;
+    require(&user.0, "expenses:create")?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".to_string()));
@@ -253,7 +253,7 @@ pub async fn reverse_expense(
     Path(expense_id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<Expense>> {
-    require(&user.0, "expenses:manage")?;
+    require(&user.0, "expenses:reverse")?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
