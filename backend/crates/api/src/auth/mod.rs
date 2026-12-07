@@ -84,6 +84,14 @@ pub struct CreateLegacyIdentityMapping {
     pub legacy_user_id: String,
     pub rust_user_id: uuid::Uuid,
     pub legacy_role: String,
+    #[serde(default)]
+    pub permission_overrides: Vec<LegacyPermissionOverride>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LegacyPermissionOverride {
+    pub permission_code: String,
+    pub granted: bool,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -373,6 +381,28 @@ pub async fn create_legacy_identity_mapping(
         ));
     }
 
+    if payload.permission_overrides.len() > 200 {
+        return Err(AppError::Validation("no more than 200 permission overrides may be migrated".to_string()));
+    }
+    let mut seen_permissions = std::collections::HashSet::new();
+    for override_item in &payload.permission_overrides {
+        let permission_code = override_item.permission_code.trim();
+        if permission_code.is_empty() || !seen_permissions.insert(permission_code.to_string()) {
+            return Err(AppError::Validation("permission overrides must have unique, non-empty permission codes".to_string()));
+        }
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM core.permission WHERE code = $1)",
+        )
+        .bind(permission_code)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !exists {
+            return Err(AppError::Validation(format!(
+                "permission code is not present in the canonical Rust catalogue: {permission_code}"
+            )));
+        }
+    }
+
     let mapping = sqlx::query_as::<_, LegacyIdentityMapping>(
         r#"
         INSERT INTO core.legacy_identity_map
@@ -392,12 +422,28 @@ pub async fn create_legacy_identity_mapping(
         "legacy user or Rust user is already linked".to_string(),
     ))?;
 
+    for override_item in &payload.permission_overrides {
+        sqlx::query(
+            r#"
+            INSERT INTO core.user_permission_override (user_id, permission_code, effect)
+            VALUES ($1, $2, CASE WHEN $3 THEN 'GRANT' ELSE 'DENY' END)
+            ON CONFLICT (user_id, permission_code)
+            DO UPDATE SET effect = EXCLUDED.effect
+            "#,
+        )
+        .bind(payload.rust_user_id)
+        .bind(override_item.permission_code.trim())
+        .bind(override_item.granted)
+        .execute(&mut *tx)
+        .await?;
+    }
+
     sqlx::query(
         r#"
         INSERT INTO core.audit_event
             (company_id, actor_id, action, entity_type, entity_id, after)
         VALUES ($1, $2, 'IDENTITY_MAPPED', 'LEGACY_IDENTITY_MAPPING', $3,
-                jsonb_build_object('legacy_user_id', $4, 'rust_user_id', $3, 'legacy_role', $5))
+                jsonb_build_object('legacy_user_id', $4, 'rust_user_id', $3, 'legacy_role', $5, 'permission_override_count', $6))
         "#,
     )
     .bind(user.0.company_id)
@@ -405,6 +451,7 @@ pub async fn create_legacy_identity_mapping(
     .bind(payload.rust_user_id)
     .bind(legacy_user_id)
     .bind(&legacy_role)
+    .bind(payload.permission_overrides.len() as i64)
     .execute(&mut *tx)
     .await?;
 
