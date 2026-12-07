@@ -89,7 +89,6 @@ pub async fn list_user_permissions(
         "#,
     )
     .bind(user_id)
-    .bind(actor.0.company_id)
     .bind(target_is_super_admin)
     .fetch_all(&state.pool)
     .await?;
