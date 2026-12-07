@@ -1,7 +1,7 @@
 # Phase 1B.7 — Permission Vocabulary and Provisioning Audit
 
 **Branch:** `phase1b/auth-security-audit`  
-**Status:** Audit complete; implementation intentionally not started because permission-policy mapping must be explicit and least-privilege.  
+**Status:** Audit and remediation implemented; Rust/PostgreSQL validation passed. Frontend validation is tracked in Phase 1B.10.  
 **Scope:** YakLedger Next.js/Rust authorization consistency. No production data or environment was changed.
 
 ## Executive finding
@@ -142,3 +142,19 @@ The original mismatch is now addressed in the Phase 1B branch.
 - Production deployment and existing SQLite permission seeding have not been performed. Before rollout, apply SQLx migrations and run `bun prisma/seed-permissions.ts` against the configured Prisma database.
 
 The permission vocabulary and default role grants are reconciled in code and CI. Phase 1B remains open for the remaining user lifecycle, route-coverage, deployment, and security checkpoints.
+
+
+## Remediation and verification update
+
+The least-privilege permission policy has now been implemented:
+
+1. `shared/permission-catalog.json` is the shared canonical permission vocabulary used by the Next.js compatibility layer and Rust.
+2. The current catalogue contains **139 permission codes**. A fresh source audit found **65 distinct permission codes** used by Rust route guards; all 65 match the canonical catalogue exactly (zero unmatched route permissions).
+3. Rust role provisioning and permission evaluation use the canonical codes. The Rust migration/bootstrap path seeds the PostgreSQL permission catalogue.
+4. Broad legacy aliases are not used to silently expand privileges. Role assignment checks that the target role's effective permissions do not exceed the actor's permissions.
+5. Rust-only users now have per-user GRANT/DENY override endpoints. GRANT and clearing a DENY are checked against the actor's own privileges; all changes are audited.
+6. The user administration UI exposes per-user permissions for both mapped legacy users and Rust-only users.
+
+**PostgreSQL verification:** [Rust CI run 47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322) passed the workspace and database-backed tests, including `user_permissions` and `user_lifecycle`.
+
+The original findings above are retained as the audit record; the implementation update supersedes the original "not started" status. No production data was modified.
