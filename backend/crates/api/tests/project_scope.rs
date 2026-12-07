@@ -986,3 +986,257 @@ async fn project_membership_crud_is_company_scoped_and_audited() {
         .expect("cleanup membership companies");
 }
 
+#[tokio::test]
+async fn project_master_validates_company_managers_lifecycle_and_nullable_clears() {
+    let Some(pool) = test_pool().await else { return };
+    let company_a = insert_company(&pool, "PROJECT-MASTER-A").await;
+    let company_b = insert_company(&pool, "PROJECT-MASTER-B").await;
+    let actor_id = insert_user(&pool, company_a).await;
+    let manager_id = insert_user(&pool, company_a).await;
+    let foreign_manager_id = insert_user(&pool, company_b).await;
+    let cost_center_id = insert_cost_center(&pool, company_a).await;
+
+    let state = AppState {
+        pool: pool.clone(),
+        config: Config::default(),
+    };
+    let admin = AuthUser {
+        user_id: actor_id,
+        company_id: company_a,
+        email: "project-master@test.invalid".to_string(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(
+            ["projects:create", "projects:edit"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        ),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    };
+
+    assert!(matches!(
+        projects::create_project(
+            State(state.clone()),
+            CurrentUser(admin.clone()),
+            Json(projects::CreateProject {
+                code: Some("CROSS-COMPANY-MANAGER".to_string()),
+                name: "Invalid manager project".to_string(),
+                client_id: None,
+                status: None,
+                start_date: None,
+                end_date: None,
+                manager_id: Some(foreign_manager_id),
+                contract_value_minor: None,
+                currency: None,
+                default_cost_center_id: None,
+                description: None,
+            }),
+        )
+        .await,
+        Err(AppError::NotFound(_))
+    ));
+
+    assert!(matches!(
+        projects::create_project(
+            State(state.clone()),
+            CurrentUser(admin.clone()),
+            Json(projects::CreateProject {
+                code: Some("ACTIVE-WITHOUT-DIMENSIONS".to_string()),
+                name: "Invalid active project".to_string(),
+                client_id: None,
+                status: Some("ACTIVE".to_string()),
+                start_date: None,
+                end_date: None,
+                manager_id: None,
+                contract_value_minor: None,
+                currency: None,
+                default_cost_center_id: None,
+                description: None,
+            }),
+        )
+        .await,
+        Err(AppError::Validation(_))
+    ));
+
+    let (created_status, Json(created)) = projects::create_project(
+        State(state.clone()),
+        CurrentUser(admin.clone()),
+        Json(projects::CreateProject {
+            code: Some("  PHASE2-PROJECT  ".to_string()),
+            name: "Phase 2 Test Project".to_string(),
+            client_id: None,
+            status: None,
+            start_date: None,
+            end_date: None,
+            manager_id: None,
+            contract_value_minor: Some(100_000),
+            currency: Some("afn".to_string()),
+            default_cost_center_id: None,
+            description: Some("draft description".to_string()),
+        }),
+    )
+    .await
+    .expect("create planned project");
+    assert_eq!(created_status, axum::http::StatusCode::CREATED);
+    assert_eq!(created.code, "PHASE2-PROJECT");
+    assert_eq!(created.currency, "AFN");
+    assert_eq!(created.status, "PLANNED");
+
+    let Json(active) = projects::update_project(
+        State(state.clone()),
+        CurrentUser(admin.clone()),
+        Path(created.id),
+        Json(projects::UpdateProject {
+            name: None,
+            status: Some("ACTIVE".to_string()),
+            start_date: None,
+            end_date: None,
+            manager_id: Some(Some(manager_id)),
+            contract_value_minor: None,
+            default_cost_center_id: Some(Some(cost_center_id)),
+            description: None,
+        }),
+    )
+    .await
+    .expect("activate project with manager and cost center");
+    assert_eq!(active.status, "ACTIVE");
+    assert_eq!(active.manager_id, Some(manager_id));
+    assert_eq!(active.default_cost_center_id, Some(cost_center_id));
+
+    assert!(matches!(
+        projects::update_project(
+            State(state.clone()),
+            CurrentUser(admin.clone()),
+            Path(created.id),
+            Json(projects::UpdateProject {
+                name: None,
+                status: None,
+                start_date: None,
+                end_date: None,
+                manager_id: Some(None),
+                contract_value_minor: None,
+                default_cost_center_id: None,
+                description: None,
+            }),
+        )
+        .await,
+        Err(AppError::Validation(_))
+    ), "an active project cannot clear its required manager");
+
+    assert!(matches!(
+        projects::update_project(
+            State(state.clone()),
+            CurrentUser(admin.clone()),
+            Path(created.id),
+            Json(projects::UpdateProject {
+                name: None,
+                status: Some("CLOSED".to_string()),
+                start_date: None,
+                end_date: None,
+                manager_id: None,
+                contract_value_minor: None,
+                default_cost_center_id: None,
+                description: None,
+            }),
+        )
+        .await,
+        Err(AppError::Validation(_))
+    ), "ACTIVE projects must complete before closing");
+
+    let Json(completed) = projects::update_project(
+        State(state.clone()),
+        CurrentUser(admin.clone()),
+        Path(created.id),
+        Json(projects::UpdateProject {
+            name: None,
+            status: Some("COMPLETED".to_string()),
+            start_date: None,
+            end_date: None,
+            manager_id: None,
+            contract_value_minor: None,
+            default_cost_center_id: None,
+            description: Some(None),
+        }),
+    )
+    .await
+    .expect("complete project and clear nullable description");
+    assert_eq!(completed.status, "COMPLETED");
+    assert!(completed.description.is_none());
+
+    let Json(closed) = projects::update_project(
+        State(state.clone()),
+        CurrentUser(admin.clone()),
+        Path(created.id),
+        Json(projects::UpdateProject {
+            name: None,
+            status: Some("CLOSED".to_string()),
+            start_date: None,
+            end_date: None,
+            manager_id: None,
+            contract_value_minor: None,
+            default_cost_center_id: None,
+            description: None,
+        }),
+    )
+    .await
+    .expect("close completed project");
+    assert_eq!(closed.status, "CLOSED");
+
+    assert!(matches!(
+        projects::update_project(
+            State(state.clone()),
+            CurrentUser(admin.clone()),
+            Path(created.id),
+            Json(projects::UpdateProject {
+                name: None,
+                status: Some("ACTIVE".to_string()),
+                start_date: None,
+                end_date: None,
+                manager_id: None,
+                contract_value_minor: None,
+                default_cost_center_id: None,
+                description: None,
+            }),
+        )
+        .await,
+        Err(AppError::Validation(_))
+    ), "closed projects are terminal");
+
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM core.audit_event WHERE company_id = $1 AND entity_type = 'PROJECT' AND entity_id = $2 AND action IN ('PROJECT_CREATED', 'PROJECT_UPDATED')",
+    )
+    .bind(company_a)
+    .bind(created.id)
+    .fetch_one(&pool)
+    .await
+    .expect("count project master audit events");
+    assert_eq!(audit_count, 4);
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = ANY($1)")
+        .bind(vec![company_a, company_b])
+        .execute(&pool)
+        .await
+        .expect("cleanup project audit events");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = ANY($1)")
+        .bind(vec![company_a, company_b])
+        .execute(&pool)
+        .await
+        .expect("cleanup project master rows");
+    sqlx::query("DELETE FROM projects.cost_center WHERE company_id = ANY($1)")
+        .bind(vec![company_a, company_b])
+        .execute(&pool)
+        .await
+        .expect("cleanup project cost centers");
+    sqlx::query("DELETE FROM core.app_user WHERE id = ANY($1)")
+        .bind(vec![actor_id, manager_id, foreign_manager_id])
+        .execute(&pool)
+        .await
+        .expect("cleanup project master users");
+    sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
+        .bind(vec![company_a, company_b])
+        .execute(&pool)
+        .await
+        .expect("cleanup project master companies");
+}
+
