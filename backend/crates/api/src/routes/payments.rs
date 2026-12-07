@@ -219,7 +219,7 @@ pub async fn create_payment(
     user: CurrentUser,
     Json(payload): Json<CreatePayment>,
 ) -> AppResult<(StatusCode, Json<PaymentWithAllocations>)> {
-    require(&user.0, "payments:manage")?;
+    require(&user.0, "payments:create")?;
     require_company_wide_project_scope(&user.0)?;
 
     if payload.total_minor <= 0 {
@@ -637,7 +637,7 @@ pub async fn reverse_payment(
     Path(payment_id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<PaymentWithAllocations>> {
-    require(&user.0, "payments:manage")?;
+    require(&user.0, "payments:reverse")?;
     require_company_wide_project_scope(&user.0)?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
