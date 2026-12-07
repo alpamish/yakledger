@@ -1,7 +1,7 @@
 # Phase 1B.7 — Permission Vocabulary and Provisioning Audit
 
 **Branch:** `phase1b/auth-security-audit`  
-**Status:** Audit and remediation implemented; Rust/PostgreSQL validation passed. Frontend validation is tracked in Phase 1B.10.  
+**Status:** Audit and remediation implemented; Rust/PostgreSQL and frontend CI passed.  
 **Scope:** YakLedger Next.js/Rust authorization consistency. No production data or environment was changed.
 
 ## Executive finding
@@ -141,7 +141,7 @@ The original mismatch is now addressed in the Phase 1B branch.
 - New Rust-only users intentionally receive no legacy JWT. They can use migrated Rust endpoints; legacy Next.js endpoints remain unavailable until a matching existing Prisma identity is explicitly linked.
 - Production deployment and existing SQLite permission seeding have not been performed. Before rollout, apply SQLx migrations and run `bun prisma/seed-permissions.ts` against the configured Prisma database.
 
-The permission vocabulary and default role grants are reconciled in code and CI. Phase 1B remains open for the remaining user lifecycle, route-coverage, deployment, and security checkpoints.
+The permission vocabulary, default role grants, and per-user override APIs are reconciled in code and CI. User lifecycle, route coverage, and identity-boundary work are documented in Phase 1B.5 through 1B.10. Deployment remains a separate, unperformed operation.
 
 
 ## Remediation and verification update
