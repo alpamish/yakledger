@@ -308,14 +308,16 @@ export function UsersPage() {
 
   const togglePermission = async (perm: PermissionItem) => {
     if (!permUser) return;
-    let newGranted: boolean | null = null;
-    let method: "PUT" | "DELETE" = "PUT";
 
-    if (perm.granted === null && !perm.roleGranted) {
-      newGranted = true;
+    let newGranted: boolean | null;
+    let method: "PUT" | "DELETE" = "PUT";
+    if (perm.granted === null) {
+      // Override the inherited role value with its inverse.
+      newGranted = !perm.roleGranted;
     } else if (perm.granted === true) {
       newGranted = false;
     } else {
+      // Remove an explicit DENY and return to the role default.
       newGranted = null;
       method = "DELETE";
     }
@@ -340,14 +342,17 @@ export function UsersPage() {
         : canonicalBody;
       const res = await fetch(url, {
         method,
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(requestBody),
       });
       if (!res.ok) {
         setPermissions((prev) =>
           prev.map((p) => (p.id === perm.id ? { ...p, granted: perm.granted } : p))
         );
-        const err = await res.json();
+        const err = await res.json().catch(() => ({}));
         toast.error(err.error ?? "Failed to update permission");
       }
     } catch {
