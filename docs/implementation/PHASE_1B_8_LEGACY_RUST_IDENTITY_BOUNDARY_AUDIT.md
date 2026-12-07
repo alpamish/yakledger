@@ -70,3 +70,51 @@ A temporary dual-store bridge is possible, but it requires a stable mapping key,
 - No registration behavior was changed.
 - Phase 1B remains open pending a coherent identity and permission provisioning path.
 - `main-branch` remains untouched.
+
+
+
+## Implementation update — 2026-12-07
+
+The identity boundary has been moved toward the approved Rust/PostgreSQL authority model.
+
+### Implemented
+
+1. **Explicit identity mapping**
+   - Migration `0020_legacy_identity_mapping.sql` adds a company-scoped one-to-one mapping between a legacy Prisma user ID and a Rust user UUID.
+   - Mapping is explicit and super-admin protected. No email-based automatic account linking is used.
+   - The BFF verifies that the legacy Prisma user exists before forwarding the mapping request.
+   - Rust verifies the target belongs to the authenticated company, has exactly one matching canonical role, and has matching super-admin semantics.
+   - Existing direct Prisma GRANT/DENY overrides are copied into Rust in the same transaction as the identity mapping.
+
+2. **Canonical login**
+   - Login authenticates against Rust/PostgreSQL only.
+   - Optional company code resolves duplicate email addresses across companies. If an email is ambiguous and no company code is supplied, login fails closed.
+   - Rust login and `/auth/me` return the canonical role code and super-admin state.
+   - The BFF issues a legacy JWT only when an explicit mapping exists and the Prisma role still matches the Rust role. A role mismatch does not block Rust login, but it blocks legacy compatibility.
+   - Transition-era legacy JWTs now expire after 15 minutes, matching the legacy cookie lifetime.
+
+3. **Canonical user provisioning**
+   - Rust endpoints list and create company users, assign a company role, hash passwords in Rust, record audit events, and optionally assign project memberships.
+   - Non-super-admin creation is permission-checked and cannot assign a role with permissions beyond the caller's effective permission set.
+   - SQLite-only registration and legacy Prisma-only user creation/update/delete routes are disabled. The admin page now uses Rust list/create endpoints; edit/delete remain unavailable until Rust lifecycle endpoints exist.
+
+4. **Permission continuity**
+   - The shared permission catalogue and PostgreSQL role seeding are described in the Phase 1B.7 implementation update.
+   - Mapped-user permission changes are synchronized to Rust; unmapped legacy overrides are copied during identity linking.
+   - The BFF exposes all migrated Rust module prefixes and forwards the Rust session cookie separately from the legacy JWT.
+
+### Validation
+
+- Rust CI: [run 47761811054](https://github.com/alpamish/yakledger/actions/runs/47761811054) passed, including PostgreSQL migrations and integration tests for company scope, role matching, identity mapping, and permission override synchronization.
+- Frontend CI: [run 47761962279](https://github.com/alpamish/yakledger/actions/runs/47761962279) passed, including full TypeScript checks and Vitest.
+
+### Residual risks and rollout requirements
+
+- No production database, environment, or user records have been modified.
+- Run `bun prisma/seed-permissions.ts` after deployment so the existing Prisma compatibility store has the shared permission definitions and role defaults.
+- Configure a unique high-entropy `JWT_SECRET` of at least 32 characters, `YL_COOKIE_SECURE=true`, and an HTTPS `PUBLIC_BASE_URL` in production.
+- Historical JWTs signed with the removed hard-coded fallback will no longer validate; users may need to sign in again.
+- Existing legacy users must be provisioned in Rust and explicitly mapped with matching roles before they regain access to legacy Next.js endpoints.
+- A dedicated account-linking UI and Rust user edit/delete endpoints remain future work. New Rust-only users are intentionally restricted to migrated Rust endpoints until a legacy identity is linked.
+
+This audit is now implemented to the extent described above; it is not a Phase 1B closure certification.
