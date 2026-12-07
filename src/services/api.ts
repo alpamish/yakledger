@@ -368,7 +368,7 @@ export const usersApi = {
 
 export const projectsApi = {
   list: async (): Promise<Array<{ id: string; code: string; name: string }>> =>
-    request<Array<{ id: string; code: string; name: string }>>("/projects"),
+    request<Array<{ id: string; code: string; name: string }>>("/bff/projects"),
 };
 
 // ─── Auth API ────────────────────────────────────────────────────────────────
