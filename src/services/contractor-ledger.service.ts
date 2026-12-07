@@ -231,10 +231,15 @@ export async function getAging(
 
   const rawTotal = round2(claims.reduce((s, c) => s + c.outstanding, 0));
   const total = adjustContractorReceivable(rawTotal);
+  const rawBuckets = (Object.entries(buckets) as [AgingBucket["bucket"], { amount: number; claimNumbers: string[] }][]).map(
+    ([bucket, v]) => ({ bucket, ...v })
+  );
+  const adjustedBuckets = total === 0
+    ? rawBuckets.map((bucket) => ({ ...bucket, amount: 0, claimNumbers: [] }))
+    : rawBuckets;
   return {
-    buckets: (Object.entries(buckets) as [AgingBucket["bucket"], { amount: number; claimNumbers: string[] }][]).map(
-      ([bucket, v]) => ({ bucket, ...v })
-    ),
+    buckets: adjustedBuckets,
+    rawBuckets,
     total,
     rawTotal,
     receivableAdjustment: round2(rawTotal - total),
