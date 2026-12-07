@@ -19,7 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { createHash, randomBytes } from "node:crypto";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import Database from "better-sqlite3";
 
 /**
