@@ -29,6 +29,7 @@ pub struct UpdatedCompanyUser {
     pub status: String,
     pub is_super_admin: bool,
     pub role_code: Option<String>,
+    pub legacy_user_id: Option<String>,
 }
 
 pub async fn update_company_user(
@@ -184,8 +185,11 @@ pub async fn update_company_user(
         SELECT u.id, u.email::text AS email, u.full_name, u.status, u.is_super_admin,
                (SELECT r.code FROM core.user_role ur
                  JOIN core.role r ON r.id = ur.role_id AND r.company_id = u.company_id
-                WHERE ur.user_id = u.id ORDER BY r.code LIMIT 1) AS role_code
+                WHERE ur.user_id = u.id ORDER BY r.code LIMIT 1) AS role_code,
+               lim.legacy_user_id
           FROM core.app_user u
+          LEFT JOIN core.legacy_identity_map lim
+            ON lim.rust_user_id = u.id AND lim.company_id = u.company_id
          WHERE u.id = $1 AND u.company_id = $2
         "#,
     )
