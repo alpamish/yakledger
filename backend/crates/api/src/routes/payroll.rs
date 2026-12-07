@@ -4918,7 +4918,7 @@ mod attendance_payroll_policy_tests {
             reason: Some("test repayment reversal".into()),
         };
         let Json(reversed_repayment) = reverse_employee_loan_repayment(
-            state.clone(), user.clone(), Path((loan.id, repayment.id)), Json(reverse_payload.clone())
+            state.clone(), user.clone(), Path((loan.id, repayment.id)), Json(super::ReverseJournal { reversal_date: Some(end), reason: Some("test repayment reversal".into()) })
         ).await.expect("reverse repayment");
         assert_eq!(reversed_repayment.status, "REVERSED");
 
