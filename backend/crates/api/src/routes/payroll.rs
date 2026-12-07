@@ -1558,6 +1558,7 @@ async fn allocate_employee_advances_for_run(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     company_id: Uuid,
     run_id: Uuid,
+    period_end: NaiveDate,
 ) -> AppResult<i64> {
     let lines = sqlx::query_as::<_, (Uuid, Uuid, i64, i64, i64, i64, i64)>(
         r#"
@@ -1592,6 +1593,7 @@ async fn allocate_employee_advances_for_run(
             SELECT id, amount_minor, recovered_minor
             FROM payroll.employee_advance
             WHERE company_id = $1 AND employee_id = $2
+              AND advance_date <= $3
               AND status IN ('OPEN','PARTIALLY_RECOVERED')
               AND recovered_minor < amount_minor
             ORDER BY advance_date, created_at, id
@@ -1600,6 +1602,7 @@ async fn allocate_employee_advances_for_run(
         )
         .bind(company_id)
         .bind(employee_id)
+        .bind(period_end)
         .fetch_all(&mut **tx)
         .await?;
 
@@ -1768,7 +1771,7 @@ pub async fn approve_payroll_run(
 
     // Reserve/recover outstanding employee advances in FIFO order before
     // approval. This runs under row locks and shares the approval transaction.
-    let advance_recovered = allocate_employee_advances_for_run(&mut tx, user.0.company_id, id).await?;
+    let advance_recovered = allocate_employee_advances_for_run(&mut tx, user.0.company_id, id, run.period_end).await?;
     let run = sqlx::query_as::<_, PayrollRun>(
         r#"
         UPDATE payroll.payroll_run
