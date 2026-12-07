@@ -341,6 +341,10 @@ pub fn router() -> Router<AppState> {
             get(reports::reconciliation_salary),
         )
         .route(
+            "/reports/reconciliation/employee-loans",
+            get(reports::reconciliation_employee_loans),
+        )
+        .route(
             "/reports/reconciliation/advances",
             get(reports::reconciliation_advances),
         )
