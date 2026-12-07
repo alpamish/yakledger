@@ -880,6 +880,11 @@ pub async fn create_budget(
         if line.amount_minor < 0 {
             return Err(AppError::Validation("budget amounts cannot be negative".to_string()));
         }
+        if line.control_action.as_deref().is_some_and(|action| !matches!(action, "STOP" | "WARN" | "IGNORE")) {
+            return Err(AppError::Validation(
+                "budget control_action must be STOP, WARN, or IGNORE".to_string(),
+            ));
+        }
         let account = yl_accounting::accounts::by_id(
             &mut tx,
             user.0.company_id,
