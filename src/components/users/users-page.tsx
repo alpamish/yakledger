@@ -187,7 +187,7 @@ export function UsersPage() {
         updatedAt: item.created_at,
         legacyUserId: item.legacy_user_id,
         isSuperAdmin: item.is_super_admin,
-        status: item.status,
+        status: item.status as UserItem["status"],
       })));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to load users");
@@ -268,19 +268,10 @@ export function UsersPage() {
     if (!editingUser) return;
     setSavingUser(true);
     try {
-      const res = await fetch(`/api/bff/admin/users/${editingUser.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          full_name: editName,
-          role_code: editRole,
-        }),
+      await usersApi.update(editingUser.id, {
+        full_name: editName,
+        role_code: editRole,
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(body.error ?? "Failed to update user");
-        return;
-      }
       toast.success("User updated");
       setEditingUser(null);
       await fetchUsers();
@@ -294,16 +285,7 @@ export function UsersPage() {
   const handleToggleUserStatus = async (user: UserItem) => {
     const nextStatus = user.status === "ACTIVE" ? "DISABLED" : "ACTIVE";
     try {
-      const res = await fetch(`/api/bff/admin/users/${user.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(body.error ?? "Failed to update account status");
-        return;
-      }
+      await usersApi.update(user.id, { status: nextStatus });
       toast.success(nextStatus === "DISABLED" ? "User disabled and sessions revoked" : "User reactivated");
       await fetchUsers();
     } catch {
@@ -359,7 +341,6 @@ export function UsersPage() {
         granted: item.granted,
         roleGranted: item.roleGranted ?? item.role_granted ?? false,
       })));
-      setPermOpen(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to load permissions");
     } finally {
