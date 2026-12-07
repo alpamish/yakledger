@@ -2560,6 +2560,64 @@ mod attendance_payroll_policy_tests {
     }
 
     #[test]
+    fn payroll_accrual_journals_keep_each_employees_project_dimensions() {
+        use super::{build_payroll_accrual_journal_lines, PayrollLine};
+        use uuid::Uuid;
+
+        let employee_a = Uuid::from_u128(11);
+        let employee_b = Uuid::from_u128(22);
+        let project_a = Uuid::from_u128(101);
+        let project_b = Uuid::from_u128(202);
+        let line = |id, employee_id, project_id, gross_minor, advance_offset_minor| PayrollLine {
+            id,
+            run_id: Uuid::from_u128(999),
+            employee_id,
+            full_name: format!("Employee {employee_id}"),
+            project_id: Some(project_id),
+            cost_center_id: None,
+            base_salary_minor: gross_minor,
+            salary_snapshot_minor: gross_minor,
+            work_days: 31,
+            attendance_half_days: 62,
+            allowances_minor: 0,
+            bonuses_minor: 0,
+            deductions_minor: 0,
+            gross_minor,
+            advance_offset_minor,
+            loan_offset_minor: 0,
+            net_payable_minor: gross_minor - advance_offset_minor,
+            net_minor: gross_minor - advance_offset_minor,
+            paid_minor: 0,
+            payment_status: "UNPAID".to_string(),
+        };
+        let lines = vec![
+            line(Uuid::from_u128(1), employee_a, project_a, 10_000, 2_000),
+            line(Uuid::from_u128(2), employee_b, project_b, 15_000, 3_000),
+        ];
+        let journal = build_payroll_accrual_journal_lines(
+            &lines,
+            Uuid::from_u128(301),
+            Uuid::from_u128(302),
+            "PAY-TEST",
+        );
+
+        assert_eq!(journal.len(), 8);
+        for (index, expected_project) in [
+            project_a, project_a, project_a, project_a,
+            project_b, project_b, project_b, project_b,
+        ].into_iter().enumerate() {
+            assert_eq!(journal[index].project_id, Some(expected_project));
+            assert_eq!(journal[index].cost_center_id, None);
+        }
+        assert_eq!(journal[0].debit.0, 10_000);
+        assert_eq!(journal[1].credit.0, 10_000);
+        assert_eq!(journal[2].debit.0, 2_000);
+        assert_eq!(journal[4].debit.0, 15_000);
+        assert_eq!(journal[5].credit.0, 15_000);
+        assert_eq!(journal[6].debit.0, 3_000);
+    }
+
+    #[test]
     fn employee_advance_recovery_is_fifo_and_supports_partial_allocation() {
         use super::plan_employee_advance_recovery;
         use uuid::Uuid;
