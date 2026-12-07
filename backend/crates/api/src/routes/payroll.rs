@@ -3841,6 +3841,7 @@ pub async fn reverse_payroll_payment(
         // payments made before allocation rows were introduced.
         let reversed_amount: i64 = allocations.iter()
             .filter(|(_, allocated_line_id, _, _)| *allocated_line_id == line_id)
+            .map(|(_, _, _, amount)| *amount)
             .try_fold(0i64, |total, amount| total.checked_add(amount))
             .ok_or_else(|| AppError::Validation("payroll payment reversal total overflow".into()))?;
         let (net_payable, current_paid): (i64, i64) = sqlx::query_as(
