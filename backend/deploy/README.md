@@ -93,8 +93,8 @@ After installing approved units, an operator may run `systemctl daemon-reload`,
 enable the API service, and enable the backup timers. This audit has not
 installed or enabled any service or timer.
 
-The backup timers are daily examples (SQLite at 01:00 UTC/local system time
-as interpreted by systemd; PostgreSQL at 02:00). They are not an agreed RPO.
+The backup timers are daily examples (SQLite at 01:00 host local time
+as interpreted by systemd; PostgreSQL at 02:00 host local time). They are not an agreed RPO.
 The PostgreSQL script retains 30 days by default; SQLite uses daily/weekly/
 monthly tiers. Neither path currently encrypts or uploads backups off-host.
 Do not treat local-only backups as a complete disaster-recovery strategy.
