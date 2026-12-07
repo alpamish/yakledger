@@ -307,21 +307,17 @@ export function UsersPage() {
   };
 
   const togglePermission = async (perm: PermissionItem) => {
-    if (!permUser?.legacyUserId) return;
+    if (!permUser) return;
     let newGranted: boolean | null = null;
-    let method = "PUT";
-    let body: Record<string, unknown>;
+    let method: "PUT" | "DELETE" = "PUT";
 
     if (perm.granted === null && !perm.roleGranted) {
       newGranted = true;
-      body = { permissionName: perm.name, granted: true };
     } else if (perm.granted === true) {
       newGranted = false;
-      body = { permissionName: perm.name, granted: false };
     } else {
       newGranted = null;
       method = "DELETE";
-      body = { permissionName: perm.name };
     }
 
     setPermissions((prev) =>
