@@ -320,7 +320,8 @@ export interface ApiResponse<T> {
 
 export interface AuthResponse {
   user: User;
-  token: string;
+  /** Present only when the Rust identity has an explicit legacy-user mapping. */
+  token?: string;
 }
 
 export interface AuditLog {
