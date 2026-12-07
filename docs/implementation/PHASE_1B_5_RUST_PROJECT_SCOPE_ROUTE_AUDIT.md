@@ -105,3 +105,11 @@ CI: https://github.com/alpamish/yakledger/actions/runs/47690382659
 - This closes the Phase 1B.5 route-scope work; it does not close all of Phase 1B or certify production readiness.
 - No production data, secrets, deployment settings, or Docker configuration were changed.
 - `main-branch` remains untouched. Do not merge this branch without explicit approval.
+
+
+
+## Validation refresh — 2026-12-07
+
+The later Phase 1B security branch changes retain the project-scope guards and regression tests described above. The full Rust CI run [47761811054](https://github.com/alpamish/yakledger/actions/runs/47761811054) passed workspace checks, PostgreSQL setup, all SQLx migrations, and the full Rust workspace/integration test suite, including the project-scope tests.
+
+The company-wide restrictions listed above remain intentional fail-closed behavior. They have not been replaced with project-aware filtering. Phase 1B.5 is closed for the implemented route-scope policy, not for full project-level support across every ERP module.
