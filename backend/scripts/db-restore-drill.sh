@@ -22,7 +22,7 @@ TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/yakledger-restore-drill.XXXXXX")"
 
 cleanup() {
     if [[ -n "$SCRATCH_DB" ]]; then
-        dropdb --maintenance-db=postgres --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
+        dropdb --maintenance-db="$PGDATABASE" --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
     fi
     rm -rf "$TEMP_DIR"
     cleanup_pg_connection
