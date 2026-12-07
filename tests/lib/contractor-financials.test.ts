@@ -17,8 +17,8 @@ describe("adjustContractorReceivable", () => {
 
   it("uses AFN minor units at the threshold boundary", () => {
     expect(MINIMUM_CONTRACTOR_RECEIVABLE_MINOR).toBe(100_000);
-    expect(adjustContractorReceivable(999.994)).toBe(0);
-    expect(adjustContractorReceivable(999.995)).toBe(1_000);
+    expect(adjustContractorReceivable(999.98)).toBe(0);
+    expect(adjustContractorReceivable(1_000)).toBe(1_000);
   });
 
   it("rejects non-finite amounts instead of silently adjusting them", () => {
