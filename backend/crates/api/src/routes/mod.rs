@@ -1,7 +1,7 @@
 //! Route registry: mounts all feature route modules under /api/v1.
 
 use axum::{
-    routing::{delete, get, patch, post, put},
+    routing::{get, patch, post, put},
     Router,
 };
 
