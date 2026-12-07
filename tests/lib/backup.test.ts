@@ -125,6 +125,9 @@ describe("backup engine (no data loss)", () => {
     const count = restored.prepare(`SELECT COUNT(*) AS n FROM "Expense"`).get() as { n: number };
     restored.close();
     expect(count.n).toBe(5);
+    const cleanup = new Database(dbPath);
+    cleanup.exec(`DELETE FROM "Expense" WHERE id IN ('e-rollback','e-after-target');`);
+    cleanup.close();
   });
 
   it("round-trips a restore with a guard snapshot and no data loss", async () => {
