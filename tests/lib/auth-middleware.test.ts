@@ -98,6 +98,28 @@ describe("legacy route canonical identity enforcement", () => {
     expect(db.user.findUnique).not.toHaveBeenCalled();
   });
 
+  it("rejects an ADMIN legacy claim when the Rust account is not a super administrator", async () => {
+    vi.mocked(verifyToken).mockReturnValue({
+      userId: "legacy-cuid",
+      email: "admin@example.com",
+      role: "ADMIN",
+      tokenVersion: 0,
+    });
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ...canonicalUser,
+          email: "admin@example.com",
+          role_code: "ADMIN",
+          is_super_admin: false,
+        }),
+        { status: 200 },
+      ),
+    );
+    expect(await getAuthenticatedUser(request())).toBeNull();
+    expect(db.user.findUnique).not.toHaveBeenCalled();
+  });
+
   it("rejects a legacy JWT issued before the account token version changed", async () => {
     vi.mocked(verifyToken).mockReturnValue({
       userId: "legacy-cuid",
