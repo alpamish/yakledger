@@ -5,7 +5,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 use yl_api::{
     app::AppState,
-    auth::CreateLegacyIdentityMapping,
+    auth::{CreateLegacyIdentityMapping, LegacyPermissionOverride},
     auth_ext::CurrentUser,
     auth::create_legacy_identity_mapping,
     auth::list_legacy_identity_mappings,
@@ -87,6 +87,16 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
             legacy_user_id: legacy_id.clone(),
             rust_user_id: target,
             legacy_role: "USER".to_string(),
+            permission_overrides: vec![
+                LegacyPermissionOverride {
+                    permission_code: "expenses:create".to_string(),
+                    granted: false,
+                },
+                LegacyPermissionOverride {
+                    permission_code: "expenses:reverse".to_string(),
+                    granted: true,
+                },
+            ],
         }),
     ).await.expect("admin creates mapping");
 
@@ -103,6 +113,19 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
     .fetch_one(&pool).await.expect("audit event");
     assert_eq!(audit_count, 1);
 
+    let overrides: Vec<(String, String)> = sqlx::query_as(
+        "SELECT permission_code, effect FROM core.user_permission_override WHERE user_id = $1 ORDER BY permission_code",
+    )
+    .bind(target)
+    .fetch_all(&pool).await.expect("migrated permission overrides");
+    assert_eq!(
+        overrides,
+        vec![
+            ("expenses:create".to_string(), "DENY".to_string()),
+            ("expenses:reverse".to_string(), "GRANT".to_string()),
+        ]
+    );
+
     let listed = list_legacy_identity_mappings(
         state.clone(),
         actor(admin, company_a, true),
@@ -117,6 +140,7 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
             legacy_user_id: legacy_id.clone(),
             rust_user_id: duplicate_target,
             legacy_role: "USER".to_string(),
+            permission_overrides: Vec::new(),
         }),
     ).await;
     assert!(matches!(duplicate, Err(AppError::Conflict(_))));
@@ -150,6 +174,7 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
             legacy_user_id: "mismatched-role".to_string(),
             rust_user_id: target,
             legacy_role: "MANAGER".to_string(),
+            permission_overrides: Vec::new(),
         }),
     ).await;
     assert!(matches!(role_mismatch, Err(AppError::Validation(_))));
