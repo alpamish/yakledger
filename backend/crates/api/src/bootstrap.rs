@@ -300,7 +300,8 @@ mod permission_catalog_tests {
 
         assert!(user.contains(&"expenses:create".to_string()));
         assert!(!user.contains(&"expenses:reverse".to_string()));
-        assert!(user.contains(&"contractors:claims:create".to_string()));
+        assert!(user.contains(&"contractors:claims:view".to_string()));
+        assert!(!user.contains(&"contractors:claims:create".to_string()));
         assert!(!user.contains(&"contractors:claims:approve".to_string()));
         assert!(!user.contains(&"contractors:claims:reverse".to_string()));
         assert!(!user.contains(&"wallets:reverse".to_string()));
