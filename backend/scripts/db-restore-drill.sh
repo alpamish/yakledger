@@ -35,6 +35,21 @@ cleanup() {
 trap cleanup EXIT
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/yakledger-restore-drill.XXXXXX")"
 
+expect_restore_rejection() {
+    local candidate="$1"
+    local description="$2"
+    local output scratch
+    if output="$("$RESTORE_SCRIPT" "$candidate" 2>/dev/null)"; then
+        scratch="${output#DB:}"
+        if [[ -n "$scratch" && "$scratch" != "$output" ]]; then
+            dropdb --maintenance-db="$PGDATABASE" --if-exists "$scratch" >/dev/null 2>&1 || true
+        fi
+        echo "ERROR: restore accepted $description." >&2
+        return 1
+    fi
+    echo "$description: correctly rejected"
+}
+
 schema_inventory() {
     local database="$1"
     psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
@@ -174,19 +189,12 @@ with open(manifest_path, "w", encoding="utf-8") as f:
     json.dump(manifest, f)
     f.write("\n")
 PY
-if "$RESTORE_SCRIPT" "$TAMPERED_FILE" >/dev/null 2>&1; then
-    echo "ERROR: restore accepted a backup with a mismatched SHA-256." >&2
-    exit 1
-fi
-echo "tampered archive: correctly rejected"
+expect_restore_rejection "$TAMPERED_FILE" "a backup with a mismatched SHA-256"
 
 OUTSIDE_FILE="$TEMP_DIR/$(basename "$BACKUP_FILE")"
 cp "$BACKUP_FILE" "$OUTSIDE_FILE"
-if "$RESTORE_SCRIPT" "$OUTSIDE_FILE" >/dev/null 2>&1; then
-    echo "ERROR: restore accepted a path outside BACKUP_DIR." >&2
-    exit 1
-fi
-echo "outside backup path: correctly rejected"
+cp "$BACKUP_FILE.manifest.json" "$OUTSIDE_FILE.manifest.json"
+expect_restore_rejection "$OUTSIDE_FILE" "a backup path outside BACKUP_DIR"
 rm -f "$TAMPERED_FILE" "$TAMPERED_FILE.manifest.json"
 TAMPERED_FILE=""
 echo
