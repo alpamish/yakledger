@@ -50,11 +50,16 @@ export async function GET(request: NextRequest) {
   const mappedLegacyUser = body.legacy_user_id
     ? await db.user.findUnique({
         where: { id: body.legacy_user_id },
-        select: { id: true, email: true, name: true, role: true, avatar: true },
+        select: { id: true, email: true, name: true, role: true, avatar: true, status: true, authVersion: true },
       })
     : null;
+  const canonicalRole = body.is_super_admin ? "ADMIN" : body.role_code;
   const legacyUser =
-    mappedLegacyUser && body.role_code && mappedLegacyUser.role === body.role_code
+    mappedLegacyUser &&
+    mappedLegacyUser.status === "ACTIVE" &&
+    canonicalRole &&
+    mappedLegacyUser.role === canonicalRole &&
+    (mappedLegacyUser.role === "ADMIN") === body.is_super_admin
       ? mappedLegacyUser
       : null;
 
