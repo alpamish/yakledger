@@ -37,6 +37,17 @@ pub struct Project {
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ProjectMember {
+    pub project_id: Uuid,
+    pub user_id: Uuid,
+    pub full_name: String,
+    pub email: String,
+    pub user_status: String,
+    pub role: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
 pub struct CostCenter {
     pub id: Uuid,
     pub company_id: Uuid,
@@ -114,6 +125,12 @@ pub struct UpdateProject {
     pub contract_value_minor: Option<i64>,
     pub default_cost_center_id: Option<Uuid>,
     pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertProjectMember {
+    pub user_id: Uuid,
+    pub role: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -325,6 +342,189 @@ pub async fn update_project(
 
     tx.commit().await?;
     Ok(Json(project))
+}
+
+// ── Project membership ─────────────────────────────────────────────────
+
+const PROJECT_MEMBER_ROLES: &[&str] = &["MANAGER", "ENGINEER", "FINANCE", "VIEWER"];
+
+pub async fn list_project_members(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<Uuid>,
+) -> AppResult<Json<Vec<ProjectMember>>> {
+    require(&user.0, "projects:view")?;
+    let mut conn = state.pool.acquire().await?;
+    scoped_project(&mut conn, &user.0, project_id).await?;
+
+    let rows = sqlx::query_as::<_, ProjectMember>(
+        r#"
+        SELECT pm.project_id, pm.user_id, u.full_name, u.email::text AS email,
+               u.status AS user_status, pm.role, pm.created_at
+        FROM projects.project_member pm
+        JOIN core.app_user u
+          ON u.id = pm.user_id
+         AND u.company_id = $1
+        WHERE pm.project_id = $2
+        ORDER BY CASE pm.role
+                   WHEN 'MANAGER' THEN 1
+                   WHEN 'FINANCE' THEN 2
+                   WHEN 'ENGINEER' THEN 3
+                   ELSE 4
+                 END,
+                 u.full_name, pm.user_id
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(Json(rows))
+}
+
+pub async fn upsert_project_member(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<UpsertProjectMember>,
+) -> AppResult<(StatusCode, Json<ProjectMember>)> {
+    require(&user.0, "projects:members:manage")?;
+    let role = payload.role.trim().to_ascii_uppercase();
+    if !PROJECT_MEMBER_ROLES.contains(&role.as_str()) {
+        return Err(AppError::Validation(
+            "role must be MANAGER, ENGINEER, FINANCE, or VIEWER".to_string(),
+        ));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+
+    let target_status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM core.app_user WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(payload.user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match target_status {
+        None => return Err(AppError::NotFound("company user".to_string())),
+        Some(status) if status != "ACTIVE" => {
+            return Err(AppError::Conflict("only active company users can be assigned to a project".to_string()));
+        }
+        Some(_) => {}
+    }
+
+    let previous_role: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM projects.project_member WHERE project_id = $1 AND user_id = $2 FOR UPDATE",
+    )
+    .bind(project_id)
+    .bind(payload.user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO projects.project_member (project_id, user_id, role)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (project_id, user_id)
+        DO UPDATE SET role = EXCLUDED.role
+        "#,
+    )
+    .bind(project_id)
+    .bind(payload.user_id)
+    .bind(&role)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES (
+            $1, $2, 'PROJECT_MEMBER_UPSERTED', 'PROJECT', $3,
+            CASE WHEN $5::text IS NULL THEN NULL
+                 ELSE jsonb_build_object('user_id', $4::text, 'role', $5) END,
+            jsonb_build_object('user_id', $4::text, 'role', $6)
+        )
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(project_id)
+    .bind(payload.user_id)
+    .bind(previous_role)
+    .bind(&role)
+    .execute(&mut *tx)
+    .await?;
+
+    let member = sqlx::query_as::<_, ProjectMember>(
+        r#"
+        SELECT pm.project_id, pm.user_id, u.full_name, u.email::text AS email,
+               u.status AS user_status, pm.role, pm.created_at
+        FROM projects.project_member pm
+        JOIN core.app_user u ON u.id = pm.user_id AND u.company_id = $1
+        WHERE pm.project_id = $2 AND pm.user_id = $3
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .bind(payload.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    let status = if previous_role.is_some() { StatusCode::OK } else { StatusCode::CREATED };
+    Ok((status, Json(member)))
+}
+
+pub async fn remove_project_member(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((project_id, member_user_id)): Path<(Uuid, Uuid)>,
+) -> AppResult<StatusCode> {
+    require(&user.0, "projects:members:manage")?;
+    let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+
+    let previous_role: Option<String> = sqlx::query_scalar(
+        r#"
+        DELETE FROM projects.project_member
+        WHERE project_id = $1
+          AND user_id = $2
+          AND EXISTS (
+              SELECT 1 FROM core.app_user
+              WHERE id = $2 AND company_id = $3
+          )
+        RETURNING role
+        "#,
+    )
+    .bind(project_id)
+    .bind(member_user_id)
+    .bind(user.0.company_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let previous_role = previous_role
+        .ok_or_else(|| AppError::NotFound("project member".to_string()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'PROJECT_MEMBER_REMOVED', 'PROJECT', $3,
+                jsonb_build_object('user_id', $4::text, 'role', $5), NULL)
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(project_id)
+    .bind(member_user_id)
+    .bind(previous_role)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ── Cost centers ────────────────────────────────────────────────────────
