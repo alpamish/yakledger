@@ -1,7 +1,7 @@
 # Phase 1B.8 — Legacy/Rust Identity Boundary Audit
 
 **Branch:** `phase1b/auth-security-audit`  
-**Status:** Audit complete; identity migration is a blocking architecture decision and no user records were changed.  
+**Status:** Audit complete; recommended canonical identity bridge implemented and validated. No production user records were changed.  
 **Scope:** YakLedger authentication and the hybrid Next.js/Rust boundary.
 
 ## Executive finding
@@ -132,6 +132,6 @@ The recommended Rust/PostgreSQL identity authority has now been implemented:
 - Login, refresh, and `/auth/me` continue to work for Rust-only users or during a Prisma outage; legacy compatibility is simply unavailable and stale legacy cookies are cleared.
 - Rust-only users can receive per-user permission overrides without a Prisma identity.
 
-The Rust integration tests passed in [run 47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322). Frontend validation is tracked by [run 47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115); its typechecks passed and Vitest was still running at the time of this update.
+The Rust integration tests passed in [run 47763969322](https://github.com/alpamish/yakledger/actions/runs/47763969322). Frontend validation [run 47766751115](https://github.com/alpamish/yakledger/actions/runs/47766751115) passed application/test typechecks and the full Vitest suite.
 
 The hybrid boundary remains transitional: Prisma stays as a compatibility store until legacy Next.js business routes are migrated. Cross-store updates use compensating writes and fail closed on detected drift; they are not a distributed atomic transaction. No production users or databases were changed.
