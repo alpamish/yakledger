@@ -207,7 +207,7 @@ export interface AgingBucket {
 export async function getAging(
   contractorId: string,
   currentDate: Date = new Date()
-): Promise<{ buckets: AgingBucket[]; total: number; rawTotal: number; receivableAdjustment: number }> {
+): Promise<{ buckets: AgingBucket[]; rawBuckets: AgingBucket[]; total: number; rawTotal: number; receivableAdjustment: number }> {
   const { claims } = await getOutstandingByContractor(contractorId);
 
   const buckets: Record<AgingBucket["bucket"], { amount: number; claimNumbers: string[] }> = {
