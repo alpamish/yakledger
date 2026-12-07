@@ -2009,15 +2009,30 @@ async function computeAttendanceFigures(
   const approvedAttendance = attendanceRecords.filter(
     (record) => record.approvalStatus === "APPROVED"
   );
-  const attendanceDays = calculatePaidAttendanceDays(approvedAttendance);
+  const isCurrentPolicy = daysPerMonth === 31;
+  const attendanceDays = isCurrentPolicy
+    ? calculatePaidAttendanceDays(approvedAttendance)
+    : approvedAttendance.reduce(
+        (total, record) =>
+          total + (record.status === "PRESENT" ? 1 : record.status === "HALF_DAY" ? 0.5 : 0),
+        0
+      );
   const overtimeHours = approvedAttendance.reduce(
     (total, record) =>
-      total + (attendancePaidDayFactor(record.status) > 0 ? (record.overtimeHours ?? 0) : 0),
+      total + (
+        !isCurrentPolicy || attendancePaidDayFactor(record.status) > 0
+          ? (record.overtimeHours ?? 0)
+          : 0
+      ),
     0
   );
   const hasAttendanceRecords = attendanceRecords.length > 0;
-  const workDays = hasAttendanceRecords ? Math.floor(attendanceDays) : line.workDays;
-  const basePaidDays = hasAttendanceRecords ? attendanceDays : line.workDays;
+  const workDays = isCurrentPolicy && hasAttendanceRecords
+    ? Math.floor(attendanceDays)
+    : line.workDays;
+  const basePaidDays = isCurrentPolicy && hasAttendanceRecords
+    ? attendanceDays
+    : line.workDays;
   const extraDays = Math.max(0, attendanceDays - daysPerMonth);
 
   const salary = await getEmployeeSalaryAtDate(employeeId, periodEnd);
@@ -2025,7 +2040,11 @@ async function computeAttendanceFigures(
   let overtimePayMinor = line.overtimePayMinor;
   let extraDaysPayMinor = line.extraDaysPayMinor;
   if (salary) {
-    baseSalaryMinor = Math.round(salary.amountMinor * basePaidDays / daysPerMonth);
+    // Legacy 28/30-day payrolls retain their original base pay. The weighted
+    // attendance rule applies only to new 31-day policy runs.
+    if (isCurrentPolicy) {
+      baseSalaryMinor = Math.round(salary.amountMinor * basePaidDays / daysPerMonth);
+    }
     const { rate, paidDailyHours } = await employeePayrollParams(employeeId);
     const hourlyMinor = Math.round(salary.amountMinor / daysPerMonth / paidDailyHours);
     overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
