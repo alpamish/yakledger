@@ -190,6 +190,19 @@ pub fn router() -> Router<AppState> {
         )
         .route("/payroll/advances/{id}/reverse", post(payroll::reverse_employee_advance))
         .route(
+            "/payroll/loans",
+            get(payroll::list_employee_loans).post(payroll::create_employee_loan),
+        )
+        .route("/payroll/loans/{id}/reverse", post(payroll::reverse_employee_loan))
+        .route(
+            "/payroll/loans/{id}/repayments",
+            get(payroll::list_employee_loan_repayments).post(payroll::create_employee_loan_repayment),
+        )
+        .route(
+            "/payroll/loans/{loan_id}/repayments/{repayment_id}/reverse",
+            post(payroll::reverse_employee_loan_repayment),
+        )
+        .route(
             "/payroll/employees",
             get(payroll::list_employees).post(payroll::create_employee),
         )
