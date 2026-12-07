@@ -606,20 +606,19 @@ pub async fn post_claim(
         .await?;
     }
 
-    let lines = claim_lines(&mut tx, claim.id).await?;
-    let deductions = claim_deductions(&mut tx, claim.id).await?;
-    for line in &lines {
-        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
-    }
-    for deduction in &deductions {
-        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
-    }
-
-    let gross: i64 = lines.iter().map(|l| l.amount_minor).sum();
-    let deductions_total: i64 = deductions.iter().map(|d| d.amount_minor).sum();
+    let gross = checked_sum_minor(lines.iter().map(|line| line.amount_minor), "claim gross")?;
+    let deductions_total = checked_sum_minor(
+        deductions.iter().map(|line| line.amount_minor),
+        "claim deductions",
+    )?;
     let retention = claim.retention_minor;
+    if retention < 0 || retention > gross {
+        return Err(AppError::Validation("claim retention is outside the gross amount".into()));
+    }
 
-    // Advance recovery: FIFO within this claim's project only.
+    // Advance recovery: FIFO within this claim's project only. The query locks
+    // all eligible advance rows in FIFO order before calculating outstanding
+    // amounts, serializing different claims that share the same advances.
     #[derive(sqlx::FromRow)]
     struct ContractRow2 {
         advance_recovery_percent: rust_decimal::Decimal,
@@ -633,10 +632,14 @@ pub async fn post_claim(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("contract {}", claim.contract_id)))?;
-    let recovery_limit = percent_of_minor(gross, contract2.advance_recovery_percent).unwrap_or(0);
+    if contract2.advance_recovery_percent < rust_decimal::Decimal::ZERO
+        || contract2.advance_recovery_percent > rust_decimal::Decimal::ONE_HUNDRED
+    {
+        return Err(AppError::Validation("advance_recovery_percent must be between 0 and 100".into()));
+    }
+    let recovery_limit = percent_of_minor(gross, contract2.advance_recovery_percent)
+        .map_err(|error| AppError::Validation(format!("advance recovery calculation failed: {error}")))?;
 
-    // Recompute from advances actually open.
-    let mut open_recovery: i64 = 0;
     let advances = open_advances_for_claim(
         &mut tx,
         user.0.company_id,
@@ -644,21 +647,29 @@ pub async fn post_claim(
         claim.project_id,
     )
     .await?;
+    let mut open_recovery: i64 = 0;
     let mut recoveries: Vec<(Uuid, i64)> = Vec::new();
     let mut remaining = recovery_limit;
-    for adv in advances {
-        let outstanding = adv.amount_minor - adv.recovered_minor;
-        if outstanding <= 0 {
+    for advance in advances {
+        let outstanding = advance
+            .amount_minor
+            .checked_sub(advance.recovered_minor)
+            .ok_or_else(|| AppError::Validation("advance outstanding balance overflow".into()))?;
+        if outstanding <= 0 || remaining <= 0 {
             continue;
         }
         let take = remaining.min(outstanding);
         if take > 0 {
-            recoveries.push((adv.id, take));
-            remaining -= take;
-            open_recovery += take;
+            recoveries.push((advance.id, take));
+            remaining = remaining
+                .checked_sub(take)
+                .ok_or_else(|| AppError::Validation("advance recovery allocation overflow".into()))?;
+            open_recovery = open_recovery
+                .checked_add(take)
+                .ok_or_else(|| AppError::Validation("advance recovery total overflow".into()))?;
         }
     }
-    let net = gross - retention - open_recovery - deductions_total;
+    let net = checked_claim_net(gross, retention, open_recovery, deductions_total)?;
 
     // Claim journal per design doc 6.3.
     let mut journal_lines: Vec<yl_domain::JournalLineCommand> = Vec::new();
