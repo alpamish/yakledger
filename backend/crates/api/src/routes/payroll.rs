@@ -1278,6 +1278,185 @@ pub async fn get_payroll_run(
     Ok(Json(serde_json::json!({ "run": run, "lines": lines })))
 }
 
+async fn allocate_employee_advances_for_run(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    run_id: Uuid,
+) -> AppResult<i64> {
+    let lines = sqlx::query_as::<_, (Uuid, Uuid, i64, i64, i64, i64, i64)>(
+        r#"
+        SELECT id, employee_id, gross_minor, advance_offset_minor,
+               loan_offset_minor, net_minor, paid_minor
+        FROM payroll.payroll_line
+        WHERE run_id = $1
+        ORDER BY employee_id, id
+        FOR UPDATE
+        "#,
+    )
+    .bind(run_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut total_recovered = 0i64;
+    for (line_id, employee_id, gross, existing_advance, loan_offset, current_net, paid) in lines {
+        if paid > 0 {
+            return Err(AppError::Conflict(
+                "draft payroll line unexpectedly contains payments".into(),
+            ));
+        }
+        let available = current_net.max(0);
+        if available == 0 {
+            continue;
+        }
+
+        // Lock this employee's open advances in deterministic FIFO order. The
+        // row locks serialize approvals of concurrent payroll runs.
+        let advances = sqlx::query_as::<_, (Uuid, i64, i64)>(
+            r#"
+            SELECT id, amount_minor, recovered_minor
+            FROM payroll.employee_advance
+            WHERE company_id = $1 AND employee_id = $2
+              AND status IN ('OPEN','PARTIALLY_RECOVERED')
+              AND recovered_minor < amount_minor
+            ORDER BY advance_date, created_at, id
+            FOR UPDATE
+            "#,
+        )
+        .bind(company_id)
+        .bind(employee_id)
+        .fetch_all(&mut **tx)
+        .await?;
+
+        let mut remaining = available;
+        let mut line_recovered = 0i64;
+        for (advance_id, amount_minor, recovered_minor) in advances {
+            if remaining == 0 {
+                break;
+            }
+            let outstanding = amount_minor.checked_sub(recovered_minor)
+                .ok_or_else(|| AppError::Validation("invalid employee advance balance".into()))?;
+            if outstanding <= 0 {
+                continue;
+            }
+            let allocation = remaining.min(outstanding);
+            let new_recovered = recovered_minor.checked_add(allocation)
+                .ok_or_else(|| AppError::Validation("employee advance overflow".into()))?;
+            let new_status = if new_recovered == amount_minor { "RECOVERED" } else { "PARTIALLY_RECOVERED" };
+
+            sqlx::query(
+                r#"
+                UPDATE payroll.employee_advance
+                SET recovered_minor = $2, status = $3, version = version + 1
+                WHERE company_id = $1 AND id = $4
+                "#,
+            )
+            .bind(company_id)
+            .bind(new_recovered)
+            .bind(new_status)
+            .bind(advance_id)
+            .execute(&mut **tx)
+            .await?;
+
+            sqlx::query(
+                r#"
+                INSERT INTO payroll.employee_advance_allocation
+                    (company_id, employee_advance_id, payroll_run_id, payroll_line_id, amount_minor)
+                VALUES ($1, $2, $3, $4, $5)
+                "#,
+            )
+            .bind(company_id)
+            .bind(advance_id)
+            .bind(run_id)
+            .bind(line_id)
+            .bind(allocation)
+            .execute(&mut **tx)
+            .await?;
+
+            remaining -= allocation;
+            line_recovered = line_recovered.checked_add(allocation)
+                .ok_or_else(|| AppError::Validation("payroll advance total overflow".into()))?;
+        }
+
+        if line_recovered > 0 {
+            let advance_offset = existing_advance.checked_add(line_recovered)
+                .ok_or_else(|| AppError::Validation("payroll advance offset overflow".into()))?;
+            let net = gross.checked_sub(advance_offset)
+                .and_then(|v| v.checked_sub(loan_offset))
+                .ok_or_else(|| AppError::Validation("payroll net overflow".into()))?;
+            if net < 0 {
+                return Err(AppError::Validation("advance recovery exceeds employee net pay".into()));
+            }
+            sqlx::query(
+                r#"
+                UPDATE payroll.payroll_line
+                SET advance_offset_minor = $2, net_payable_minor = $3, net_minor = $3
+                WHERE id = $1
+                "#,
+            )
+            .bind(line_id)
+            .bind(advance_offset)
+            .bind(net)
+            .execute(&mut **tx)
+            .await?;
+            total_recovered = total_recovered.checked_add(line_recovered)
+                .ok_or_else(|| AppError::Validation("payroll advance total overflow".into()))?;
+        }
+    }
+    Ok(total_recovered)
+}
+
+async fn reverse_employee_advance_allocations(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    run_id: Uuid,
+) -> AppResult<()> {
+    let allocations = sqlx::query_as::<_, (Uuid, Uuid, i64)>(
+        r#"
+        SELECT id, employee_advance_id, amount_minor
+        FROM payroll.employee_advance_allocation
+        WHERE company_id = $1 AND payroll_run_id = $2 AND status = 'ACTIVE'
+        ORDER BY employee_advance_id, id
+        FOR UPDATE
+        "#,
+    )
+    .bind(company_id)
+    .bind(run_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    for (allocation_id, advance_id, amount_minor) in allocations {
+        let (recovered, amount,): (i64, i64) = sqlx::query_as(
+            "SELECT recovered_minor, amount_minor FROM payroll.employee_advance WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(company_id)
+        .bind(advance_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        let restored = recovered.checked_sub(amount_minor)
+            .ok_or_else(|| AppError::Validation("employee advance reversal underflow".into()))?;
+        if restored < 0 || restored > amount {
+            return Err(AppError::Validation("employee advance reversal exceeds balance".into()));
+        }
+        let status = if restored == 0 { "OPEN" } else { "PARTIALLY_RECOVERED" };
+        sqlx::query(
+            "UPDATE payroll.employee_advance SET recovered_minor = $2, status = $3, version = version + 1 WHERE company_id = $1 AND id = $4",
+        )
+        .bind(company_id)
+        .bind(restored)
+        .bind(status)
+        .bind(advance_id)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query(
+            "UPDATE payroll.employee_advance_allocation SET status = 'REVERSED', reversed_at = now() WHERE id = $1",
+        )
+        .bind(allocation_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
 pub async fn approve_payroll_run(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -1303,10 +1482,15 @@ pub async fn approve_payroll_run(
         return Err(AppError::Conflict("only draft payroll runs can be approved".into()));
     }
 
+    // Reserve/recover outstanding employee advances in FIFO order before
+    // approval. This runs under row locks and shares the approval transaction.
+    let advance_recovered = allocate_employee_advances_for_run(&mut tx, user.0.company_id, id).await?;
     let run = sqlx::query_as::<_, PayrollRun>(
         r#"
         UPDATE payroll.payroll_run
         SET status = 'APPROVED', approved_by = $3, approved_at = now(),
+            advance_offset_minor = advance_offset_minor + $4,
+            net_minor = gross_minor - (advance_offset_minor + $4) - loan_offset_minor,
             version = version + 1
         WHERE company_id = $1 AND id = $2
         RETURNING *
@@ -1315,6 +1499,7 @@ pub async fn approve_payroll_run(
     .bind(user.0.company_id)
     .bind(id)
     .bind(user.0.user_id)
+    .bind(advance_recovered)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -1518,6 +1703,10 @@ pub async fn reverse_payroll_run(
         &reason,
     )
     .await?;
+
+    // Release recovered advances only after the accrual journal reversal has
+    // succeeded; both actions commit atomically.
+    reverse_employee_advance_allocations(&mut tx, user.0.company_id, id).await?;
 
     let run = sqlx::query_as::<_, PayrollRun>(
         r#"
