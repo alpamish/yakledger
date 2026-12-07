@@ -198,6 +198,22 @@ async function ensureNotReplayed(idempotencyKey: string | null | undefined) {
   return false;
 }
 
+/** Return both halves of a previously posted transfer, or fail on key reuse. */
+async function findTransferReplay(idempotencyKey: string) {
+  const out = await db.stockTransaction.findUnique({ where: { idempotencyKey } });
+  if (!out) return null;
+  if (out.type !== "TRANSFER_OUT" || !out.transferGroupId) {
+    throw new InventoryError("This idempotency key belongs to a different stock movement", 409);
+  }
+  const back = await db.stockTransaction.findFirst({
+    where: { transferGroupId: out.transferGroupId, type: "TRANSFER_IN" },
+  });
+  if (!back) {
+    throw new InventoryError("The original transfer is incomplete; contact an administrator", 409);
+  }
+  return { out, back };
+}
+
 // ── singular movements ───────────────────────────────────────────────────────
 
 export async function postReceipt(input: ReceiptInput, userId: string) {
@@ -246,37 +262,54 @@ export async function postTransfer(input: TransferInput, userId: string) {
   if (input.fromWarehouseId === input.toWarehouseId) {
     throw new InventoryError("Source and destination warehouses must differ", 400);
   }
-  if (await ensureNotReplayed(input.idempotencyKey)) {
-    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  if (input.idempotencyKey) {
+    const replay = await findTransferReplay(input.idempotencyKey);
+    if (replay) return replay;
   }
   const transferGroupId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  return db.$transaction(async (tx) => {
-    const out = await applyMovement(tx, {
-      itemId: input.itemId,
-      warehouseId: input.fromWarehouseId,
-      quantity: input.quantity,
-      remarks: input.remarks ?? null,
-      referenceDoc: input.referenceDoc ?? null,
-      idempotencyKey: null,
-      type: "TRANSFER_OUT",
-      direction: -1,
-      createdBy: userId,
-      transferGroupId,
+  try {
+    return await db.$transaction(async (tx) => {
+      const out = await applyMovement(tx, {
+        itemId: input.itemId,
+        warehouseId: input.fromWarehouseId,
+        quantity: input.quantity,
+        remarks: input.remarks ?? null,
+        referenceDoc: input.referenceDoc ?? null,
+        // The unique idempotency key is stored on exactly one half of the pair.
+        idempotencyKey: input.idempotencyKey ?? null,
+        type: "TRANSFER_OUT",
+        direction: -1,
+        createdBy: userId,
+        transferGroupId,
+      });
+      const back = await applyMovement(tx, {
+        itemId: input.itemId,
+        warehouseId: input.toWarehouseId,
+        quantity: input.quantity,
+        remarks: input.remarks ?? null,
+        referenceDoc: input.referenceDoc ?? null,
+        idempotencyKey: null,
+        type: "TRANSFER_IN",
+        direction: 1,
+        createdBy: userId,
+        transferGroupId,
+      });
+      return { out, back };
     });
-    const back = await applyMovement(tx, {
-      itemId: input.itemId,
-      warehouseId: input.toWarehouseId,
-      quantity: input.quantity,
-      remarks: input.remarks ?? null,
-      referenceDoc: input.referenceDoc ?? null,
-      idempotencyKey: null,
-      type: "TRANSFER_IN",
-      direction: 1,
-      createdBy: userId,
-      transferGroupId,
-    });
-    return { out, back };
-  });
+  } catch (error) {
+    // A concurrent retry can pass the preflight lookup before the first
+    // transaction commits. The unique key on TRANSFER_OUT serializes it;
+    // after its transaction rolls back, return the committed transfer pair.
+    if (
+      input.idempotencyKey &&
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      const replay = await findTransferReplay(input.idempotencyKey);
+      if (replay) return replay;
+    }
+    throw error;
+  }
 }
 
 // ── adjustments (DRAFT → approval → POSTED) ──────────────────────────────────
