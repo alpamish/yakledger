@@ -24,6 +24,7 @@ trap cleanup EXIT
 
 BACKUP_DIR="${BACKUP_DIR:-$SCRIPT_DIR/../var/backups/postgres}"
 mkdir -p "$BACKUP_DIR"
+BACKUP_DIR="$(realpath -e "$BACKUP_DIR")"
 chmod 700 "$BACKUP_DIR"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 if [[ ! "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
