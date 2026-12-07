@@ -106,7 +106,8 @@ export async function POST(request: NextRequest) {
         if (
           legacyUser &&
           legacyUser.status === "ACTIVE" &&
-          legacyUser.role === me.role_code &&
+          legacyUser.role === canonicalRole &&
+          (legacyUser.role === "ADMIN") === me.is_super_admin &&
           legacyUser.email.toLowerCase() === String(me.email ?? "").toLowerCase()
         ) {
           legacyToken = generateToken({
