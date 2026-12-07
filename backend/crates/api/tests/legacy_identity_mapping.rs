@@ -67,6 +67,16 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
     let target = user(&pool, company_a, false).await;
     let other_company_admin = user(&pool, company_b, true).await;
     let other_company_target = user(&pool, company_b, false).await;
+    let user_role_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.role (company_id, code, name, is_system) VALUES ($1, 'USER', 'User', true) RETURNING id",
+    )
+    .bind(company_a)
+    .fetch_one(&pool).await.expect("USER role");
+    sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2)")
+        .bind(target).bind(user_role_id).execute(&pool).await.expect("target role");
+    let duplicate_target = user(&pool, company_a, false).await;
+    sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2)")
+        .bind(duplicate_target).bind(user_role_id).execute(&pool).await.expect("duplicate target role");
     let state = State(AppState { pool: pool.clone(), config: Config::default() });
     let legacy_id = format!("legacy-cuid-{}", Uuid::now_v7().simple());
 
@@ -76,6 +86,7 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
         Json(CreateLegacyIdentityMapping {
             legacy_user_id: legacy_id.clone(),
             rust_user_id: target,
+            legacy_role: "USER".to_string(),
         }),
     ).await.expect("admin creates mapping");
 
@@ -99,13 +110,13 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
     assert_eq!(listed.0.len(), 1);
     assert_eq!(listed.0[0].legacy_user_id, legacy_id);
 
-    let duplicate_target = user(&pool, company_a, false).await;
     let duplicate = create_legacy_identity_mapping(
         state.clone(),
         actor(admin, company_a, true),
         Json(CreateLegacyIdentityMapping {
             legacy_user_id: legacy_id.clone(),
             rust_user_id: duplicate_target,
+            legacy_role: "USER".to_string(),
         }),
     ).await;
     assert!(matches!(duplicate, Err(AppError::Conflict(_))));
@@ -116,6 +127,7 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
         Json(CreateLegacyIdentityMapping {
             legacy_user_id: "not-authorized".to_string(),
             rust_user_id: target,
+            legacy_role: "USER".to_string(),
         }),
     ).await;
     assert!(matches!(non_admin, Err(AppError::Forbidden)));
@@ -126,9 +138,21 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
         Json(CreateLegacyIdentityMapping {
             legacy_user_id: "cross-company-target".to_string(),
             rust_user_id: other_company_target,
+            legacy_role: "USER".to_string(),
         }),
     ).await;
     assert!(matches!(cross_company, Err(AppError::NotFound(_))));
+
+    let role_mismatch = create_legacy_identity_mapping(
+        state.clone(),
+        actor(admin, company_a, true),
+        Json(CreateLegacyIdentityMapping {
+            legacy_user_id: "mismatched-role".to_string(),
+            rust_user_id: target,
+            legacy_role: "MANAGER".to_string(),
+        }),
+    ).await;
+    assert!(matches!(role_mismatch, Err(AppError::Validation(_))));
 
     let other_company_list = list_legacy_identity_mappings(
         state,
@@ -142,6 +166,8 @@ async fn identity_mapping_is_explicit_company_scoped_audited_and_admin_only() {
         .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup audit");
     sqlx::query("DELETE FROM core.app_user WHERE id = ANY($1)")
         .bind(vec![admin, target, other_company_admin, other_company_target, duplicate_target]).execute(&pool).await.expect("cleanup users");
+    sqlx::query("DELETE FROM core.role WHERE id = $1")
+        .bind(user_role_id).execute(&pool).await.expect("cleanup role");
     sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
         .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup companies");
 }
