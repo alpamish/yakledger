@@ -521,7 +521,7 @@ export function ContractorFinanceReportsTab({
                             <th className={`${th} text-right`}>Disbursed</th>
                             <th className={`${th} text-right`}>Recovered</th>
                             <th className={`${th} text-right`}>Written off</th>
-                            <th className={`${th} text-right`}>Outstanding</th>
+                            <th className={`${th} text-right`}>Raw outstanding</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -762,6 +762,42 @@ export function ContractorFinanceReportsTab({
                         </tbody>
                       </table>
                     </div>
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Contract rows show raw contract-level balances. The AFN 1,000 settlement rule is applied once per contractor across all contracts.
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent>
+                    <p className="text-sm font-medium mb-3">Contractor-level receivable settlement</p>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="border-b">
+                            <th className={`${th} text-left`}>Contractor</th>
+                            <th className={`${th} text-right`}>Raw receivable</th>
+                            <th className={`${th} text-right`}>Adjustment</th>
+                            <th className={`${th} text-right`}>Adjusted receivable</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {contractSummary.receivableAdjustments.map((r) => (
+                            <tr key={r.contractorId} className="border-b last:border-0">
+                              <td className={td}>{r.contractorName}</td>
+                              <td className={`${td} text-right`}>{formatCurrency(r.rawOutstanding)}</td>
+                              <td className={`${td} text-right`}>{formatCurrency(r.receivableAdjustment)}</td>
+                              <td className={`${td} text-right font-medium`}>{formatCurrency(r.outstanding)}</td>
+                            </tr>
+                          ))}
+                          <tr className="border-t-2 font-bold">
+                            <td className={td}>Total</td>
+                            <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.rawOutstanding)}</td>
+                            <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.receivableAdjustment)}</td>
+                            <td className={`${td} text-right`}>{formatCurrency(contractSummary.totals.outstanding)}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
                   </CardContent>
                 </Card>
               </>
@@ -780,7 +816,7 @@ export function ContractorFinanceReportsTab({
                   <Stat label="Budget (revised)" value={formatCurrency(contractSummary.totals.revisedValue)} />
                   <Stat label="Approved work (net)" value={formatCurrency(contractSummary.totals.approvedNet)} />
                   <Stat label="Paid" value={formatCurrency(contractSummary.totals.paidAmount)} />
-                  <Stat label="Outstanding" value={formatCurrency(contractSummary.totals.outstanding)} danger={contractSummary.totals.outstanding > 0} />
+                  <Stat label="Adjusted receivable" value={formatCurrency(contractSummary.totals.outstanding)} danger={contractSummary.totals.outstanding > 0} />
                 </div>
                 <Card>
                   <CardContent>
