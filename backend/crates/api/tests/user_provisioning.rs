@@ -56,6 +56,24 @@ fn actor(user_id: Uuid, company_id: Uuid, is_super_admin: bool) -> CurrentUser {
     })
 }
 
+fn actor_with_permissions(
+    user_id: Uuid,
+    company_id: Uuid,
+    permissions: Vec<String>,
+    project_ids: Vec<Uuid>,
+) -> CurrentUser {
+    CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: "provision-manager@test.invalid".to_string(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(permissions),
+        project_scope: ProjectScope { all: false, ids: project_ids },
+    })
+}
+
+
 #[tokio::test]
 async fn only_company_super_admins_can_provision_users_with_scoped_roles() {
     let Some(pool) = test_pool().await else { return };
@@ -70,6 +88,13 @@ async fn only_company_super_admins_can_provision_users_with_scoped_roles() {
     )
     .bind(company_a)
     .fetch_one(&pool).await.expect("USER role");
+    let manager_role_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.role (company_id, code, name, is_system) VALUES ($1, 'MANAGER', 'Manager', true) RETURNING id",
+    )
+    .bind(company_a)
+    .fetch_one(&pool).await.expect("MANAGER role");
+    sqlx::query("INSERT INTO core.role_permission (role_id, permission_code) VALUES ($1, 'users:managePermissions')")
+        .bind(manager_role_id).execute(&pool).await.expect("manager permission");
 
     let project_id: Uuid = sqlx::query_scalar(
         "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Provisioning Project', 'AFN') RETURNING id",
@@ -127,6 +152,45 @@ async fn only_company_super_admins_can_provision_users_with_scoped_roles() {
     .fetch_one(&pool).await.expect("project assignment");
     assert!(assigned_project);
 
+
+    let manager_created = create_company_user(
+        state.clone(),
+        actor_with_permissions(
+            regular_user,
+            company_a,
+            vec!["users:create".to_string()],
+            vec![project_id],
+        ),
+        Json(CreateCompanyUser {
+            email: format!("manager-created-{}@test.invalid", Uuid::now_v7().simple()),
+            full_name: "Manager Created User".to_string(),
+            password: "correct-horse-battery".to_string(),
+            role_code: "USER".to_string(),
+            project_ids: vec![project_id],
+            project_role: Some("VIEWER".to_string()),
+        }),
+    ).await.expect("manager creates lower-privilege user");
+    assert_eq!(manager_created.1.role_code, "USER");
+
+    let escalation_attempt = create_company_user(
+        state.clone(),
+        actor_with_permissions(
+            regular_user,
+            company_a,
+            vec!["users:create".to_string()],
+            vec![project_id],
+        ),
+        Json(CreateCompanyUser {
+            email: format!("manager-escalation-{}@test.invalid", Uuid::now_v7().simple()),
+            full_name: "Manager Escalation Attempt".to_string(),
+            password: "correct-horse-battery".to_string(),
+            role_code: "MANAGER".to_string(),
+            project_ids: Vec::new(),
+            project_role: None,
+        }),
+    ).await;
+    assert!(matches!(escalation_attempt, Err(AppError::Forbidden)));
+
     let listed = list_company_users(state.clone(), actor(admin, company_a, true))
         .await.expect("list company users");
     assert!(listed.0.iter().any(|entry| entry.id == created.id && entry.role_code.as_deref() == Some("USER")));
@@ -176,7 +240,7 @@ async fn only_company_super_admins_can_provision_users_with_scoped_roles() {
     sqlx::query("DELETE FROM core.audit_event WHERE company_id = ANY($1)")
         .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup audit");
     sqlx::query("DELETE FROM core.app_user WHERE id = ANY($1)")
-        .bind(vec![admin, regular_user, foreign_project_owner, created.id]).execute(&pool).await.expect("cleanup users");
+        .bind(vec![admin, regular_user, foreign_project_owner, created.id, manager_created.1.id]).execute(&pool).await.expect("cleanup users");
     sqlx::query("DELETE FROM projects.project WHERE company_id = ANY($1)")
         .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup projects");
     sqlx::query("DELETE FROM core.role WHERE company_id = $1")
