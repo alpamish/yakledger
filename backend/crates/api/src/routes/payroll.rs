@@ -4766,5 +4766,191 @@ mod attendance_payroll_policy_tests {
         pool.close().await;
     }
 
-}
 
+
+    #[tokio::test]
+    async fn employee_loan_issue_repayment_and_reversals_are_atomic_and_idempotent() {
+        use super::{
+            create_employee_loan, create_employee_loan_repayment, reverse_employee_loan,
+            reverse_employee_loan_repayment, CreateEmployeeLoan, CreateEmployeeLoanRepayment,
+            CurrentUser, EmployeeLoan, EmployeeLoanRepayment,
+        };
+        use axum::{extract::{Path, State}, http::StatusCode, Json};
+        use chrono::NaiveDate;
+        use sqlx::PgPool;
+        use std::time::Duration;
+        use uuid::Uuid;
+        use yl_core::{
+            config::{Config, Environment},
+            session::{AuthUser, PermissionSet, ProjectScope},
+        };
+        use crate::app::AppState;
+
+        let url = std::env::var("YL_TEST_DATABASE_URL")
+            .expect("Rust CI must provide an isolated PostgreSQL database");
+        let pool = PgPool::connect(&url).await.expect("connect test database");
+        let suffix = Uuid::now_v7().simple().to_string();
+        let company = Uuid::now_v7();
+        let actor = Uuid::now_v7();
+        let project = Uuid::now_v7();
+        let employee = Uuid::now_v7();
+        let fiscal_year = Uuid::now_v7();
+        let period = Uuid::now_v7();
+        let start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+
+        let mut tx = pool.begin().await.expect("begin fixture");
+        sqlx::query("INSERT INTO core.company (id, code, name) VALUES ($1,$2,'Loan Route Test')")
+            .bind(company).bind(format!("LRT-{suffix}"))
+            .execute(&mut *tx).await.expect("company");
+        sqlx::query("INSERT INTO core.app_user (id, company_id, email, password_hash, full_name) VALUES ($1,$2,$3,'test-hash','Loan Route Tester')")
+            .bind(actor).bind(company).bind(format!("lrt-{suffix}@test.local"))
+            .execute(&mut *tx).await.expect("actor");
+        sqlx::query("INSERT INTO projects.project (id, company_id, code, name, currency) VALUES ($1,$2,$3,'Loan Route Project','AFN')")
+            .bind(project).bind(company).bind(format!("LRP-{suffix}"))
+            .execute(&mut *tx).await.expect("project");
+        sqlx::query("INSERT INTO payroll.employee (id, company_id, code, full_name, salary_minor, currency, project_id, status) VALUES ($1,$2,$3,'Loan Route Employee',25000,'AFN',$4,'ACTIVE')")
+            .bind(employee).bind(company).bind(format!("LRE-{suffix}")).bind(project)
+            .execute(&mut *tx).await.expect("employee");
+        yl_accounting::accounts::seed_chart(&mut tx, company).await.expect("seed chart of accounts");
+        sqlx::query("INSERT INTO accounting.fiscal_year (id, company_id, code, start_date, end_date) VALUES ($1,$2,$3,$4,$5)")
+            .bind(fiscal_year).bind(company).bind(format!("FY-{suffix}")).bind(start).bind(end)
+            .execute(&mut *tx).await.expect("fiscal year");
+        sqlx::query("INSERT INTO accounting.accounting_period (id, company_id, fiscal_year_id, period_no, start_date, end_date, status) VALUES ($1,$2,$3,1,$4,$5,'OPEN')")
+            .bind(period).bind(company).bind(fiscal_year).bind(start).bind(end)
+            .execute(&mut *tx).await.expect("accounting period");
+        tx.commit().await.expect("commit fixture");
+
+        let state = State(AppState {
+            pool: pool.clone(),
+            config: Config {
+                environment: Environment::Development,
+                database_url: url,
+                database_max_connections: 5,
+                bind_addr: "127.0.0.1:0".into(),
+                public_base_url: "http://localhost".into(),
+                session_cookie_name: "test".into(),
+                session_ttl: Duration::from_secs(60),
+                refresh_token_ttl: Duration::from_secs(3600),
+                cookie_secure: false,
+                jwt_access_ttl: Duration::from_secs(60),
+            },
+        });
+        let user = CurrentUser(AuthUser {
+            user_id: actor,
+            company_id: company,
+            email: format!("lrt-{suffix}@test.local"),
+            session_id: Uuid::now_v7(),
+            is_super_admin: false,
+            permissions: PermissionSet(vec![
+                "cashAdvance:create".into(),
+                "cashAdvance:approve".into(),
+            ]),
+            project_scope: ProjectScope { all: true, ids: Vec::new() },
+        });
+
+        let issue = CreateEmployeeLoan {
+            employee_id: employee,
+            issue_date: Some(start),
+            due_date: Some(end),
+            principal_minor: 10_000,
+            monthly_installment_minor: None,
+            auto_deduct: Some(true),
+            cash_account_code: Some("1001".into()),
+            wallet_id: None,
+            reference: Some("route-test".into()),
+            note: Some("original issue note".into()),
+            idempotency_key: Some(format!("loan-{suffix}")),
+        };
+        let (created_status, Json(loan)) = create_employee_loan(
+            state.clone(), user.clone(), Json(issue.clone())
+        ).await.expect("issue employee loan");
+        assert_eq!(created_status, StatusCode::CREATED);
+        assert_eq!(loan.status, "ACTIVE");
+        assert_eq!(loan.balance_minor, 10_000);
+
+        let (replay_status, Json(replayed_loan)) = create_employee_loan(
+            state.clone(), user.clone(), Json(issue.clone())
+        ).await.expect("replay loan issue");
+        assert_eq!(replay_status, StatusCode::OK);
+        assert_eq!(replayed_loan.id, loan.id);
+
+        let mut changed_issue = issue.clone();
+        changed_issue.note = Some("changed note".into());
+        assert!(create_employee_loan(
+            state.clone(), user.clone(), Json(changed_issue)
+        ).await.is_err(), "same loan idempotency key with a changed note must conflict");
+
+        let repayment_request = CreateEmployeeLoanRepayment {
+            repayment_date: Some(start),
+            amount_minor: 2_500,
+            cash_account_code: Some("1001".into()),
+            wallet_id: None,
+            reference: Some("repayment-route-test".into()),
+            note: Some("original repayment note".into()),
+            idempotency_key: Some(format!("repayment-{suffix}")),
+        };
+        let (repayment_status, Json(repayment)) = create_employee_loan_repayment(
+            state.clone(), user.clone(), Path(loan.id), Json(repayment_request.clone())
+        ).await.expect("record repayment");
+        assert_eq!(repayment_status, StatusCode::CREATED);
+        assert_eq!(repayment.status, "POSTED");
+
+        let (repayment_replay_status, Json(replayed_repayment)) = create_employee_loan_repayment(
+            state.clone(), user.clone(), Path(loan.id), Json(repayment_request.clone())
+        ).await.expect("replay repayment");
+        assert_eq!(repayment_replay_status, StatusCode::OK);
+        assert_eq!(replayed_repayment.id, repayment.id);
+
+        let mut changed_repayment = repayment_request.clone();
+        changed_repayment.note = Some("changed repayment note".into());
+        assert!(create_employee_loan_repayment(
+            state.clone(), user.clone(), Path(loan.id), Json(changed_repayment)
+        ).await.is_err(), "same repayment idempotency key with a changed note must conflict");
+
+        let balance_after_repayment: i64 = sqlx::query_scalar(
+            "SELECT balance_minor FROM payroll.employee_loan WHERE company_id=$1 AND id=$2"
+        ).bind(company).bind(loan.id).fetch_one(&pool).await.expect("read balance");
+        assert_eq!(balance_after_repayment, 7_500);
+
+        let reverse_payload = super::ReverseJournal {
+            reversal_date: Some(end),
+            reason: Some("test repayment reversal".into()),
+        };
+        let Json(reversed_repayment) = reverse_employee_loan_repayment(
+            state.clone(), user.clone(), Path((loan.id, repayment.id)), Json(reverse_payload.clone())
+        ).await.expect("reverse repayment");
+        assert_eq!(reversed_repayment.status, "REVERSED");
+
+        let balance_after_reversal: i64 = sqlx::query_scalar(
+            "SELECT balance_minor FROM payroll.employee_loan WHERE company_id=$1 AND id=$2"
+        ).bind(company).bind(loan.id).fetch_one(&pool).await.expect("read restored balance");
+        assert_eq!(balance_after_reversal, 10_000);
+
+        assert!(reverse_employee_loan_repayment(
+            state.clone(), user.clone(), Path((loan.id, repayment.id)), Json(reverse_payload)
+        ).await.is_err(), "a repayment reversal must not be applied twice");
+
+        let Json(cancelled_loan) = reverse_employee_loan(
+            state.clone(), user.clone(), Path(loan.id),
+            Json(super::ReverseJournal {
+                reversal_date: Some(end),
+                reason: Some("test loan reversal".into()),
+            })
+        ).await.expect("reverse fully restored loan");
+        assert_eq!(cancelled_loan.status, "CANCELLED");
+        assert_eq!(cancelled_loan.balance_minor, 0);
+
+        assert!(reverse_employee_loan(
+            state, user, Path(loan.id),
+            Json(super::ReverseJournal { reversal_date: Some(end), reason: Some("duplicate".into()) })
+        ).await.is_err(), "a loan reversal must not be applied twice");
+
+        let (loan_count, repayment_count, posted_repayments, reversed_repayments): (i64, i64, i64, i64) =
+            sqlx::query_as(
+                "SELECT (SELECT COUNT(*) FROM payroll.employee_loan WHERE company_id=$1 AND id=$2), (SELECT COUNT(*) FROM payroll.employee_loan_repayment WHERE company_id=$1 AND id=$3), (SELECT COUNT(*) FROM payroll.employee_loan_repayment WHERE company_id=$1 AND id=$3 AND status='POSTED'), (SELECT COUNT(*) FROM payroll.employee_loan_repayment WHERE company_id=$1 AND id=$3 AND status='REVERSED')"
+            ).bind(company).bind(loan.id).bind(repayment.id).fetch_one(&pool).await.expect("final lifecycle state");
+        assert_eq!((loan_count, repayment_count, posted_repayments, reversed_repayments), (1, 1, 0, 1));
+    }
+
+}
