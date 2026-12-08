@@ -1,3 +1,5 @@
+CREATE SCHEMA IF NOT EXISTS ai;
+
 -- AI Assistant chat foundation: tenant/user-scoped conversations and messages.
 -- The model/provider is deliberately not invoked by this migration.
 INSERT INTO core.permission (code, module, description)
