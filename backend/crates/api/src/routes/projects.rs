@@ -85,6 +85,21 @@ pub struct BudgetLine {
     pub control_action: String,
 }
 
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct BudgetVarianceLine {
+    pub budget_id: Uuid,
+    pub version_no: i32,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub account_id: Uuid,
+    pub cost_center_id: Option<Uuid>,
+    pub control_action: String,
+    pub budget_amount_minor: i64,
+    pub actual_minor: i64,
+    pub remaining_minor: i64,
+    pub variance_minor: i64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BudgetWithLines {
     #[serde(flatten)]
@@ -971,6 +986,72 @@ pub async fn get_budget(
     let budget = budget_with_lines(&mut tx, user.0.company_id, project_id, budget_id).await?;
     tx.commit().await?;
     Ok(Json(budget))
+}
+
+/// Return approved budget lines with actual posted expenses for the same
+/// project, period, account, and exact nullable cost-center dimension.
+pub async fn project_budget_variance(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<Uuid>,
+) -> AppResult<Json<Vec<BudgetVarianceLine>>> {
+    require(&user.0, "projects:view")?;
+    let mut tx = state.pool.begin().await?;
+    scoped_project(&mut tx, &user.0, project_id).await?;
+    let rows = sqlx::query_as::<_, BudgetVarianceLine>(
+        r#"
+        SELECT b.id AS budget_id,
+               b.version_no,
+               b.period_start,
+               b.period_end,
+               bl.account_id,
+               bl.cost_center_id,
+               bl.control_action,
+               bl.amount_minor AS budget_amount_minor,
+               COALESCE((
+                   SELECT SUM(e.amount_minor)::bigint
+                   FROM expenses.expense e
+                   WHERE e.company_id = b.company_id
+                     AND e.project_id = b.project_id
+                     AND e.expense_account_id = bl.account_id
+                     AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
+                     AND e.expense_date BETWEEN b.period_start AND b.period_end
+                     AND e.status = 'POSTED'
+               ), 0)::bigint AS actual_minor,
+               (bl.amount_minor - COALESCE((
+                   SELECT SUM(e.amount_minor)::bigint
+                   FROM expenses.expense e
+                   WHERE e.company_id = b.company_id
+                     AND e.project_id = b.project_id
+                     AND e.expense_account_id = bl.account_id
+                     AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
+                     AND e.expense_date BETWEEN b.period_start AND b.period_end
+                     AND e.status = 'POSTED'
+               ), 0))::bigint AS remaining_minor,
+               (COALESCE((
+                   SELECT SUM(e.amount_minor)::bigint
+                   FROM expenses.expense e
+                   WHERE e.company_id = b.company_id
+                     AND e.project_id = b.project_id
+                     AND e.expense_account_id = bl.account_id
+                     AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
+                     AND e.expense_date BETWEEN b.period_start AND b.period_end
+                     AND e.status = 'POSTED'
+               ), 0) - bl.amount_minor)::bigint AS variance_minor
+        FROM projects.project_budget b
+        JOIN projects.budget_line bl ON bl.budget_id = b.id
+        WHERE b.company_id = $1
+          AND b.project_id = $2
+          AND b.status = 'APPROVED'
+        ORDER BY b.period_start, b.period_end, b.version_no DESC, bl.account_id, bl.cost_center_id
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(project_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(rows))
 }
 
 pub async fn create_budget(
