@@ -25,7 +25,16 @@ describe("Rust project expense API client", () => {
       cost_center_id: null,
       description: "Project fuel",
       status: "POSTED",
-      budget_warnings: [],
+      budget_warnings: [{
+        budget_id: "budget-1",
+        currency: "AFN",
+        budget_version: 2,
+        budget_amount_minor: 100000,
+        actual_before_minor: 90000,
+        expense_amount_minor: 125050,
+        projected_total_minor: 215050,
+        over_budget_minor: 115050,
+      }],
     };
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(expense, 201));
     vi.stubGlobal("fetch", fetchMock);
@@ -41,6 +50,7 @@ describe("Rust project expense API client", () => {
     });
 
     expect(result).toEqual(expense);
+    expect(result.budget_warnings?.[0]?.over_budget_minor).toBe(115050);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/bff/expenses");
     expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
