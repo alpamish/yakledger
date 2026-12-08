@@ -85,7 +85,7 @@ Verification state:
 - The previous Rust workflow passed, but its logs predate the new immutability test and reported 34 migrations. It is not evidence for migration 0035 or the new test.
 - The concurrent-approval test, immutable-budget test, STOP/WARN/IGNORE expense test, exact period/account/cost-center matching test, currency consistency test, concurrent STOP-post test, and budget-variance test have been added/updated. They remain **pending a successful CI run on the current branch head**.
 - Detailed behavior and API warning/report fields are documented in `docs/implementation/PROJECT_BUDGET_CONTROLS.md`.
-- WARN is currently returned as structured response data; callers must display it clearly. No frontend warning presentation is claimed complete.
+- A separate Rust-backed project-expense panel is now integrated into the Expenses page. It selects Rust projects/accounts, posts integer minor-unit amounts through the BFF, displays structured WARN details after successful posting, surfaces STOP/API rejections, and refreshes the approved-budget variance view. The legacy Prisma expense form remains operational and unchanged. This initial UI integration is awaiting CI and end-to-end verification.
 
 Policy boundary: budget controls apply to expenses that carry a project ID. Expenses without a project are not matched to project budgets. Exact nullable cost-center matching is intentional to avoid accidental wildcard aggregation.
 
@@ -114,7 +114,7 @@ Required work:
 
 ### 2.8 Next.js project experience
 
-Not complete. Rust APIs exist, but a usable Next.js project list/detail/create/edit experience, project selector, member administration, cost-center administration, budget workflow, and budget-warning presentation have not been verified end-to-end.
+Partially integrated; not complete. The Expenses page now contains a separate Rust-backed project-expense panel with project/account selection, optional cost-center selection where company-wide scope permits it, posting, WARN/STOP feedback, and approved-budget variance display. This does not replace the existing Prisma expense flow. The broader project list/detail/create/edit experience, member administration, cost-center administration, and budget create/approve workflow UI remain incomplete. The new panel still requires CI and end-to-end verification.
 
 Prisma remains operational until Rust parity is demonstrated. Do not remove Prisma or change the frontend stack as part of this checkpoint.
 
@@ -164,7 +164,7 @@ Phase 2 remains open until all of the following are true:
 1. Get current-head Rust CI green, including migration 0035 and the new budget tests; fix any compile, migration, or test failures.
 2. Verify frontend CI against that same head.
 3. Review the budget-control edge cases (overlapping approved periods, exact cost-center matching, reversal handling, and concurrent STOP posts) and add any missing regression coverage.
-4. Complete the frontend budget variance and WARN presentation.
+4. Verify the new Rust-backed project-expense panel with frontend/API integration coverage; harden account selection and error-state handling as needed.
 5. Continue with legacy project-string profiling only after a protected read-only snapshot is available.
 
 Inventory 2.0 remains a separate workstream. YakAssist remains a separate project and is not part of this audit.
