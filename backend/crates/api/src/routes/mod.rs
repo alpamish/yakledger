@@ -9,6 +9,7 @@ use crate::app::AppState;
 use crate::auth;
 
 pub mod accounts;
+pub mod ai;
 pub mod assets;
 pub mod claims;
 pub mod company;
@@ -26,6 +27,10 @@ pub mod wallets;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        // AI assistant conversations (provider and data tools are separate checkpoints)
+        .route("/ai/conversations", get(ai::list_conversations).post(ai::create_conversation))
+        .route("/ai/conversations/{conversation_id}/messages", get(ai::list_messages))
+        .route("/ai/conversations/{conversation_id}", delete(ai::delete_conversation))
         // Health
         .route("/health", get(health::check))
         .route("/health/live", get(health::live))
