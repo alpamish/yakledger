@@ -6,7 +6,7 @@
 | Scope | Company profile/settings, project master and membership, cost centers, project budgets and controls, fiscal dimensions, legacy project mapping |
 | Safety | Source and isolated CI only; no production imports, migrations, or data writes |
 | Status | **In progress — Phase 2 is not closed** |
-| Latest verification | Frontend PR, Rust/PostgreSQL PR, and frontend push CI all passed on `251c03dba5e91189f17db2740cc89f4d6031c2b1`; includes current cost-center administration, company-settings import tests, all frontend typechecks/Vitest, Rust workspace tests, SQLx migrations, and PostgreSQL backup/restore drill |
+| Latest verification | Frontend PR (`48107586584`), Rust/PostgreSQL PR (`48107586608`), and frontend push (`48107575305`) all passed on current head `9976890067a3f68dd81e16e3abd5cc1b01c7e5d4`; includes application/test TypeScript, Vitest, Rust workspace tests, SQLx migrations, and PostgreSQL backup/restore drill |
 
 ## 1. Executive result
 
@@ -38,7 +38,7 @@ Implemented:
 - Optimistic project versioning and transactional create/update audit events.
 - Project and financial route tests cover company boundaries, project scope, and unassigned records.
 
-Remaining: end-to-end project administration UI and broader lifecycle/close checklist.
+Remaining: browser/API acceptance of the project administration UI, full permission/scope matrix, and broader lifecycle/close checklist.
 
 ### 2.3 Project membership and permissions
 
@@ -72,7 +72,7 @@ Implemented in frontend source:
 - API contract tests cover project list/create/update and membership list/upsert/remove.
 - Navigation, dynamic page wiring, and English/Dari labels.
 
-Previously completed cost-center UI and API tests passed all three CI workflows on source head `251c03dba5e91189f17db2740cc89f4d6031c2b1`. The new project administration commits are newer than that CI run and still require current-head frontend CI. Browser-level acceptance and the full permission/scope matrix remain outstanding.
+The cost-center and project administration changes now pass all three current-head CI workflows on `9976890067a3f68dd81e16e3abd5cc1b01c7e5d4` (frontend PR, Rust/PostgreSQL PR, and frontend push). Browser-level acceptance and the full permission/scope matrix remain outstanding.
 
 ### 2.5 Project budgets, controls, and variance reporting
 
@@ -127,18 +127,29 @@ Required work:
 
 ### 2.8 Next.js project experience
 
-Partially integrated; not complete. The Expenses page now contains a separate Rust-backed project-expense panel with project/account selection, optional cost-center selection where company-wide scope permits it, posting, WARN/STOP feedback, and approved-budget variance display. This does not replace the existing Prisma expense flow. The broader project list/detail/create/edit experience, member administration, cost-center administration, and budget create/approve workflow UI remain incomplete. The new panel still requires CI and end-to-end verification.
+Implemented in source and current-head CI: the Expenses page contains a separate Rust-backed project-expense panel with project/account selection, optional cost-center selection where company-wide scope permits it, posting, WARN/STOP feedback, and approved-budget variance display. Finance → Projects provides Rust-backed project list/create/edit and membership administration. Finance → Cost Centers provides hierarchy and lifecycle administration. These surfaces have API contract tests and pass current-head frontend and Rust CI. Browser-level end-to-end verification and the full permission/scope matrix remain outstanding. Budget create/approve workflow UI remains incomplete.
 
 Prisma remains operational until Rust parity is demonstrated. Do not remove Prisma or change the frontend stack as part of this checkpoint.
+
+### 2.10 AI Assistant and chat (separate cross-cutting workstream)
+
+Product requirement accepted: YakhshiLedger will include a dedicated AI Assistant page with conversation history, English/Dari support, RTL layout, and finance/operations question answering.
+
+The initial release is read-only. It must not create, edit, approve, post, reverse, settle, delete, or transfer ERP records. Every request must use the authenticated Rust session, enforce a dedicated `ai:chat` permission server-side, and scope all retrieval to the authenticated company and project permissions. The model receives only allowlisted, bounded, typed query results; it must never receive direct SQL/database access or unrestricted tools.
+
+Conversation persistence belongs in Rust/PostgreSQL, not the legacy Prisma store. Provider credentials remain server-side, provider configuration is explicit, and missing configuration fails closed with a clear unavailable state. No provider has been selected or enabled and no production data is sent to an AI service yet.
+
+The product/security/delivery specification is `docs/implementation/AI_ASSISTANT_CHAT_MODULE.md`. This is a separate workstream and does not block the Phase 2 financial integrity gates. Its own acceptance tests must cover permission denial, cross-company isolation, project scope, prompt/tool injection, bounded results, provider failure, retention, and read-only enforcement.
 
 ### 2.9 Integrated validation and Phase 2 closure
 
 Pending:
-- Full Rust/PostgreSQL CI including all current migrations and the budget-control integration tests — passed on `b7c623c`.
-- Frontend CI on the same branch head — passed on `b7c623c`.
-- Project/member/finance permission matrix and UI integration.
+- Browser/API acceptance of project/member/cost-center administration and the project-expense budget warning/variance workflow.
+- Full project/member/finance permission and scope matrix, including session refresh and access revocation.
 - Protected legacy snapshot profiling, reviewed mappings, and financial reconciliation.
 - Explicit operational sign-off before any production cutover.
+
+Current-head CI is green on `9976890067a3f68dd81e16e3abd5cc1b01c7e5d4`: frontend PR, Rust/PostgreSQL PR, and frontend push workflows all completed successfully.
 
 ## 3. Required budget-control behavior
 
@@ -177,6 +188,8 @@ Phase 2 remains open until all of the following are true:
 1. Phase 2.5 backend behavior and current-head CI are green, including migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage. Keep it open for integrated browser/API verification of expense warnings and variance reporting.
 2. Phase 2.1 importer and settings UI tests are green in current-head CI. Next perform an isolated-copy end-to-end rehearsal of preview, stale-source rejection, explicit apply, and conflict handling. Do not run a production import.
 3. Phase 2.4 now includes source implementation of cost-center administration and the Rust-backed Projects page, including default cost-center selection and project membership administration. The earlier cost-center implementation passed CI; the latest project UI/API changes still need current-head CI and browser/API permission-scope acceptance.
-4. Continue legacy project-string profiling only after a protected read-only snapshot is available.
+4. Complete browser/API acceptance and the full project/member/finance permission matrix.
+5. Continue legacy project-string profiling only after a protected read-only snapshot is available.
+6. Keep the AI Assistant as a separate cross-cutting workstream governed by `docs/implementation/AI_ASSISTANT_CHAT_MODULE.md`; do not enable provider calls or expose ERP data until its permission, Rust-owned conversation storage, provider configuration, and read-only data-tool gates are implemented and tested.
 
 Inventory 2.0 remains a separate workstream. YakAssist remains a separate project and is not part of this audit.
