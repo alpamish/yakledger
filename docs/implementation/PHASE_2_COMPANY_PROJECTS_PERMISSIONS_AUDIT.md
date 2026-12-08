@@ -6,7 +6,7 @@
 | Scope | Company profile/settings, project master and membership, cost centers, project budgets and controls, fiscal dimensions, legacy project mapping |
 | Safety | Source and isolated CI only; no production imports, migrations, or data writes |
 | Status | **In progress — Phase 2 is not closed** |
-| Latest verification | Rust/PostgreSQL and frontend CI passed on `b7c623c4164ecea770c7ff880ba5cc0826c7483f`; budget reversal regression, all workspace tests, migrations, frontend typechecks/Vitest, and backup/restore drill are green |
+| Latest verification | Frontend PR, Rust/PostgreSQL PR, and frontend push CI all passed on `251c03dba5e91189f17db2740cc89f4d6031c2b1`; includes current cost-center administration, company-settings import tests, all frontend typechecks/Vitest, Rust workspace tests, SQLx migrations, and PostgreSQL backup/restore drill |
 
 ## 1. Executive result
 
@@ -27,7 +27,7 @@ Implemented:
 - Migration `0033_legacy_app_settings_import.sql`.
 - DB-backed idempotency/conflict test and importer documentation in `docs/implementation/LEGACY_APP_SETTINGS_IMPORT.md`.
 
-Not done: no production import has been run. The panel and importer require frontend CI and an isolated-copy end-to-end rehearsal; production apply remains a separately reviewed operator action.
+Verification: the settings importer panel and API contract tests are included in the passing frontend CI on current head `251c03d`. Not done: no production import has been run. An isolated-copy end-to-end rehearsal is still required; production apply remains a separately reviewed operator action.
 
 ### 2.2 Project master hardening
 
@@ -47,7 +47,7 @@ Implemented:
 - Dedicated `projects:members:manage` authorization, same-company active-user validation, role validation, transactional audit, and project-scope loading into authenticated sessions.
 - DB-backed membership CRUD and isolation tests.
 
-Remaining: UI for assigning members and an explicit end-to-end session refresh/access-revocation test through the frontend.
+Remaining: UI for assigning/removing members and changing project roles; add an end-to-end session refresh/access-revocation test through the frontend. Backend membership endpoints are available at `GET/PUT /projects/{id}/members` and `DELETE /projects/{id}/members/{user_id}`.
 
 ### 2.4 Cost centers and fiscal dimensions
 
@@ -63,7 +63,9 @@ Implemented:
 - Permission-gated actions for create/edit/archive; company-wide scope denial is surfaced for project-scoped users.
 - Frontend API contract tests cover list/create/update/archive, encoded IDs, expected-version payloads, and conflict/error preservation.
 
-Remaining: current-head CI for the new UI and API contract suite; browser-level acceptance; full fiscal-dimension wiring into remaining workflows and project membership administration.
+Verification: the current-head frontend PR, Rust/PostgreSQL PR, and frontend push workflows all passed on `251c03dba5e91189f17db2740cc89f4d6031c2b1`. This includes the new management page and API contract suite. Browser-level acceptance remains outstanding.
+
+Remaining: connect project create/edit workflows to the default cost-center dimension, add the project membership administration UI, and verify the permission/scope matrix through browser/API acceptance. The backend already exposes membership GET/PUT/DELETE routes and validates same-company active users and the `MANAGER`, `ENGINEER`, `FINANCE`, and `VIEWER` roles.
 
 ### 2.5 Project budgets, controls, and variance reporting
 
@@ -165,9 +167,9 @@ Phase 2 remains open until all of the following are true:
 
 ## 6. Next execution order
 
-1. Phase 2.5 CI is green, including migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage. Keep Phase 2.5 open only for integrated browser/API verification and any remaining UI acceptance checks.
-2. Continue Phase 2.1: connect the company profile/settings UI to Rust through the BFF without removing legacy logo upload or changing the legacy registration/authentication behavior. Preserve a compatibility boundary for `allowSignup`; the Rust API explicitly rejects writing it as an ordinary setting.
-3. Phase 2.4 management UI is implemented; verify current-head CI and browser/API acceptance, then continue remaining fiscal-dimension and project membership workflow integration.
+1. Phase 2.5 backend behavior and current-head CI are green, including migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage. Keep it open for integrated browser/API verification of expense warnings and variance reporting.
+2. Phase 2.1 importer and settings UI tests are green in current-head CI. Next perform an isolated-copy end-to-end rehearsal of preview, stale-source rejection, explicit apply, and conflict handling. Do not run a production import.
+3. Phase 2.4 cost-center administration UI and API contract tests are implemented and current-head CI is green. Next wire default cost centers into project create/edit, add project member administration UI, and complete browser/API permission and scope acceptance.
 4. Continue legacy project-string profiling only after a protected read-only snapshot is available.
 
 Inventory 2.0 remains a separate workstream. YakAssist remains a separate project and is not part of this audit.
