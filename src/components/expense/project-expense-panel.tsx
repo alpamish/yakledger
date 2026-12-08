@@ -17,11 +17,10 @@ function parseAmountMinor(value: string): number | null {
   const normalized = value.trim();
   const match = /^(\d{1,12})(?:\.(\d{1,2}))?$/.exec(normalized);
   if (!match) return null;
-  const whole = BigInt(match[1]);
-  const fraction = BigInt((match[2] ?? "").padEnd(2, "0"));
-  const minor = whole * 100n + fraction;
-  if (minor <= 0n || minor > BigInt(Number.MAX_SAFE_INTEGER)) return null;
-  return Number(minor);
+  // The 12-digit whole-unit limit keeps integer arithmetic below MAX_SAFE_INTEGER.
+  const minor = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(minor) || minor <= 0) return null;
+  return minor;
 }
 
 function formatMinor(value: number, currency: string): string {
