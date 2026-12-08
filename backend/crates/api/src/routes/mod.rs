@@ -85,6 +85,8 @@ pub fn router() -> Router<AppState> {
             "/cost-centers",
             get(projects::list_cost_centers).post(projects::create_cost_center),
         )
+        .route("/cost-centers/{id}", get(projects::get_cost_center).put(projects::update_cost_center))
+        .route("/cost-centers/{id}/archive", post(projects::archive_cost_center))
         .route(
             "/projects/{id}/budgets",
             get(projects::list_budgets).post(projects::create_budget),
