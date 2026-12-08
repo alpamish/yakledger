@@ -11,7 +11,7 @@ A budget line applies only when all of these match:
 - Same company and project.
 - Expense date falls inclusively between the budget's `period_start` and `period_end`.
 - Exact expense account ID.
-- Exact nullable cost-center ID. A budget line with `cost_center_id = NULL` matches only an expense with no cost center; it is not a wildcard.
+- Exact nullable cost-center ID. A budget line with `cost_center_id = NULL` matches only an expense with no cost center; it is not a wildcard.\n- Expense currency must match the project's currency whenever an approved budget line controls that expense; mixed-currency comparisons are rejected.
 
 Only `APPROVED` budget versions are enforced. If approved periods overlap, each matching approved line is evaluated. A matching STOP line blocks the expense even if another matching line uses WARN or IGNORE.
 
