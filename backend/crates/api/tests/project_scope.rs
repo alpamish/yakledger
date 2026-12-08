@@ -1607,6 +1607,8 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
     let company_id = insert_company(&pool, "BUDGET-CONTROLS").await;
     let actor_id = insert_user(&pool, company_id).await;
     let account_id = insert_expense_account(&pool, company_id).await;
+    let other_account_id = insert_expense_account(&pool, company_id).await;
+    let cost_center_id = insert_cost_center(&pool, company_id).await;
     let state = AppState { pool: pool.clone(), config: Config::default() };
     let expense_date = NaiveDate::from_ymd_opt(2026, 6, 15).unwrap();
 
@@ -1689,6 +1691,34 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
                 assert_eq!(expense.budget_warnings.len(), 1);
                 assert_eq!(expense.budget_warnings[0].over_budget_minor, 50);
                 assert_eq!(expense.budget_warnings[0].projected_total_minor, 150);
+
+                // A different cost center, account, or out-of-period date must
+                // not match this exact budget line and therefore must not warn.
+                for (account, cost_center, date) in [
+                    (account_id, Some(cost_center_id), expense_date),
+                    (other_account_id, None, expense_date),
+                    (account_id, None, NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()),
+                ] {
+                    let (_, Json(unmatched)) = expenses::create_expense(
+                        State(state.clone()),
+                        CurrentUser(auth.clone()),
+                        Json(expenses::CreateExpense {
+                            expense_date: Some(date),
+                            account_code: None,
+                            account_id: Some(account),
+                            amount_minor: 1,
+                            currency: Some("AFN".to_string()),
+                            project_id: Some(project_id),
+                            cost_center_id: cost_center,
+                            payee_type: None,
+                            payee_id: None,
+                            description: "non-matching budget dimensions".to_string(),
+                        }),
+                    )
+                    .await
+                    .expect("non-matching expense is not controlled by this line");
+                    assert!(unmatched.budget_warnings.is_empty());
+                }
             }
             "IGNORE" => {
                 let (_, Json(expense)) = result.expect("IGNORE permits the expense");
