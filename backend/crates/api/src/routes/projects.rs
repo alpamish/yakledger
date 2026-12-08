@@ -12,7 +12,7 @@ use yl_core::errors::{AppError, AppResult};
 use yl_core::session::AuthUser;
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, require_cost_center_in_company, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, require_cost_center_in_company, require_active_leaf_cost_center, CurrentUser};
 
 // ── Models ──────────────────────────────────────────────────────────────
 
