@@ -499,9 +499,87 @@ export interface RustBudgetVarianceLine {
   variance_minor: number;
 }
 
+export interface RustProject {
+  id: string;
+  company_id: string;
+  code: string;
+  name: string;
+  client_id: string | null;
+  status: "PLANNED" | "ACTIVE" | "SUSPENDED" | "COMPLETED" | "CLOSED" | "CANCELLED" | string;
+  start_date: string | null;
+  end_date: string | null;
+  manager_id: string | null;
+  contract_value_minor: number;
+  currency: string;
+  default_cost_center_id: string | null;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface RustProjectMember {
+  project_id: string;
+  user_id: string;
+  full_name: string;
+  email: string;
+  user_status: string;
+  role: "MANAGER" | "ENGINEER" | "FINANCE" | "VIEWER" | string;
+  created_at: string;
+}
+
 export const projectsApi = {
-  list: async (): Promise<RustProjectOption[]> =>
-    request<RustProjectOption[]>("/bff/projects"),
+  list: async (params?: { status?: string; search?: string }): Promise<RustProject[]> => {
+    const query = new URLSearchParams();
+    if (params?.status) query.set("status", params.status);
+    if (params?.search?.trim()) query.set("search", params.search.trim());
+    const suffix = query.toString();
+    return request<RustProject[]>(`/bff/projects${suffix ? `?${suffix}` : ""}`);
+  },
+  create: async (data: {
+    code?: string;
+    name: string;
+    status?: string;
+    start_date?: string | null;
+    end_date?: string | null;
+    manager_id?: string | null;
+    contract_value_minor?: number;
+    currency?: string;
+    default_cost_center_id?: string | null;
+    description?: string | null;
+  }): Promise<RustProject> => mutate<RustProject>(
+    "/bff/projects",
+    { method: "POST", body: JSON.stringify(data) },
+    "/bff/projects",
+  ),
+  update: async (id: string, data: {
+    name?: string;
+    status?: string;
+    start_date?: string | null;
+    end_date?: string | null;
+    manager_id?: string | null;
+    contract_value_minor?: number;
+    default_cost_center_id?: string | null;
+    description?: string | null;
+  }): Promise<RustProject> => mutate<RustProject>(
+    `/bff/projects/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify(data) },
+    "/bff/projects",
+  ),
+  listMembers: async (projectId: string): Promise<RustProjectMember[]> =>
+    request<RustProjectMember[]>(`/bff/projects/${encodeURIComponent(projectId)}/members`),
+  upsertMember: async (projectId: string, data: { user_id: string; role: RustProjectMember["role"] }): Promise<RustProjectMember> =>
+    mutate<RustProjectMember>(
+      `/bff/projects/${encodeURIComponent(projectId)}/members`,
+      { method: "PUT", body: JSON.stringify(data) },
+      `/bff/projects/${encodeURIComponent(projectId)}/members`,
+    ),
+  removeMember: async (projectId: string, userId: string): Promise<void> =>
+    mutate<void>(
+      `/bff/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+      `/bff/projects/${encodeURIComponent(projectId)}/members`,
+    ),
 };
 
 export const projectExpensesApi = {
