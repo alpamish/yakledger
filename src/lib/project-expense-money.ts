@@ -4,7 +4,7 @@
  */
 export function parseProjectExpenseAmountMinor(value: string): number | null {
   const normalized = value.trim();
-  const match = /^(\\d{1,12})(?:\\.(\\d{1,2}))?$/.exec(normalized);
+  const match = /^(\d{1,12})(?:\.(\d{1,2}))?$/.exec(normalized);
   if (!match) return null;
 
   const minor =
