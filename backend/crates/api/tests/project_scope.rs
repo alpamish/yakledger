@@ -1429,6 +1429,32 @@ async fn cost_center_management_enforces_hierarchy_versions_references_and_audit
         Json(projects::CreateCostCenter { code: None, name: "Fuel".into(), parent_id: Some(subgroup.id), is_group: Some(false) }),
     ).await.expect("create cost-center leaf");
     assert_eq!(leaf.parent_id, Some(subgroup.id));
+
+    // Company-wide scope does not replace the dedicated mutation permissions.
+    let mut view_only_auth = auth.clone();
+    view_only_auth.permissions = PermissionSet(["projects:view".to_string()].into_iter().collect());
+    assert!(matches!(
+        projects::create_cost_center(
+            State(state.clone()), CurrentUser(view_only_auth.clone()),
+            Json(projects::CreateCostCenter { code: None, name: "Forbidden".into(), parent_id: None, is_group: Some(false) }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "view permission alone must not allow cost-center creation");
+    assert!(matches!(
+        projects::update_cost_center(
+            State(state.clone()), CurrentUser(view_only_auth.clone()), Path(leaf.id),
+            Json(projects::UpdateCostCenter { expected_version: leaf.version, name: "Forbidden".into(), parent_id: Some(subgroup.id), is_group: false, status: "ACTIVE".into() }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "view permission alone must not allow cost-center editing");
+    assert!(matches!(
+        projects::archive_cost_center(
+            State(state.clone()), CurrentUser(view_only_auth.clone()), Path(leaf.id),
+            Json(projects::ArchiveCostCenter { expected_version: leaf.version }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "view permission alone must not allow cost-center archiving");
+
     assert!(matches!(
         projects::update_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(group.id),
             Json(projects::UpdateCostCenter { expected_version: group.version, name: "Operations".into(), parent_id: None, is_group: false, status: "ACTIVE".into() })).await,
