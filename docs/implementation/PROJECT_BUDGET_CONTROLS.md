@@ -1,0 +1,84 @@
+# Project Budget Controls
+
+## Purpose
+
+Approved project budget lines can control the posting of project expenses. Enforcement runs in the same PostgreSQL transaction as expense creation and journal posting.
+
+## Matching rules
+
+A budget line applies only when all of these match:
+
+- Same company and project.
+- Expense date falls inclusively between the budget's `period_start` and `period_end`.
+- Exact expense account ID.
+- Exact nullable cost-center ID. A budget line with `cost_center_id = NULL` matches only an expense with no cost center; it is not a wildcard.
+
+Only `APPROVED` budget versions are enforced. If approved periods overlap, each matching approved line is evaluated. A matching STOP line blocks the expense even if another matching line uses WARN or IGNORE.
+
+Actual spend is the sum of `expenses.expense.amount_minor` for matching records whose status is `POSTED`. `DRAFT` and `REVERSED` records do not consume budget. The current policy controls expenses posted through the Rust expense endpoint; it does not claim to control unrelated manual journals or legacy Prisma writes.
+
+## Control actions
+
+| Action | Projected spend above line amount | Result |
+|---|---|---|
+| `STOP` | Yes | Return a conflict and roll back the request. No expense or journal is committed. |
+| `WARN` | Yes | Allow posting and include structured warning details in the expense response. |
+| `IGNORE` | Yes | Allow posting without a warning. |
+
+When projected spend is at or below the line amount, all three actions allow posting without a warning.
+
+The warning object contains:
+
+- `budget_id` and `budget_version`
+- `budget_amount_minor`
+- `actual_before_minor`
+- `expense_amount_minor`
+- `projected_total_minor`
+- `over_budget_minor`
+
+Example abbreviated WARN response:
+
+```json
+{
+  "status": "POSTED",
+  "amount_minor": 150,
+  "budget_warnings": [
+    {
+      "budget_version": 1,
+      "budget_amount_minor": 100,
+      "actual_before_minor": 0,
+      "expense_amount_minor": 150,
+      "projected_total_minor": 150,
+      "over_budget_minor": 50
+    }
+  ]
+}
+```
+
+Clients should display `budget_warnings` prominently after a successful expense post. An empty warning list is omitted from the serialized response.
+
+## Concurrency and atomicity
+
+Before reading actual spend, the expense transaction locks every matching approved budget row in deterministic ID order. This serializes concurrent posts consuming the same budget. The actuals query runs after lock acquisition, so a waiting transaction observes the expense committed by the preceding transaction.
+
+The budget check happens before the expense document and journal are inserted. A STOP decision therefore leaves no partial document, journal, sequence allocation, or ledger effect; the transaction rolls back as a whole.
+
+## Budget variance report
+
+`GET /api/v1/projects/{project_id}/budget-variance`
+
+Returns one row per line for every currently approved budget version on the project, including:
+
+- Budget ID/version and accounting period.
+- Account and cost-center dimensions.
+- Control action and budget amount.
+- Posted actual spend, remaining amount, and variance (actual minus budget).
+
+The report uses the same company/project/date/account/exact-cost-center matching and POSTED-only actual definition as posting enforcement. A negative remaining amount means the line is over budget.
+
+## Current boundaries
+
+- Expenses without a project ID are not evaluated against project budgets.
+- Project budget lines are immutable after approval at the PostgreSQL boundary. Revisions are created as new draft versions and approved; approval supersedes the prior approved version for the exact same project and exact same period.
+- The API returns WARN details, but frontend presentation is a separate integration checkpoint.
+- No production migration, import, or cutover is part of this implementation.
