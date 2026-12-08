@@ -24,7 +24,7 @@ Implementation is in progress on `phase1c/financial-data-integrity`.
 
 - Message submission and model-generated responses.
 - Provider-neutral adapter and provider configuration/secret validation.
-- Allowlisted read-only ERP tools for project expenses, budget variance, and contractor balances.
+- Allowlisted read-only ERP tools for project expenses and budget variance; contractor balances are now implemented.
 - Message submission and model-generated responses.
 - Database-backed cross-user/cross-company tests, provider failure tests, rate limiting, retention policy/job, and browser acceptance.
 

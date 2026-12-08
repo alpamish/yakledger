@@ -50,6 +50,21 @@ pub struct ProjectExpenseQuery {
     pub limit: Option<i64>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ContractorBalanceQuery {
+    pub project_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ContractorBalanceSummary {
+    pub contractor_id: Uuid,
+    pub contractor_name: String,
+    pub currency: String,
+    pub outstanding_claim_payable_minor: i64,
+    pub unreleased_retention_minor: i64,
+    pub outstanding_advance_minor: i64,
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ProjectExpenseSummary {
     pub expense_no: String,

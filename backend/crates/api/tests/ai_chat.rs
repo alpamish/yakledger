@@ -5,7 +5,7 @@ use uuid::Uuid;
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::ai::{CreateConversation, ProjectExpenseQuery, create_conversation, delete_conversation, list_conversations, list_messages, project_budget_variance, project_expenses},
+    routes::ai::{ContractorBalanceQuery, CreateConversation, ProjectExpenseQuery, contractor_balances, create_conversation, delete_conversation, list_conversations, list_messages, project_budget_variance, project_expenses},
 };
 use yl_core::{
     config::Config,
@@ -185,6 +185,27 @@ async fn assistant_data_tools_require_ai_and_module_permissions() {
         Path(project_id),
     ).await;
     assert!(matches!(no_project_permission, Err(AppError::Forbidden)));
+
+    let no_ai = contractor_balances(
+        state.clone(),
+        actor(user_id, company_id, &["projects:view", "contractors:view", "contractors:claims:view"]),
+        axum::extract::Query(ContractorBalanceQuery { project_id }),
+    ).await;
+    assert!(matches!(no_ai, Err(AppError::Forbidden)));
+
+    let no_contractor_permission = contractor_balances(
+        state.clone(),
+        actor(user_id, company_id, &["ai:chat", "projects:view", "contractors:claims:view"]),
+        axum::extract::Query(ContractorBalanceQuery { project_id }),
+    ).await;
+    assert!(matches!(no_contractor_permission, Err(AppError::Forbidden)));
+
+    let no_claim_permission = contractor_balances(
+        state.clone(),
+        actor(user_id, company_id, &["ai:chat", "projects:view", "contractors:view"]),
+        axum::extract::Query(ContractorBalanceQuery { project_id }),
+    ).await;
+    assert!(matches!(no_claim_permission, Err(AppError::Forbidden)));
 
     cleanup_companies(&pool, &[company_id]).await;
 }
