@@ -1611,7 +1611,11 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
     let other_account_id = insert_expense_account(&pool, company_id).await;
     let cost_center_id = insert_cost_center(&pool, company_id).await;
     let state = AppState { pool: pool.clone(), config: Config::default() };
-    let expense_date = NaiveDate::from_ymd_opt(2026, 6, 15).unwrap();
+    // Expense journal posting requires an open accounting period. Keep the
+    // controlled expense date inside the fixture period; the 2027 mismatch
+    // below remains an explicit out-of-budget-period case.
+    insert_accounting_period(&pool, company_id).await;
+    let expense_date = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
 
     for (action, code) in [("STOP", "BUDGET-STOP"), ("WARN", "BUDGET-WARN"), ("IGNORE", "BUDGET-IGNORE")] {
         let project_id = insert_project(&pool, company_id, code).await;
