@@ -34,6 +34,10 @@ describe("isRustRoute", () => {
     expect(isRustRoute("/cost-centers")).toBe(true);
     expect(isRustRoute("/cost-centers/center-id")).toBe(true);
     expect(isRustRoute("/cost-centers-archive")).toBe(false);
+    expect(isRustRoute("/company")).toBe(true);
+    expect(isRustRoute("/company/settings/import")).toBe(true);
+    expect(isRustRoute("/company-archive")).toBe(false);
+    expect(isRustRoute("/settings")).toBe(true);
   });
 
   it("does not classify unrelated legacy endpoints as Rust routes", () => {
