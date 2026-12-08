@@ -62,6 +62,17 @@ async fn conversations_are_permission_gated_company_and_user_scoped() {
     let owner_id = user(&pool, company_id).await;
     let other_user_id = user(&pool, company_id).await;
     let foreign_user_id = user(&pool, other_company_id).await;
+    // The database itself rejects a conversation that pairs one company with
+    // a user belonging to another company, even if application code is bypassed.
+    let mismatched_owner = sqlx::query(
+        "INSERT INTO ai.conversation (company_id, user_id, title) VALUES ($1, $2, 'Invalid owner')",
+    )
+    .bind(company_id)
+    .bind(foreign_user_id)
+    .execute(&pool)
+    .await;
+    assert!(matches!(mismatched_owner, Err(sqlx::Error::Database(_))));
+
     let state = State(AppState { pool: pool.clone(), config: Config::default() });
 
     let denied = list_conversations(
