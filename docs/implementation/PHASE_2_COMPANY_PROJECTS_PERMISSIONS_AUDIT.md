@@ -47,7 +47,7 @@ Implemented:
 - Dedicated `projects:members:manage` authorization, same-company active-user validation, role validation, transactional audit, and project-scope loading into authenticated sessions.
 - DB-backed membership CRUD and isolation tests.
 
-Remaining: UI for assigning/removing members and changing project roles; add an end-to-end session refresh/access-revocation test through the frontend. Backend membership endpoints are available at `GET/PUT /projects/{id}/members` and `DELETE /projects/{id}/members/{user_id}`.
+Frontend now includes project member listing, assignment, role changes, and removal using the existing Rust BFF. The member picker uses the Rust-backed company-user list and filters to active users; the API independently enforces `projects:members:manage`, same-company active-user rules, and project scope. Remaining: browser-level acceptance and an end-to-end session refresh/access-revocation test.
 
 ### 2.4 Cost centers and fiscal dimensions
 
@@ -63,9 +63,16 @@ Implemented:
 - Permission-gated actions for create/edit/archive; company-wide scope denial is surfaced for project-scoped users.
 - Frontend API contract tests cover list/create/update/archive, encoded IDs, expected-version payloads, and conflict/error preservation.
 
-Verification: the current-head frontend PR, Rust/PostgreSQL PR, and frontend push workflows all passed on `251c03dba5e91189f17db2740cc89f4d6031c2b1`. This includes the new management page and API contract suite. Browser-level acceptance remains outstanding.
+Implemented in frontend source:
+- Finance → Projects register with Rust-backed list, create, and edit.
+- Generated project codes, contract value in integer minor units, dates, description, and controlled status editing.
+- Default cost-center selector limited to active posting leaves; existing default ID is retained if a project-scoped user's company-wide dimension listing is denied.
+- Project detail panel and membership list.
+- Member assignment, role update, and removal for MANAGER, ENGINEER, FINANCE, and VIEWER using existing Rust endpoints.
+- API contract tests cover project list/create/update and membership list/upsert/remove.
+- Navigation, dynamic page wiring, and English/Dari labels.
 
-Remaining: connect project create/edit workflows to the default cost-center dimension, add the project membership administration UI, and verify the permission/scope matrix through browser/API acceptance. The backend already exposes membership GET/PUT/DELETE routes and validates same-company active users and the `MANAGER`, `ENGINEER`, `FINANCE`, and `VIEWER` roles.
+Previously completed cost-center UI and API tests passed all three CI workflows on source head `251c03dba5e91189f17db2740cc89f4d6031c2b1`. The new project administration commits are newer than that CI run and still require current-head frontend CI. Browser-level acceptance and the full permission/scope matrix remain outstanding.
 
 ### 2.5 Project budgets, controls, and variance reporting
 
@@ -169,7 +176,7 @@ Phase 2 remains open until all of the following are true:
 
 1. Phase 2.5 backend behavior and current-head CI are green, including migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage. Keep it open for integrated browser/API verification of expense warnings and variance reporting.
 2. Phase 2.1 importer and settings UI tests are green in current-head CI. Next perform an isolated-copy end-to-end rehearsal of preview, stale-source rejection, explicit apply, and conflict handling. Do not run a production import.
-3. Phase 2.4 cost-center administration UI and API contract tests are implemented and current-head CI is green. Next wire default cost centers into project create/edit, add project member administration UI, and complete browser/API permission and scope acceptance.
+3. Phase 2.4 now includes source implementation of cost-center administration and the Rust-backed Projects page, including default cost-center selection and project membership administration. The earlier cost-center implementation passed CI; the latest project UI/API changes still need current-head CI and browser/API permission-scope acceptance.
 4. Continue legacy project-string profiling only after a protected read-only snapshot is available.
 
 Inventory 2.0 remains a separate workstream. YakAssist remains a separate project and is not part of this audit.
