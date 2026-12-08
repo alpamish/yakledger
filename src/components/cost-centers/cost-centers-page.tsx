@@ -43,6 +43,32 @@ function depthOf(row: RustManagedCostCenter, rows: RustManagedCostCenter[]): num
   return depth;
 }
 
+function hierarchyOrder(rows: RustManagedCostCenter[]): RustManagedCostCenter[] {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const children = new Map<string | null, RustManagedCostCenter[]>();
+  for (const row of rows) {
+    const parent = row.parent_id && byId.has(row.parent_id) ? row.parent_id : null;
+    const siblings = children.get(parent) ?? [];
+    siblings.push(row);
+    children.set(parent, siblings);
+  }
+  for (const siblings of children.values()) {
+    siblings.sort((a, b) => a.code.localeCompare(b.code));
+  }
+  const ordered: RustManagedCostCenter[] = [];
+  const visited = new Set<string>();
+  const visit = (row: RustManagedCostCenter) => {
+    if (visited.has(row.id)) return;
+    visited.add(row.id);
+    ordered.push(row);
+    for (const child of children.get(row.id) ?? []) visit(child);
+  };
+  for (const root of children.get(null) ?? []) visit(root);
+  // Keep malformed legacy/cyclic rows visible rather than silently dropping them.
+  for (const row of [...rows].sort((a, b) => a.code.localeCompare(b.code))) visit(row);
+  return ordered;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The cost-center request failed.";
 }
@@ -80,6 +106,8 @@ export function CostCentersPage() {
   }, [canView]);
 
   React.useEffect(() => { void load(); }, [load]);
+
+  const orderedRows = React.useMemo(() => hierarchyOrder(rows), [rows]);
 
   const activeGroups = React.useMemo(
     () => rows.filter((row) => row.is_group && row.status === "ACTIVE"),
@@ -250,7 +278,7 @@ export function CostCentersPage() {
                     <th className="px-3 py-3 font-medium">Code / name</th><th className="px-3 py-3 font-medium">Type</th><th className="px-3 py-3 font-medium">Status</th><th className="px-3 py-3 font-medium">Version</th><th className="px-3 py-3 text-right font-medium">Actions</th>
                   </tr></thead>
                   <tbody>
-                    {[...rows].sort((a,b) => a.code.localeCompare(b.code)).map((row) => (
+                    {orderedRows.map((row) => (
                       <tr key={row.id} className="border-b last:border-0 hover:bg-muted/30">
                         <td className="px-3 py-3">
                           <div className="flex items-center gap-2" style={{ paddingInlineStart: `${depthOf(row, rows) * 22}px` }}>
