@@ -1599,3 +1599,136 @@ async fn approved_project_budget_and_lines_are_immutable_in_postgres() {
     sqlx::query("DELETE FROM core.company WHERE id = $1")
         .bind(company_id).execute(&pool).await.expect("cleanup company");
 }
+
+
+#[tokio::test]
+async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_reported() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = insert_company(&pool, "BUDGET-CONTROLS").await;
+    let actor_id = insert_user(&pool, company_id).await;
+    let account_id = insert_expense_account(&pool, company_id).await;
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let expense_date = NaiveDate::from_ymd_opt(2026, 6, 15).unwrap();
+
+    for (action, code) in [("STOP", "BUDGET-STOP"), ("WARN", "BUDGET-WARN"), ("IGNORE", "BUDGET-IGNORE")] {
+        let project_id = insert_project(&pool, company_id, code).await;
+        sqlx::query(
+            "INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'MANAGER')",
+        )
+        .bind(project_id)
+        .bind(actor_id)
+        .execute(&pool)
+        .await
+        .expect("assign budget manager");
+
+        let auth = scoped_user(
+            company_id,
+            actor_id,
+            project_id,
+            &["projects:view", "projects:budgets:create", "projects:approve", "expenses:create"],
+        );
+        let (_, Json(draft)) = projects::create_budget(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path(project_id),
+            Json(projects::CreateBudget {
+                period_start: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+                period_end: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+                lines: vec![projects::BudgetLineRequest {
+                    account_id,
+                    cost_center_id: None,
+                    amount_minor: 100,
+                    control_action: Some(action.to_string()),
+                }],
+            }),
+        )
+        .await
+        .expect("create controlled budget");
+        projects::approve_budget(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path((project_id, draft.budget.id)),
+        )
+        .await
+        .expect("approve controlled budget");
+
+        let result = expenses::create_expense(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Json(expenses::CreateExpense {
+                expense_date: Some(expense_date),
+                account_code: None,
+                account_id: Some(account_id),
+                amount_minor: 150,
+                currency: Some("AFN".to_string()),
+                project_id: Some(project_id),
+                cost_center_id: None,
+                payee_type: None,
+                payee_id: None,
+                description: format!("{action} budget control test"),
+            }),
+        )
+        .await;
+
+        match action {
+            "STOP" => {
+                assert!(matches!(result, Err(AppError::Conflict(_))), "STOP must reject an over-budget expense");
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*)::bigint FROM expenses.expense WHERE company_id = $1 AND project_id = $2",
+                )
+                .bind(company_id)
+                .bind(project_id)
+                .fetch_one(&pool)
+                .await
+                .expect("count stopped expenses");
+                assert_eq!(count, 0, "STOP must not persist an expense or journal");
+            }
+            "WARN" => {
+                let (_, Json(expense)) = result.expect("WARN permits the expense");
+                assert_eq!(expense.status, "POSTED");
+                assert_eq!(expense.budget_warnings.len(), 1);
+                assert_eq!(expense.budget_warnings[0].over_budget_minor, 50);
+                assert_eq!(expense.budget_warnings[0].projected_total_minor, 150);
+            }
+            "IGNORE" => {
+                let (_, Json(expense)) = result.expect("IGNORE permits the expense");
+                assert_eq!(expense.status, "POSTED");
+                assert!(expense.budget_warnings.is_empty());
+            }
+            _ => unreachable!(),
+        }
+
+        let Json(variance) = projects::project_budget_variance(
+            State(state.clone()),
+            CurrentUser(auth),
+            Path(project_id),
+        )
+        .await
+        .expect("read budget variance");
+        assert_eq!(variance.len(), 1);
+        assert_eq!(variance[0].actual_minor, if action == "STOP" { 0 } else { 150 });
+    }
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control audit");
+    sqlx::query("DELETE FROM accounting.journal_line WHERE journal_id IN (SELECT id FROM accounting.journal_entry WHERE company_id = $1)")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control journal lines");
+    sqlx::query("DELETE FROM accounting.journal_entry WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control journals");
+    sqlx::query("DELETE FROM expenses.expense WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control expenses");
+    sqlx::query("DELETE FROM projects.project_budget WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control budgets");
+    sqlx::query("DELETE FROM projects.project_member WHERE project_id IN (SELECT id FROM projects.project WHERE company_id = $1)")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control members");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control projects");
+    sqlx::query("DELETE FROM accounting.account WHERE id = $1")
+        .bind(account_id).execute(&pool).await.expect("cleanup budget-control account");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(actor_id).execute(&pool).await.expect("cleanup budget-control user");
+    sqlx::query("DELETE FROM core.sequence WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control sequences");
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget-control company");
+}
