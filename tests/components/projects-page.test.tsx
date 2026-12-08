@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import * as React from "react";
-import { createRoot, act } from "react-dom/client";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectsPage } from "@/components/projects/projects-page";
 
