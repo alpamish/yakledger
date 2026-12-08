@@ -42,7 +42,7 @@ async function assistantRequest<T>(path: string, init?: RequestInit): Promise<T>
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error ?? body.message ?? `Request failed (${response.status})`);
+    throw new Error(body.detail ?? body.error ?? body.message ?? `Request failed (${response.status})`);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -170,7 +170,7 @@ export function AiChatWidget() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
           showCloseButton
-          className="fixed inset-auto bottom-20 right-5 left-auto top-auto flex h-[min(680px,calc(100dvh-7rem))] w-[min(440px,calc(100vw-2rem))] translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[440px]"
+          className="fixed !inset-auto !bottom-2 !right-2 !left-auto !top-auto flex !h-[calc(100dvh-1rem)] !w-[calc(100vw-1rem)] !translate-x-0 !translate-y-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:!bottom-20 sm:!right-5 sm:!h-[min(680px,calc(100dvh-7rem))] sm:!w-[min(440px,calc(100vw-2rem))] sm:max-w-[440px]"
           dir={isDari ? 'rtl' : 'ltr'}
         >
           <DialogHeader className="border-b px-4 py-3 pr-12 text-start">
