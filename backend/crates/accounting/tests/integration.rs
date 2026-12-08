@@ -425,8 +425,8 @@ async fn budget_stop_blocks_over_budget_expense() {
     let budget_id: Uuid = sqlx::query_scalar(
         r#"
         INSERT INTO projects.project_budget
-            (company_id, project_id, version_no, status, period_start, period_end, approved_by, approved_at)
-        VALUES ($1, $2, 1, 'APPROVED', $3, $4, $5, now())
+            (company_id, project_id, version_no, status, period_start, period_end)
+        VALUES ($1, $2, 1, 'DRAFT', $3, $4)
         RETURNING id
         "#,
     )
@@ -434,10 +434,9 @@ async fn budget_stop_blocks_over_budget_expense() {
     .bind(fx.project_id)
     .bind(from_dmy(PERIOD_FROM))
     .bind(from_dmy(PERIOD_TO))
-    .bind(fx.user_id)
     .fetch_one(&mut *tx)
     .await
-    .expect("insert budget");
+    .expect("insert draft budget");
 
     sqlx::query(
         r#"
@@ -452,6 +451,15 @@ async fn budget_stop_blocks_over_budget_expense() {
     .execute(&mut *tx)
     .await
     .expect("insert budget line");
+
+    sqlx::query(
+        "UPDATE projects.project_budget SET status = 'APPROVED', approved_by = $2, approved_at = now() WHERE id = $1",
+    )
+    .bind(budget_id)
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("approve budget after inserting its draft lines");
 
     // Within budget: allowed.
     let ok_cmd = command(
