@@ -6,6 +6,6 @@
     "isolatedModules": true,
     "plugins": []
   },
-  "include": ["**/*.ts"],
+  "include": ["**/*.ts", "**/*.tsx"],
   "exclude": ["../node_modules"]
 }
