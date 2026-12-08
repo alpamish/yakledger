@@ -16,7 +16,7 @@ const ROLES = ["MANAGER", "ENGINEER", "FINANCE", "VIEWER"] as const;
 type FormState = { code: string; name: string; status: typeof STATUSES[number]; start_date: string; end_date: string; manager_id: string; contract_value: string; currency: string; default_cost_center_id: string; description: string };
 const EMPTY: FormState = { code: "", name: "", status: "PLANNED", start_date: "", end_date: "", manager_id: "", contract_value: "0", currency: "AFN", default_cost_center_id: "", description: "" };
 const moneyMinor = (value: string): number | null => {
-  if (!/^(?:0|[1-9]\\d*)(?:\\.\\d{1,2})?$/.test(value.trim())) return null;
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value.trim())) return null;
   const [whole, fraction = ""] = value.trim().split(".");
   const result = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
   return Number.isSafeInteger(result) ? result : null;
