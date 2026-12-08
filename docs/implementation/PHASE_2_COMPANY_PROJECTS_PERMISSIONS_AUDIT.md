@@ -131,7 +131,7 @@ Implemented in source and current-head CI: the Expenses page contains a separate
 
 Prisma remains operational until Rust parity is demonstrated. Do not remove Prisma or change the frontend stack as part of this checkpoint.
 
-### 2.10 AI Assistant and chat (separate cross-cutting workstream)
+### 2.9 AI Assistant and chat (separate cross-cutting workstream)
 
 Product requirement accepted: YakhshiLedger will include a dedicated AI Assistant page with conversation history, English/Dari support, RTL layout, and finance/operations question answering.
 
@@ -141,7 +141,7 @@ Conversation persistence belongs in Rust/PostgreSQL, not the legacy Prisma store
 
 The product/security/delivery specification is `docs/implementation/AI_ASSISTANT_CHAT_MODULE.md`. This is a separate workstream and does not block the Phase 2 financial integrity gates. Its own acceptance tests must cover permission denial, cross-company isolation, project scope, prompt/tool injection, bounded results, provider failure, retention, and read-only enforcement.
 
-### 2.9 Integrated validation and Phase 2 closure
+### 2.10 Integrated validation and Phase 2 closure
 
 Pending:
 - Browser/API acceptance of project/member/cost-center administration and the project-expense budget warning/variance workflow.
@@ -187,7 +187,7 @@ Phase 2 remains open until all of the following are true:
 
 1. Phase 2.5 backend behavior and current-head CI are green, including migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage. Keep it open for integrated browser/API verification of expense warnings and variance reporting.
 2. Phase 2.1 importer and settings UI tests are green in current-head CI. Next perform an isolated-copy end-to-end rehearsal of preview, stale-source rejection, explicit apply, and conflict handling. Do not run a production import.
-3. Phase 2.4 now includes source implementation of cost-center administration and the Rust-backed Projects page, including default cost-center selection and project membership administration. The earlier cost-center implementation passed CI; the latest project UI/API changes still need current-head CI and browser/API permission-scope acceptance.
+3. Phase 2.4 includes cost-center administration and the Rust-backed Projects page, including default cost-center selection and project membership administration. These changes pass current-head CI; browser/API permission-scope acceptance remains outstanding.
 4. Complete browser/API acceptance and the full project/member/finance permission matrix.
 5. Continue legacy project-string profiling only after a protected read-only snapshot is available.
 6. Keep the AI Assistant as a separate cross-cutting workstream governed by `docs/implementation/AI_ASSISTANT_CHAT_MODULE.md`; do not enable provider calls or expose ERP data until its permission, Rust-owned conversation storage, provider configuration, and read-only data-tool gates are implemented and tested.
