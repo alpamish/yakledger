@@ -179,6 +179,25 @@ pub async fn require_cost_center_in_company(
 }
 
 
+/// Validate a project's default cost center: it must be company-owned, active,
+/// and a leaf rather than a grouping node.
+pub async fn require_active_leaf_cost_center(
+    conn: &mut sqlx::PgConnection,
+    company_id: uuid::Uuid,
+    cost_center_id: Option<uuid::Uuid>,
+) -> AppResult<()> {
+    if let Some(id) = cost_center_id {
+        let row = sqlx::query_as::<_, (bool, String)>(
+            "SELECT is_group, status FROM projects.cost_center WHERE company_id = $1 AND id = $2",
+        ).bind(company_id).bind(id).fetch_optional(&mut *conn).await?
+            .ok_or_else(|| AppError::NotFound(format!("cost center {id}")))?;
+        if row.0 || row.1 != "ACTIVE" {
+            return Err(AppError::Validation("project default cost center must be an active leaf".to_string()));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod project_scope_guard_tests {
     use super::{require_optional_project_scope, require_project_scope};
