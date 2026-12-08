@@ -19,6 +19,7 @@ export const RUST_ROUTE_PREFIXES = [
   "/claims",
   "/company",
   "/contracts",
+  "/cost-centers",
   "/contractors",
   "/expenses",
   "/inventory",
