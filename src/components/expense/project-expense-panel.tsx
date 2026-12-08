@@ -38,6 +38,9 @@ export function ProjectExpensePanel() {
     () => projects.find((project) => project.id === projectId),
     [projects, projectId],
   );
+  // Keep expenses on the project's default cost-center dimension unless the
+  // user explicitly selects another active leaf cost center.
+  const effectiveCostCenterId = costCenterId || selectedProject?.default_cost_center_id || undefined;
 
   useEffect(() => {
     let active = true;
@@ -104,7 +107,7 @@ export function ProjectExpensePanel() {
         amount_minor: amountMinor,
         currency: selectedProject.currency,
         project_id: selectedProject.id,
-        ...(costCenterId ? { cost_center_id: costCenterId } : {}),
+        ...(effectiveCostCenterId ? { cost_center_id: effectiveCostCenterId } : {}),
         description: description.trim(),
       });
       setWarnings(created.budget_warnings ?? []);
@@ -121,7 +124,7 @@ export function ProjectExpensePanel() {
     } finally {
       setLoading(false);
     }
-  }, [accountId, amount, costCenterId, description, expenseDate, selectedProject]);
+  }, [accountId, amount, description, effectiveCostCenterId, expenseDate, selectedProject]);
 
   if (!canCreateExpense) return null;
   if (!canViewAccounts) {
@@ -150,7 +153,7 @@ export function ProjectExpensePanel() {
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1 text-sm">
             Project
-            <select required value={projectId} onChange={(event) => setProjectId(event.target.value)} className="h-10 rounded-md border bg-background px-3">
+            <select required value={projectId} onChange={(event) => { setProjectId(event.target.value); setCostCenterId(""); }} className="h-10 rounded-md border bg-background px-3">
               <option value="">Select project</option>
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>{project.code} — {project.name} ({project.currency})</option>
@@ -175,14 +178,14 @@ export function ProjectExpensePanel() {
             <input required inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="e.g. 1250.00" className="h-10 rounded-md border bg-background px-3" />
           </label>
           <label className="grid gap-1 text-sm sm:col-span-2">
-            Cost center (optional)
+            Cost center
             <select value={costCenterId} onChange={(event) => setCostCenterId(event.target.value)} disabled={costCenterUnavailable} className="h-10 rounded-md border bg-background px-3">
-              <option value="">No cost center</option>
+              <option value="">{selectedProject?.default_cost_center_id ? "Use project default cost center" : "No cost center configured"}</option>
               {costCenters.map((center) => (
                 <option key={center.id} value={center.id}>{center.code} — {center.name}</option>
               ))}
             </select>
-            {costCenterUnavailable && <span className="text-xs text-muted-foreground">Cost-center selection is unavailable for this project-scoped account; the expense will use no cost center.</span>}
+            {costCenterUnavailable && <span className="text-xs text-muted-foreground">Cost-center selection is unavailable for this project-scoped account; the project's default cost center will be applied automatically when configured.</span>}
           </label>
           <label className="grid gap-1 text-sm sm:col-span-2">
             Description
