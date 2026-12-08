@@ -72,6 +72,7 @@ Implemented in source:
 - Concurrent budget approval coverage now approves two distinct drafts for the same project/period concurrently and verifies the final single-approved/single-superseded state.
 - Expense posting now checks approved budgets inside the same database transaction before inserting/posting the expense:
   - Match dimensions are exact project, expense date within budget period, expense account, and exact nullable cost center. A null cost center is not a wildcard.
+  - Expense currency must match the project currency whenever an approved budget line controls the expense; mixed-currency comparisons are rejected.
   - Actual spend is the sum of `POSTED` expenses only; reversed expenses do not consume budget.
   - Matching budget rows are locked in deterministic order before actuals are read, preventing concurrent posts from both consuming the same remaining STOP-controlled balance.
   - `STOP`: reject an over-budget expense with a conflict; no expense or journal is persisted.
@@ -81,7 +82,8 @@ Implemented in source:
 
 Verification state:
 - The previous Rust workflow passed, but its logs predate the new immutability test and reported 34 migrations. It is not evidence for migration 0035 or the new test.
-- The concurrent-approval test, immutable-budget test, STOP/WARN/IGNORE expense test, and budget-variance test have been added/updated. They remain **pending a successful CI run on the current branch head**.
+- The concurrent-approval test, immutable-budget test, STOP/WARN/IGNORE expense test, exact period/account/cost-center matching test, currency consistency test, concurrent STOP-post test, and budget-variance test have been added/updated. They remain **pending a successful CI run on the current branch head**.
+- Detailed behavior and API warning/report fields are documented in `docs/implementation/PROJECT_BUDGET_CONTROLS.md`.
 - WARN is currently returned as structured response data; callers must display it clearly. No frontend warning presentation is claimed complete.
 
 Policy boundary: budget controls apply to expenses that carry a project ID. Expenses without a project are not matched to project budgets. Exact nullable cost-center matching is intentional to avoid accidental wildcard aggregation.
