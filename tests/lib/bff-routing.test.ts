@@ -31,6 +31,9 @@ describe("isRustRoute", () => {
     expect(isRustRoute("/contracts")).toBe(true);
     expect(isRustRoute("/contracts/contract-id")).toBe(true);
     expect(isRustRoute("/contracts-archive")).toBe(false);
+    expect(isRustRoute("/cost-centers")).toBe(true);
+    expect(isRustRoute("/cost-centers/center-id")).toBe(true);
+    expect(isRustRoute("/cost-centers-archive")).toBe(false);
   });
 
   it("does not classify unrelated legacy endpoints as Rust routes", () => {
