@@ -1307,7 +1307,7 @@ async fn project_budget_versions_are_serialized_and_approval_supersedes_previous
     )
     .await
     .expect("approve first budget version");
-    assert_eq!(first_approval.0.status, "APPROVED");
+    assert_eq!(first_approval.0.budget.status, "APPROVED");
 
     let second_approval = projects::approve_budget(
         State(state.clone()),
@@ -1316,7 +1316,7 @@ async fn project_budget_versions_are_serialized_and_approval_supersedes_previous
     )
     .await
     .expect("approve second budget version");
-    assert_eq!(second_approval.0.status, "APPROVED");
+    assert_eq!(second_approval.0.budget.status, "APPROVED");
 
     let statuses: Vec<(i32, String)> = sqlx::query_as(
         "SELECT version_no, status FROM projects.project_budget WHERE project_id = $1 ORDER BY version_no",
