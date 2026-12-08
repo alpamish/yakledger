@@ -55,7 +55,7 @@ Example abbreviated WARN response:
 }
 ```
 
-Clients should display `budget_warnings` prominently after a successful expense post. An empty warning list is omitted from the serialized response.
+Clients should display `budget_warnings` prominently after a successful expense post. The current Rust-backed Expenses panel does this; an empty warning list is omitted from the serialized response.
 
 ## Concurrency and atomicity
 
@@ -80,5 +80,5 @@ The report uses the same company/project/date/account/exact-cost-center matching
 
 - Expenses without a project ID are not evaluated against project budgets.
 - Project budget lines are immutable after approval at the PostgreSQL boundary. Revisions are created as new draft versions and approved; approval supersedes the prior approved version for the exact same project and exact same period.
-- The API returns WARN details, but frontend presentation is a separate integration checkpoint.
+- The Expenses page now includes a separate Rust-backed project-expense panel. It submits through the BFF to the Rust expense endpoint, displays structured WARN details after a successful post, reports STOP/API rejection messages, and refreshes the project's budget variance. The legacy Prisma expense form remains unchanged. CI and integrated browser/API verification are still pending.
 - No production migration, import, or cutover is part of this implementation.
