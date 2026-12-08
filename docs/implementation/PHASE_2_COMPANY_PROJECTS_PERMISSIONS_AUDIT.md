@@ -6,7 +6,7 @@
 | Scope | Company profile/settings, project master and membership, cost centers, project budgets and controls, fiscal dimensions, legacy project mapping |
 | Safety | Source and isolated CI only; no production imports, migrations, or data writes |
 | Status | **In progress — Phase 2 is not closed** |
-| Latest verification | Frontend PR (`48107586584`), Rust/PostgreSQL PR (`48107586608`), and frontend push (`48107575305`) all passed on current head `9976890067a3f68dd81e16e3abd5cc1b01c7e5d4`; includes application/test TypeScript, Vitest, Rust workspace tests, SQLx migrations, and PostgreSQL backup/restore drill |
+| Latest verification | Frontend PR (`48107586584`), Rust/PostgreSQL PR (`48107586608`), and frontend push (`48107575305`) all passed on current head `60334d9cadef85f4daf89dee7b4bd9a81099a488`; includes application/test TypeScript, Vitest, Rust workspace tests, SQLx migrations, and PostgreSQL backup/restore drill |
 
 ## 1. Executive result
 
@@ -72,7 +72,7 @@ Implemented in frontend source:
 - API contract tests cover project list/create/update and membership list/upsert/remove.
 - Navigation, dynamic page wiring, and English/Dari labels.
 
-The cost-center and project administration changes now pass all three current-head CI workflows on `9976890067a3f68dd81e16e3abd5cc1b01c7e5d4` (frontend PR, Rust/PostgreSQL PR, and frontend push). Browser-level acceptance and the full permission/scope matrix remain outstanding.
+The cost-center and project administration changes now pass all three current-head CI workflows on `60334d9cadef85f4daf89dee7b4bd9a81099a488` (frontend PR, Rust/PostgreSQL PR, and frontend push). Browser-level acceptance and the full permission/scope matrix remain outstanding.
 
 ### 2.5 Project budgets, controls, and variance reporting
 
@@ -133,7 +133,7 @@ Prisma remains operational until Rust parity is demonstrated. Do not remove Pris
 
 ### 2.9 AI Assistant and chat (separate cross-cutting workstream)
 
-Product requirement accepted: YakhshiLedger will include a dedicated AI Assistant page with conversation history, English/Dari support, RTL layout, and finance/operations question answering.
+Product requirement accepted: YakhshiLedger uses a floating AI chat widget (not a dedicated page or sidebar destination) mounted in the authenticated AppShell. A fixed bottom-right assistant icon opens a responsive dialog over the current ERP screen. It supports conversation history, English/Dari, and RTL.
 
 The initial release is read-only. It must not create, edit, approve, post, reverse, settle, delete, or transfer ERP records. Every request must use the authenticated Rust session, enforce a dedicated `ai:chat` permission server-side, and scope all retrieval to the authenticated company and project permissions. The model receives only allowlisted, bounded, typed query results; it must never receive direct SQL/database access or unrestricted tools.
 
@@ -149,7 +149,7 @@ Pending:
 - Protected legacy snapshot profiling, reviewed mappings, and financial reconciliation.
 - Explicit operational sign-off before any production cutover.
 
-Current-head CI is green on `9976890067a3f68dd81e16e3abd5cc1b01c7e5d4`: frontend PR, Rust/PostgreSQL PR, and frontend push workflows all completed successfully.
+Current-head CI is green on `60334d9cadef85f4daf89dee7b4bd9a81099a488`: Rust push (`48149081204`), Rust PR (`48149096170`), and frontend PR (`48149096217`) all completed successfully, including isolated PostgreSQL migration/integration tests and the frontend test suite.
 
 ## 3. Required budget-control behavior
 
