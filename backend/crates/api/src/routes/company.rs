@@ -43,7 +43,7 @@ pub struct UpdateCompany {
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct CompanySettings {
     pub settings: sqlx::types::Json<Value>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,7 +149,7 @@ pub async fn update_company(
 pub async fn get_company_settings(
     State(state): State<AppState>,
     user: CurrentUser,
-) -> AppResult<Json<Option<CompanySettings>>> {
+) -> AppResult<Json<CompanySettings>> {
     require(&user.0, "settings:view")?;
 
     let settings = sqlx::query_as::<_, CompanySettings>(
@@ -159,7 +159,10 @@ pub async fn get_company_settings(
     .fetch_optional(&state.pool)
     .await?;
 
-    Ok(Json(settings))
+    Ok(Json(settings.unwrap_or_else(|| CompanySettings {
+        settings: sqlx::types::Json(serde_json::json!({})),
+        updated_at: None,
+    })))
 }
 
 pub async fn patch_company_settings(
@@ -196,7 +199,7 @@ pub async fn patch_company_settings(
     .await?;
 
     if let Some(expected) = payload.expected_updated_at {
-        if before.updated_at != expected {
+        if before.updated_at != Some(expected) {
             return Err(AppError::Conflict("company settings changed by another request; reload and retry".to_string()));
         }
     }
