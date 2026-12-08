@@ -9,6 +9,7 @@
     },
     "items": {
       "dashboard": "Dashboard",
+      "costCenters": "Cost Centers",
       "projectCost": "Project Cost",
       "expenses": "Expenses",
       "employees": "Employees",
