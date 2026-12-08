@@ -1438,7 +1438,7 @@ async fn cost_center_management_enforces_hierarchy_versions_references_and_audit
 
     assert!(matches!(
         projects::update_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(group.id),
-            Json(projects::UpdateCostCenter { expected_version: group.version, name: "Operations".into(), parent_id: Some(leaf.id), is_group: true, status: "ACTIVE".into() })).await,
+            Json(projects::UpdateCostCenter { expected_version: group.version, name: "Operations".into(), parent_id: Some(subgroup.id), is_group: true, status: "ACTIVE".into() })).await,
         Err(AppError::Validation(_))
     ), "a group cannot be reparented beneath its own descendant");
 
