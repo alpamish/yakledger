@@ -13,6 +13,7 @@ import {
 } from "@/services/api";
 import { usePermissions } from "@/hooks/use-permissions";
 import { formatProjectExpenseMinor, parseProjectExpenseAmountMinor } from "@/lib/project-expense-money";
+import { resolveProjectExpenseCostCenterId } from "@/lib/project-expense-dimensions";
 
 export function ProjectExpensePanel() {
   const { canCreate, hasPermission } = usePermissions();
@@ -40,7 +41,7 @@ export function ProjectExpensePanel() {
   );
   // Keep expenses on the project's default cost-center dimension unless the
   // user explicitly selects another active leaf cost center.
-  const effectiveCostCenterId = costCenterId || selectedProject?.default_cost_center_id || undefined;
+  const effectiveCostCenterId = resolveProjectExpenseCostCenterId(costCenterId, selectedProject?.default_cost_center_id);
 
   useEffect(() => {
     let active = true;
