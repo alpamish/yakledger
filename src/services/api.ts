@@ -387,9 +387,94 @@ export const usersApi = {
   },
 };
 
+export interface RustProjectOption {
+  id: string;
+  code: string;
+  name: string;
+  currency: string;
+}
+
+export interface RustAccountOption {
+  id: string;
+  code: string;
+  name: string;
+  is_group: boolean;
+}
+
+export interface RustCostCenterOption {
+  id: string;
+  code: string;
+  name: string;
+  is_group: boolean;
+  status: string;
+}
+
+export interface RustBudgetWarning {
+  budget_id: string;
+  currency: string;
+  budget_version: number;
+  budget_amount_minor: number;
+  actual_before_minor: number;
+  expense_amount_minor: number;
+  projected_total_minor: number;
+  over_budget_minor: number;
+}
+
+export interface RustProjectExpense {
+  id: string;
+  expense_no: string;
+  expense_date: string;
+  expense_account_id: string;
+  amount_minor: number;
+  currency: string;
+  project_id: string | null;
+  cost_center_id: string | null;
+  description: string;
+  status: string;
+  budget_warnings?: RustBudgetWarning[];
+}
+
+export interface RustBudgetVarianceLine {
+  budget_id: string;
+  version_no: number;
+  period_start: string;
+  period_end: string;
+  currency: string;
+  account_id: string;
+  cost_center_id: string | null;
+  control_action: string;
+  budget_amount_minor: number;
+  actual_minor: number;
+  remaining_minor: number;
+  variance_minor: number;
+}
+
 export const projectsApi = {
-  list: async (): Promise<Array<{ id: string; code: string; name: string }>> =>
-    request<Array<{ id: string; code: string; name: string }>>("/bff/projects"),
+  list: async (): Promise<RustProjectOption[]> =>
+    request<RustProjectOption[]>("/bff/projects"),
+};
+
+export const projectExpensesApi = {
+  listAccounts: async (): Promise<RustAccountOption[]> =>
+    request<RustAccountOption[]>("/bff/accounts"),
+  listCostCenters: async (): Promise<RustCostCenterOption[]> =>
+    request<RustCostCenterOption[]>("/bff/cost-centers"),
+  create: async (data: {
+    expense_date: string;
+    account_id: string;
+    amount_minor: number;
+    currency: string;
+    project_id: string;
+    cost_center_id?: string;
+    description: string;
+  }): Promise<RustProjectExpense> =>
+    mutate<RustProjectExpense>(
+      "/bff/expenses",
+      { method: "POST", body: JSON.stringify(data) },
+      "/bff/expenses",
+    ),
+  budgetVariance: async (projectId: string): Promise<RustBudgetVarianceLine[]> =>
+    request<RustBudgetVarianceLine[]>(`/bff/projects/${encodeURIComponent(projectId)}/budget-variance`),
 };
 
 // ─── Auth API ────────────────────────────────────────────────────────────────
