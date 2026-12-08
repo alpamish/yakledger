@@ -1417,6 +1417,16 @@ async fn cost_center_management_enforces_hierarchy_versions_references_and_audit
         Json(projects::CreateCostCenter { code: None, name: "Fuel".into(), parent_id: Some(group.id), is_group: Some(false) }),
     ).await.expect("create cost-center leaf");
     assert_eq!(leaf.parent_id, Some(group.id));
+    assert!(matches!(
+        projects::update_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(group.id),
+            Json(projects::UpdateCostCenter { expected_version: group.version, name: "Operations".into(), parent_id: None, is_group: false, status: "ACTIVE".into() })).await,
+        Err(AppError::Conflict(_))
+    ), "a group with children cannot be converted to a leaf");
+    assert!(matches!(
+        projects::create_cost_center(State(state.clone()), CurrentUser(auth.clone()),
+            Json(projects::CreateCostCenter { code: None, name: "Invalid nested".into(), parent_id: Some(leaf.id), is_group: Some(false) })).await,
+        Err(AppError::Validation(_))
+    ), "a leaf cannot be used as a parent");
 
     let Json(read_back) = projects::get_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(leaf.id))
         .await.expect("read cost center");
