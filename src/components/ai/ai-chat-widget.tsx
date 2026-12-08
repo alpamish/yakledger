@@ -103,8 +103,7 @@ export function AiChatWidget() {
       .then((rows) => {
         if (cancelled) return;
         setConversations(rows);
-        if (activeId && rows.some((row) => row.id === activeId)) return;
-        setActiveId(rows[0]?.id ?? null);
+        setActiveId((current) => current && rows.some((row) => row.id === current) ? current : rows[0]?.id ?? null);
       })
       .catch(() => {
         if (!cancelled) setError(copy.loadError);
@@ -113,7 +112,7 @@ export function AiChatWidget() {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [open, hasPermission, activeId, copy.loadError]);
+  }, [open, hasPermission, copy.loadError]);
 
   React.useEffect(() => {
     if (!open || !activeId) {
