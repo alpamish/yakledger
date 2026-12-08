@@ -126,17 +126,19 @@ async fn check_project_budget_controls(
     expense_date: NaiveDate,
     account_id: Uuid,
     cost_center_id: Option<Uuid>,
+    expense_currency: &str,
     expense_amount_minor: i64,
 ) -> AppResult<Vec<BudgetControlWarning>> {
     let Some(project_id) = project_id else {
         return Ok(Vec::new());
     };
 
-    sqlx::query_scalar::<_, Uuid>(
+    let locked_budgets = sqlx::query_as::<_, (Uuid, String)>(
         r#"
-        SELECT b.id
+        SELECT b.id, p.currency
         FROM projects.project_budget b
         JOIN projects.budget_line bl ON bl.budget_id = b.id
+        JOIN projects.project p ON p.company_id = b.company_id AND p.id = b.project_id
         WHERE b.company_id = $1
           AND b.project_id = $2
           AND b.status = 'APPROVED'
@@ -154,6 +156,12 @@ async fn check_project_budget_controls(
     .bind(cost_center_id)
     .fetch_all(&mut *conn)
     .await?;
+
+    if locked_budgets.iter().any(|(_, budget_currency)| budget_currency != expense_currency) {
+        return Err(AppError::Validation(
+            "expense currency must match the project currency when a project budget controls the expense".to_string(),
+        ));
+    }
 
     let controls = sqlx::query_as::<_, BudgetControlRow>(
         r#"
@@ -270,6 +278,7 @@ pub async fn create_expense(
         expense_date,
         account.id,
         payload.cost_center_id,
+        currency.code(),
         payload.amount_minor,
     )
     .await?;
