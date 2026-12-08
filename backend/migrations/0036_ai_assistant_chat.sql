@@ -8,6 +8,9 @@ VALUES ('ai:chat', 'ai', 'Use the read-only AI assistant')
 ON CONFLICT (code) DO UPDATE
 SET module = EXCLUDED.module, description = EXCLUDED.description;
 
+CREATE UNIQUE INDEX uq_core_app_user_company_id_id
+    ON core.app_user (company_id, id);
+
 CREATE TABLE ai.conversation (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     company_id      UUID NOT NULL REFERENCES core.company(id) ON DELETE CASCADE,
