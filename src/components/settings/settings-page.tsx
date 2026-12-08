@@ -39,6 +39,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { settingsApi, type AppSettings } from "@/services/settings";
+import { LegacySettingsImportPanel } from "@/components/settings/legacy-settings-import-panel";
 import { syncApi } from "@/services/sync-api";
 import { backupApi } from "@/services/backup";
 import { format } from "date-fns";
@@ -303,6 +304,8 @@ export function SettingsPage() {
           Manage your company and application settings
         </p>
       </div>
+
+      <LegacySettingsImportPanel />
 
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
