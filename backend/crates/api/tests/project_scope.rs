@@ -1626,9 +1626,9 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
             .expect("seed chart and account-role defaults");
     }
     let state = AppState { pool: pool.clone(), config: Config::default() };
-    // Expense journal posting requires an open accounting period. Keep the
-    // controlled expense date inside the fixture period; the 2027 mismatch
-    // below remains an explicit out-of-budget-period case.
+    // Expense journal posting requires an open accounting period.
+    // The budget itself is narrower (Jan 15–30), so Jan 31 remains a valid
+    // accounting date while exercising the out-of-budget-period dimension.
     insert_accounting_period(&pool, company_id).await;
     let expense_date = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
 
@@ -1654,8 +1654,8 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
             CurrentUser(auth.clone()),
             Path(project_id),
             Json(projects::CreateBudget {
-                period_start: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-                period_end: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+                period_start: NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
+                period_end: NaiveDate::from_ymd_opt(2026, 1, 30).unwrap(),
                 lines: vec![projects::BudgetLineRequest {
                     account_id,
                     cost_center_id: None,
@@ -1740,7 +1740,7 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
                 for (account, cost_center, date) in [
                     (account_id, Some(cost_center_id), expense_date),
                     (other_account_id, None, expense_date),
-                    (account_id, None, NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()),
+                    (account_id, None, NaiveDate::from_ymd_opt(2026, 1, 31).unwrap()),
                 ] {
                     let (_, Json(unmatched)) = expenses::create_expense(
                         State(state.clone()),
