@@ -20,7 +20,7 @@ async fn test_pool() -> Option<PgPool> {
         .ok()
         .filter(|value| !value.trim().is_empty());
     let Some(database_url) = database_url else {
-        if std::env::var("YL_TEST_DATABASE_REQUIRED").as_deref() == Ok("1") {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED").map(|value| value == "1").unwrap_or(false) {
             panic!("YL_TEST_DATABASE_REQUIRED is set but no test database URL is configured");
         }
         eprintln!("SKIP: no PostgreSQL test database configured");
@@ -168,7 +168,7 @@ async fn company_profile_and_settings_are_tenant_scoped_versioned_and_audited() 
         Err(AppError::Validation(_))
     ), "legacy allowSignup must not be written as a top-level runtime setting");
 
-    let Json(Some(read_back)) = company::get_company_settings(
+    let Json(read_back) = company::get_company_settings(
         State(state.clone()),
         CurrentUser(auth.clone()),
     )
