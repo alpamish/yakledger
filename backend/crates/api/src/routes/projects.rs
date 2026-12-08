@@ -748,6 +748,7 @@ pub async fn create_cost_center(
     }
 
     let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))").bind(user.0.company_id).execute(&mut *tx).await?;
     if let Some(parent_id) = payload.parent_id {
         let parent = sqlx::query_as::<_, (bool, String)>(
             "SELECT is_group, status FROM projects.cost_center WHERE company_id = $1 AND id = $2 FOR UPDATE",
@@ -845,6 +846,11 @@ pub async fn update_cost_center(
         let has_children: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects.cost_center WHERE company_id = $1 AND parent_id = $2)")
             .bind(user.0.company_id).bind(id).fetch_one(&mut *tx).await?;
         if has_children { return Err(AppError::Conflict("a cost center with children must remain a group".to_string())); }
+    }
+    if payload.status != "ACTIVE" {
+        let has_active_children: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects.cost_center WHERE company_id = $1 AND parent_id = $2 AND status = 'ACTIVE')")
+            .bind(user.0.company_id).bind(id).fetch_one(&mut *tx).await?;
+        if has_active_children { return Err(AppError::Conflict("deactivate or reassign active child cost centers first".to_string())); }
     }
     if payload.status != "ACTIVE" {
         let used_as_default: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects.project WHERE company_id = $1 AND default_cost_center_id = $2 AND status = 'ACTIVE')")
