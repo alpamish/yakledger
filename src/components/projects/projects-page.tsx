@@ -58,7 +58,19 @@ export function ProjectsPage() {
     catch (e) { setMembers([]); toast.error("Could not load project members: " + errorText(e)); }
   }, []);
   React.useEffect(() => { void loadProjects(); }, [loadProjects]);
-  React.useEffect(() => { void (async () => { try { setCenters(await costCentersApi.list()); setDimensionError(null); } catch (e) { setDimensionError(errorText(e)); } })(); }, []);
+  React.useEffect(() => {
+    if (!canView) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const rows = await costCentersApi.list();
+        if (!cancelled) { setCenters(rows); setDimensionError(null); }
+      } catch (e) {
+        if (!cancelled) setDimensionError(errorText(e));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [canView]);
   React.useEffect(() => { if (canViewUsers) void usersApi.getAll().then(setUsers).catch(e => toast.error("Could not load company users: " + errorText(e))); }, [canViewUsers]);
   React.useEffect(() => { if (selectedId) void loadMembers(selectedId); else setMembers([]); }, [selectedId, loadMembers]);
 
