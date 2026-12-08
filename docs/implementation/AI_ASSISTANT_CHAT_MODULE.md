@@ -7,6 +7,8 @@ Implementation is in progress on `phase1c/financial-data-integrity`.
 ### Implemented
 
 - Migration `0036_ai_assistant_chat.sql` creates the dedicated `ai:chat` permission and tenant/user-scoped `ai.conversation` and `ai.message` tables.
+- Duplicate migration version `0036` was resolved into one migration; `ai:chat` is opt-in and is not granted to business roles by default.
+- Conversation ownership is enforced by a composite company/user foreign key as well as handler predicates.
 - Rust routes are registered under `/api/v1/ai`:
   - `GET /ai/conversations`
   - `POST /ai/conversations`
@@ -15,14 +17,15 @@ Implementation is in progress on `phase1c/financial-data-integrity`.
 - Every implemented handler enforces `ai:chat` and filters by the authenticated company and user.
 - Conversation titles are validated; message history is bounded to 500 records.
 - The Next.js BFF routes `/api/bff/ai/*` to Rust.
-- Unit coverage validates conversation-title rules; frontend routing coverage validates exact and nested AI route matching.
+- Unit coverage validates conversation-title rules; PostgreSQL integration coverage verifies permission denial, owner isolation, company isolation, and soft deletion.
+- The floating widget is mounted in `AppShell`, hidden unless the explicit `ai:chat` grant is present, and supports English/Dari labels, conversation history, and mobile/desktop dialog layouts.
 
 ### Not yet implemented
 
 - Message submission and model-generated responses.
 - Provider-neutral adapter and provider configuration/secret validation.
 - Allowlisted read-only ERP tools for project expenses, budget variance, and contractor balances.
-- Floating chat widget in the authenticated AppShell.
+- Message submission and model-generated responses.
 - Database-backed cross-user/cross-company tests, provider failure tests, rate limiting, retention policy/job, and browser acceptance.
 
 No provider is enabled and no ERP data is sent to an external AI service.
@@ -62,11 +65,11 @@ Do not introduce a provider dependency or send company data externally until the
 1. Complete persistence/API integration tests, including denied permission and cross-company/user isolation.
 2. Implement a provider-neutral adapter with explicit configuration, safe timeouts, rate limits, and fail-closed behavior.
 3. Implement allowlisted read-only ERP tools for expenses, budget variance, and contractor balances with project and module permission checks.
-4. Add a typed message submission API that persists user/assistant messages only with successful, bounded provider handling.
-5. Build the floating assistant widget in the authenticated AppShell; do not add a dedicated page or sidebar item.
-6. Add English/Dari translations and responsive RTL behavior.
-7. Run frontend and Rust/PostgreSQL CI, then browser/API acceptance with multiple permission profiles.
-8. Document retention/deletion behavior and complete security review before enabling a provider in production.
+4. Implement the provider-neutral adapter and a typed message-submission API with fail-closed behavior.
+5. Implement the allowlisted read-only ERP data tools, including project-scope and module-permission enforcement.
+6. Wire the floating widget composer to the message API; do not add a dedicated page or sidebar item.
+7. Add API rate limiting, retention/deletion behavior, and full browser/API acceptance.
+8. Run frontend and Rust/PostgreSQL CI, then complete security review before enabling a provider in production.
 
 ## Acceptance criteria
 
