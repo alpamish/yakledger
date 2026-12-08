@@ -2,9 +2,9 @@
 
 ## Status
 
-Planned as a first-class YakhshiLedger module. This document establishes product scope and security requirements before provider or data-access implementation. No AI provider is enabled by this specification, and no chat data is sent to an external service yet.
+Implementation in progress as a first-class YakhshiLedger module. Migration `0036_ai_assistant_chat.sql` now establishes the dedicated `ai:chat` permission and company/user-scoped conversation and message persistence. Rust chat handlers, provider adapter, read-only ERP tools, frontend page, and acceptance tests remain pending. No AI provider is enabled and no chat data is sent to an external service.
 
-## Product experience
+## Implementation checkpoint (2026-12-08)\n\nLanded on `phase1c/financial-data-integrity`:\n- Dedicated `ai:chat` permission, initially granted to ADMIN, MANAGER, and FINANCE roles; other users require an explicit permission grant.\n- PostgreSQL `ai.conversation` and `ai.message` tables with company/user ownership columns, conversation soft-delete timestamp, message role/content constraints, bounded content lengths, and owner/order indexes.\n- Message foreign key ties each message to the same conversation/company/user ownership tuple.\n\nNot yet implemented: authenticated Rust endpoints, model/provider adapter, read-only data tools, chat UI/navigation, retention job, and integration/security tests. The migration is schema-only; it does not send or expose ERP data to an AI provider.\n\n## Product experience
 
 Add an **AI Assistant** page to the main application navigation, with a dedicated conversation workspace rather than a small floating widget.
 
