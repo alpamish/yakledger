@@ -1690,6 +1690,7 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
                 let (_, Json(expense)) = result.expect("WARN permits the expense");
                 assert_eq!(expense.status, "POSTED");
                 assert_eq!(expense.budget_warnings.len(), 1);
+                assert_eq!(expense.budget_warnings[0].currency, "AFN");
                 assert_eq!(expense.budget_warnings[0].over_budget_minor, 50);
                 assert_eq!(expense.budget_warnings[0].projected_total_minor, 150);
 
