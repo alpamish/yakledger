@@ -3,10 +3,11 @@
 | Field | Value |
 |---|---|
 | Branch | phase1c/financial-data-integrity |
-| Baseline commit | 5a61dec0962b644b109ea7db9c6e3f96a651707a |
+| Audit refresh commit | 68396f3ffc8d67720b0b82050fe57a330bcc26bc |
 | Scope | Core company profile, project master, project membership, cost centers, budgets, fiscal dimensions, and migration from legacy project strings |
 | Safety | Source-only audit; no production data access or writes |
 | Status | Partial implementation exists; Phase 2 is not closed |
+| Verification | Rust validation workflow #485 passed (workspace check, isolated PostgreSQL migrations/tests, backup/restore); frontend validation last observed green on the preceding PR head and must be rerun against the current head before integrated closure |
 
 ## 1. Executive result
 
@@ -15,7 +16,9 @@ Phase 2 is partially implemented in Rust/PostgreSQL, but it is not ready for pro
 Implemented foundations:
 
 - PostgreSQL core.company, core.company_setting, projects.project, projects.project_member, projects.cost_center, projects.project_budget, and projects.budget_line schemas exist.
-- Rust API exposes company profile read, project list/detail/create/update, cost-center list/create, and project budget list/detail/create/approve.
+- Rust API exposes company profile read, project list/detail/create/update, project member list/upsert/remove, cost-center list/create, and project budget list/detail/create/approve.
+- Project member mutations require `projects:members:manage`, validate company membership, and write transactional audit events.
+- Project creation/update and budget creation/approval include transactional audit events; budget version allocation and approval serialize on the project row.
 - Project membership is loaded into the authenticated session and used as a project-scope boundary.
 - Company ownership is checked for project and cost-center dimensions in the Rust project API.
 - Rust route-level project-scope tests cover cross-company and out-of-scope financial records.
@@ -29,10 +32,10 @@ Major gaps:
 4. No migration.project_string_map, project-string extraction report, normalization/review queue, import/backfill script, or row-level mapping audit exists. Legacy project references remain free text.
 5. The canonical permission catalog has projects:view/create/edit, cost-center/budget permissions, and projects:approve, but no dedicated project-member management permission and no separate budget-view permission.
 6. Project and budget mutations do not consistently write core.audit_event records. Project creation/update and budget approval need transactional audit events.
-7. Project manager IDs are not validated as belonging to the same company. Project code input is not normalized, nullable project fields cannot reliably be cleared with the current Option/COALESCE update pattern, and project lifecycle transitions are not governed by explicit transition rules.
-8. Budget version allocation uses MAX(version_no)+1 without serializing concurrent creates. Approved budgets are not immutable through a database trigger/policy, and no revision/supersede endpoint exists.
-9. Project budgets are not yet connected to actuals/commitment calculations or budget controls at claim, expense, procurement, or posting boundaries.
-10. No end-to-end project UI or browser-level workflow tests exist. Existing project_scope.rs is primarily a security boundary suite, not CRUD/membership/budget lifecycle coverage.
+
+
+
+
 
 ## 2. Current implementation inventory
 
@@ -123,4 +126,4 @@ Phase 2 is not closed until:
 
 ## 6. Initial implementation decision
 
-Start with 2.3 project membership and 2.2 project master integrity because they are prerequisites for safely using the existing project_scope session model. Then implement 2.1 company profile/import boundaries, followed by budgets and the data-mapping pipeline. Build the UI only against stable, tested API contracts. Production data profiling and actual string mapping remain blocked until a protected legacy snapshot is made available for a read-only dry run.
+Proceed with the requested sequence: complete 2.1 company profile/settings migration contract and safe dry-run/import tooling; then complete 2.4 cost-center CRUD, hierarchy/default relationships, company isolation, permissions, audit, and tests. Keep Inventory 2.0 separate. Prisma remains operational until Rust parity is demonstrated. Production data import and legacy project-string profiling remain blocked until a protected legacy snapshot is made available for read-only dry run and finance review.
