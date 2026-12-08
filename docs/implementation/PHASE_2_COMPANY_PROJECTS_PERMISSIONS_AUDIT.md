@@ -74,7 +74,8 @@ Implemented in source:
   - Match dimensions are exact project, expense date within budget period, expense account, and exact nullable cost center. A null cost center is not a wildcard.
   - Expense currency must match the project currency whenever an approved budget line controls the expense; mixed-currency comparisons are rejected.
   - Actual spend is the sum of `POSTED` expenses only; reversed expenses do not consume budget.
-  - Matching budget rows are locked in deterministic order before actuals are read, preventing concurrent posts from both consuming the same remaining STOP-controlled balance.
+  - Expense posts take a shared project-row lock before locking matching budget rows in deterministic order. This is compatible across expense posts, but blocks concurrent budget creation/approval and preserves a consistent project-before-budget lock order.
+  - Actuals are read after lock acquisition, preventing concurrent posts from both consuming the same remaining STOP-controlled balance or missing a newly approved budget version.
   - `STOP`: reject an over-budget expense with a conflict; no expense or journal is persisted.
   - `WARN`: allow posting and include structured warning details in the expense response.
   - `IGNORE`: allow posting without a warning.
