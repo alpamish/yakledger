@@ -1564,6 +1564,7 @@ async fn approved_project_budget_and_lines_are_immutable_in_postgres() {
     .expect("read approved budget variance");
     assert_eq!(variance.len(), 1);
     assert_eq!(variance[0].budget_amount_minor, 750_000);
+    assert_eq!(variance[0].currency, "AFN");
     assert_eq!(variance[0].actual_minor, 0);
     assert_eq!(variance[0].remaining_minor, 750_000);
     assert_eq!(variance[0].variance_minor, -750_000);
@@ -1691,6 +1692,28 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
                 assert_eq!(expense.budget_warnings.len(), 1);
                 assert_eq!(expense.budget_warnings[0].over_budget_minor, 50);
                 assert_eq!(expense.budget_warnings[0].projected_total_minor, 150);
+
+                let mismatched_currency = expenses::create_expense(
+                    State(state.clone()),
+                    CurrentUser(auth.clone()),
+                    Json(expenses::CreateExpense {
+                        expense_date: Some(expense_date),
+                        account_code: None,
+                        account_id: Some(account_id),
+                        amount_minor: 1,
+                        currency: Some("USD".to_string()),
+                        project_id: Some(project_id),
+                        cost_center_id: None,
+                        payee_type: None,
+                        payee_id: None,
+                        description: "mismatched budget currency".to_string(),
+                    }),
+                )
+                .await;
+                assert!(
+                    matches!(mismatched_currency, Err(AppError::Validation(_))),
+                    "budget-controlled expenses must use the project's budget currency"
+                );
 
                 // A different cost center, account, or out-of-period date must
                 // not match this exact budget line and therefore must not warn.
