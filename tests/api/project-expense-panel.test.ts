@@ -191,9 +191,10 @@ describe("Rust project expense panel acceptance", () => {
       description: "Fuel for road works",
     });
     expect(host?.querySelector('[role="status"]')?.textContent).toContain("Budget warning");
-    expect(host?.textContent).toContain("25,000");
+    // The UI formats AFN in major units; the API payload above is in minor units.
+    expect(host?.textContent).toMatch(/250\.00/);
     expect(mocks.budgetVariance).toHaveBeenCalledTimes(2);
-    expect(host?.textContent).toContain("125,000");
+    expect(host?.textContent).toMatch(/1,250\.00/);
   });
 
   it("shows a STOP rejection and does not display a successful-post warning", async () => {
