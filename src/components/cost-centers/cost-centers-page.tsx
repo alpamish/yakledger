@@ -245,6 +245,11 @@ export function CostCentersPage() {
                 <Label htmlFor="cost-center-parent">Parent group</Label>
                 <select id="cost-center-parent" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={form.parent_id} onChange={(e) => setForm((v) => ({ ...v, parent_id: e.target.value }))}>
                   <option value="">Top level</option>
+                  {editing?.parent_id && !activeGroups.some((row) => row.id === editing.parent_id) && (
+                    <option value={editing.parent_id} disabled>
+                      {rows.find((row) => row.id === editing.parent_id)?.code ?? "Unknown"} — current parent is not active
+                    </option>
+                  )}
                   {activeGroups.filter((row) => row.id !== editing?.id).map((row) => (
                     <option key={row.id} value={row.id}>{row.code} — {row.name}</option>
                   ))}
