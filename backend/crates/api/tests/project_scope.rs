@@ -1412,11 +1412,15 @@ async fn cost_center_management_enforces_hierarchy_versions_references_and_audit
         Json(projects::CreateCostCenter { code: None, name: "Operations".into(), parent_id: None, is_group: Some(true) }),
     ).await.expect("create cost-center group");
 
+    let (_, Json(subgroup)) = projects::create_cost_center(
+        State(state.clone()), CurrentUser(auth.clone()),
+        Json(projects::CreateCostCenter { code: None, name: "Operations Subgroup".into(), parent_id: Some(group.id), is_group: Some(true) }),
+    ).await.expect("create nested cost-center group");
     let (_, Json(leaf)) = projects::create_cost_center(
         State(state.clone()), CurrentUser(auth.clone()),
-        Json(projects::CreateCostCenter { code: None, name: "Fuel".into(), parent_id: Some(group.id), is_group: Some(false) }),
+        Json(projects::CreateCostCenter { code: None, name: "Fuel".into(), parent_id: Some(subgroup.id), is_group: Some(false) }),
     ).await.expect("create cost-center leaf");
-    assert_eq!(leaf.parent_id, Some(group.id));
+    assert_eq!(leaf.parent_id, Some(subgroup.id));
     assert!(matches!(
         projects::update_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(group.id),
             Json(projects::UpdateCostCenter { expected_version: group.version, name: "Operations".into(), parent_id: None, is_group: false, status: "ACTIVE".into() })).await,
@@ -1484,7 +1488,7 @@ async fn cost_center_management_enforces_hierarchy_versions_references_and_audit
 
     sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup cost-center audit");
     sqlx::query("DELETE FROM projects.project WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test project");
-    sqlx::query("DELETE FROM projects.cost_center WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test cost centers");
+    sqlx::query("UPDATE projects.cost_center SET parent_id = NULL WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("detach test cost-center hierarchy");\n    sqlx::query("DELETE FROM projects.cost_center WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test cost centers");
     sqlx::query("DELETE FROM core.app_user WHERE id = $1").bind(actor_id).execute(&pool).await.expect("cleanup test user");
     sqlx::query("DELETE FROM core.company WHERE id = $1").bind(company_id).execute(&pool).await.expect("cleanup test company");
 }
