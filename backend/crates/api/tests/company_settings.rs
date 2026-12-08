@@ -226,3 +226,199 @@ async fn company_profile_and_settings_are_tenant_scoped_versioned_and_audited() 
         .await
         .expect("cleanup company test row");
 }
+
+
+#[tokio::test]
+async fn legacy_app_settings_import_is_dry_run_conflict_checked_and_idempotent() {
+    let Some(pool) = test_pool().await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(format!("LEGACY-IMPORT-{suffix}"))
+    .bind("Existing Company")
+    .fetch_one(&pool)
+    .await
+    .expect("insert legacy import company");
+    let user_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO core.app_user (company_id, email, password_hash, full_name)
+        VALUES ($1, $2, 'test-hash', 'Legacy Import Test')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(format!("legacy-import-{suffix}@test.invalid"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert legacy import user");
+    sqlx::query(
+        "INSERT INTO core.company_setting (company_id, settings) VALUES ($1, $2)",
+    )
+    .bind(company_id)
+    .bind(json!({ "customPreference": "preserve-me" }))
+    .execute(&pool)
+    .await
+    .expect("insert existing settings");
+
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let auth = user(
+        company_id,
+        user_id,
+        &["company:edit", "settings:edit"],
+    );
+    let settings_updated_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "SELECT updated_at FROM core.company_setting WHERE company_id = $1",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read settings version");
+
+    let source = company::LegacyAppSettings {
+        company_name: "ARIA KHAN".to_string(),
+        company_logo: Some("/uploads/company-logo.png".to_string()),
+        address: Some("Qaisar Road, Afghanistan".to_string()),
+        phone: Some("+93-700-000-000".to_string()),
+        email: Some("office@example.invalid".to_string()),
+        website: Some("https://example.invalid".to_string()),
+        tax_id: Some("AF-TAX-001".to_string()),
+        allow_signup: false,
+        updated_at: None,
+        last_sync_timestamp: None,
+    };
+
+    let Json(preview) = company::import_legacy_app_settings(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Json(company::ImportLegacyAppSettings {
+            source_key: "prisma-appsettings:default".to_string(),
+            mode: company::LegacyImportMode::DryRun,
+            expected_company_version: 1,
+            expected_settings_updated_at: Some(settings_updated_at),
+            confirm_overwrite: false,
+            source: source.clone(),
+        }),
+    )
+    .await
+    .expect("dry-run legacy settings import");
+    assert_eq!(preview.status, "dry_run");
+    assert!(preview.conflicts.contains(&"company.name".to_string()));
+    assert_eq!(preview.company_version, 1);
+
+    assert!(matches!(
+        company::import_legacy_app_settings(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Json(company::ImportLegacyAppSettings {
+                source_key: "prisma-appsettings:default".to_string(),
+                mode: company::LegacyImportMode::Apply,
+                expected_company_version: 1,
+                expected_settings_updated_at: Some(settings_updated_at),
+                confirm_overwrite: false,
+                source: source.clone(),
+            }),
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ), "conflicting values must require explicit overwrite confirmation");
+
+    let Json(applied) = company::import_legacy_app_settings(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Json(company::ImportLegacyAppSettings {
+            source_key: "prisma-appsettings:default".to_string(),
+            mode: company::LegacyImportMode::Apply,
+            expected_company_version: 1,
+            expected_settings_updated_at: Some(settings_updated_at),
+            confirm_overwrite: true,
+            source: source.clone(),
+        }),
+    )
+    .await
+    .expect("apply legacy settings import");
+    assert_eq!(applied.status, "applied");
+    assert_eq!(applied.company_version, 2);
+
+    let company_name: String = sqlx::query_scalar(
+        "SELECT name FROM core.company WHERE id = $1",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify imported company name");
+    assert_eq!(company_name, "ARIA KHAN");
+
+    let settings: serde_json::Value = sqlx::query_scalar(
+        "SELECT settings FROM core.company_setting WHERE company_id = $1",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify imported settings");
+    assert_eq!(settings["customPreference"], "preserve-me");
+    assert_eq!(settings["companyLogo"], "/uploads/company-logo.png");
+    assert_eq!(settings["legacyCompatibility"]["allowSignup"], false);
+
+    let Json(replayed) = company::import_legacy_app_settings(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Json(company::ImportLegacyAppSettings {
+            source_key: "prisma-appsettings:default".to_string(),
+            mode: company::LegacyImportMode::Apply,
+            expected_company_version: 1,
+            expected_settings_updated_at: Some(settings_updated_at),
+            confirm_overwrite: true,
+            source: source.clone(),
+        }),
+    )
+    .await
+    .expect("repeat legacy import");
+    assert_eq!(replayed.status, "already_applied");
+    assert_eq!(replayed.source_hash, applied.source_hash);
+
+    let mut changed_source = source;
+    changed_source.company_name = "Changed Company".to_string();
+    assert!(matches!(
+        company::import_legacy_app_settings(
+            State(state.clone()),
+            CurrentUser(auth),
+            Json(company::ImportLegacyAppSettings {
+                source_key: "prisma-appsettings:default".to_string(),
+                mode: company::LegacyImportMode::Apply,
+                expected_company_version: 2,
+                expected_settings_updated_at: applied.settings_updated_at,
+                confirm_overwrite: true,
+                source: changed_source,
+            }),
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ), "a changed source must not silently reuse an already consumed source key");
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup import audit events");
+    sqlx::query("DELETE FROM core.legacy_import_receipt WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup import receipt");
+    sqlx::query("DELETE FROM core.company_setting WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup imported settings");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup import user");
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup import company");
+}
