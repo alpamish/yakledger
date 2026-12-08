@@ -13,6 +13,7 @@ export function matchesRoutePrefix(path: string, prefix: string): boolean {
 export const RUST_ROUTE_PREFIXES = [
   "/wallets",
   "/auth",
+  "/ai",
   "/me",
   "/accounts",
   "/assets",
