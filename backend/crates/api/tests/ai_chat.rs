@@ -1,0 +1,138 @@
+//! PostgreSQL integration tests for AI conversation tenant and owner isolation.
+use axum::{Json, extract::{Path, State}, http::StatusCode};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use uuid::Uuid;
+use yl_api::{
+    app::AppState,
+    auth_ext::CurrentUser,
+    routes::ai::{CreateConversation, create_conversation, delete_conversation, list_conversations, list_messages},
+};
+use yl_core::{
+    config::Config,
+    errors::AppError,
+    session::{AuthUser, PermissionSet, ProjectScope},
+};
+
+async fn test_pool() -> Option<PgPool> {
+    let Some(url) = std::env::var("YL_TEST_DATABASE_URL").ok().filter(|v| !v.trim().is_empty()) else {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED").as_deref() == Ok("1") {
+            panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
+        }
+        eprintln!("SKIP: no PostgreSQL test database configured");
+        return None;
+    };
+    Some(PgPoolOptions::new().max_connections(5).connect(&url).await.expect("test DB"))
+}
+
+async fn company(pool: &PgPool) -> Uuid {
+    let suffix = Uuid::now_v7().simple().to_string();
+    sqlx::query_scalar("INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id")
+        .bind(format!("AI-{suffix}"))
+        .bind(format!("AI Chat Test {suffix}"))
+        .fetch_one(pool).await.expect("company")
+}
+
+async fn user(pool: &PgPool, company_id: Uuid) -> Uuid {
+    let suffix = Uuid::now_v7().simple().to_string();
+    sqlx::query_scalar(
+        "INSERT INTO core.app_user (company_id, email, password_hash, full_name) VALUES ($1, $2, 'test-hash', 'AI Chat Test') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("ai-chat-{suffix}@test.invalid"))
+    .fetch_one(pool).await.expect("user")
+}
+
+fn actor(user_id: Uuid, company_id: Uuid, permissions: &[&str]) -> CurrentUser {
+    CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: "ai-chat@test.invalid".to_string(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(permissions.iter().map(|p| (*p).to_string()).collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    })
+}
+
+#[tokio::test]
+async fn conversations_are_permission_gated_company_and_user_scoped() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = company(&pool).await;
+    let other_company_id = company(&pool).await;
+    let owner_id = user(&pool, company_id).await;
+    let other_user_id = user(&pool, company_id).await;
+    let foreign_user_id = user(&pool, other_company_id).await;
+    let state = State(AppState { pool: pool.clone(), config: Config::default() });
+
+    let denied = list_conversations(
+        state.clone(),
+        actor(owner_id, company_id, &[]),
+    ).await;
+    assert!(matches!(denied, Err(AppError::Forbidden)));
+
+    let (status, created) = create_conversation(
+        state.clone(),
+        actor(owner_id, company_id, &["ai:chat"]),
+        Json(CreateConversation { title: Some("  Project budget  ".into()) }),
+    ).await.expect("create conversation");
+    assert_eq!(status, StatusCode::CREATED);
+    let conversation_id = created.0.id;
+    assert_eq!(created.0.title, "Project budget");
+
+    sqlx::query(
+        "INSERT INTO ai.message (conversation_id, company_id, user_id, role, content) VALUES ($1, $2, $3, 'user', 'Show my budget')",
+    )
+    .bind(conversation_id).bind(company_id).bind(owner_id)
+    .execute(&pool).await.expect("insert message");
+
+    let owner_messages = list_messages(
+        state.clone(),
+        actor(owner_id, company_id, &["ai:chat"]),
+        Path(conversation_id),
+    ).await.expect("owner reads messages");
+    assert_eq!(owner_messages.0.len(), 1);
+    assert_eq!(owner_messages.0[0].content, "Show my budget");
+
+    let other_user_messages = list_messages(
+        state.clone(),
+        actor(other_user_id, company_id, &["ai:chat"]),
+        Path(conversation_id),
+    ).await.expect("other user cannot probe conversation");
+    assert!(other_user_messages.0.is_empty());
+
+    let foreign_company_messages = list_messages(
+        state.clone(),
+        actor(foreign_user_id, other_company_id, &["ai:chat"]),
+        Path(conversation_id),
+    ).await.expect("foreign company cannot probe conversation");
+    assert!(foreign_company_messages.0.is_empty());
+
+    let listed = list_conversations(
+        state.clone(),
+        actor(owner_id, company_id, &["ai:chat"]),
+    ).await.expect("list owner conversations");
+    assert_eq!(listed.0.len(), 1);
+
+    let deleted = delete_conversation(
+        state.clone(),
+        actor(other_user_id, company_id, &["ai:chat"]),
+        Path(conversation_id),
+    ).await;
+    assert!(matches!(deleted, Err(AppError::NotFound(_))));
+
+    delete_conversation(
+        state.clone(),
+        actor(owner_id, company_id, &["ai:chat"]),
+        Path(conversation_id),
+    ).await.expect("owner soft-deletes conversation");
+
+    let after_delete = list_conversations(
+        state,
+        actor(owner_id, company_id, &["ai:chat"]),
+    ).await.expect("list after delete");
+    assert!(after_delete.0.is_empty());
+
+    sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
+        .bind(vec![company_id, other_company_id])
+        .execute(&pool).await.expect("cleanup companies");
+}
