@@ -1647,7 +1647,7 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
             company_id,
             actor_id,
             project_id,
-            &["projects:view", "projects:budgets:create", "projects:approve", "expenses:create"],
+            &["projects:view", "projects:budgets:create", "projects:approve", "expenses:create", "expenses:reverse"],
         );
         let (_, Json(draft)) = projects::create_budget(
             State(state.clone()),
@@ -1840,6 +1840,52 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
         assert_eq!(variance[0].remaining_minor, if action == "STOP" { 100 } else { -50 });
         assert_eq!(variance[0].variance_minor, if action == "STOP" { -100 } else { 50 });
         assert_eq!(variance[0].currency, "AFN");
+
+        if action == "WARN" {
+            let Json(reversed) = expenses::reverse_expense(
+                State(state.clone()),
+                CurrentUser(auth.clone()),
+                Path(expense.id),
+                Json(journals::ReverseJournal {
+                    reversal_date: Some(expense_date),
+                    reason: Some("budget actual reversal regression test".to_string()),
+                }),
+            )
+            .await
+            .expect("reverse posted WARN expense");
+            assert_eq!(reversed.status, "REVERSED");
+
+            let original_status: String = sqlx::query_scalar(
+                "SELECT status FROM accounting.journal_entry WHERE id = $1",
+            )
+            .bind(journal_id)
+            .fetch_one(&pool)
+            .await
+            .expect("read reversed original journal status");
+            assert_eq!(original_status, "REVERSED");
+
+            let Json(after_reversal) = projects::project_budget_variance(
+                State(state.clone()),
+                CurrentUser(auth.clone()),
+                Path(project_id),
+            )
+            .await
+            .expect("read budget variance after expense reversal");
+            assert_eq!(after_reversal.len(), 1);
+            assert_eq!(after_reversal[0].actual_minor, 0);
+            assert_eq!(after_reversal[0].remaining_minor, 100);
+            assert_eq!(after_reversal[0].variance_minor, -100);
+
+            let reversed_expense_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)::bigint FROM expenses.expense WHERE company_id = $1 AND id = $2 AND status = 'REVERSED'",
+            )
+            .bind(company_id)
+            .bind(expense.id)
+            .fetch_one(&pool)
+            .await
+            .expect("confirm reversed expense is excluded from actuals");
+            assert_eq!(reversed_expense_count, 1);
+        }
     }
 
     // Concurrent STOP-controlled posts must serialize on the approved
