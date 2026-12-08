@@ -1834,6 +1834,12 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
         .expect("read budget variance");
         assert_eq!(variance.len(), 1);
         assert_eq!(variance[0].actual_minor, if action == "STOP" { 0 } else { 150 });
+        assert_eq!(variance[0].account_id, account_id);
+        assert_eq!(variance[0].cost_center_id, None);
+        assert_eq!(variance[0].budget_amount_minor, 100);
+        assert_eq!(variance[0].remaining_minor, if action == "STOP" { 100 } else { -50 });
+        assert_eq!(variance[0].variance_minor, if action == "STOP" { -100 } else { 50 });
+        assert_eq!(variance[0].currency, "AFN");
     }
 
     // Concurrent STOP-controlled posts must serialize on the approved
