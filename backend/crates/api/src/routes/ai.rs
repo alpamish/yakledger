@@ -4,11 +4,11 @@
 //! arbitrary SQL interface. Provider-backed responses and read-only ERP tools
 //! are separate checkpoints.
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -17,7 +17,7 @@ use yl_core::errors::{AppError, AppResult};
 
 use crate::{
     app::AppState,
-    auth_ext::{CurrentUser, require},
+    auth_ext::{CurrentUser, require, require_project_in_company},
 };
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -40,6 +40,25 @@ pub struct Message {
 #[derive(Debug, Deserialize)]
 pub struct CreateConversation {
     pub title: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectExpenseQuery {
+    pub project_id: Uuid,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ProjectExpenseSummary {
+    pub expense_no: String,
+    pub expense_date: NaiveDate,
+    pub account_code: String,
+    pub account_name: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub description: String,
 }
 
 const CONVERSATION_COLUMNS: &str =
@@ -123,6 +142,66 @@ pub async fn list_messages(
     // A missing/out-of-scope conversation returns an empty collection rather
     // than exposing whether another user's identifier exists.
     Ok(Json(rows))
+}
+
+/// Read-only, project-scoped view of posted expenses for assistant tools.
+/// Both the assistant permission and the underlying finance/project permissions
+/// are required; the project must belong to this company and the user's scope.
+pub async fn project_expenses(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<ProjectExpenseQuery>,
+) -> AppResult<Json<Vec<ProjectExpenseSummary>>> {
+    require(&user.0, "ai:chat")?;
+    require(&user.0, "expenses:view")?;
+    require(&user.0, "projects:view")?;
+    if query.from.zip(query.to).is_some_and(|(from, to)| from > to) {
+        return Err(AppError::Validation("from date must be on or before to date".to_string()));
+    }
+    let mut tx = state.pool.begin().await?;
+    require_project_in_company(&mut tx, &user.0, query.project_id).await?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 200);
+    let rows = sqlx::query_as::<_, ProjectExpenseSummary>(
+        r#"
+        SELECT e.expense_no, e.expense_date, a.code AS account_code,
+               a.name AS account_name, e.amount_minor, e.currency,
+               e.description
+        FROM expenses.expense e
+        JOIN accounting.account a
+          ON a.id = e.expense_account_id AND a.company_id = e.company_id
+        WHERE e.company_id = $1 AND e.project_id = $2
+          AND e.status = 'POSTED'
+          AND ($3::date IS NULL OR e.expense_date >= $3)
+          AND ($4::date IS NULL OR e.expense_date <= $4)
+        ORDER BY e.expense_date DESC, e.expense_no DESC
+        LIMIT $5
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(query.project_id)
+    .bind(query.from)
+    .bind(query.to)
+    .bind(limit)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(rows))
+}
+
+/// Reuse the canonical budget variance calculation after adding the assistant
+/// capability gate. The underlying handler enforces projects:view and project scope.
+pub async fn project_budget_variance(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<Uuid>,
+) -> AppResult<Json<Vec<crate::routes::projects::BudgetVarianceLine>>> {
+    require(&user.0, "ai:chat")?;
+    crate::routes::projects::project_budget_variance(
+        State(state),
+        user,
+        Path(project_id),
+    )
+    .await
 }
 
 /// Soft-delete a conversation without affecting another user's records.
