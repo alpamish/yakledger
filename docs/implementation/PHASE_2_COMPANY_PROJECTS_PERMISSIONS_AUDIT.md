@@ -12,7 +12,7 @@
 
 Phase 2 has progressed beyond the original audit. Company settings import, project/member management, cost-center lifecycle, budget versioning, approval, database immutability, expense budget controls, and a project budget variance endpoint now exist in the Rust/PostgreSQL codebase.
 
-This is still not a production cutover or Phase 2 closure. The Next.js project administration experience is not complete, legacy project strings have not been profiled against a protected database snapshot, and the latest budget-control work must pass full CI.
+This is still not a production cutover or Phase 2 closure. The cost-center administration UI and its current-head CI are now verified, but the broader Next.js project master/member administration experience is incomplete. Legacy project strings have not been profiled against a protected database snapshot, and integrated browser/API acceptance remains outstanding.
 
 ## 2. Implementation inventory
 
