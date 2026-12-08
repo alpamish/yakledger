@@ -412,6 +412,53 @@ export interface RustCostCenterOption {
   status: string;
 }
 
+export interface RustManagedCostCenter {
+  id: string;
+  company_id: string;
+  parent_id: string | null;
+  code: string;
+  name: string;
+  is_group: boolean;
+  status: "ACTIVE" | "INACTIVE" | "ARCHIVED" | string;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export const costCentersApi = {
+  list: async (): Promise<RustManagedCostCenter[]> =>
+    request<RustManagedCostCenter[]>("/bff/cost-centers"),
+  create: async (data: {
+    code?: string;
+    name: string;
+    parent_id?: string | null;
+    is_group: boolean;
+  }): Promise<RustManagedCostCenter> =>
+    mutate<RustManagedCostCenter>(
+      "/bff/cost-centers",
+      { method: "POST", body: JSON.stringify(data) },
+      "/bff/cost-centers",
+    ),
+  update: async (id: string, data: {
+    expected_version: number;
+    name: string;
+    parent_id: string | null;
+    is_group: boolean;
+    status: "ACTIVE" | "INACTIVE";
+  }): Promise<RustManagedCostCenter> =>
+    mutate<RustManagedCostCenter>(
+      `/bff/cost-centers/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(data) },
+      "/bff/cost-centers",
+    ),
+  archive: async (id: string, expectedVersion: number): Promise<void> =>
+    mutate<void>(
+      `/bff/cost-centers/${encodeURIComponent(id)}/archive`,
+      { method: "POST", body: JSON.stringify({ expected_version: expectedVersion }) },
+      "/bff/cost-centers",
+    ),
+};
+
 export interface RustBudgetWarning {
   budget_id: string;
   currency: string;
