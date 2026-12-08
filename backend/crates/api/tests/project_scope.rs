@@ -1386,3 +1386,95 @@ async fn project_budget_versions_are_serialized_and_approval_supersedes_previous
         .expect("cleanup budget company");
 }
 
+
+
+#[tokio::test]
+async fn cost_center_management_enforces_hierarchy_versions_references_and_audit() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = insert_company(&pool, "COST-CENTER-MGMT").await;
+    let actor_id = insert_user(&pool, company_id).await;
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let auth = AuthUser {
+        user_id: actor_id,
+        company_id,
+        email: "cost-center@test.invalid".to_string(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet([
+            "projects:view", "projects:costCenters:create",
+            "projects:costCenters:edit", "projects:costCenters:archive",
+        ].into_iter().map(str::to_string).collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    };
+
+    let (_, Json(group)) = projects::create_cost_center(
+        State(state.clone()), CurrentUser(auth.clone()),
+        Json(projects::CreateCostCenter { code: None, name: "Operations".into(), parent_id: None, is_group: Some(true) }),
+    ).await.expect("create cost-center group");
+
+    let (_, Json(leaf)) = projects::create_cost_center(
+        State(state.clone()), CurrentUser(auth.clone()),
+        Json(projects::CreateCostCenter { code: None, name: "Fuel".into(), parent_id: Some(group.id), is_group: Some(false) }),
+    ).await.expect("create cost-center leaf");
+    assert_eq!(leaf.parent_id, Some(group.id));
+
+    let Json(read_back) = projects::get_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(leaf.id))
+        .await.expect("read cost center");
+    assert_eq!(read_back.id, leaf.id);
+
+    assert!(matches!(
+        projects::update_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(group.id),
+            Json(projects::UpdateCostCenter { expected_version: group.version, name: "Operations".into(), parent_id: Some(leaf.id), is_group: true, status: "ACTIVE".into() })).await,
+        Err(AppError::Validation(_))
+    ), "a group cannot be reparented beneath its own descendant");
+
+    assert!(matches!(
+        projects::update_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(leaf.id),
+            Json(projects::UpdateCostCenter { expected_version: leaf.version, name: "Fuel".into(), parent_id: Some(group.id), is_group: false, status: "ACTIVE".into() })).await,
+        Ok(_)
+    ));
+    let updated_leaf: projects::CostCenter = sqlx::query_as(
+        "SELECT id, company_id, parent_id, code, name, is_group, status, created_at, updated_at, version FROM projects.cost_center WHERE id = $1",
+    ).bind(leaf.id).fetch_one(&pool).await.expect("read updated leaf");
+
+    assert!(matches!(
+        projects::update_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(leaf.id),
+            Json(projects::UpdateCostCenter { expected_version: leaf.version, name: "Stale".into(), parent_id: Some(group.id), is_group: false, status: "ACTIVE".into() })).await,
+        Err(AppError::Conflict(_))
+    ), "stale versions must be rejected");
+
+    let project_id = insert_project(&pool, company_id, "CC-DEFAULT-REF").await;
+    sqlx::query("UPDATE projects.project SET status = 'ACTIVE', default_cost_center_id = $2 WHERE id = $1")
+        .bind(project_id).bind(leaf.id).execute(&pool).await.expect("set active project default");
+    assert!(matches!(
+        projects::archive_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(leaf.id),
+            Json(projects::ArchiveCostCenter { expected_version: updated_leaf.version })).await,
+        Err(AppError::Conflict(_))
+    ), "active project defaults prevent archiving");
+
+    sqlx::query("UPDATE projects.project SET status = 'PLANNED', default_cost_center_id = NULL WHERE id = $1")
+        .bind(project_id).execute(&pool).await.expect("remove project default");
+    projects::archive_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(leaf.id),
+        Json(projects::ArchiveCostCenter { expected_version: updated_leaf.version })).await
+        .expect("archive unreferenced leaf");
+    let archived: String = sqlx::query_scalar("SELECT status FROM projects.cost_center WHERE id = $1")
+        .bind(leaf.id).fetch_one(&pool).await.expect("read archived status");
+    assert_eq!(archived, "ARCHIVED");
+
+    assert!(matches!(
+        projects::archive_cost_center(State(state.clone()), CurrentUser(auth.clone()), Path(group.id),
+            Json(projects::ArchiveCostCenter { expected_version: group.version })).await,
+        Err(AppError::Conflict(_))
+    ), "groups with children cannot be archived");
+
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM core.audit_event WHERE company_id = $1 AND entity_type = 'COST_CENTER' AND action IN ('COST_CENTER_CREATED','COST_CENTER_UPDATED','COST_CENTER_ARCHIVED')",
+    ).bind(company_id).fetch_one(&pool).await.expect("count cost-center audit events");
+    assert!(audit_count >= 3);
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup cost-center audit");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test project");
+    sqlx::query("DELETE FROM projects.cost_center WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test cost centers");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1").bind(actor_id).execute(&pool).await.expect("cleanup test user");
+    sqlx::query("DELETE FROM core.company WHERE id = $1").bind(company_id).execute(&pool).await.expect("cleanup test company");
+}
