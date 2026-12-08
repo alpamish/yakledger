@@ -63,11 +63,14 @@ function control(labelText: string, selector: string): HTMLInputElement | HTMLSe
 
 async function changeValue(element: HTMLInputElement | HTMLSelectElement, value: string) {
   await act(async () => {
-    element.value = value;
-    element.dispatchEvent(new Event(
-      element instanceof HTMLInputElement ? "input" : "change",
-      { bubbles: true },
-    ));
+    // React tracks controlled values through its own property descriptor.
+    // Use the native setter so the subsequent event is observed as a real change.
+    const prototype = Object.getPrototypeOf(element) as object;
+    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+    if (!setter) throw new Error("Native value setter is unavailable");
+    setter.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
 
