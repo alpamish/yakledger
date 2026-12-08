@@ -209,3 +209,95 @@ async fn assistant_data_tools_require_ai_and_module_permissions() {
 
     cleanup_companies(&pool, &[company_id]).await;
 }
+
+
+/// Verify the contractor tool returns separate, project-scoped AFN balances
+/// and excludes draft claims and reversed advances.
+#[tokio::test]
+async fn contractor_balance_tool_reports_posted_payable_retention_and_open_advances() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = company(&pool).await;
+    let user_id = user(&pool, company_id).await;
+
+    let project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, 'AI-BAL-1', 'AI Balance Project', 'AFN') RETURNING id",
+    )
+    .bind(company_id)
+    .fetch_one(&pool).await.expect("project");
+
+    let contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, 'AI-CON-1', 'Balance Contractor') RETURNING id",
+    )
+    .bind(company_id)
+    .fetch_one(&pool).await.expect("contractor");
+
+    let account_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id, code, name, root_type, normal_balance) VALUES ($1, 'AI-CASH-1', 'AI Test Cash', 'ASSET', 'DEBIT') RETURNING id",
+    )
+    .bind(company_id)
+    .fetch_one(&pool).await.expect("cash account");
+
+    let contract_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date, currency) VALUES ($1, $2, $3, 'AI-CONTRACT-1', 'Test Contract', DATE '2026-01-01', 'AFN') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(contractor_id)
+    .bind(project_id)
+    .fetch_one(&pool).await.expect("contract");
+
+    sqlx::query(
+        "INSERT INTO contractors.claim (company_id, claim_no, contract_id, contractor_id, project_id, period_start, period_end, status, gross_minor, retention_minor, net_minor, paid_minor, retention_released_minor) VALUES ($1, 'AI-CLAIM-POSTED', $2, $3, $4, DATE '2026-01-01', DATE '2026-01-31', 'POSTED', 10000, 1000, 8000, 3000, 400), ($1, 'AI-CLAIM-DRAFT', $2, $3, $4, DATE '2026-02-01', DATE '2026-02-28', 'DRAFT', 90000, 9000, 80000, 0, 0)",
+    )
+    .bind(company_id)
+    .bind(contract_id)
+    .bind(contractor_id)
+    .bind(project_id)
+    .execute(&pool).await.expect("claims");
+
+    sqlx::query(
+        "INSERT INTO contractors.contractor_advance (company_id, contractor_id, contract_id, project_id, advance_no, advance_date, amount_minor, recovered_minor, status, cash_account_id) VALUES ($1, $2, $3, $4, 'AI-ADV-OPEN', DATE '2026-01-05', 2000, 500, 'PARTIALLY_RECOVERED', $5), ($1, $2, $3, $4, 'AI-ADV-REVERSED', DATE '2026-01-06', 9000, 0, 'REVERSED', $5)",
+    )
+    .bind(company_id)
+    .bind(contractor_id)
+    .bind(contract_id)
+    .bind(project_id)
+    .bind(account_id)
+    .execute(&pool).await.expect("advances");
+
+    let state = State(AppState { pool: pool.clone(), config: Config::default() });
+    let result = contractor_balances(
+        state.clone(),
+        actor(user_id, company_id, &["ai:chat", "projects:view", "contractors:view", "contractors:claims:view"]),
+        axum::extract::Query(ContractorBalanceQuery { project_id }),
+    ).await.expect("contractor balances");
+
+    assert_eq!(result.0.len(), 1);
+    let balance = &result.0[0];
+    assert_eq!(balance.contractor_id, contractor_id);
+    assert_eq!(balance.contractor_name, "Balance Contractor");
+    assert_eq!(balance.currency, "AFN");
+    assert_eq!(balance.outstanding_claim_payable_minor, 5000);
+    assert_eq!(balance.unreleased_retention_minor, 600);
+    assert_eq!(balance.outstanding_advance_minor, 1500);
+
+    let mut out_of_scope = actor(
+        user_id,
+        company_id,
+        &["ai:chat", "projects:view", "contractors:view", "contractors:claims:view"],
+    );
+    out_of_scope.0.project_scope = ProjectScope { all: false, ids: Vec::new() };
+    let denied = contractor_balances(
+        state,
+        out_of_scope,
+        axum::extract::Query(ContractorBalanceQuery { project_id }),
+    ).await;
+    assert!(matches!(denied, Err(AppError::Forbidden)));
+
+    sqlx::query("DELETE FROM contractors.claim WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup claims");
+    sqlx::query("DELETE FROM contractors.contractor_advance WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup advances");
+    sqlx::query("DELETE FROM contractors.contract WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup contracts");
+    sqlx::query("DELETE FROM contractors.contractor WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup contractors");
+    sqlx::query("DELETE FROM accounting.account WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup accounts");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup projects");
+    cleanup_companies(&pool, &[company_id]).await;
+}
