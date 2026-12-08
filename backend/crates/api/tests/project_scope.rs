@@ -842,6 +842,33 @@ async fn project_membership_crud_is_company_scoped_and_audited() {
         &["projects:view", "projects:members:manage"],
     );
 
+    let mut view_only_auth = auth.clone();
+    view_only_auth.permissions = PermissionSet(
+        ["projects:view"].into_iter().map(str::to_string).collect(),
+    );
+    assert!(matches!(
+        projects::upsert_project_member(
+            State(state.clone()),
+            CurrentUser(view_only_auth.clone()),
+            Path(project_a),
+            Json(projects::UpsertProjectMember {
+                user_id: member_id,
+                role: "ENGINEER".to_string(),
+            }),
+        )
+        .await,
+        Err(AppError::Forbidden)
+    ), "view-only users must not assign project members");
+    assert!(matches!(
+        projects::remove_project_member(
+            State(state.clone()),
+            CurrentUser(view_only_auth),
+            Path((project_a, actor_id)),
+        )
+        .await,
+        Err(AppError::Forbidden)
+    ), "view-only users must not remove project members");
+
     let Json(initial_members) = projects::list_project_members(
         State(state.clone()),
         CurrentUser(auth.clone()),
