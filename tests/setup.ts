@@ -25,9 +25,9 @@ execSync("npx prisma db push --schema=prisma/schema.prisma --skip-generate --acc
 // foreign_keys is connection-local and cannot be toggled reliably through
 // Prisma's pooled client; defer_foreign_keys is transaction-scoped and keeps
 // all deletes on the same connection until the transaction commits.
-const tables = await db.$queryRaw<{ name: string }[]>\`
+const tables = await db.$queryRaw<{ name: string }[]>`
   SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_prisma%' AND name NOT LIKE 'sqlite_%';
-\`;
+`;
 await db.$transaction(async (tx) => {
   await tx.$executeRawUnsafe("PRAGMA defer_foreign_keys = ON;");
   for (const { name } of tables) {
