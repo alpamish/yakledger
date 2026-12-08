@@ -332,7 +332,7 @@ pub async fn create_project(
     validate_project_currency(&currency)?;
 
     let mut tx = state.pool.begin().await?;
-    require_cost_center_in_company(&mut tx, user.0.company_id, payload.default_cost_center_id).await?;
+    require_active_leaf_cost_center(&mut tx, user.0.company_id, payload.default_cost_center_id).await?;
     require_active_company_user(&mut tx, user.0.company_id, payload.manager_id).await?;
     if status == "ACTIVE" && (payload.manager_id.is_none() || payload.default_cost_center_id.is_none()) {
         return Err(AppError::Validation(
@@ -447,7 +447,7 @@ pub async fn update_project(
     let manager_id = payload.manager_id.unwrap_or(current.manager_id);
     let default_cost_center_id = payload.default_cost_center_id.unwrap_or(current.default_cost_center_id);
     require_active_company_user(&mut tx, user.0.company_id, manager_id).await?;
-    require_cost_center_in_company(&mut tx, user.0.company_id, default_cost_center_id).await?;
+    require_active_leaf_cost_center(&mut tx, user.0.company_id, default_cost_center_id).await?;
 
     if status == "ACTIVE" && (manager_id.is_none() || default_cost_center_id.is_none()) {
         return Err(AppError::Validation(
