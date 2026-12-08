@@ -31,6 +31,8 @@ pub fn router() -> Router<AppState> {
         .route("/ai/conversations", get(ai::list_conversations).post(ai::create_conversation))
         .route("/ai/conversations/{conversation_id}/messages", get(ai::list_messages))
         .route("/ai/conversations/{conversation_id}", delete(ai::delete_conversation))
+        .route("/ai/data/project-expenses", get(ai::project_expenses))
+        .route("/ai/data/projects/{project_id}/budget-variance", get(ai::project_budget_variance))
         // Health
         .route("/health", get(health::check))
         .route("/health/live", get(health::live))
