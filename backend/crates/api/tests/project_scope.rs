@@ -1494,3 +1494,93 @@ async fn cost_center_management_enforces_hierarchy_versions_references_and_audit
     sqlx::query("DELETE FROM core.sequence WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test sequences");
     sqlx::query("DELETE FROM core.company WHERE id = $1").bind(company_id).execute(&pool).await.expect("cleanup test company");
 }
+
+
+#[tokio::test]
+async fn approved_project_budget_and_lines_are_immutable_in_postgres() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = insert_company(&pool, "BUDGET-IMMUTABLE").await;
+    let actor_id = insert_user(&pool, company_id).await;
+    let project_id = insert_project(&pool, company_id, "BUDGET-IMMUTABLE-PROJECT").await;
+    let account_id = insert_expense_account(&pool, company_id).await;
+    sqlx::query(
+        "INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'MANAGER')",
+    )
+    .bind(project_id)
+    .bind(actor_id)
+    .execute(&pool)
+    .await
+    .expect("assign budget manager");
+
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let auth = scoped_user(
+        company_id,
+        actor_id,
+        project_id,
+        &["projects:view", "projects:budgets:create", "projects:approve"],
+    );
+    let (_, Json(created)) = projects::create_budget(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path(project_id),
+        Json(projects::CreateBudget {
+            period_start: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            period_end: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+            lines: vec![projects::BudgetLineRequest {
+                account_id,
+                cost_center_id: None,
+                amount_minor: 750_000,
+                control_action: Some("STOP".to_string()),
+            }],
+        }),
+    )
+    .await
+    .expect("create draft budget");
+
+    let line_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM projects.budget_line WHERE budget_id = $1",
+    )
+    .bind(created.budget.id)
+    .fetch_one(&pool)
+    .await
+    .expect("find budget line");
+
+    projects::approve_budget(
+        State(state),
+        CurrentUser(auth),
+        Path((project_id, created.budget.id)),
+    )
+    .await
+    .expect("approve budget");
+
+    let line_update = sqlx::query(
+        "UPDATE projects.budget_line SET amount_minor = amount_minor + 1 WHERE id = $1",
+    )
+    .bind(line_id)
+    .execute(&pool)
+    .await;
+    assert!(line_update.is_err(), "approved budget lines must reject direct SQL updates");
+
+    let period_update = sqlx::query(
+        "UPDATE projects.project_budget SET period_end = DATE '2027-12-31' WHERE id = $1",
+    )
+    .bind(created.budget.id)
+    .execute(&pool)
+    .await;
+    assert!(period_update.is_err(), "approved budget accounting periods must be immutable");
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup budget audit");
+    sqlx::query("DELETE FROM projects.project_budget WHERE project_id = $1")
+        .bind(project_id).execute(&pool).await.expect("cleanup budget");
+    sqlx::query("DELETE FROM projects.project WHERE id = $1")
+        .bind(project_id).execute(&pool).await.expect("cleanup project");
+    sqlx::query("DELETE FROM accounting.account WHERE id = $1")
+        .bind(account_id).execute(&pool).await.expect("cleanup account");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(actor_id).execute(&pool).await.expect("cleanup user");
+    sqlx::query("DELETE FROM core.sequence WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup sequences");
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup company");
+}
