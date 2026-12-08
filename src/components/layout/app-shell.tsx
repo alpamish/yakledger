@@ -11,6 +11,11 @@ import { Footer } from './footer';
 
 // QuickSearch is only needed when the user opens the search dialog (⌘K), so
 // load its chunk lazily to keep the initial shell bundle smaller.
+const AiChatWidget = dynamic(
+  () => import('@/components/ai/ai-chat-widget').then((m) => m.AiChatWidget),
+  { ssr: false }
+);
+
 const QuickSearch = dynamic(
   () => import('@/components/common/quick-search').then((m) => m.QuickSearch),
   { ssr: false }
@@ -92,6 +97,8 @@ export function AppShell({
       </SidebarInset>
 
       {/* Quick Search Dialog */}
+      <AiChatWidget />
+
       <QuickSearch
         open={searchOpen}
         onOpenChange={setSearchOpen}
