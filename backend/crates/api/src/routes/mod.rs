@@ -60,6 +60,10 @@ pub fn router() -> Router<AppState> {
             "/company/settings",
             get(company::get_company_settings).patch(company::patch_company_settings),
         )
+        .route(
+            "/company/settings/import",
+            post(company::import_legacy_app_settings),
+        )
         // Projects and dimensions
         .route(
             "/projects",
