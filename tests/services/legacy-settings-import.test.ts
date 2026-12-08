@@ -40,7 +40,7 @@ describe("legacy settings import client", () => {
       .mockResolvedValueOnce(jsonResponse({ success: true, data: legacy }))
       .mockResolvedValueOnce(jsonResponse({
         status: "dry_run",
-        source_key: "prisma-appsettings:default",
+        source_key: "prisma-appsettings:default:2026-12-08T10:00:00.000Z",
         source_hash: "a".repeat(64),
         conflicts: [],
         company_version: 4,
@@ -59,7 +59,7 @@ describe("legacy settings import client", () => {
     expect(String(fetchMock.mock.calls[3][0])).toBe("/api/bff/company/settings/import");
     const request = JSON.parse(String(fetchMock.mock.calls[3][1]?.body));
     expect(request).toMatchObject({
-      sourceKey: "prisma-appsettings:default",
+      sourceKey: "prisma-appsettings:default:2026-12-08T10:00:00.000Z",
       mode: "dry_run",
       expectedCompanyVersion: 4,
       expectedSettingsUpdatedAt: null,
@@ -86,7 +86,7 @@ describe("legacy settings import client", () => {
     const { legacySettingsImportApi } = await import("@/services/legacy-settings-import");
     const preview = {
       request: {
-        sourceKey: "prisma-appsettings:default",
+        sourceKey: "prisma-appsettings:default:2026-12-08T10:00:00.000Z",
         mode: "dry_run" as const,
         expectedCompanyVersion: 4,
         expectedSettingsUpdatedAt: null,
@@ -106,7 +106,7 @@ describe("legacy settings import client", () => {
       },
       result: {
         status: "dry_run" as const,
-        source_key: "prisma-appsettings:default",
+        source_key: "prisma-appsettings:default:2026-12-08T10:00:00.000Z",
         source_hash: "a".repeat(64),
         conflicts: ["company.name"],
         company_version: 4,
@@ -127,7 +127,7 @@ describe("legacy settings import client", () => {
       .mockResolvedValueOnce(jsonResponse({ success: true, data: legacy }))
       .mockResolvedValueOnce(jsonResponse({
         status: "applied",
-        source_key: "prisma-appsettings:default",
+        source_key: "prisma-appsettings:default:2026-12-08T10:00:00.000Z",
         source_hash: "a".repeat(64),
         conflicts: ["company.name"],
         company_version: 5,
@@ -139,7 +139,7 @@ describe("legacy settings import client", () => {
     const { legacySettingsImportApi } = await import("@/services/legacy-settings-import");
     const preview = {
       request: {
-        sourceKey: "prisma-appsettings:default",
+        sourceKey: "prisma-appsettings:default:2026-12-08T10:00:00.000Z",
         mode: "dry_run" as const,
         expectedCompanyVersion: 4,
         expectedSettingsUpdatedAt: null,
@@ -159,7 +159,7 @@ describe("legacy settings import client", () => {
       },
       result: {
         status: "dry_run" as const,
-        source_key: "prisma-appsettings:default",
+        source_key: "prisma-appsettings:default:2026-12-08T10:00:00.000Z",
         source_hash: "a".repeat(64),
         conflicts: ["company.name"],
         company_version: 4,
