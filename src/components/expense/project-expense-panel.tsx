@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ApiError,
   projectExpensesApi,
@@ -98,7 +98,7 @@ export function ProjectExpensePanel() {
     return () => { active = false; };
   }, [projectId]);
 
-  const submit = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+  const submit = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
     setWarnings([]);
