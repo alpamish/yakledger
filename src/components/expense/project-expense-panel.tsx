@@ -69,7 +69,7 @@ export function ProjectExpensePanel() {
         ]);
         if (!active) return;
         setProjects(projectRows.filter((project) => project.currency));
-        setAccounts(accountRows.filter((account) => !account.is_group));
+        setAccounts(accountRows.filter((account) => account.is_active && !account.is_group && account.root_type === "EXPENSE"));
         try {
           const centers = await projectExpensesApi.listCostCenters();
           if (active) setCostCenters(centers.filter((center) => !center.is_group && center.status === "ACTIVE"));
