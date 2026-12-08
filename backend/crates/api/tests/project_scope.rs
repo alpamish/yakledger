@@ -1674,6 +1674,7 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
         .await
         .expect("approve controlled budget");
 
+        let mut warn_expense_id: Option<Uuid> = None;
         let result = expenses::create_expense(
             State(state.clone()),
             CurrentUser(auth.clone()),
@@ -1712,6 +1713,7 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
                 assert_eq!(expense.budget_warnings[0].currency, "AFN");
                 assert_eq!(expense.budget_warnings[0].over_budget_minor, 50);
                 assert_eq!(expense.budget_warnings[0].projected_total_minor, 150);
+                warn_expense_id = Some(expense.id);
 
                 // Verify the complete posting chain from the returned expense
                 // through its persisted document and both dimension-tagged GL
@@ -1842,10 +1844,20 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
         assert_eq!(variance[0].currency, "AFN");
 
         if action == "WARN" {
+            let reversed_expense_id = warn_expense_id.expect("WARN expense ID retained for reversal");
+            let original_journal_id: Uuid = sqlx::query_scalar(
+                "SELECT journal_id FROM expenses.expense WHERE company_id = $1 AND id = $2",
+            )
+            .bind(company_id)
+            .bind(reversed_expense_id)
+            .fetch_one(&pool)
+            .await
+            .expect("read WARN expense journal ID");
+
             let Json(reversed) = expenses::reverse_expense(
                 State(state.clone()),
                 CurrentUser(auth.clone()),
-                Path(expense.id),
+                Path(reversed_expense_id),
                 Json(journals::ReverseJournal {
                     reversal_date: Some(expense_date),
                     reason: Some("budget actual reversal regression test".to_string()),
@@ -1858,7 +1870,7 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
             let original_status: String = sqlx::query_scalar(
                 "SELECT status FROM accounting.journal_entry WHERE id = $1",
             )
-            .bind(journal_id)
+            .bind(original_journal_id)
             .fetch_one(&pool)
             .await
             .expect("read reversed original journal status");
@@ -1880,7 +1892,7 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
                 "SELECT COUNT(*)::bigint FROM expenses.expense WHERE company_id = $1 AND id = $2 AND status = 'REVERSED'",
             )
             .bind(company_id)
-            .bind(expense.id)
+            .bind(reversed_expense_id)
             .fetch_one(&pool)
             .await
             .expect("confirm reversed expense is excluded from actuals");
