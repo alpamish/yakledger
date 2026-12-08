@@ -187,6 +187,11 @@ pub async fn require_active_leaf_cost_center(
     cost_center_id: Option<uuid::Uuid>,
 ) -> AppResult<()> {
     if let Some(id) = cost_center_id {
+        // Serialize default assignment with cost-center hierarchy changes and archival.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+            .bind(company_id)
+            .execute(&mut *conn)
+            .await?;
         let row = sqlx::query_as::<_, (bool, String)>(
             "SELECT is_group, status FROM projects.cost_center WHERE company_id = $1 AND id = $2",
         ).bind(company_id).bind(id).fetch_optional(&mut *conn).await?
