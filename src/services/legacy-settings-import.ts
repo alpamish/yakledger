@@ -82,7 +82,7 @@ function toSource(settings: AppSettings): LegacySettingsImportRequest["source"] 
     taxId: settings.taxId,
     allowSignup: settings.allowSignup,
     updatedAt: settings.updatedAt || null,
-    lastSyncTimestamp: null,
+    lastSyncTimestamp: settings.lastSyncTimestamp ?? null,
   };
 }
 
