@@ -5,7 +5,7 @@ use uuid::Uuid;
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::ai::{CreateConversation, create_conversation, delete_conversation, list_conversations, list_messages},
+    routes::ai::{CreateConversation, ProjectExpenseQuery, create_conversation, delete_conversation, list_conversations, list_messages, project_budget_variance, project_expenses},
 };
 use yl_core::{
     config::Config,
@@ -146,4 +146,37 @@ async fn conversations_are_permission_gated_company_and_user_scoped() {
     sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
         .bind(vec![company_id, other_company_id])
         .execute(&pool).await.expect("cleanup companies");
+}
+
+#[tokio::test]
+async fn assistant_data_tools_require_ai_and_module_permissions() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = company(&pool).await;
+    let user_id = user(&pool, company_id).await;
+    let state = State(AppState { pool: pool.clone(), config: Config::default() });
+    let project_id = Uuid::now_v7();
+
+    let no_ai = project_expenses(
+        state.clone(),
+        actor(user_id, company_id, &["expenses:view", "projects:view"]),
+        axum::extract::Query(ProjectExpenseQuery { project_id, from: None, to: None, limit: None }),
+    ).await;
+    assert!(matches!(no_ai, Err(AppError::Forbidden)));
+
+    let no_expenses_permission = project_expenses(
+        state.clone(),
+        actor(user_id, company_id, &["ai:chat", "projects:view"]),
+        axum::extract::Query(ProjectExpenseQuery { project_id, from: None, to: None, limit: None }),
+    ).await;
+    assert!(matches!(no_expenses_permission, Err(AppError::Forbidden)));
+
+    let no_project_permission = project_budget_variance(
+        state.clone(),
+        actor(user_id, company_id, &["ai:chat"]),
+        Path(project_id),
+    ).await;
+    assert!(matches!(no_project_permission, Err(AppError::Forbidden)));
+
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup company");
 }
