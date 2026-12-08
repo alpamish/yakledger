@@ -19,6 +19,7 @@ const MachineryPage = dynamic(() => import('@/components/machinery/machinery-pag
 const TimesheetPage = dynamic(() => import('@/components/timesheet/timesheet-page').then(mod => mod.TimesheetPage), { loading: PageSkeleton });
 const FuelUsagePage = dynamic(() => import('@/components/fuel-usage/fuel-usage-page').then(mod => mod.FuelUsagePage), { loading: PageSkeleton });
 const FuelStockPage = dynamic(() => import('@/components/fuel/fuel-page').then(mod => mod.FuelPage), { loading: PageSkeleton });
+const ProjectsPage = dynamic(() => import('@/components/projects/projects-page').then(mod => mod.ProjectsPage), { loading: PageSkeleton });
 const CostCentersPage = dynamic(() => import('@/components/cost-centers/cost-centers-page').then(mod => mod.CostCentersPage), { loading: PageSkeleton });
 const ProjectCostPage = dynamic(() => import('@/components/project-cost/project-cost-page').then(mod => mod.ProjectCostPage), { loading: PageSkeleton });
 const ReportsPage = dynamic(() => import('@/components/reports/reports-page').then(mod => mod.ReportsPage), { loading: PageSkeleton });
@@ -43,6 +44,8 @@ const SectionContent = React.memo(function SectionContent({ section }: { section
       return <DashboardPage />;
     case 'projectCost':
       return <ProjectCostPage />;
+    case 'projects':
+      return <ProjectsPage />;
     case 'costCenters':
       return <CostCentersPage />;
     case 'expenses':
