@@ -26,7 +26,7 @@ export const LEGACY_TOKEN_COOKIE = "auth_token";
 
 const RUST_API_URL = (
   process.env.NEXT_PUBLIC_RUST_API_URL || "http://127.0.0.1:8080"
-).replace(/\\/+$/, "");
+).replace(/\/+$/, "");
 
 function positiveSeconds(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value || "", 10);
