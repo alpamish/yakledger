@@ -219,6 +219,63 @@ pub async fn project_budget_variance(
     .await
 }
 
+
+/// Read-only contractor balances for one authorized project. The three
+/// balances remain separate: posted claim payable, unreleased retention,
+/// and open contractor advances. Claims and advances currently post in AFN.
+pub async fn contractor_balances(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<ContractorBalanceQuery>,
+) -> AppResult<Json<Vec<ContractorBalanceSummary>>> {
+    require(&user.0, "ai:chat")?;
+    require(&user.0, "projects:view")?;
+    require(&user.0, "contractors:view")?;
+    require(&user.0, "contractors:claims:view")?;
+
+    let mut tx = state.pool.begin().await?;
+    require_project_in_company(&mut tx, &user.0, query.project_id).await?;
+    let rows = sqlx::query_as::<_, ContractorBalanceSummary>(
+        r#"
+        WITH claim_balances AS (
+            SELECT contractor_id,
+                   SUM(net_minor - paid_minor)::BIGINT AS claim_payable,
+                   SUM(retention_minor - retention_released_minor)::BIGINT AS retention_held
+            FROM contractors.claim
+            WHERE company_id = $1 AND project_id = $2 AND status = 'POSTED'
+            GROUP BY contractor_id
+        ),
+        advance_balances AS (
+            SELECT contractor_id,
+                   SUM(amount_minor - recovered_minor)::BIGINT AS advance_outstanding
+            FROM contractors.contractor_advance
+            WHERE company_id = $1 AND project_id = $2
+              AND status IN ('OPEN', 'PARTIALLY_RECOVERED')
+            GROUP BY contractor_id
+        )
+        SELECT c.id AS contractor_id, c.name AS contractor_name,
+               'AFN'::TEXT AS currency,
+               COALESCE(cb.claim_payable, 0)::BIGINT AS outstanding_claim_payable_minor,
+               COALESCE(cb.retention_held, 0)::BIGINT AS unreleased_retention_minor,
+               COALESCE(ab.advance_outstanding, 0)::BIGINT AS outstanding_advance_minor
+        FROM contractors.contractor c
+        LEFT JOIN claim_balances cb ON cb.contractor_id = c.id
+        LEFT JOIN advance_balances ab ON ab.contractor_id = c.id
+        WHERE c.company_id = $1
+          AND (COALESCE(cb.claim_payable, 0) <> 0
+            OR COALESCE(cb.retention_held, 0) <> 0
+            OR COALESCE(ab.advance_outstanding, 0) <> 0)
+        ORDER BY c.name ASC, c.id ASC
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(query.project_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(rows))
+}
+
 /// Soft-delete a conversation without affecting another user's records.
 pub async fn delete_conversation(
     State(state): State<AppState>,
