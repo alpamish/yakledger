@@ -398,7 +398,9 @@ export interface RustAccountOption {
   id: string;
   code: string;
   name: string;
+  root_type: string;
   is_group: boolean;
+  is_active: boolean;
 }
 
 export interface RustCostCenterOption {
