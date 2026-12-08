@@ -235,6 +235,338 @@ pub async fn patch_company_settings(
     Ok(Json(after))
 }
 
+
+const DEFAULT_LEGACY_SETTINGS_SOURCE: &str = "prisma-appsettings:default";
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyAppSettings {
+    pub company_name: String,
+    pub company_logo: Option<String>,
+    pub address: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub website: Option<String>,
+    pub tax_id: Option<String>,
+    pub allow_signup: bool,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub last_sync_timestamp: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyImportMode {
+    DryRun,
+    Apply,
+}
+
+fn default_legacy_source_key() -> String {
+    DEFAULT_LEGACY_SETTINGS_SOURCE.to_string()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportLegacyAppSettings {
+    #[serde(default = "default_legacy_source_key")]
+    pub source_key: String,
+    pub mode: LegacyImportMode,
+    pub expected_company_version: i32,
+    pub expected_settings_updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub confirm_overwrite: bool,
+    pub source: LegacyAppSettings,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct LegacyImportResult {
+    pub status: String,
+    pub source_key: String,
+    pub source_hash: String,
+    pub conflicts: Vec<String>,
+    pub company_version: i32,
+    pub settings_updated_at: Option<DateTime<Utc>>,
+    pub imported_at: Option<DateTime<Utc>>,
+}
+
+fn legacy_settings_values(source: &LegacyAppSettings) -> Value {
+    serde_json::json!({
+        "companyLogo": source.company_logo,
+        "address": source.address,
+        "phone": source.phone,
+        "email": source.email,
+        "website": source.website
+    })
+}
+
+fn legacy_import_hash(source: &LegacyAppSettings) -> AppResult<String> {
+    let bytes = serde_json::to_vec(source)
+        .map_err(|error| AppError::Internal(error.into()))?;
+    Ok(blake3::hash(&bytes).to_hex().to_string())
+}
+
+fn validate_legacy_source(source_key: &str, source: &LegacyAppSettings) -> AppResult<()> {
+    if source_key.trim().is_empty() || source_key.len() > 120 {
+        return Err(AppError::Validation("sourceKey must contain 1 to 120 characters".to_string()));
+    }
+    let company_name = source.company_name.trim();
+    if company_name.chars().count() < 2 || company_name.chars().count() > 160 {
+        return Err(AppError::Validation("legacy companyName must contain 2 to 160 characters".to_string()));
+    }
+    if source.tax_id.as_deref().is_some_and(|value| value.trim().chars().count() > 80) {
+        return Err(AppError::Validation("legacy taxId must not exceed 80 characters".to_string()));
+    }
+    if source.email.as_deref().is_some_and(|value| {
+        let value = value.trim();
+        !value.is_empty() && (!value.contains('@') || value.starts_with('@') || value.ends_with('@'))
+    }) {
+        return Err(AppError::Validation("legacy email is not a valid email address".to_string()));
+    }
+    for (field, value, max) in [
+        ("companyLogo", source.company_logo.as_deref(), 2048usize),
+        ("address", source.address.as_deref(), 1000usize),
+        ("phone", source.phone.as_deref(), 80usize),
+        ("email", source.email.as_deref(), 254usize),
+        ("website", source.website.as_deref(), 2048usize),
+    ] {
+        if value.is_some_and(|value| value.chars().count() > max) {
+            return Err(AppError::Validation(format!("legacy {field} exceeds the maximum length")));
+        }
+    }
+    Ok(())
+}
+
+fn legacy_import_conflicts(company: &Company, settings: &Value, source: &LegacyAppSettings) -> Vec<String> {
+    let mut conflicts = Vec::new();
+    let incoming_name = source.company_name.trim();
+    if !company.name.trim().is_empty() && company.name.trim() != incoming_name {
+        conflicts.push("company.name".to_string());
+    }
+    let incoming_tax_id = source.tax_id.as_deref().map(str::trim);
+    let current_tax_id = company.tax_id.as_deref().map(str::trim);
+    if current_tax_id.is_some_and(|value| !value.is_empty()) && current_tax_id != incoming_tax_id {
+        conflicts.push("company.taxId".to_string());
+    }
+    let current_settings = settings.as_object();
+    for (legacy_key, target_key, incoming) in [
+        ("companyLogo", "companyLogo", source.company_logo.as_deref()),
+        ("address", "address", source.address.as_deref()),
+        ("phone", "phone", source.phone.as_deref()),
+        ("email", "email", source.email.as_deref()),
+        ("website", "website", source.website.as_deref()),
+    ] {
+        let current = current_settings
+            .and_then(|object| object.get(target_key))
+            .and_then(Value::as_str)
+            .map(str::trim);
+        if current.is_some_and(|value| !value.is_empty()) && current != incoming.map(str::trim) {
+            conflicts.push(format!("companySettings.{legacy_key}"));
+        }
+    }
+    let current_allow_signup = current_settings
+        .and_then(|object| object.get("legacyCompatibility"))
+        .and_then(|value| value.get("allowSignup"))
+        .and_then(Value::as_bool);
+    if current_allow_signup.is_some_and(|value| value != source.allow_signup) {
+        conflicts.push("companySettings.legacyCompatibility.allowSignup".to_string());
+    }
+    conflicts
+}
+
+pub async fn import_legacy_app_settings(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<ImportLegacyAppSettings>,
+) -> AppResult<Json<LegacyImportResult>> {
+    require(&user.0, "company:edit")?;
+    require(&user.0, "settings:edit")?;
+    validate_legacy_source(&payload.source_key, &payload.source)?;
+    if payload.expected_company_version < 1 {
+        return Err(AppError::Validation("expectedCompanyVersion must be a positive integer".to_string()));
+    }
+    let source_hash = legacy_import_hash(&payload.source)?;
+
+    let mut tx = state.pool.begin().await?;
+    let company = sqlx::query_as::<_, Company>(
+        r#"
+        SELECT id, code, name, legal_name, tax_id, base_currency, country_code,
+               timezone, status, created_at, updated_at, version
+        FROM core.company WHERE id = $1 FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let settings_row = sqlx::query_as::<_, CompanySettings>(
+        "SELECT settings, updated_at FROM core.company_setting WHERE company_id = $1 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let current_settings = settings_row
+        .as_ref()
+        .map(|row| row.settings.0.clone())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let current_settings_updated_at = settings_row.as_ref().and_then(|row| row.updated_at);
+
+    let receipt = sqlx::query_as::<_, (String, DateTime<Utc>)>(
+        "SELECT source_hash, imported_at FROM core.legacy_import_receipt WHERE company_id = $1 AND source_key = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(&payload.source_key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((existing_hash, imported_at)) = receipt {
+        if existing_hash != source_hash {
+            return Err(AppError::Conflict(
+                "this legacy source was already imported with different contents; use a new sourceKey for a separately reviewed import".to_string(),
+            ));
+        }
+        return Ok(Json(LegacyImportResult {
+            status: "already_applied".to_string(),
+            source_key: payload.source_key,
+            source_hash,
+            conflicts: Vec::new(),
+            company_version: company.version,
+            settings_updated_at: current_settings_updated_at,
+            imported_at: Some(imported_at),
+        }));
+    }
+
+    let conflicts = legacy_import_conflicts(&company, &current_settings, &payload.source);
+    if matches!(payload.mode, LegacyImportMode::DryRun) {
+        tx.rollback().await?;
+        return Ok(Json(LegacyImportResult {
+            status: "dry_run".to_string(),
+            source_key: payload.source_key,
+            source_hash,
+            conflicts,
+            company_version: company.version,
+            settings_updated_at: current_settings_updated_at,
+            imported_at: None,
+        }));
+    }
+
+    if company.version != payload.expected_company_version {
+        return Err(AppError::Conflict(
+            "company profile changed since the import preview; run dry_run again".to_string(),
+        ));
+    }
+    if current_settings_updated_at != payload.expected_settings_updated_at {
+        return Err(AppError::Conflict(
+            "company settings changed since the import preview; run dry_run again".to_string(),
+        ));
+    }
+    if !conflicts.is_empty() && !payload.confirm_overwrite {
+        return Err(AppError::Conflict(format!(
+            "legacy import would overwrite existing company data ({}) ; review dry_run and set confirmOverwrite=true to proceed",
+            conflicts.join(", ")
+        )));
+    }
+
+    let before_company = serde_json::to_value(&company)
+        .map_err(|error| AppError::Internal(error.into()))?;
+    let before_settings = current_settings.clone();
+
+    let updated_company = sqlx::query_as::<_, Company>(
+        r#"
+        UPDATE core.company
+        SET name = $2, tax_id = $3, updated_at = now(), version = version + 1
+        WHERE id = $1
+        RETURNING id, code, name, legal_name, tax_id, base_currency, country_code,
+                  timezone, status, created_at, updated_at, version
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(payload.source.company_name.trim())
+    .bind(normalize_optional(payload.source.tax_id.clone()))
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO core.company_setting (company_id, settings) VALUES ($1, '{}'::jsonb) ON CONFLICT (company_id) DO NOTHING",
+    )
+    .bind(user.0.company_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let updated_settings = sqlx::query_as::<_, CompanySettings>(
+        r#"
+        UPDATE core.company_setting
+        SET settings = (settings || $2::jsonb)
+              || jsonb_build_object(
+                    'legacyCompatibility',
+                    COALESCE(settings->'legacyCompatibility', '{}'::jsonb)
+                      || jsonb_build_object('allowSignup', $3::boolean)
+                 ),
+            updated_at = now()
+        WHERE company_id = $1
+        RETURNING settings, updated_at
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(sqlx::types::Json(legacy_settings_values(&payload.source)))
+    .bind(payload.source.allow_signup)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let after = serde_json::json!({
+        "company": updated_company,
+        "settings": updated_settings.settings.0
+    });
+    let before = serde_json::json!({
+        "company": before_company,
+        "settings": before_settings
+    });
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'LEGACY_APP_SETTINGS_IMPORTED', 'COMPANY', $1, $3, $4)
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(before)
+    .bind(after)
+    .execute(&mut *tx)
+    .await?;
+
+    let imported_at: DateTime<Utc> = sqlx::query_scalar(
+        r#"
+        INSERT INTO core.legacy_import_receipt
+            (company_id, source_key, source_hash, source_updated_at,
+             source_last_sync_at, imported_by, result)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING imported_at
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(&payload.source_key)
+    .bind(&source_hash)
+    .bind(payload.source.updated_at)
+    .bind(payload.source.last_sync_timestamp)
+    .bind(user.0.user_id)
+    .bind(serde_json::json!({
+        "companyVersion": updated_company.version,
+        "settingsUpdatedAt": updated_settings.updated_at
+    }))
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(LegacyImportResult {
+        status: "applied".to_string(),
+        source_key: payload.source_key,
+        source_hash,
+        conflicts,
+        company_version: updated_company.version,
+        settings_updated_at: updated_settings.updated_at,
+        imported_at: Some(imported_at),
+    }))
+}
+
 fn validate_company_update(payload: &UpdateCompany) -> AppResult<()> {
     if payload.expected_version < 1 {
         return Err(AppError::Validation("expected_version must be a positive integer".to_string()));
