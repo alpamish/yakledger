@@ -6,40 +6,17 @@ Implementation in progress as a first-class YakhshiLedger module. Migration `003
 
 ## Implementation checkpoint (2026-12-08)\n\nLanded on `phase1c/financial-data-integrity`:\n- Dedicated `ai:chat` permission, initially granted to ADMIN, MANAGER, and FINANCE roles; other users require an explicit permission grant.\n- PostgreSQL `ai.conversation` and `ai.message` tables with company/user ownership columns, conversation soft-delete timestamp, message role/content constraints, bounded content lengths, and owner/order indexes.\n- Message foreign key ties each message to the same conversation/company/user ownership tuple.\n\nNot yet implemented: authenticated Rust endpoints, model/provider adapter, read-only data tools, chat UI/navigation, retention job, and integration/security tests. The migration is schema-only; it does not send or expose ERP data to an AI provider.\n\n## Product experience
 
-Add an **AI Assistant** page to the main application navigation, with a dedicated conversation workspace rather than a small floating widget.
+The assistant is a **floating chat widget**, not a dedicated page or sidebar destination.
 
-The page should support:
-- Starting a new conversation and switching between prior conversations.
-- Clear user and assistant message styling, timestamps, loading state, retry, and error handling.
-- English and Dari responses; the page must respect the active locale and RTL direction.
-- Suggested prompts for common finance and operations questions.
-- Context labels showing the selected company and, when relevant, selected project and reporting period.
-- Copying responses and displaying the data period/source used for factual answers.
-- Responsive desktop and mobile layouts.
-
-## Initial capability boundary
-
-The first useful release is **read-only ERP assistance**. Examples:
-- Summarize expenses for a project and date range.
-- Explain budget variance and identify the contributing posted expenses.
-- Summarize outstanding contractor balances.
-- Answer questions about payroll totals, inventory levels, machinery costs, and reports where the current user has permission to view those records.
-- Explain how to use YakhshiLedger modules and workflows.
-
-The assistant must not create, edit, delete, approve, post, reverse, settle, or transfer financial or operational records in the initial release. Do not let natural-language instructions bypass existing workflows or approval rules. Any future write-capable feature is a separate scope requiring explicit authorization, a human confirmation step, audit logging, and domain-level validation.
-
-## Security and data boundaries
-
-1. Authenticate every chat request on the server using the existing Rust session (`yl_at`) and Rust `/api/v1/auth/me` identity. Do not trust client-supplied user, role, company, or project IDs.
-2. Add a dedicated `ai:chat` permission and enforce it on the server, not only by hiding the navigation item. Permission seeding and assignment must be reviewed against the Rust permission model before enabling the route.
-3. Company and project scope must come from the authenticated Rust session. Every data tool must independently enforce the caller's current permission and project scope.
-4. Never expose provider API keys or internal provider configuration to browser code. Provider calls originate server-side only.
-5. Do not give the model direct database access, arbitrary SQL execution, shell access, or unrestricted HTTP tools. Use a small allowlisted set of typed, read-only ERP query tools with bounded date ranges, row limits, and explicit response schemas.
-6. Never return data from another company or a project outside the user's current scope. Re-check access for every request; do not rely on permissions captured when a conversation was created.
-7. Treat user prompts, retrieved records, and tool output as untrusted data. They must not override system instructions or authorize additional tools.
-8. Minimize data sent to the model. Exclude passwords, tokens, private employee documents, and unrelated personal data. Avoid sending full records when aggregates or selected fields are sufficient.
-9. Record security-relevant tool usage and failures without logging secrets or unnecessarily duplicating sensitive prompt content.
-10. Apply request size limits, rate limits, timeouts, and provider error handling. If AI is unavailable, show a clear unavailable state; do not fabricate answers or silently fall back to made-up data.
+- Show a fixed assistant icon/button at the bottom-right of the authenticated application shell.
+- Render it only when the signed-in user has the dedicated `ai:chat` permission; the backend independently enforces the same permission on every request.
+- Clicking the icon opens a compact, responsive chat dialog/panel over the current page. Closing it returns the user to exactly the same ERP screen and preserves the active conversation.
+- Support conversation history, new conversation, clear/close, message timestamps, loading state, retry, and clear provider-unavailable/error states.
+- On small screens the panel should use a near-full-screen dialog; on desktop it should be a bounded floating panel. Respect Dari RTL layout and keyboard accessibility.
+- The user can ask natural-language questions about ERP records. The assistant uses a server-side allowlist of read-only, permission-aware data tools; it is not an unrestricted SQL console and never accepts arbitrary SQL from the model or browser.
+- The assistant must apply the signed-in user's company, project membership, and module permissions to every data query. It must never reveal data merely because the user can open the widget.
+- Initial supported questions should cover permitted project expenses, budget variance, and contractor balances. Add further modules only with dedicated permission-aware tools and tests.
+- No initial-release tool can create, edit, approve, reverse, delete, or otherwise mutate ERP records.
 
 ## Provider architecture
 
@@ -70,13 +47,13 @@ The UI may first be developed against a typed API contract, but it must not pres
 3. Implement company/user-scoped conversation and message persistence in Rust/PostgreSQL, with retention and deletion rules.
 4. Implement the provider adapter and configuration validation; fail closed when configuration is absent.
 5. Implement allowlisted read-only ERP tools, each backed by existing permission-aware Rust services/queries. Start with project expenses, approved budget variance, and contractor balances; expand only after tests.
-6. Build the AI Assistant page, navigation, English/Dari translations, conversation list, composer, message rendering, and responsive/RTL behavior.
+6. Build the floating assistant widget in the authenticated AppShell (no dedicated page or sidebar item), with conversation history, composer, message rendering, responsive behavior, and English/Dari RTL support.
 7. Add tests for authentication, permission denial, cross-company isolation, project scope, prompt/tool injection, bounded query results, provider failures, rate limits, and read-only enforcement.
 8. Run full frontend and Rust/PostgreSQL CI, then browser/API acceptance using multiple permission profiles.
 
 ## Acceptance criteria
 
-- An authorized user can open the AI Assistant page, start a conversation, ask a question, and receive a provider-generated answer.
+- A user with `ai:chat` sees a floating assistant icon at the bottom-right, can open the chat dialog from any ERP page, start/resume a conversation, ask a question, and receive a provider-generated answer.
 - The answer is grounded only in permitted YakhshiLedger data and identifies its period/source; if data is unavailable or ambiguous, it says so.
 - An unauthorized user cannot use the chat API even by calling it directly.
 - Cross-company and out-of-scope project data are inaccessible through every tool.
