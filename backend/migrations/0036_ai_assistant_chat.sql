@@ -1,31 +1,26 @@
 CREATE SCHEMA IF NOT EXISTS ai;
 
 -- AI Assistant chat foundation: tenant/user-scoped conversations and messages.
+-- Access is opt-in via the canonical ai:chat permission; no role receives it by default.
 -- The model/provider is deliberately not invoked by this migration.
 INSERT INTO core.permission (code, module, description)
 VALUES ('ai:chat', 'ai', 'Use the read-only AI assistant')
 ON CONFLICT (code) DO UPDATE
 SET module = EXCLUDED.module, description = EXCLUDED.description;
 
--- Keep initial access narrow. Additional roles/users can be granted explicitly
--- through the existing permission administration workflow.
-INSERT INTO core.role_permission (role_id, permission_code)
-SELECT r.id, 'ai:chat'
-FROM core.role r
-WHERE r.code IN ('ADMIN', 'MANAGER', 'FINANCE')
-ON CONFLICT (role_id, permission_code) DO NOTHING;
-
 CREATE TABLE ai.conversation (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     company_id      UUID NOT NULL REFERENCES core.company(id) ON DELETE CASCADE,
-    user_id         UUID NOT NULL REFERENCES core.app_user(id) ON DELETE CASCADE,
+    user_id         UUID NOT NULL,
     title           TEXT NOT NULL DEFAULT 'New conversation'
                     CHECK (length(title) BETWEEN 1 AND 160),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_message_at TIMESTAMPTZ,
     deleted_at      TIMESTAMPTZ,
-    UNIQUE (id, company_id, user_id)
+    UNIQUE (id, company_id, user_id),
+    FOREIGN KEY (company_id, user_id)
+        REFERENCES core.app_user (company_id, id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_ai_conversation_owner_recent
