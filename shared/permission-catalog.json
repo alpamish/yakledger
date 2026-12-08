@@ -531,6 +531,11 @@
       "module": "company"
     },
     {
+      "name": "company:edit",
+      "label": "Edit company profile",
+      "module": "company"
+    },
+    {
       "name": "expenses:reverse",
       "label": "Reverse posted expenses",
       "module": "expenses"
