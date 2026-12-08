@@ -19,6 +19,7 @@ const legacy: AppSettings = {
   taxId: "AF-TAX-001",
   allowSignup: false,
   updatedAt: "2026-12-08T10:00:00.000Z",
+  lastSyncTimestamp: "2026-12-08T09:30:00.000Z",
 };
 
 function stubLegacyToken() {
@@ -67,7 +68,7 @@ describe("legacy settings import client", () => {
         companyName: "ARIA KHAN",
         companyLogo: "/uploads/logo.png",
         allowSignup: false,
-        lastSyncTimestamp: null,
+        lastSyncTimestamp: legacy.lastSyncTimestamp ?? null,
       },
     });
     expect(preview.result.status).toBe("dry_run");
@@ -100,7 +101,7 @@ describe("legacy settings import client", () => {
           taxId: legacy.taxId,
           allowSignup: legacy.allowSignup,
           updatedAt: legacy.updatedAt,
-          lastSyncTimestamp: null,
+          lastSyncTimestamp: legacy.lastSyncTimestamp ?? null,
         },
       },
       result: {
@@ -153,7 +154,7 @@ describe("legacy settings import client", () => {
           taxId: legacy.taxId,
           allowSignup: legacy.allowSignup,
           updatedAt: legacy.updatedAt,
-          lastSyncTimestamp: null,
+          lastSyncTimestamp: legacy.lastSyncTimestamp ?? null,
         },
       },
       result: {
