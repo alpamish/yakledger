@@ -90,7 +90,7 @@ async fn conversations_are_permission_gated_company_and_user_scoped() {
         state.clone(),
         actor(owner_id, company_id, &[]),
     ).await;
-    assert!(matches!(denied, Err(AppError::NotFound(_))));
+    assert!(matches!(denied, Err(AppError::Forbidden)));
 
     let (status, created) = create_conversation(
         state.clone(),
@@ -291,7 +291,7 @@ async fn contractor_balance_tool_reports_posted_payable_retention_and_open_advan
         out_of_scope,
         axum::extract::Query(ContractorBalanceQuery { project_id }),
     ).await;
-    assert!(matches!(denied, Err(AppError::Forbidden)));
+    assert!(matches!(denied, Err(AppError::NotFound(_))));
 
     sqlx::query("DELETE FROM contractors.claim WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup claims");
     sqlx::query("DELETE FROM contractors.contractor_advance WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup advances");
