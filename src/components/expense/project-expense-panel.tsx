@@ -15,7 +15,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 
 function parseAmountMinor(value: string): number | null {
   const normalized = value.trim();
-  const match = /^(\\d{1,12})(?:\\.(\\d{1,2}))?$/.exec(normalized);
+  const match = /^(\d{1,12})(?:\.(\d{1,2}))?$/.exec(normalized);
   if (!match) return null;
   const whole = BigInt(match[1]);
   const fraction = BigInt((match[2] ?? "").padEnd(2, "0"));
