@@ -1713,6 +1713,60 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
                 assert_eq!(expense.budget_warnings[0].over_budget_minor, 50);
                 assert_eq!(expense.budget_warnings[0].projected_total_minor, 150);
 
+                // Verify the complete posting chain from the returned expense
+                // through its persisted document and both dimension-tagged GL
+                // lines, then reconcile those values to the variance report.
+                let journal_id = expense.journal_id.expect("posted expense has a journal");
+                let persisted = sqlx::query_as::<_, (String, i64, String, Option<Uuid>, Option<Uuid>, Option<Uuid>)>(
+                    r#"
+                    SELECT status, amount_minor, currency, project_id, cost_center_id, journal_id
+                    FROM expenses.expense
+                    WHERE company_id = $1 AND id = $2
+                    "#,
+                )
+                .bind(company_id)
+                .bind(expense.id)
+                .fetch_one(&pool)
+                .await
+                .expect("load persisted posted expense");
+                assert_eq!(persisted.0, "POSTED");
+                assert_eq!(persisted.1, 150);
+                assert_eq!(persisted.2, "AFN");
+                assert_eq!(persisted.3, Some(project_id));
+                assert_eq!(persisted.4, None);
+                assert_eq!(persisted.5, Some(journal_id));
+
+                let journal_dimensions = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64)>(
+                    r#"
+                    SELECT COUNT(*)::bigint,
+                           COALESCE(SUM(debit_minor), 0)::bigint,
+                           COALESCE(SUM(credit_minor), 0)::bigint,
+                           COUNT(*) FILTER (
+                               WHERE project_id = $2 AND cost_center_id IS NULL
+                           )::bigint,
+                           COUNT(*) FILTER (
+                               WHERE account_id = $3 AND debit_minor = 150 AND credit_minor = 0
+                           )::bigint,
+                           COUNT(*) FILTER (
+                               WHERE project_id IS DISTINCT FROM $2 OR cost_center_id IS NOT NULL
+                           )::bigint
+                    FROM accounting.journal_line
+                    WHERE journal_id = $1
+                    "#,
+                )
+                .bind(journal_id)
+                .bind(project_id)
+                .bind(account_id)
+                .fetch_one(&pool)
+                .await
+                .expect("aggregate expense journal lines");
+                assert_eq!(journal_dimensions.0, 2, "expense journal has exactly two lines");
+                assert_eq!(journal_dimensions.1, 150, "journal debits equal expense amount");
+                assert_eq!(journal_dimensions.2, 150, "journal credits equal expense amount");
+                assert_eq!(journal_dimensions.3, 2, "both journal lines carry the project and NULL cost center");
+                assert_eq!(journal_dimensions.4, 1, "expense account is debited exactly once");
+                assert_eq!(journal_dimensions.5, 0, "no journal line may lose or alter expense dimensions");
+
                 let mismatched_currency = expenses::create_expense(
                     State(state.clone()),
                     CurrentUser(auth.clone()),
