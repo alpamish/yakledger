@@ -1860,28 +1860,9 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
     .expect("count concurrent budget-controlled expenses");
     assert_eq!(concurrent_count, 1);
 
-    sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control audit");
-    sqlx::query("DELETE FROM accounting.journal_line WHERE journal_id IN (SELECT id FROM accounting.journal_entry WHERE company_id = $1)")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control journal lines");
-    sqlx::query("DELETE FROM accounting.journal_entry WHERE company_id = $1")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control journals");
-    sqlx::query("DELETE FROM expenses.expense WHERE company_id = $1")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control expenses");
-    sqlx::query("DELETE FROM projects.project_budget WHERE company_id = $1")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control budgets");
-    sqlx::query("DELETE FROM projects.project_member WHERE project_id IN (SELECT id FROM projects.project WHERE company_id = $1)")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control members");
-    sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control projects");
-    sqlx::query("DELETE FROM projects.cost_center WHERE id = $1")
-        .bind(cost_center_id).execute(&pool).await.expect("cleanup budget-control cost center");
-    sqlx::query("DELETE FROM accounting.account WHERE id = ANY($1)")
-        .bind(vec![account_id, other_account_id]).execute(&pool).await.expect("cleanup budget-control accounts");
-    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
-        .bind(actor_id).execute(&pool).await.expect("cleanup budget-control user");
-    sqlx::query("DELETE FROM core.sequence WHERE company_id = $1")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control sequences");
-    sqlx::query("DELETE FROM core.company WHERE id = $1")
-        .bind(company_id).execute(&pool).await.expect("cleanup budget-control company");
+    // Successful WARN/IGNORE and concurrent posts create immutable POSTED
+    // journals. The database intentionally rejects deleting their lines, so
+    // this fixture keeps its uniquely keyed company graph in the disposable
+    // integration-test database rather than bypassing accounting guards.
+
 }
