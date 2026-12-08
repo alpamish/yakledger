@@ -1300,22 +1300,24 @@ async fn project_budget_versions_are_serialized_and_approval_supersedes_previous
     versions.sort_unstable();
     assert_eq!(versions, vec![1, 2], "concurrent creates must receive unique sequential versions");
 
-    let first_approval = projects::approve_budget(
-        State(state.clone()),
-        CurrentUser(auth.clone()),
-        Path((project_id, first.budget.id)),
-    )
-    .await
-    .expect("approve first budget version");
+    // Two distinct drafts for the same project/period are approved at the
+    // same time. The project row lock must serialize the transitions so both
+    // requests succeed and exactly one version remains APPROVED.
+    let (first_approval, second_approval) = tokio::join!(
+        projects::approve_budget(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path((project_id, first.budget.id)),
+        ),
+        projects::approve_budget(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Path((project_id, second.budget.id)),
+        ),
+    );
+    let first_approval = first_approval.expect("concurrent approval of first version");
+    let second_approval = second_approval.expect("concurrent approval of second version");
     assert_eq!(first_approval.0.budget.status, "APPROVED");
-
-    let second_approval = projects::approve_budget(
-        State(state.clone()),
-        CurrentUser(auth.clone()),
-        Path((project_id, second.budget.id)),
-    )
-    .await
-    .expect("approve second budget version");
     assert_eq!(second_approval.0.budget.status, "APPROVED");
 
     let statuses: Vec<(i32, String)> = sqlx::query_as(
