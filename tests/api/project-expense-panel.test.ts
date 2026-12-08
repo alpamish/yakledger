@@ -64,7 +64,10 @@ function control(labelText: string, selector: string): HTMLInputElement | HTMLSe
 async function changeValue(element: HTMLInputElement | HTMLSelectElement, value: string) {
   await act(async () => {
     element.value = value;
-    element.dispatchEvent(new Event("change", { bubbles: true }));
+    element.dispatchEvent(new Event(
+      element instanceof HTMLInputElement ? "input" : "change",
+      { bubbles: true },
+    ));
   });
 }
 
@@ -78,6 +81,7 @@ async function submitForm() {
 }
 
 beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
   mocks.listProjects.mockResolvedValue([{
     id: "project-1",
