@@ -59,8 +59,11 @@ Implemented:
 - Company advisory transaction locking serializes project default assignment against cost-center update/archive.
 - Archive is blocked while a cost center is referenced by a project default or budget line.
 - DB-backed hierarchy, stale-version, reference-safety, and audit coverage.
+- Frontend management page at Finance → Cost Centers using the authenticated Rust BFF: parent-first hierarchy listing, create with optional server-generated code, group/leaf selection, edit with expected-version concurrency, ACTIVE/INACTIVE status, and confirmed soft archive.
+- Permission-gated actions for create/edit/archive; company-wide scope denial is surfaced for project-scoped users.
+- Frontend API contract tests cover list/create/update/archive, encoded IDs, expected-version payloads, and conflict/error preservation.
 
-Remaining: cost-center management UI and broader fiscal-dimension workflow integration.
+Remaining: current-head CI for the new UI and API contract suite; browser-level acceptance; full fiscal-dimension wiring into remaining workflows and project membership administration.
 
 ### 2.5 Project budgets, controls, and variance reporting
 
@@ -164,7 +167,7 @@ Phase 2 remains open until all of the following are true:
 
 1. Phase 2.5 CI is green, including migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage. Keep Phase 2.5 open only for integrated browser/API verification and any remaining UI acceptance checks.
 2. Continue Phase 2.1: connect the company profile/settings UI to Rust through the BFF without removing legacy logo upload or changing the legacy registration/authentication behavior. Preserve a compatibility boundary for `allowSignup`; the Rust API explicitly rejects writing it as an ordinary setting.
-3. Continue Phase 2.4: complete cost-center administration UI and fiscal-dimension wiring.
+3. Phase 2.4 management UI is implemented; verify current-head CI and browser/API acceptance, then continue remaining fiscal-dimension and project membership workflow integration.
 4. Continue legacy project-string profiling only after a protected read-only snapshot is available.
 
 Inventory 2.0 remains a separate workstream. YakAssist remains a separate project and is not part of this audit.
