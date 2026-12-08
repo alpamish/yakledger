@@ -392,6 +392,7 @@ export interface RustProjectOption {
   code: string;
   name: string;
   currency: string;
+  default_cost_center_id: string | null;
 }
 
 export interface RustAccountOption {
