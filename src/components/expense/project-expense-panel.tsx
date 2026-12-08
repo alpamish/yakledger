@@ -12,25 +12,7 @@ import {
   type RustProjectOption,
 } from "@/services/api";
 import { usePermissions } from "@/hooks/use-permissions";
-
-function parseAmountMinor(value: string): number | null {
-  const normalized = value.trim();
-  const match = /^(\d{1,12})(?:\.(\d{1,2}))?$/.exec(normalized);
-  if (!match) return null;
-  // The 12-digit whole-unit limit keeps integer arithmetic below MAX_SAFE_INTEGER.
-  const minor = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
-  if (!Number.isSafeInteger(minor) || minor <= 0) return null;
-  return minor;
-}
-
-function formatMinor(value: number, currency: string): string {
-  return new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value / 100);
-}
+import { formatProjectExpenseMinor, parseProjectExpenseAmountMinor } from "@/lib/project-expense-money";
 
 export function ProjectExpensePanel() {
   const { canCreate, hasPermission } = usePermissions();
@@ -105,7 +87,7 @@ export function ProjectExpensePanel() {
       setError("Select a project.");
       return;
     }
-    const amountMinor = parseAmountMinor(amount);
+    const amountMinor = parseProjectExpenseAmountMinor(amount);
     if (amountMinor === null) {
       setError("Enter a positive amount with no more than two decimal places.");
       return;
@@ -220,8 +202,8 @@ export function ProjectExpensePanel() {
           <h3 className="font-medium text-amber-700 dark:text-amber-300">Budget warning — expense posted</h3>
           {warnings.map((warning) => (
             <p key={warning.budget_id} className="mt-1 text-sm">
-              Budget v{warning.budget_version}: projected {formatMinor(warning.projected_total_minor, warning.currency)};
-              exceeds the {formatMinor(warning.budget_amount_minor, warning.currency)} limit by {formatMinor(warning.over_budget_minor, warning.currency)}.
+              Budget v{warning.budget_version}: projected {formatProjectExpenseMinor(warning.projected_total_minor, warning.currency)};
+              exceeds the {formatProjectExpenseMinor(warning.budget_amount_minor, warning.currency)} limit by {formatProjectExpenseMinor(warning.over_budget_minor, warning.currency)}.
             </p>
           ))}
         </div>
@@ -238,9 +220,9 @@ export function ProjectExpensePanel() {
                   <tr key={`${line.budget_id}:${line.account_id}:${line.cost_center_id ?? "none"}`} className="border-b last:border-0">
                     <td className="p-2">{line.period_start} – {line.period_end}</td>
                     <td className="p-2">{line.control_action}</td>
-                    <td className="p-2 text-right tabular-nums">{formatMinor(line.budget_amount_minor, line.currency)}</td>
-                    <td className="p-2 text-right tabular-nums">{formatMinor(line.actual_minor, line.currency)}</td>
-                    <td className="p-2 text-right tabular-nums">{formatMinor(line.remaining_minor, line.currency)}</td>
+                    <td className="p-2 text-right tabular-nums">{formatProjectExpenseMinor(line.budget_amount_minor, line.currency)}</td>
+                    <td className="p-2 text-right tabular-nums">{formatProjectExpenseMinor(line.actual_minor, line.currency)}</td>
+                    <td className="p-2 text-right tabular-nums">{formatProjectExpenseMinor(line.remaining_minor, line.currency)}</td>
                   </tr>
                 ))}
               </tbody>
