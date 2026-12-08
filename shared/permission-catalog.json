@@ -704,6 +704,16 @@
       "name": "projects:approve",
       "label": "Approve project budgets",
       "module": "projects"
+    },
+    {
+      "name": "projects:costCenters:edit",
+      "label": "Edit cost centers",
+      "module": "projects"
+    },
+    {
+      "name": "projects:costCenters:archive",
+      "label": "Archive cost centers",
+      "module": "projects"
     }
   ],
   "roles": [
@@ -726,7 +736,9 @@
   },
   "role_permissions": {
     "ADMIN": [
-      "*"
+      "*",
+      "projects:costCenters:edit",
+      "projects:costCenters:archive"
     ],
     "MANAGER": [
       "dashboard:view",
@@ -852,7 +864,9 @@
       "wallets:reverse",
       "wallets:adjust",
       "wallets:transfer",
-      "projects:approve"
+      "projects:approve",
+      "projects:costCenters:edit",
+      "projects:costCenters:archive"
     ],
     "USER": [
       "dashboard:view",
