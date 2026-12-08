@@ -27,6 +27,12 @@ describe("matchesRoutePrefix", () => {
 
 
 describe("isRustRoute", () => {
+  it("routes AI assistant conversation endpoints to Rust without matching lookalikes", () => {
+    expect(isRustRoute("/ai/conversations")).toBe(true);
+    expect(isRustRoute("/ai/conversations/conversation-id/messages")).toBe(true);
+    expect(isRustRoute("/ai-archive")).toBe(false);
+  });
+
   it("routes canonical contracts endpoints to Rust", () => {
     expect(isRustRoute("/contracts")).toBe(true);
     expect(isRustRoute("/contracts/contract-id")).toBe(true);
