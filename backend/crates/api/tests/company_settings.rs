@@ -147,7 +147,7 @@ async fn company_profile_and_settings_are_tenant_scoped_versioned_and_audited() 
         CurrentUser(auth.clone()),
         Json(company::PatchCompanySettings {
             settings: json!({ "phone": "+93-700-000-000" }),
-            expected_updated_at: Some(first_settings.updated_at),
+            expected_updated_at: Some(first_settings.updated_at.expect("settings update timestamp")),
         }),
     )
     .await
