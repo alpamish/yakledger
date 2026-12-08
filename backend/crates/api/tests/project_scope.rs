@@ -1739,6 +1739,84 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
         assert_eq!(variance[0].actual_minor, if action == "STOP" { 0 } else { 150 });
     }
 
+    // Concurrent STOP-controlled posts must serialize on the approved
+    // budget row. Exactly one may consume the available 200 minor units.
+    let concurrent_project = insert_project(&pool, company_id, "BUDGET-STOP-CONCURRENT").await;
+    sqlx::query(
+        "INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'MANAGER')",
+    )
+    .bind(concurrent_project)
+    .bind(actor_id)
+    .execute(&pool)
+    .await
+    .expect("assign concurrent budget manager");
+    let concurrent_auth = scoped_user(
+        company_id,
+        actor_id,
+        concurrent_project,
+        &["projects:view", "projects:budgets:create", "projects:approve", "expenses:create"],
+    );
+    let (_, Json(concurrent_draft)) = projects::create_budget(
+        State(state.clone()),
+        CurrentUser(concurrent_auth.clone()),
+        Path(concurrent_project),
+        Json(projects::CreateBudget {
+            period_start: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            period_end: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+            lines: vec![projects::BudgetLineRequest {
+                account_id,
+                cost_center_id: None,
+                amount_minor: 200,
+                control_action: Some("STOP".to_string()),
+            }],
+        }),
+    )
+    .await
+    .expect("create concurrent STOP budget");
+    projects::approve_budget(
+        State(state.clone()),
+        CurrentUser(concurrent_auth.clone()),
+        Path((concurrent_project, concurrent_draft.budget.id)),
+    )
+    .await
+    .expect("approve concurrent STOP budget");
+
+    let make_concurrent_expense = || {
+        expenses::create_expense(
+            State(state.clone()),
+            CurrentUser(concurrent_auth.clone()),
+            Json(expenses::CreateExpense {
+                expense_date: Some(expense_date),
+                account_code: None,
+                account_id: Some(account_id),
+                amount_minor: 150,
+                currency: Some("AFN".to_string()),
+                project_id: Some(concurrent_project),
+                cost_center_id: None,
+                payee_type: None,
+                payee_id: None,
+                description: "concurrent STOP budget test".to_string(),
+            }),
+        )
+    };
+    let (post_a, post_b) = tokio::join!(make_concurrent_expense(), make_concurrent_expense());
+    let results = [post_a, post_b];
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        results.iter().filter(|result| matches!(result, Err(AppError::Conflict(_)))).count(),
+        1,
+        "the second concurrent post must observe the first committed expense and STOP"
+    );
+    let concurrent_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM expenses.expense WHERE company_id = $1 AND project_id = $2 AND status = 'POSTED'",
+    )
+    .bind(company_id)
+    .bind(concurrent_project)
+    .fetch_one(&pool)
+    .await
+    .expect("count concurrent budget-controlled expenses");
+    assert_eq!(concurrent_count, 1);
+
     sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1")
         .bind(company_id).execute(&pool).await.expect("cleanup budget-control audit");
     sqlx::query("DELETE FROM accounting.journal_line WHERE journal_id IN (SELECT id FROM accounting.journal_entry WHERE company_id = $1)")
@@ -1753,8 +1831,10 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
         .bind(company_id).execute(&pool).await.expect("cleanup budget-control members");
     sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
         .bind(company_id).execute(&pool).await.expect("cleanup budget-control projects");
-    sqlx::query("DELETE FROM accounting.account WHERE id = $1")
-        .bind(account_id).execute(&pool).await.expect("cleanup budget-control account");
+    sqlx::query("DELETE FROM projects.cost_center WHERE id = $1")
+        .bind(cost_center_id).execute(&pool).await.expect("cleanup budget-control cost center");
+    sqlx::query("DELETE FROM accounting.account WHERE id = ANY($1)")
+        .bind(vec![account_id, other_account_id]).execute(&pool).await.expect("cleanup budget-control accounts");
     sqlx::query("DELETE FROM core.app_user WHERE id = $1")
         .bind(actor_id).execute(&pool).await.expect("cleanup budget-control user");
     sqlx::query("DELETE FROM core.sequence WHERE company_id = $1")
