@@ -24,8 +24,9 @@ export const REFRESH_COOKIE = "yl_rt";
 export const CSRF_COOKIE = "yl_csrf";
 export const LEGACY_TOKEN_COOKIE = "auth_token";
 
-const RUST_API_URL =
-  process.env.NEXT_PUBLIC_RUST_API_URL || "http://127.0.0.1:8080";
+const RUST_API_URL = (
+  process.env.NEXT_PUBLIC_RUST_API_URL || "http://127.0.0.1:8080"
+).replace(/\\/+$/, "");
 
 function positiveSeconds(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value || "", 10);
@@ -38,7 +39,10 @@ const LEGACY_MAX_AGE = 60 * 15; // 15 minutes legacy JWT (transition only)
 
 /** Base URL of the Rust YakhshiLedger API. */
 export function rustApiUrl(path: string): string {
-  return `${RUST_API_URL}${path}`;
+  const versionedBase = RUST_API_URL.endsWith("/api/v1")
+    ? RUST_API_URL
+    : `${RUST_API_URL}/api/v1`;
+  return `${versionedBase}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
 /**
