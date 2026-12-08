@@ -84,25 +84,21 @@ async fn company_profile_and_settings_are_tenant_scoped_versioned_and_audited() 
         .expect("get company profile");
     assert_eq!(initial.version, 1);
 
-    let (status, Json(updated)) = (
-        axum::http::StatusCode::OK,
-        company::update_company(
-            State(state.clone()),
-            CurrentUser(auth.clone()),
-            Json(company::UpdateCompany {
-                expected_version: 1,
-                name: "ARIA KHAN".to_string(),
-                legal_name: Some("Aria Khan Construction".to_string()),
-                tax_id: Some("TAX-001".to_string()),
-                base_currency: "afn".to_string(),
-                country_code: "af".to_string(),
-                timezone: "Asia/Kabul".to_string(),
-            }),
-        )
-        .await
-        .expect("update company profile"),
-    );
-    assert_eq!(status, axum::http::StatusCode::OK);
+    let Json(updated) = company::update_company(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Json(company::UpdateCompany {
+            expected_version: 1,
+            name: "ARIA KHAN".to_string(),
+            legal_name: Some("Aria Khan Construction".to_string()),
+            tax_id: Some("TAX-001".to_string()),
+            base_currency: "afn".to_string(),
+            country_code: "af".to_string(),
+            timezone: "Asia/Kabul".to_string(),
+        }),
+    )
+    .await
+    .expect("update company profile");
     assert_eq!(updated.name, "ARIA KHAN");
     assert_eq!(updated.base_currency, "AFN");
     assert_eq!(updated.country_code, "AF");
