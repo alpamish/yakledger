@@ -1,129 +1,167 @@
-# Phase 2 — Company, Projects, Permissions, and Legacy Project Mapping Audit
+# Phase 2 — Company, Projects, Permissions, Budgets, and Legacy Project Mapping Audit
 
 | Field | Value |
 |---|---|
-| Branch | phase1c/financial-data-integrity |
-| Audit refresh commit | 68396f3ffc8d67720b0b82050fe57a330bcc26bc |
-| Scope | Core company profile, project master, project membership, cost centers, budgets, fiscal dimensions, and migration from legacy project strings |
-| Safety | Source-only audit; no production data access or writes |
-| Status | Partial implementation exists; Phase 2 is not closed |
-| Verification | Rust validation workflow #485 passed (workspace check, isolated PostgreSQL migrations/tests, backup/restore); frontend validation last observed green on the preceding PR head and must be rerun against the current head before integrated closure |
+| Branch | `phase1c/financial-data-integrity` |
+| Scope | Company profile/settings, project master and membership, cost centers, project budgets and controls, fiscal dimensions, legacy project mapping |
+| Safety | Source and isolated CI only; no production imports, migrations, or data writes |
+| Status | **In progress — Phase 2 is not closed** |
+| Latest verification | Rust validation and frontend validation passed on earlier checkpoints; latest budget-control, variance-report, concurrent-approval, and immutability changes are awaiting CI on the current head |
 
 ## 1. Executive result
 
-Phase 2 is partially implemented in Rust/PostgreSQL, but it is not ready for project-management UI or legacy-data cutover.
+Phase 2 has progressed beyond the original audit. Company settings import, project/member management, cost-center lifecycle, budget versioning, approval, database immutability, expense budget controls, and a project budget variance endpoint now exist in the Rust/PostgreSQL codebase.
 
-Implemented foundations:
+This is still not a production cutover or Phase 2 closure. The Next.js project administration experience is not complete, legacy project strings have not been profiled against a protected database snapshot, and the latest budget-control work must pass full CI.
 
-- PostgreSQL core.company, core.company_setting, projects.project, projects.project_member, projects.cost_center, projects.project_budget, and projects.budget_line schemas exist.
-- Rust API exposes company profile read, project list/detail/create/update, project member list/upsert/remove, cost-center list/create, and project budget list/detail/create/approve.
-- Project member mutations require `projects:members:manage`, validate company membership, and write transactional audit events.
-- Project creation/update and budget creation/approval include transactional audit events; budget version allocation and approval serialize on the project row.
-- Project membership is loaded into the authenticated session and used as a project-scope boundary.
-- Company ownership is checked for project and cost-center dimensions in the Rust project API.
-- Rust route-level project-scope tests cover cross-company and out-of-scope financial records.
-- Fiscal-year and accounting-period schema/API exist in the accounting module.
+## 2. Implementation inventory
 
-Major gaps:
+### 2.1 Company profile and settings migration
 
-1. There is no API to add, update, or remove project members. The project_member table is therefore not manageable through the product; ordinary users cannot be assigned to projects through an authorized workflow.
-2. There is no Next.js project administration page, project selector, cost-center management UI, project-member UI, or budget UI. The repository has no Prisma Project model and no Next.js /api/projects CRUD route.
-3. core.company is populated through environment-driven bootstrap seeding, not migrated from legacy Prisma AppSettings. The company endpoint is read-only; company profile/settings update and a reviewed legacy import are absent.
-4. No migration.project_string_map, project-string extraction report, normalization/review queue, import/backfill script, or row-level mapping audit exists. Legacy project references remain free text.
-5. The canonical permission catalog has projects:view/create/edit, cost-center/budget permissions, and projects:approve, but no dedicated project-member management permission and no separate budget-view permission.
-6. Project and budget mutations do not consistently write core.audit_event records. Project creation/update and budget approval need transactional audit events.
+Implemented:
+- `GET/PUT /company` and `GET/PATCH /company/settings`.
+- Explicit legacy `AppSettings` dry-run/apply importer at `POST /company/settings/import`.
+- Mapping for company name, tax ID, logo, address, phone, email, website, and legacy `allowSignup` compatibility setting.
+- Source hash, immutable import receipt, conflict detection, expected-version/timestamp checks, explicit overwrite behavior, and transactional audit.
+- Migration `0033_legacy_app_settings_import.sql`.
+- DB-backed idempotency/conflict test and importer documentation in `docs/implementation/LEGACY_APP_SETTINGS_IMPORT.md`.
 
+Not done: no production import has been run. The importer must be exercised against an isolated copy of the actual legacy settings before any separately approved production import.
 
+### 2.2 Project master hardening
 
+Implemented:
+- Company-scoped project list/detail/create/update.
+- Same-company active manager validation, project code handling, currency validation, date validation, and explicit status-transition policy.
+- Active projects require a manager and active leaf default cost center.
+- Optimistic project versioning and transactional create/update audit events.
+- Project and financial route tests cover company boundaries, project scope, and unassigned records.
 
+Remaining: end-to-end project administration UI and broader lifecycle/close checklist.
 
-## 2. Current implementation inventory
+### 2.3 Project membership and permissions
 
-### 2.1 PostgreSQL schema
+Implemented:
+- `GET/PUT /projects/{id}/members` and `DELETE /projects/{id}/members/{user_id}`.
+- Dedicated `projects:members:manage` authorization, same-company active-user validation, role validation, transactional audit, and project-scope loading into authenticated sessions.
+- DB-backed membership CRUD and isolation tests.
 
-- 0001_core.sql creates core.company, core.company_setting, users, roles, permissions, audit events, and sequences.
-- 0002_projects.sql creates projects.project, projects.project_member, projects.cost_center, projects.project_budget, and projects.budget_line.
-- 0003_accounting.sql creates fiscal years, accounting periods, and journal-line project/cost-center dimensions.
-- The project schema is company-scoped, but several cross-company invariants are enforced only by application code rather than composite database foreign keys.
+Remaining: UI for assigning members and an explicit end-to-end session refresh/access-revocation test through the frontend.
 
-### 2.2 Rust API
+### 2.4 Cost centers and fiscal dimensions
 
-Registered routes:
+Implemented:
+- Cost-center list/create/detail/update/archive endpoints.
+- Hierarchy rules: parent must be same-company, active, and a group; cycles and self-parenting are rejected; groups with children cannot become leaves or be archived.
+- Optimistic version checks, soft archive, audit events, and dedicated edit/archive permissions (migration `0034_cost_center_management_permissions.sql`).
+- Project default cost centers must be same-company active leaves.
+- Company advisory transaction locking serializes project default assignment against cost-center update/archive.
+- Archive is blocked while a cost center is referenced by a project default or budget line.
+- DB-backed hierarchy, stale-version, reference-safety, and audit coverage.
 
-- GET /company
-- GET/POST /projects
-- GET/PATCH /projects/{id}
-- GET/POST /cost-centers
-- GET/POST /projects/{id}/budgets
-- GET /projects/{id}/budgets/{budget_id}
-- POST /projects/{id}/budgets/{budget_id}/approve
-- GET/POST /fiscal-years and GET /periods (accounting module)
+Remaining: cost-center management UI and broader fiscal-dimension workflow integration.
 
-Not present:
+### 2.5 Project budgets, controls, and variance reporting
 
-- Company profile update
-- Project member list/add/change-role/remove
-- Cost-center detail/update/archive
-- Budget revision/supersede/close
-- Project close workflow and close checklist
-- Project selector or project admin UI
+Implemented in source:
+- Draft budget creation with sequential project-scoped version allocation under a project row lock.
+- Approval serialized by the project row lock. A newly approved version supersedes the previously approved version for the same project and exact accounting period; superseded versions cannot be re-approved.
+- Transactional audit for creation, approval, and superseding.
+- Migration `0035_project_budget_immutability.sql` adds PostgreSQL guards for immutable budget identity/version/period, permitted status transitions, approved metadata, and draft-only budget-line mutation.
+- An immutability integration test attempts direct SQL changes to approved budget lines and period dates.
+- Concurrent budget approval coverage now approves two distinct drafts for the same project/period concurrently and verifies the final single-approved/single-superseded state.
+- Expense posting now checks approved budgets inside the same database transaction before inserting/posting the expense:
+  - Match dimensions are exact project, expense date within budget period, expense account, and exact nullable cost center. A null cost center is not a wildcard.
+  - Actual spend is the sum of `POSTED` expenses only; reversed expenses do not consume budget.
+  - Matching budget rows are locked in deterministic order before actuals are read, preventing concurrent posts from both consuming the same remaining STOP-controlled balance.
+  - `STOP`: reject an over-budget expense with a conflict; no expense or journal is persisted.
+  - `WARN`: allow posting and include structured warning details in the expense response.
+  - `IGNORE`: allow posting without a warning.
+- `GET /projects/{id}/budget-variance` reports each approved budget line's budget amount, posted actual, remaining amount, variance, period, account, cost center, and control action.
 
-### 2.3 Legacy SQLite/Prisma project references
+Verification state:
+- The previous Rust workflow passed, but its logs predate the new immutability test and reported 34 migrations. It is not evidence for migration 0035 or the new test.
+- The concurrent-approval test, immutable-budget test, STOP/WARN/IGNORE expense test, and budget-variance test have been added/updated. They remain **pending a successful CI run on the current branch head**.
+- WARN is currently returned as structured response data; callers must display it clearly. No frontend warning presentation is claimed complete.
 
-The current Prisma schema has no Project model. Project identity is represented by free-text fields, including:
+Policy boundary: budget controls apply to expenses that carry a project ID. Expenses without a project are not matched to project budgets. Exact nullable cost-center matching is intentional to avoid accidental wildcard aggregation.
 
-- EmployeeContract.project
-- EmployeePositionHistory.project
-- EmployeeProjectAssignment.project
-- PayrollLineProjectAllocation.project
-- ContractorContract.projectName
-- MachineryAssignment.projectName
-- AssetLog.project
-- Warehouse.projectName
-- StockTransaction.projectId (documented as free-form)
-- MachinerySupply.projectId
+### 2.6 Legacy project-string profiling and review
 
-AppSettings contains companyName, companyLogo, address, phone, email, website, taxId, and allowSignup. No verified importer maps this record into core.company/core.company_setting.
+Blocked pending a protected, read-only snapshot of the legacy SQLite database.
 
-The actual distinct values, duplicates, orphan references, and financial amounts by project cannot be established from source code alone. They require a read-only profile of a protected legacy database snapshot. Do not guess mappings or merge Dari/Arabic transliterations automatically.
+Required work:
+- Extract every distinct legacy project string and its frequency.
+- Profile linked financial rows and amounts.
+- Group only safe normalization candidates; do not automatically merge ambiguous Dari/Arabic spellings or transliterations.
+- Produce an operator review queue with source-row provenance and explicit decisions.
 
-## 3. Phase 2 implementation checkpoints
+No values or mappings should be inferred from source code alone.
 
-| Checkpoint | Scope | Required evidence |
+### 2.7 Project-ID backfill and dual-read boundary
+
+Blocked until 2.6 has been reviewed and finance-approved.
+
+Required work:
+- Add nullable project IDs while retaining raw legacy strings.
+- Perform resumable, idempotent batches.
+- Reconcile row counts and financial amounts exactly.
+- Keep unmapped rows explicitly unassigned; do not silently map them to demo or overhead projects.
+- Do not switch legacy writers until every competing writer is migrated.
+
+### 2.8 Next.js project experience
+
+Not complete. Rust APIs exist, but a usable Next.js project list/detail/create/edit experience, project selector, member administration, cost-center administration, budget workflow, and budget-warning presentation have not been verified end-to-end.
+
+Prisma remains operational until Rust parity is demonstrated. Do not remove Prisma or change the frontend stack as part of this checkpoint.
+
+### 2.9 Integrated validation and Phase 2 closure
+
+Pending:
+- Full Rust/PostgreSQL CI including all current migrations and the new budget-control integration tests.
+- Frontend CI on the same branch head.
+- Project/member/finance permission matrix and UI integration.
+- Protected legacy snapshot profiling, reviewed mappings, and financial reconciliation.
+- Explicit operational sign-off before any production cutover.
+
+## 3. Required budget-control behavior
+
+| Action | When projected posted spend exceeds the approved line | Expense result |
 |---|---|---|
-| 2.1 | Company profile and migration contract | Explicit AppSettings → core.company/core.company_setting mapping, dry-run/import tooling, idempotency tests |
-| 2.2 | Project master hardening | Same-company manager validation, code normalization, status transition rules, audit events, database invariants |
-| 2.3 | Project membership and permissions | Authorized member CRUD, role validation, company checks, session-scope refresh behavior, DB-backed isolation tests |
-| 2.4 | Cost centers and fiscal dimensions | Complete CRUD/status policy, project default relationships, company checks, admin workflows |
-| 2.5 | Project budgets | Concurrency-safe versioning, immutable approved versions, revision/supersede, audit, tests |
-| 2.6 | Legacy project-string profiling and review | Read-only extraction, normalized candidate groups, review queue, 100% reviewed status |
-| 2.7 | Project-ID backfill and dual-read boundary | Nullable IDs, raw-string retention, resumable idempotent batches, exact row/amount reconciliation |
-| 2.8 | Next.js project experience | Project list/detail/create/edit, project selector, membership and budget UI, BFF/API integration |
-| 2.9 | Integrated validation and Phase 2 closure | Rust/PostgreSQL CI, frontend CI, project access matrix, migration dry-run report, finance-approved mapping evidence |
+| `STOP` | Reject | Conflict; no expense or journal is committed |
+| `WARN` | Permit with warning | Posted expense response contains budget warning details |
+| `IGNORE` | Permit silently | Posted expense; no warning |
+
+Matching is by company, project, budget period containing the expense date, account, and exact nullable cost center. The budget report and posting control use the same matching definition. Only posted expenses count as actuals; reversed expenses are excluded.
 
 ## 4. Migration and safety rules
 
-- Keep legacy free-text fields until mapping is reviewed and every dependent workflow is migrated.
+- Keep legacy free-text project fields until every mapping is reviewed and dependent workflows are migrated.
+- Preserve raw source strings and source-row identity.
 - Never automatically merge ambiguous Dari/Arabic spellings or transliterations.
-- Preserve each raw source string and source row identity in the mapping audit.
-- Use nullable project_id columns first; do not add NOT NULL constraints until finance has reviewed every financial row.
-- Unmapped rows must remain explicitly UNASSIGNED and be reported with counts and amounts; do not silently attach them to a demo or overhead project.
-- Project IDs must always be company-owned; a project membership must never grant access across companies.
-- Do not switch legacy writes to Rust while a legacy writer remains active for the same business event.
-- Use isolated PostgreSQL and temporary SQLite fixtures for all tests. Never run import/backfill against the user's runtime or production database during this implementation phase.
+- Use nullable project IDs first; do not add NOT NULL constraints before finance review.
+- Keep unmapped rows explicitly unassigned and report counts and amounts.
+- Enforce company ownership for project, membership, cost-center, budget, and expense dimensions.
+- Keep all test writes in isolated PostgreSQL databases. Never run imports/backfills against a runtime or production database during implementation.
+- Do not merge PR #1 or alter `main`; keep the PR draft until all agreed checkpoints and review gates are complete.
 
 ## 5. Phase 2 exit gates
 
-Phase 2 is not closed until:
+Phase 2 remains open until all of the following are true:
 
-1. Company settings have a tested, idempotent import path from AppSettings.
-2. Every distinct legacy project string is extracted and reviewed; ambiguous mappings are approved by an operator.
-3. Every in-scope financial row is mapped to a valid company project or explicitly approved UNASSIGNED classification.
-4. Project membership is administrable through authenticated APIs and UI, with project-scope tests covering every project-linked route.
-5. Budget versions, approvals, revisions, and budget controls are concurrency-safe and auditable.
-6. Next.js project administration and selector workflows are usable end-to-end.
-7. Full Rust/PostgreSQL and frontend CI pass; no production cutover is performed without a separate approved window.
+1. Company settings importer is tested against a protected legacy snapshot and any production import is separately approved.
+2. Every distinct legacy project string and every in-scope financial row is reviewed and reconciled.
+3. Project/member/cost-center administration is usable through the frontend with the same access boundaries as the Rust APIs.
+4. Budget creation, approval, concurrent approval, immutability, STOP/WARN/IGNORE behavior, warning display, and variance reporting pass database-backed tests and integrated CI.
+5. Full Rust/PostgreSQL and frontend CI pass on the same current head.
+6. No production cutover occurs without a separate approved window.
 
-## 6. Initial implementation decision
+## 6. Next execution order
 
-Proceed with the requested sequence: complete 2.1 company profile/settings migration contract and safe dry-run/import tooling; then complete 2.4 cost-center CRUD, hierarchy/default relationships, company isolation, permissions, audit, and tests. Keep Inventory 2.0 separate. Prisma remains operational until Rust parity is demonstrated. Production data import and legacy project-string profiling remain blocked until a protected legacy snapshot is made available for read-only dry run and finance review.
+1. Get current-head Rust CI green, including migration 0035 and the new budget tests; fix any compile, migration, or test failures.
+2. Verify frontend CI against that same head.
+3. Review the budget-control edge cases (overlapping approved periods, exact cost-center matching, reversal handling, and concurrent STOP posts) and add any missing regression coverage.
+4. Complete the frontend budget variance and WARN presentation.
+5. Continue with legacy project-string profiling only after a protected read-only snapshot is available.
+
+Inventory 2.0 remains a separate workstream. YakAssist remains a separate project and is not part of this audit.
