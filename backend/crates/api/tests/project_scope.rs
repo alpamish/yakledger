@@ -1488,7 +1488,8 @@ async fn cost_center_management_enforces_hierarchy_versions_references_and_audit
 
     sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup cost-center audit");
     sqlx::query("DELETE FROM projects.project WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test project");
-    sqlx::query("UPDATE projects.cost_center SET parent_id = NULL WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("detach test cost-center hierarchy");\n    sqlx::query("DELETE FROM projects.cost_center WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test cost centers");
+    sqlx::query("UPDATE projects.cost_center SET parent_id = NULL WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("detach test cost-center hierarchy");
+    sqlx::query("DELETE FROM projects.cost_center WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup test cost centers");
     sqlx::query("DELETE FROM core.app_user WHERE id = $1").bind(actor_id).execute(&pool).await.expect("cleanup test user");
     sqlx::query("DELETE FROM core.company WHERE id = $1").bind(company_id).execute(&pool).await.expect("cleanup test company");
 }
