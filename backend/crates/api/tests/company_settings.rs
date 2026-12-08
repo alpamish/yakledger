@@ -323,6 +323,72 @@ async fn legacy_app_settings_import_is_dry_run_conflict_checked_and_idempotent()
         Err(AppError::Conflict(_))
     ), "conflicting values must require explicit overwrite confirmation");
 
+    assert!(matches!(
+        company::import_legacy_app_settings(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Json(company::ImportLegacyAppSettings {
+                source_key: "prisma-appsettings:default".to_string(),
+                mode: company::LegacyImportMode::Apply,
+                expected_company_version: 2,
+                expected_settings_updated_at: Some(settings_updated_at),
+                confirm_overwrite: true,
+                source: source.clone(),
+            }),
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ), "stale company versions must be rejected even when overwrite is confirmed");
+
+    let stale_settings_updated_at = settings_updated_at + chrono::Duration::seconds(1);
+    assert!(matches!(
+        company::import_legacy_app_settings(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Json(company::ImportLegacyAppSettings {
+                source_key: "prisma-appsettings:default".to_string(),
+                mode: company::LegacyImportMode::Apply,
+                expected_company_version: 1,
+                expected_settings_updated_at: Some(stale_settings_updated_at),
+                confirm_overwrite: true,
+                source: source.clone(),
+            }),
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ), "stale settings timestamps must be rejected even when overwrite is confirmed");
+
+    let unchanged_company_name: String =
+        sqlx::query_scalar("SELECT name FROM core.company WHERE id = $1")
+            .bind(company_id)
+            .fetch_one(&pool)
+            .await
+            .expect("verify stale imports did not change company");
+    let unchanged_settings: serde_json::Value =
+        sqlx::query_scalar("SELECT settings FROM core.company_setting WHERE company_id = $1")
+            .bind(company_id)
+            .fetch_one(&pool)
+            .await
+            .expect("verify stale imports did not change settings");
+    let receipt_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.legacy_import_receipt WHERE company_id = $1",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify stale imports did not create a receipt");
+    let import_audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.audit_event WHERE company_id = $1 AND action = 'LEGACY_APP_SETTINGS_IMPORTED'",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify stale imports did not create an audit event");
+    assert_eq!(unchanged_company_name, "Existing Company");
+    assert_eq!(unchanged_settings, json!({ "customPreference": "preserve-me" }));
+    assert_eq!(receipt_count, 0);
+    assert_eq!(import_audit_count, 0);
+
     let Json(applied) = company::import_legacy_app_settings(
         State(state.clone()),
         CurrentUser(auth.clone()),
