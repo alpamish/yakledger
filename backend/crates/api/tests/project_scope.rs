@@ -1829,7 +1829,7 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
 
         let Json(variance) = projects::project_budget_variance(
             State(state.clone()),
-            CurrentUser(auth),
+            CurrentUser(auth.clone()),
             Path(project_id),
         )
         .await
