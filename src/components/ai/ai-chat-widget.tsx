@@ -4,7 +4,7 @@ import * as React from 'react';
 import { Bot, Loader2, MessageCircle, Plus, Send, Sparkles } from 'lucide-react';
 import { useLocale } from 'next-intl';
 
-import { usePermissions } from '@/hooks/use-permissions';
+import { useExpenseStore } from '@/hooks/use-expense-store';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -49,7 +49,9 @@ async function assistantRequest<T>(path: string, init?: RequestInit): Promise<T>
 }
 
 export function AiChatWidget() {
-  const { hasPermission } = usePermissions();
+  const userPermissions = useExpenseStore((state) => state.userPermissions);
+  // AI access is explicit; do not inherit the UI hook's broad ADMIN shortcut.
+  const hasAiPermission = userPermissions['ai:chat'] === true || userPermissions['*'] === true;
   const locale = useLocale();
   const isDari = locale === 'fa' || locale === 'ps' || locale === 'prs';
   const [open, setOpen] = React.useState(false);
@@ -95,7 +97,7 @@ export function AiChatWidget() {
       };
 
   React.useEffect(() => {
-    if (!open || !hasPermission('ai:chat')) return;
+    if (!open || !hasAiPermission) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -112,7 +114,7 @@ export function AiChatWidget() {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [open, hasPermission, copy.loadError]);
+  }, [open, hasAiPermission, copy.loadError]);
 
   React.useEffect(() => {
     if (!open || !activeId) {
@@ -150,7 +152,7 @@ export function AiChatWidget() {
     }
   };
 
-  if (!hasPermission('ai:chat')) return null;
+  if (!hasAiPermission) return null;
 
   return (
     <>
