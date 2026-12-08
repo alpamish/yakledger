@@ -20,6 +20,7 @@ import {
   Droplets,
   Boxes,
   FolderTree,
+  FolderKanban,
 } from 'lucide-react';
 
 import {
