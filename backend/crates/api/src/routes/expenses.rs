@@ -134,6 +134,17 @@ async fn check_project_budget_controls(
         return Ok(Vec::new());
     };
 
+    // Match the lock order used by budget creation/approval: project first,
+    // then budget rows. FOR SHARE is compatible across expense posts but
+    // blocks concurrent budget approval/version changes until this post ends.
+    sqlx::query(
+        "SELECT id FROM projects.project WHERE company_id = $1 AND id = $2 FOR SHARE",
+    )
+    .bind(company_id)
+    .bind(project_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
     let locked_budgets = sqlx::query_as::<_, (Uuid, String)>(
         r#"
         SELECT b.id, p.currency
