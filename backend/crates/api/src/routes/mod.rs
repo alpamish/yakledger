@@ -52,7 +52,14 @@ pub fn router() -> Router<AppState> {
             put(auth::set_legacy_user_permission).delete(auth::clear_legacy_user_permission),
         )
         // Company
-        .route("/company", get(company::get_company))
+        .route(
+            "/company",
+            get(company::get_company).put(company::update_company),
+        )
+        .route(
+            "/company/settings",
+            get(company::get_company_settings).patch(company::patch_company_settings),
+        )
         // Projects and dimensions
         .route(
             "/projects",
