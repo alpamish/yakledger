@@ -268,6 +268,12 @@ async fn cleanup_finance_fixture(
         .execute(pool)
         .await
         .expect("delete test fiscal years");
+    // The seeded chart's company-level role defaults reference its accounts.
+    sqlx::query("DELETE FROM accounting.company_account_default WHERE company_id = ANY($1)")
+        .bind(company_ids.to_vec())
+        .execute(pool)
+        .await
+        .expect("delete test company account defaults");
     sqlx::query("DELETE FROM accounting.account WHERE company_id = ANY($1)")
         .bind(company_ids.to_vec())
         .execute(pool)
@@ -1610,6 +1616,15 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
     let account_id = insert_expense_account(&pool, company_id).await;
     let other_account_id = insert_expense_account(&pool, company_id).await;
     let cost_center_id = insert_cost_center(&pool, company_id).await;
+    // Expense posting resolves the EXPENSE_PAYABLE counterpart through the
+    // company's canonical chart-role defaults. Seed the real chart here,
+    // rather than bypassing journal posting or weakening the route assertion.
+    {
+        let mut conn = pool.acquire().await.expect("acquire chart seed connection");
+        yl_accounting::accounts::seed_chart(&mut conn, company_id)
+            .await
+            .expect("seed chart and account-role defaults");
+    }
     let state = AppState { pool: pool.clone(), config: Config::default() };
     // Expense journal posting requires an open accounting period. Keep the
     // controlled expense date inside the fixture period; the 2027 mismatch
