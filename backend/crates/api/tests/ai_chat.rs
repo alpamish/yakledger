@@ -42,6 +42,17 @@ async fn user(pool: &PgPool, company_id: Uuid) -> Uuid {
     .fetch_one(pool).await.expect("user")
 }
 
+async fn cleanup_companies(pool: &PgPool, company_ids: &[Uuid]) {
+    sqlx::query("DELETE FROM ai.message WHERE company_id = ANY($1)")
+        .bind(company_ids).execute(pool).await.expect("cleanup AI messages");
+    sqlx::query("DELETE FROM ai.conversation WHERE company_id = ANY($1)")
+        .bind(company_ids).execute(pool).await.expect("cleanup AI conversations");
+    sqlx::query("DELETE FROM core.app_user WHERE company_id = ANY($1)")
+        .bind(company_ids).execute(pool).await.expect("cleanup users");
+    sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
+        .bind(company_ids).execute(pool).await.expect("cleanup companies");
+}
+
 fn actor(user_id: Uuid, company_id: Uuid, permissions: &[&str]) -> CurrentUser {
     CurrentUser(AuthUser {
         user_id,
@@ -143,9 +154,7 @@ async fn conversations_are_permission_gated_company_and_user_scoped() {
     ).await.expect("list after delete");
     assert!(after_delete.0.is_empty());
 
-    sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
-        .bind(vec![company_id, other_company_id])
-        .execute(&pool).await.expect("cleanup companies");
+    cleanup_companies(&pool, &[company_id, other_company_id]).await;
 }
 
 #[tokio::test]
@@ -177,6 +186,5 @@ async fn assistant_data_tools_require_ai_and_module_permissions() {
     ).await;
     assert!(matches!(no_project_permission, Err(AppError::Forbidden)));
 
-    sqlx::query("DELETE FROM core.company WHERE id = $1")
-        .bind(company_id).execute(&pool).await.expect("cleanup company");
+    cleanup_companies(&pool, &[company_id]).await;
 }
