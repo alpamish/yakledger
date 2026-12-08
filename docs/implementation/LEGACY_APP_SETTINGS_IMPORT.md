@@ -51,6 +51,17 @@ Example preview request:
 
 The import updates the company profile and settings in one PostgreSQL transaction, records an immutable receipt, and appends an audit event. Stale company/settings versions are rejected. No production import is run automatically by this code.
 
+## Settings-page migration workflow
+
+The Settings page now exposes a permission-gated migration panel to users who have both `company:edit` and `settings:edit`:
+
+1. **Preview migration** reads the current legacy Prisma `AppSettings` row and current Rust company/settings versions, then calls the Rust importer in `dry_run` mode.
+2. The panel displays the source hash, current Rust versions, and each conflicting field. Preview performs no writes.
+3. **Apply import** is a separate explicit action. Before sending it, the client re-reads the legacy source and refuses to apply if its values changed after preview. The Rust endpoint independently checks the expected company version and settings timestamp.
+4. A successful import reports `applied`; an identical repeat is idempotently reported as `already_applied`.
+
+The panel does not automatically import on page load, save, or login. It does not change the active legacy settings read/write path, upload logos, or switch report consumers. A production import still requires a separately reviewed operator action.
+
 ## Cutover boundary
 
 The Prisma `AppSettings` model and Next.js settings route remain operational. Do not switch reads/writes or remove Prisma until the imported data has been checked against the legacy row and Rust settings parity is separately verified.
