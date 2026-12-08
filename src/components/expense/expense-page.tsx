@@ -18,6 +18,7 @@ import { Plus, Receipt } from 'lucide-react';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useExpenses } from '@/hooks/use-expense-query';
 import { useLiveRefresh } from '@/hooks/use-live-refresh';
+import { ProjectExpensePanel } from '@/components/expense/project-expense-panel';
 
 export function ExpensePage() {
   const { canView, canCreate, canEdit, canDelete, canApprove } = usePermissions();
@@ -164,6 +165,9 @@ export function ExpensePage() {
           </div>
         )}
       </div>
+
+      {/* Rust-backed project expense posting; legacy Prisma entry remains separate. */}
+      <ProjectExpensePanel />
 
       {/* Table Card */}
       <Card>
