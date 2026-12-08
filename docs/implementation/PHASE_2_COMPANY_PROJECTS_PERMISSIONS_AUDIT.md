@@ -6,7 +6,7 @@
 | Scope | Company profile/settings, project master and membership, cost centers, project budgets and controls, fiscal dimensions, legacy project mapping |
 | Safety | Source and isolated CI only; no production imports, migrations, or data writes |
 | Status | **In progress — Phase 2 is not closed** |
-| Latest verification | Rust validation and frontend validation passed on earlier checkpoints; latest budget-control, variance-report, concurrent-approval, and immutability changes are awaiting CI on the current head |
+| Latest verification | Rust/PostgreSQL and frontend CI passed on `b7c623c4164ecea770c7ff880ba5cc0826c7483f`; budget reversal regression, all workspace tests, migrations, frontend typechecks/Vitest, and backup/restore drill are green |
 
 ## 1. Executive result
 
@@ -83,9 +83,9 @@ Implemented in source:
 
 Verification state:
 - The previous Rust workflow passed, but its logs predate the new immutability test and reported 34 migrations. It is not evidence for migration 0035 or the new test.
-- The concurrent-approval test, immutable-budget test, STOP/WARN/IGNORE expense test, exact period/account/cost-center matching test, currency consistency test, concurrent STOP-post test, and budget-variance test have been added/updated. They remain **pending a successful CI run on the current branch head**.
+- The concurrent-approval test, immutable-budget test, STOP/WARN/IGNORE expense test, exact period/account/cost-center matching test, currency consistency test, concurrent STOP-post test, and budget-variance test passed the Rust/PostgreSQL workflow on commit `b7c623c4164ecea770c7ff880ba5cc0826c7483f`. The reversal regression also passed: the expense and original journal are marked `REVERSED`, and the budget variance returns actual spend to zero.
 - Detailed behavior and API warning/report fields are documented in `docs/implementation/PROJECT_BUDGET_CONTROLS.md`.
-- A separate Rust-backed project-expense panel is now integrated into the Expenses page. It selects Rust projects/accounts, posts integer minor-unit amounts through the BFF, displays structured WARN details after successful posting, surfaces STOP/API rejections, and refreshes the approved-budget variance view. The legacy Prisma expense form remains operational and unchanged. This initial UI integration is awaiting CI and end-to-end verification.
+- A separate Rust-backed project-expense panel is now integrated into the Expenses page. It selects Rust projects/accounts, posts integer minor-unit amounts through the BFF, displays structured WARN details after successful posting, surfaces STOP/API rejections, and refreshes the approved-budget variance view. The legacy Prisma expense form remains operational and unchanged. This initial UI integration passed frontend typecheck and Vitest CI; end-to-end browser/API verification remains outstanding.
 
 Policy boundary: budget controls apply to expenses that carry a project ID. Expenses without a project are not matched to project budgets. Exact nullable cost-center matching is intentional to avoid accidental wildcard aggregation.
 
@@ -121,8 +121,8 @@ Prisma remains operational until Rust parity is demonstrated. Do not remove Pris
 ### 2.9 Integrated validation and Phase 2 closure
 
 Pending:
-- Full Rust/PostgreSQL CI including all current migrations and the new budget-control integration tests.
-- Frontend CI on the same branch head.
+- Full Rust/PostgreSQL CI including all current migrations and the budget-control integration tests — passed on `b7c623c`.
+- Frontend CI on the same branch head — passed on `b7c623c`.
 - Project/member/finance permission matrix and UI integration.
 - Protected legacy snapshot profiling, reviewed mappings, and financial reconciliation.
 - Explicit operational sign-off before any production cutover.
@@ -161,10 +161,9 @@ Phase 2 remains open until all of the following are true:
 
 ## 6. Next execution order
 
-1. Get current-head Rust CI green, including migration 0035 and the new budget tests; fix any compile, migration, or test failures.
-2. Verify frontend CI against that same head.
-3. Review the budget-control edge cases (overlapping approved periods, exact cost-center matching, reversal handling, and concurrent STOP posts) and add any missing regression coverage.
-4. Verify the new Rust-backed project-expense panel with frontend/API integration coverage; harden account selection and error-state handling as needed.
-5. Continue with legacy project-string profiling only after a protected read-only snapshot is available.
+1. Phase 2.5 CI is green, including migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage. Keep Phase 2.5 open only for integrated browser/API verification and any remaining UI acceptance checks.
+2. Continue Phase 2.1: connect the company profile/settings UI to Rust through the BFF without removing legacy logo upload or changing the legacy registration/authentication behavior. Preserve a compatibility boundary for `allowSignup`; the Rust API explicitly rejects writing it as an ordinary setting.
+3. Continue Phase 2.4: complete cost-center administration UI and fiscal-dimension wiring.
+4. Continue legacy project-string profiling only after a protected read-only snapshot is available.
 
 Inventory 2.0 remains a separate workstream. YakAssist remains a separate project and is not part of this audit.
