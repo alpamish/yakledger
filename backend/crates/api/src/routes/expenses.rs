@@ -21,6 +21,7 @@ use crate::routes::journals::ReverseJournal;
 #[derive(Debug, Clone, Serialize)]
 pub struct BudgetControlWarning {
     pub budget_id: Uuid,
+    pub currency: String,
     pub budget_version: i32,
     pub budget_amount_minor: i64,
     pub actual_before_minor: i64,
@@ -210,12 +211,13 @@ async fn check_project_budget_controls(
         match control.control_action.as_str() {
             "STOP" => {
                 return Err(AppError::Conflict(format!(
-                    "budget STOP: project {project_id}, budget version {}, account {account_id} would exceed its limit by {} minor units",
+                    "budget STOP: project {project_id}, budget version {}, account {account_id} would exceed its {expense_currency} limit by {} minor units",
                     control.version_no, over_budget
                 )));
             }
             "WARN" => warnings.push(BudgetControlWarning {
                 budget_id: control.budget_id,
+                currency: expense_currency.to_string(),
                 budget_version: control.version_no,
                 budget_amount_minor: control.budget_amount_minor,
                 actual_before_minor: control.actual_before_minor,
