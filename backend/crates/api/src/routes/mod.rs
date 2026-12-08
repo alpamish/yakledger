@@ -92,6 +92,10 @@ pub fn router() -> Router<AppState> {
             get(projects::list_budgets).post(projects::create_budget),
         )
         .route(
+            "/projects/{id}/budget-variance",
+            get(projects::project_budget_variance),
+        )
+        .route(
             "/projects/{id}/budgets/{budget_id}",
             get(projects::get_budget),
         )
