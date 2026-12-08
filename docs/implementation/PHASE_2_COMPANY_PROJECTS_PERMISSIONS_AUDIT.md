@@ -21,12 +21,13 @@ This is still not a production cutover or Phase 2 closure. The Next.js project a
 Implemented:
 - `GET/PUT /company` and `GET/PATCH /company/settings`.
 - Explicit legacy `AppSettings` dry-run/apply importer at `POST /company/settings/import`.
+- Settings-page migration panel, permission-gated on both `company:edit` and `settings:edit`, with a read-only preview, conflict list, explicit apply action, fresh legacy-source re-read before apply, and server-side optimistic-version checks.
 - Mapping for company name, tax ID, logo, address, phone, email, website, and legacy `allowSignup` compatibility setting.
 - Source hash, immutable import receipt, conflict detection, expected-version/timestamp checks, explicit overwrite behavior, and transactional audit.
 - Migration `0033_legacy_app_settings_import.sql`.
 - DB-backed idempotency/conflict test and importer documentation in `docs/implementation/LEGACY_APP_SETTINGS_IMPORT.md`.
 
-Not done: no production import has been run. The importer must be exercised against an isolated copy of the actual legacy settings before any separately approved production import.
+Not done: no production import has been run. The panel and importer require frontend CI and an isolated-copy end-to-end rehearsal; production apply remains a separately reviewed operator action.
 
 ### 2.2 Project master hardening
 
