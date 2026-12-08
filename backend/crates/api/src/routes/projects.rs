@@ -748,7 +748,15 @@ pub async fn create_cost_center(
     }
 
     let mut tx = state.pool.begin().await?;
-    require_cost_center_in_company(&mut tx, user.0.company_id, payload.parent_id).await?;
+    if let Some(parent_id) = payload.parent_id {
+        let parent = sqlx::query_as::<_, (bool, String)>(
+            "SELECT is_group, status FROM projects.cost_center WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        ).bind(user.0.company_id).bind(parent_id).fetch_optional(&mut *tx).await?
+            .ok_or_else(|| AppError::NotFound(format!("parent cost center {parent_id}")))?;
+        if !parent.0 || parent.1 != "ACTIVE" {
+            return Err(AppError::Validation("parent cost center must be an active group".to_string()));
+        }
+    }
     let code = match payload.code.filter(|c| !c.trim().is_empty()) {
         Some(code) => code,
         None => {
@@ -771,8 +779,115 @@ pub async fn create_cost_center(
     .bind(payload.is_group)
     .fetch_one(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO core.audit_event (company_id, actor_id, action, entity_type, entity_id, after) VALUES ($1, $2, 'COST_CENTER_CREATED', 'COST_CENTER', $3, jsonb_build_object('code', $4::text, 'name', $5::text, 'parent_id', to_jsonb($6::uuid), 'is_group', $7::boolean))",
+    ).bind(user.0.company_id).bind(user.0.user_id).bind(row.id).bind(&row.code).bind(&row.name).bind(row.parent_id).bind(row.is_group).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateCostCenter {
+    pub expected_version: i32,
+    pub name: String,
+    pub parent_id: Option<Uuid>,
+    pub is_group: bool,
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ArchiveCostCenter {
+    pub expected_version: i32,
+}
+
+pub async fn get_cost_center(
+    State(state): State<AppState>, user: CurrentUser, Path(id): Path<Uuid>,
+) -> AppResult<Json<CostCenter>> {
+    require(&user.0, "projects:view")?;
+    require_company_wide_project_scope(&user.0)?;
+    let row = sqlx::query_as::<_, CostCenter>(
+        "SELECT id, company_id, parent_id, code, name, is_group, status, created_at, updated_at, version FROM projects.cost_center WHERE company_id = $1 AND id = $2",
+    ).bind(user.0.company_id).bind(id).fetch_optional(&state.pool).await?
+        .ok_or_else(|| AppError::NotFound(format!("cost center {id}")))?;
+    Ok(Json(row))
+}
+
+pub async fn update_cost_center(
+    State(state): State<AppState>, user: CurrentUser, Path(id): Path<Uuid>, Json(payload): Json<UpdateCostCenter>,
+) -> AppResult<Json<CostCenter>> {
+    require(&user.0, "projects:costCenters:edit")?;
+    require_company_wide_project_scope(&user.0)?;
+    if payload.name.trim().is_empty() { return Err(AppError::Validation("name is required".to_string())); }
+    if !matches!(payload.status.as_str(), "ACTIVE" | "INACTIVE") {
+        return Err(AppError::Validation("status must be ACTIVE or INACTIVE; use archive endpoint to archive".to_string()));
+    }
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))").bind(user.0.company_id).execute(&mut *tx).await?;
+    let current = sqlx::query_as::<_, CostCenter>(
+        "SELECT id, company_id, parent_id, code, name, is_group, status, created_at, updated_at, version FROM projects.cost_center WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    ).bind(user.0.company_id).bind(id).fetch_optional(&mut *tx).await?
+        .ok_or_else(|| AppError::NotFound(format!("cost center {id}")))?;
+    if current.version != payload.expected_version {
+        return Err(AppError::Conflict(format!("stale cost center version: expected {}, current {}", payload.expected_version, current.version)));
+    }
+    if let Some(parent_id) = payload.parent_id {
+        let parent = sqlx::query_as::<_, (bool, String)>(
+            "SELECT is_group, status FROM projects.cost_center WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        ).bind(user.0.company_id).bind(parent_id).fetch_optional(&mut *tx).await?
+            .ok_or_else(|| AppError::NotFound(format!("parent cost center {parent_id}")))?;
+        if !parent.0 || parent.1 != "ACTIVE" { return Err(AppError::Validation("parent cost center must be an active group".to_string())); }
+        let cycle: bool = sqlx::query_scalar(
+            "WITH RECURSIVE descendants(id) AS (SELECT id FROM projects.cost_center WHERE company_id = $1 AND id = $2 UNION ALL SELECT c.id FROM projects.cost_center c JOIN descendants d ON c.parent_id = d.id WHERE c.company_id = $1) SELECT EXISTS(SELECT 1 FROM descendants WHERE id = $3)",
+        ).bind(user.0.company_id).bind(id).bind(parent_id).fetch_one(&mut *tx).await?;
+        if cycle { return Err(AppError::Validation("cost center hierarchy cannot contain cycles".to_string())); }
+    }
+    if !payload.is_group {
+        let has_children: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects.cost_center WHERE company_id = $1 AND parent_id = $2)")
+            .bind(user.0.company_id).bind(id).fetch_one(&mut *tx).await?;
+        if has_children { return Err(AppError::Conflict("a cost center with children must remain a group".to_string())); }
+    }
+    if payload.status != "ACTIVE" {
+        let used_as_default: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects.project WHERE company_id = $1 AND default_cost_center_id = $2 AND status = 'ACTIVE')")
+            .bind(user.0.company_id).bind(id).fetch_one(&mut *tx).await?;
+        if used_as_default { return Err(AppError::Conflict("reassign active project default cost centers before deactivating this cost center".to_string())); }
+    }
+    let updated = sqlx::query_as::<_, CostCenter>(
+        "UPDATE projects.cost_center SET name = $3, parent_id = $4, is_group = $5, status = $6, updated_at = now(), version = version + 1 WHERE company_id = $1 AND id = $2 RETURNING id, company_id, parent_id, code, name, is_group, status, created_at, updated_at, version",
+    ).bind(user.0.company_id).bind(id).bind(payload.name.trim()).bind(payload.parent_id).bind(payload.is_group).bind(&payload.status).fetch_one(&mut *tx).await?;
+    sqlx::query("INSERT INTO core.audit_event (company_id, actor_id, action, entity_type, entity_id, before, after) VALUES ($1, $2, 'COST_CENTER_UPDATED', 'COST_CENTER', $3, to_jsonb($4::text), jsonb_build_object('name', $5::text, 'parent_id', to_jsonb($6::uuid), 'is_group', $7::boolean, 'status', $8::text, 'version', $9::integer))")
+        .bind(user.0.company_id).bind(user.0.user_id).bind(id).bind(format!("{}|{}|{}|{}",current.name,current.parent_id.map(|v|v.to_string()).unwrap_or_default(),current.is_group,current.status)).bind(&updated.name).bind(updated.parent_id).bind(updated.is_group).bind(&updated.status).bind(updated.version).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(updated))
+}
+
+pub async fn archive_cost_center(
+    State(state): State<AppState>, user: CurrentUser, Path(id): Path<Uuid>, Json(payload): Json<ArchiveCostCenter>,
+) -> AppResult<StatusCode> {
+    require(&user.0, "projects:costCenters:archive")?;
+    require_company_wide_project_scope(&user.0)?;
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))").bind(user.0.company_id).execute(&mut *tx).await?;
+    let current = sqlx::query_as::<_, CostCenter>(
+        "SELECT id, company_id, parent_id, code, name, is_group, status, created_at, updated_at, version FROM projects.cost_center WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    ).bind(user.0.company_id).bind(id).fetch_optional(&mut *tx).await?
+        .ok_or_else(|| AppError::NotFound(format!("cost center {id}")))?;
+    if current.version != payload.expected_version {
+        return Err(AppError::Conflict(format!("stale cost center version: expected {}, current {}", payload.expected_version, current.version)));
+    }
+    if current.status == "ARCHIVED" { return Err(AppError::Conflict("cost center is already archived".to_string())); }
+    let has_children: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects.cost_center WHERE company_id = $1 AND parent_id = $2 AND status <> 'ARCHIVED')")
+        .bind(user.0.company_id).bind(id).fetch_one(&mut *tx).await?;
+    let referenced: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM projects.project WHERE company_id = $1 AND default_cost_center_id = $2) OR EXISTS(SELECT 1 FROM projects.budget_line bl JOIN projects.project_budget b ON b.id = bl.budget_id WHERE b.company_id = $1 AND bl.cost_center_id = $2)",
+    ).bind(user.0.company_id).bind(id).fetch_one(&mut *tx).await?;
+    if has_children { return Err(AppError::Conflict("archive or reassign child cost centers first".to_string())); }
+    if referenced { return Err(AppError::Conflict("reassign project defaults and budget lines before archiving this cost center".to_string())); }
+    sqlx::query("UPDATE projects.cost_center SET status = 'ARCHIVED', updated_at = now(), version = version + 1 WHERE company_id = $1 AND id = $2")
+        .bind(user.0.company_id).bind(id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO core.audit_event (company_id, actor_id, action, entity_type, entity_id, before, after) VALUES ($1, $2, 'COST_CENTER_ARCHIVED', 'COST_CENTER', $3, jsonb_build_object('status', $4::text, 'version', $5::integer), jsonb_build_object('status', 'ARCHIVED', 'version', $6::integer))")
+        .bind(user.0.company_id).bind(user.0.user_id).bind(id).bind(&current.status).bind(current.version).bind(current.version + 1).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ── Budgets ─────────────────────────────────────────────────────────────
