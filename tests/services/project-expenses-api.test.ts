@@ -22,7 +22,7 @@ describe("Rust project expense API client", () => {
       amount_minor: 125050,
       currency: "AFN",
       project_id: "project-1",
-      cost_center_id: null,
+      cost_center_id: "center-1",
       description: "Project fuel",
       status: "POSTED",
       budget_warnings: [{
