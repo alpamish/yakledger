@@ -48,30 +48,36 @@ DECLARE
     v_budget_id UUID;
     v_status TEXT;
 BEGIN
-    IF TG_OP = 'DELETE' THEN
-        v_budget_id := OLD.budget_id;
-    ELSE
-        v_budget_id := NEW.budget_id;
+    IF TG_OP <> 'INSERT' THEN
+        SELECT status INTO v_status
+        FROM projects.project_budget
+        WHERE id = OLD.budget_id
+        FOR UPDATE;
+
+        -- Permit cascading cleanup after the parent budget row has been removed.
+        IF NOT FOUND AND TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+        IF NOT FOUND OR v_status <> 'DRAFT' THEN
+            RAISE EXCEPTION 'budget lines can only be changed while the budget is DRAFT'
+                USING ERRCODE = 'check_violation';
+        END IF;
     END IF;
 
-    SELECT status INTO v_status
-    FROM projects.project_budget
-    WHERE id = v_budget_id
-    FOR UPDATE;
+    IF TG_OP <> 'DELETE' THEN
+        SELECT status INTO v_status
+        FROM projects.project_budget
+        WHERE id = NEW.budget_id
+        FOR UPDATE;
 
-    -- Permit cascading cleanup after the parent budget row has been removed.
-    IF NOT FOUND AND TG_OP = 'DELETE' THEN
-        RETURN OLD;
-    END IF;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'budget line parent budget does not exist'
-            USING ERRCODE = 'foreign_key_violation';
-    END IF;
-
-    IF v_status <> 'DRAFT' THEN
-        RAISE EXCEPTION 'budget lines can only be changed while the budget is DRAFT'
-            USING ERRCODE = 'check_violation';
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'budget line parent budget does not exist'
+                USING ERRCODE = 'foreign_key_violation';
+        END IF;
+        IF v_status <> 'DRAFT' THEN
+            RAISE EXCEPTION 'budget lines can only be changed while the budget is DRAFT'
+                USING ERRCODE = 'check_violation';
+        END IF;
     END IF;
 
     IF TG_OP = 'DELETE' THEN
