@@ -59,7 +59,7 @@ Clients should display `budget_warnings` prominently after a successful expense 
 
 ## Concurrency and atomicity
 
-Before reading actual spend, the expense transaction locks every matching approved budget row in deterministic ID order. This serializes concurrent posts consuming the same budget. The actuals query runs after lock acquisition, so a waiting transaction observes the expense committed by the preceding transaction.
+Before reading actual spend, the expense transaction first takes a shared lock on the project row, then locks every matching approved budget row in deterministic ID order. The project lock is compatible with other expense posts but blocks concurrent budget creation/approval, using the same project-before-budget lock order as those workflows. Budget-row locks serialize concurrent posts consuming the same budget. The actuals query runs after lock acquisition, so a waiting transaction observes the expense committed by the preceding transaction and cannot miss a newly approved version.
 
 The budget check happens before the expense document and journal are inserted. A STOP decision therefore leaves no partial document, journal, sequence allocation, or ledger effect; the transaction rolls back as a whole.
 
