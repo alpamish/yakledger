@@ -1548,12 +1548,25 @@ async fn approved_project_budget_and_lines_are_immutable_in_postgres() {
     .expect("find budget line");
 
     projects::approve_budget(
-        State(state),
-        CurrentUser(auth),
+        State(state.clone()),
+        CurrentUser(auth.clone()),
         Path((project_id, created.budget.id)),
     )
     .await
     .expect("approve budget");
+
+    let Json(variance) = projects::project_budget_variance(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path(project_id),
+    )
+    .await
+    .expect("read approved budget variance");
+    assert_eq!(variance.len(), 1);
+    assert_eq!(variance[0].budget_amount_minor, 750_000);
+    assert_eq!(variance[0].actual_minor, 0);
+    assert_eq!(variance[0].remaining_minor, 750_000);
+    assert_eq!(variance[0].variance_minor, -750_000);
 
     let line_update = sqlx::query(
         "UPDATE projects.budget_line SET amount_minor = amount_minor + 1 WHERE id = $1",
