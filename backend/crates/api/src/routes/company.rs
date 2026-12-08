@@ -497,8 +497,11 @@ pub async fn import_legacy_app_settings(
         SET settings = (settings || $2::jsonb)
               || jsonb_build_object(
                     'legacyCompatibility',
-                    COALESCE(settings->'legacyCompatibility', '{}'::jsonb)
-                      || jsonb_build_object('allowSignup', $3::boolean)
+                    (CASE
+                        WHEN jsonb_typeof(settings->'legacyCompatibility') = 'object'
+                        THEN settings->'legacyCompatibility'
+                        ELSE '{}'::jsonb
+                      END) || jsonb_build_object('allowSignup', $3::boolean)
                  ),
             updated_at = now()
         WHERE company_id = $1
