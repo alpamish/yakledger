@@ -105,7 +105,9 @@ export const legacySettingsImportApi = {
     const company = await readJson<RustCompany>(companyResponse);
     const companySettings = await readJson<RustCompanySettings>(settingsResponse);
     const request: LegacySettingsImportRequest = {
-      sourceKey: "prisma-appsettings:default",
+      sourceKey: legacy.updatedAt
+        ? `prisma-appsettings:default:${legacy.updatedAt}`
+        : "prisma-appsettings:default",
       mode: "dry_run",
       expectedCompanyVersion: company.version,
       expectedSettingsUpdatedAt: companySettings.updated_at,
