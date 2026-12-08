@@ -91,6 +91,7 @@ pub struct BudgetVarianceLine {
     pub version_no: i32,
     pub period_start: NaiveDate,
     pub period_end: NaiveDate,
+    pub currency: String,
     pub account_id: Uuid,
     pub cost_center_id: Option<Uuid>,
     pub control_action: String,
@@ -1004,6 +1005,7 @@ pub async fn project_budget_variance(
                b.version_no,
                b.period_start,
                b.period_end,
+               p.currency,
                bl.account_id,
                bl.cost_center_id,
                bl.control_action,
@@ -1040,6 +1042,7 @@ pub async fn project_budget_variance(
                ), 0) - bl.amount_minor)::bigint AS variance_minor
         FROM projects.project_budget b
         JOIN projects.budget_line bl ON bl.budget_id = b.id
+        JOIN projects.project p ON p.company_id = b.company_id AND p.id = b.project_id
         WHERE b.company_id = $1
           AND b.project_id = $2
           AND b.status = 'APPROVED'
