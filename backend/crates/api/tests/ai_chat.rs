@@ -90,7 +90,7 @@ async fn conversations_are_permission_gated_company_and_user_scoped() {
         state.clone(),
         actor(owner_id, company_id, &[]),
     ).await;
-    assert!(matches!(denied, Err(AppError::Forbidden)));
+    assert!(matches!(denied, Err(AppError::NotFound(_))));
 
     let (status, created) = create_conversation(
         state.clone(),
