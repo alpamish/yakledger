@@ -30,7 +30,7 @@ When projected spend is at or below the line amount, all three actions allow pos
 The warning object contains:
 
 - `budget_id` and `budget_version`
-- `budget_amount_minor`
+- `currency` (the project's currency)\n- `budget_amount_minor`
 - `actual_before_minor`
 - `expense_amount_minor`
 - `projected_total_minor`
