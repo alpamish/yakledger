@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearAuthCookies,
   getSetCookieHeaders,
@@ -34,5 +34,31 @@ describe("BFF auth cookie forwarding", () => {
     expect(cleared).toContain("yl_rt=; HttpOnly");
     expect(cleared).toContain("Path=/api/bff");
     expect(cleared).not.toContain("Path=/api/v1/auth");
+  });
+});
+
+
+describe("Rust API URL normalization", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("adds the API version when configured with an origin only", async () => {
+    vi.stubEnv("NEXT_PUBLIC_RUST_API_URL", "http://127.0.0.1:8080/");
+    vi.resetModules();
+    const { rustApiUrl } = await import("@/lib/bff-auth");
+
+    expect(rustApiUrl("/company/settings/import")).toBe(
+      "http://127.0.0.1:8080/api/v1/company/settings/import",
+    );
+  });
+
+  it("does not duplicate an existing API version prefix", async () => {
+    vi.stubEnv("NEXT_PUBLIC_RUST_API_URL", "https://ledger.example/api/v1/");
+    vi.resetModules();
+    const { rustApiUrl } = await import("@/lib/bff-auth");
+
+    expect(rustApiUrl("/company")).toBe("https://ledger.example/api/v1/company");
   });
 });
