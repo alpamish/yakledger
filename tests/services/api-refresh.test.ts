@@ -73,11 +73,11 @@ describe("API session refresh", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ error: "expired" }, 401))
       .mockResolvedValueOnce(jsonResponse({ success: true, token: null, legacy_compatibility: false }))
-      .mockResolvedValueOnce(jsonResponse({ success: true, data: { user: { id: "rust-user" } } }));
+      .mockResolvedValueOnce(jsonResponse([]));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { authApi } = await import("@/services/api");
-    await authApi.me();
+    const { projectExpensesApi } = await import("@/services/api");
+    await projectExpensesApi.listAccounts();
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
