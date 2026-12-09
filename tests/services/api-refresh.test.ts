@@ -162,23 +162,16 @@ describe("API session refresh", () => {
     expect(window.location.href).toBe("");
   });
 
-  it("does not redirect a valid Rust-only session when a legacy endpoint is unavailable", async () => {
+  it("does not rotate or redirect a Rust-only session for an unavailable legacy endpoint", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ error: "legacy endpoint requires compatibility auth" }, 401))
-      .mockResolvedValueOnce(jsonResponse({
-        success: true,
-        token: null,
-        user_id: "rust-user",
-        company_id: "company-1",
-      }))
       .mockResolvedValueOnce(jsonResponse({ error: "legacy endpoint requires compatibility auth" }, 401));
     vi.stubGlobal("fetch", fetchMock);
 
     const { expensesApi } = await import("@/services/api");
     await expect(expensesApi.getAll()).rejects.toMatchObject({ status: 401 });
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(window.location.href).toBe("");
   });
 
