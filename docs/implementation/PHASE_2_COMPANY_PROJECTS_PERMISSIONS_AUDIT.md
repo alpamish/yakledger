@@ -72,7 +72,7 @@ Implemented in frontend source:
 - API contract tests cover project list/create/update and membership list/upsert/remove.
 - Navigation, dynamic page wiring, and English/Dari labels.
 
-The cost-center and project administration changes pass current-head frontend and Rust validation. On `d73ab3622439bacfbf90b179d933b630f69fc056`, the real browser suite passed viewer project-scope and cross-tenant tests as part of the 9/9 acceptance run. The full UI CRUD workflow and complete permission/scope matrix remain outstanding.
+The cost-center and project administration changes pass current-head frontend and Rust validation. The real browser suite now passes 10/10, including project creation, membership assignment/removal, and verification that a viewer gains and then loses project scope. Project edit and cost-center CRUD browser workflows and the complete permission/scope matrix remain outstanding.
 
 ### 2.5 Project budgets, controls, and variance reporting
 
@@ -146,12 +146,12 @@ The product/security/delivery specification is `docs/implementation/AI_ASSISTANT
 ### 2.10 Integrated validation and Phase 2 closure
 
 Pending:
-- Browser/API acceptance of project/member/cost-center create/edit/archive workflows and membership-change access revocation.
-- Full project/member/finance permission and scope matrix. The shared browser authentication/scope baseline and project-expense budget workflow (WARN, STOP, IGNORE, reversal, variance, permission denial, tenant isolation) passed 9/9 on `d73ab3622439bacfbf90b179d933b630f69fc056`.
+- Browser/API acceptance of project edit and cost-center create/edit/archive workflows.
+- Full project/member/finance permission and scope matrix. Browser coverage now includes project creation, membership assignment/removal and verified fresh-session scope revocation, alongside authentication, budget controls, permission denial, and tenant isolation (10/10 on `e5afdafa`).
 - Protected legacy snapshot profiling, reviewed mappings, and financial reconciliation.
 - Explicit operational sign-off before any production cutover.
 
-The browser workflow passed 10/10 on `e5afdafa921da4e555b382fc359c814d0c083af6` (push run `48371911039`); frontend validation passed on push/PR (`48371911112`, `48371926879`) and Rust validation passed on PR (`48371927059`). The matching PR browser workflow is completing its duplicate verification. The accepted push runs establish a green browser, frontend, and Rust gate on this head.
+Both browser workflows passed 10/10 on `e5afdafa921da4e555b382fc359c814d0c083af6` (push `48371911039`, PR `48371927214`); frontend validation passed on push/PR (`48371911112`, `48371926879`) and Rust validation passed on PR (`48371927059`).
 
 ## 3. Required budget-control behavior
 
@@ -187,7 +187,7 @@ Phase 2 remains open until all of the following are true:
 
 ## 6. Next execution order
 
-1. Phase 2.5 backend behavior and integrated browser acceptance passed on `d73ab362`, including migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage. Nine browser scenarios passed, including real expense posting and budget variance. Confirm the frontend CI rerun on the latest head before marking Phase 2.5 closed.
+1. Phase 2.5 is complete: migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage passed; the real browser budget workflow passed as part of 10/10 scenarios, and Rust/frontend CI passed on the accepted head. Production cutover remains separate.
 2. Phase 2.1 importer and settings UI tests are green in current-head CI. Next perform an isolated-copy end-to-end rehearsal of preview, stale-source rejection, explicit apply, and conflict handling. Do not run a production import.
 3. Phase 2.4 project administration now has browser coverage for project creation and member assignment/removal with verified viewer-scope revocation. Next test project editing and cost-center create/edit/archive through the browser, then complete the full permission/scope matrix.
 4. Continue legacy project-string profiling only after a protected read-only snapshot is available.
