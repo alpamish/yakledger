@@ -68,6 +68,41 @@ describe("API session refresh", () => {
     expect(window.location.href).toBe("");
   });
 
+  it("shares one rotation between session restoration and an automatic 401 retry", async () => {
+    installBrowserStorage(null);
+    let refreshCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/bff/auth/refresh") {
+        refreshCalls += 1;
+        await Promise.resolve();
+        return jsonResponse({
+          success: true,
+          token: null,
+          user_id: "rust-user",
+          company_id: "company-1",
+        });
+      }
+      if (url === "/api/auth/me") {
+        return jsonResponse({ success: true, data: { user: { id: "rust-user" } } });
+      }
+      if (url === "/api/expenses/refresh-explicit-race") {
+        return jsonResponse({ error: "expired" }, 401);
+      }
+      return jsonResponse({ success: true, data: {} });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { authApi, expensesApi } = await import("@/services/api");
+    await Promise.all([
+      authApi.refresh(),
+      expensesApi.getById("refresh-explicit-race"),
+    ]);
+
+    expect(refreshCalls).toBe(1);
+    expect(localStorage.getItem("auth_token")).toBeNull();
+  });
+
   it("retries Rust-only requests without inventing a legacy bearer token", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
