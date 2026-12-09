@@ -59,6 +59,41 @@ describe("cookie-backed auth store", () => {
     });
   });
 
+  it("does not let a stale unauthenticated check erase a successful login", async () => {
+    const user = {
+      id: "rust-user-after-login",
+      email: "browser-test@example.invalid",
+      name: "Browser Test",
+      role: "ADMIN",
+    };
+    let rejectInitialCheck!: (error: Error) => void;
+    auth.me.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectInitialCheck = reject; }),
+    );
+    auth.me.mockResolvedValue({
+      success: true,
+      data: { user, permissions: { "*": true, "expenses:view": true } },
+    });
+    auth.login.mockResolvedValue({
+      success: true,
+      data: { user, token: null },
+    });
+
+    const initialCheck = useExpenseStore.getState().checkAuth();
+    await Promise.resolve();
+    await useExpenseStore.getState().login("browser-test@example.invalid", "test-password");
+
+    // The first /auth/me began before login and returns late with a 401.
+    rejectInitialCheck(new Error("Unauthorized"));
+    await initialCheck;
+
+    expect(useExpenseStore.getState()).toMatchObject({
+      user,
+      isAuthenticated: true,
+      isLoadingAuth: false,
+    });
+  });
+
   it("loads permissions through the canonical cookie-backed session endpoint", async () => {
     auth.me.mockResolvedValue({
       success: true,
