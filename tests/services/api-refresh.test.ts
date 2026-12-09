@@ -42,6 +42,20 @@ describe("API session refresh", () => {
     expect(localStorage.getItem("auth_token")).toBe("new-legacy-token");
   });
 
+  it("does not hard-reload the login page when the initial session check is unauthenticated", async () => {
+    installBrowserStorage(null);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: "refresh session unavailable" }, 401));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { authApi } = await import("@/services/api");
+    await expect(authApi.me()).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(window.location.href).toBe("");
+  });
+
   it("retries Rust-only requests without inventing a legacy bearer token", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
