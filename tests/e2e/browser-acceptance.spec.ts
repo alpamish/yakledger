@@ -399,7 +399,10 @@ test("project administration UI creates projects and revokes removed member scop
   // The first attempt still exercises project creation through the UI.
   let projectsResponse = await page.request.get("/api/bff/projects");
   expect(projectsResponse.status()).toBe(200);
-  let projects = await projectsResponse.json() as Array<{ id: string; code: string; name: string }>;
+  let projects = await projectsResponse.json() as Array<{
+    id: string; code: string; name: string; version: number;
+    description: string | null; contract_value_minor: number;
+  }>;
   let created = projects.find((row) => row.name === projectName);
   if (!created) {
     await page.getByRole("button", { name: "New project" }).click();
@@ -415,6 +418,7 @@ test("project administration UI creates projects and revokes removed member scop
   }
   expect(created, "created project should persist in Rust/PostgreSQL").toBeTruthy();
 
+  const previousVersion = created!.version;
   await page.getByRole("button").filter({ hasText: created!.code }).click();
   await page.getByRole("button", { name: "Edit project" }).click();
   const editedDescription = "E2E project edit accepted";
@@ -434,7 +438,7 @@ test("project administration UI creates projects and revokes removed member scop
   expect(created).toMatchObject({
     description: editedDescription,
     contract_value_minor: 123456,
-    version: 2,
+    version: previousVersion + 1,
   });
 
   await expect(page.getByLabel("Company user")).toBeVisible();
