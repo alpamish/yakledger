@@ -542,9 +542,12 @@ test("project administration UI creates projects and revokes removed member scop
 
   const assignedResponse = await page.request.get(membersUrl);
   expect(assignedResponse.status()).toBe(200);
-  const assigned = await assignedResponse.json() as Array<{ user_id: string; role: string }>;
-  expect(assigned).toHaveLength(1);
-  expect(assigned[0]).toMatchObject({ role: "VIEWER" });
+  const assigned = await assignedResponse.json() as Array<{
+    user_id: string; email: string; role: string;
+  }>;
+  expect(assigned).toHaveLength(2);
+  expect(assigned.find((row) => row.email === users.alphaViewer)).toMatchObject({ role: "VIEWER" });
+  expect(assigned.find((row) => row.email === users.alphaFinance)).toMatchObject({ role: "FINANCE" });
 
   // A newly assigned viewer receives only the project explicitly granted.
   await page.context().clearCookies();
@@ -558,16 +561,25 @@ test("project administration UI creates projects and revokes removed member scop
   await page.getByRole("button", { name: "Projects", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
   await page.getByRole("button").filter({ hasText: created!.code }).click();
-  await expect(page.getByText("E2E Alpha Project Viewer", { exact: true }).last()).toBeVisible();
+  const viewerMemberRow = page
+    .locator("div.flex.items-center.justify-between.gap-3.rounded-md.border.p-3")
+    .filter({ hasText: "E2E Alpha Project Viewer" });
+  await expect(viewerMemberRow).toBeVisible();
   page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await viewerMemberRow.getByRole("button", { name: "Remove", exact: true }).click();
 
   await expect.poll(async () => {
     const response = await page.request.get(membersUrl);
     if (!response.ok()) return -1;
-    const rows = await response.json() as unknown[];
-    return rows.length;
-  }).toBe(0);
+    const rows = await response.json() as Array<{ email: string; role: string }>;
+    return rows.some((row) => row.email === users.alphaViewer);
+  }).toBe(false);
+  const remainingMembers = await (await page.request.get(membersUrl)).json() as Array<{
+    email: string; role: string;
+  }>;
+  expect(remainingMembers).toEqual([
+    expect.objectContaining({ email: users.alphaFinance, role: "FINANCE" }),
+  ]);
 
   await page.context().clearCookies();
   await signIn(page, users.alphaViewer);
