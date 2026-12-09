@@ -229,6 +229,7 @@ async function request<T>(
       typeof window !== "undefined" &&
       endpoint !== "/auth/login" &&
       endpoint !== "/auth/me" &&
+      endpoint !== "/bff/auth/refresh" &&
       endpoint !== "/bff/auth/logout"
     ) {
       window.location.href = "/";
