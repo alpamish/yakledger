@@ -12,7 +12,7 @@ const users = {
 } as const;
 
 async function signIn(page: Page, email: string) {
-  await page.goto("/");
+  await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.getByPlaceholder("you@example.com").fill(email);
   await page.getByPlaceholder("Enter your password").fill(password!);
   await page.getByRole("button", { name: "Sign In" }).click();
@@ -100,7 +100,7 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   const expenseAccount = accounts.find((row) => row.code === "5002");
   expect(expenseAccount, "seeded construction materials expense account should exist").toBeTruthy();
 
-  await page.getByRole("button", { name: "Expenses" }).click();
+  await page.getByText("Expenses", { exact: true }).first().click();
   const panel = page.locator("section").filter({
     has: page.getByRole("heading", { name: "Project expense (Rust budget-controlled)" }),
   });
