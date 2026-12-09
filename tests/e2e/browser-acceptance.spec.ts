@@ -64,7 +64,33 @@ test("project viewer sees only the project explicitly assigned to them", async (
   expect(me.data.permissions["projects:view"]).toBe(true);
   expect(me.data.permissions["projects:create"] ?? false).toBe(false);
 
+  const projectsResponse = await page.request.get("/api/bff/projects");
+  expect(projectsResponse.status()).toBe(200);
+  const viewerProjects = await projectsResponse.json() as Array<{ id: string; code: string }>;
+  const allowedProject = viewerProjects.find((row) => row.code === "E2E-A-ALLOWED");
+  expect(allowedProject).toBeTruthy();
   expect(await projectCodes(page)).toEqual(["E2E-A-ALLOWED"]);
+
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New project" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit project" })).toHaveCount(0);
+  await expect(page.getByText(/Membership management requires/)).toBeVisible();
+
+  const createDenied = await page.request.post("/api/bff/projects", {
+    data: { name: "E2E viewer forbidden project", status: "PLANNED", currency: "AFN", contract_value_minor: 0 },
+  });
+  expect(createDenied.status()).toBe(403);
+
+  const editDenied = await page.request.patch(`/api/bff/projects/${allowedProject!.id}`, {
+    data: { name: "E2E unauthorized edit" },
+  });
+  expect(editDenied.status()).toBe(403);
+
+  const memberDenied = await page.request.put(`/api/bff/projects/${allowedProject!.id}/members`, {
+    data: { user_id: me.data.user.id, role: "VIEWER" },
+  });
+  expect(memberDenied.status()).toBe(403);
 });
 
 test("a second tenant cannot see the first tenant's projects", async ({ page }) => {
@@ -390,6 +416,27 @@ test("project administration UI creates projects and revokes removed member scop
   expect(created, "created project should persist in Rust/PostgreSQL").toBeTruthy();
 
   await page.getByRole("button").filter({ hasText: created!.code }).click();
+  await page.getByRole("button", { name: "Edit project" }).click();
+  const editedDescription = "E2E project edit accepted";
+  await page.getByLabel("Description").fill(editedDescription);
+  await page.getByLabel("Contract value").fill("1234.56");
+  const editResponsePromise = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/bff/projects/${created!.id}`) &&
+    response.request().method() === "PATCH",
+  );
+  await page.getByRole("button", { name: "Save changes" }).click();
+  const editResponse = await editResponsePromise;
+  expect(editResponse.ok(), await editResponse.text()).toBe(true);
+
+  projectsResponse = await page.request.get("/api/bff/projects");
+  projects = await projectsResponse.json();
+  created = projects.find((row) => row.id === created!.id);
+  expect(created).toMatchObject({
+    description: editedDescription,
+    contract_value_minor: 123456,
+    version: 2,
+  });
+
   await expect(page.getByLabel("Company user")).toBeVisible();
   await page.getByLabel("Company user").selectOption({
     label: "E2E Alpha Project Viewer · e2e.viewer.alpha@example.invalid",
