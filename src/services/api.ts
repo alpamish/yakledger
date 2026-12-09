@@ -102,7 +102,7 @@ function clearToken(): void {
   localStorage.removeItem("auth_token");
 }
 
-type RefreshResult = { ok: boolean; token: string | null };
+type RefreshResult = { ok: boolean; token: string | null; user_id?: string; company_id?: string };
 let refreshPromise: Promise<RefreshResult> | null = null;
 
 /** Rotate the HttpOnly Rust session and refresh the short-lived legacy JWT. */
@@ -129,7 +129,12 @@ function refreshSession(): Promise<RefreshResult> {
       if (token) setToken(token);
       else clearToken();
 
-      return { ok: true, token };
+      return {
+        ok: true,
+        token,
+        ...(typeof body.user_id === "string" ? { user_id: body.user_id } : {}),
+        ...(typeof body.company_id === "string" ? { company_id: body.company_id } : {}),
+      };
     } catch {
       clearToken();
       return { ok: false, token: null };
@@ -648,9 +653,15 @@ export const authApi = {
   },
 
   refresh: async (): Promise<{ user_id: string; company_id: string }> => {
-    return request<{ user_id: string; company_id: string }>("/bff/auth/refresh", {
-      method: "POST",
-    });
+    // Session restoration and ordinary API requests must share the same
+    // single-flight rotation. A direct route request can race an automatic
+    // 401 refresh and invalidate the newly rotated refresh cookie.
+    const result = await refreshSession();
+    if (!result.ok) throw new ApiError("Unauthorized", 401);
+    return {
+      user_id: result.user_id ?? "",
+      company_id: result.company_id ?? "",
+    };
   },
 
   logout: async (): Promise<void> => {
