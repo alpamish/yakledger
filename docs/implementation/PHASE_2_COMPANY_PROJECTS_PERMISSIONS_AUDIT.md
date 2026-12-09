@@ -6,7 +6,7 @@
 | Scope | Company profile/settings, project master and membership, cost centers, project budgets and controls, fiscal dimensions, legacy project mapping |
 | Safety | Source and isolated CI only; no production imports, migrations, or data writes |
 | Status | **In progress — Phase 2 is not closed** |
-| Latest verification | Current head `791c34f46efad003e9ba2354a2a4db9cf93845e4`: browser acceptance push (`48337399902`) and PR (`48337419634`), frontend push (`48337399753`) and PR (`48337419630`), and Rust PR (`48337419590`) all passed. The browser workflow provisioned isolated PostgreSQL, applied SQLx migrations, seeded three Argon2 users across two companies and three projects, generated the PostgreSQL Prisma client, started Rust API and Next.js, and passed all five Playwright scenarios. |
+| Latest verification | Current head `c91f2fd425d7fa9406cb0edb893220ff983080c0`: browser acceptance push (`48339911667`) and PR (`48339929448`), frontend push (`48339911579`) and PR (`48339929506`), and Rust PR (`48339929412`) all passed. The browser workflow provisioned isolated PostgreSQL, applied SQLx migrations, seeded three Argon2 users across two companies and three projects, generated the PostgreSQL Prisma client, started Rust API and Next.js, and passed all five Playwright scenarios. |
 
 ## 1. Executive result
 
@@ -72,7 +72,7 @@ Implemented in frontend source:
 - API contract tests cover project list/create/update and membership list/upsert/remove.
 - Navigation, dynamic page wiring, and English/Dari labels.
 
-The cost-center and project administration changes pass current-head frontend and Rust validation. On `791c34f46efad003e9ba2354a2a4db9cf93845e4`, the real browser suite also passed the viewer project-scope and cross-tenant tests. The full UI CRUD workflow and complete permission/scope matrix remain outstanding.
+The cost-center and project administration changes pass current-head frontend and Rust validation. On `c91f2fd425d7fa9406cb0edb893220ff983080c0`, the real browser suite also passed the viewer project-scope and cross-tenant tests. The full UI CRUD workflow and complete permission/scope matrix remain outstanding.
 
 ### 2.5 Project budgets, controls, and variance reporting
 
@@ -147,11 +147,11 @@ The product/security/delivery specification is `docs/implementation/AI_ASSISTANT
 
 Pending:
 - Browser/API acceptance of project/member/cost-center create/edit/archive workflows and the project-expense budget warning/variance workflow.
-- Full project/member/finance permission and scope matrix, including membership-change access revocation. The shared browser authentication/scope baseline (login, reload, viewer scope, tenant isolation, refresh rotation, logout) passed on `791c34f46efad003e9ba2354a2a4db9cf93845e4`.
+- Full project/member/finance permission and scope matrix, including membership-change access revocation. The shared browser authentication/scope baseline (login, reload, viewer scope, tenant isolation, refresh rotation, logout) passed on `c91f2fd425d7fa9406cb0edb893220ff983080c0`.
 - Protected legacy snapshot profiling, reviewed mappings, and financial reconciliation.
 - Explicit operational sign-off before any production cutover.
 
-Current-head CI is green on `791c34f46efad003e9ba2354a2a4db9cf93845e4`: browser push (`48337399902`), browser PR (`48337419634`), frontend push (`48337399753`), frontend PR (`48337419630`), and Rust PR (`48337419590`) all completed successfully. The browser job independently verified the isolated PostgreSQL setup, migrations, Argon2 fixture seeding, service startup, and all five real-browser scenarios.
+Current-head CI is green on `c91f2fd425d7fa9406cb0edb893220ff983080c0`: browser push (`48337399902`), browser PR (`48337419634`), frontend push (`48337399753`), frontend PR (`48337419630`), and Rust PR (`48337419590`) all completed successfully. The browser job independently verified the isolated PostgreSQL setup, migrations, Argon2 fixture seeding, service startup, and all five real-browser scenarios.
 
 ## 3. Required budget-control behavior
 
