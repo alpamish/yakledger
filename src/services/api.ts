@@ -104,6 +104,9 @@ function clearToken(): void {
 
 type RefreshResult = { ok: boolean; token: string | null; user_id?: string; company_id?: string };
 let refreshPromise: Promise<RefreshResult> | null = null;
+// Monotonic in-tab generation prevents late 401 responses from rotating a
+// refresh cookie that a newer login or refresh has already replaced.
+let sessionGeneration = 0;
 
 /** Rotate the HttpOnly Rust session and refresh the short-lived legacy JWT. */
 function refreshSession(): Promise<RefreshResult> {
@@ -129,6 +132,7 @@ function refreshSession(): Promise<RefreshResult> {
       if (token) setToken(token);
       else clearToken();
 
+      sessionGeneration += 1;
       return {
         ok: true,
         token,
@@ -190,6 +194,7 @@ async function request<T>(
   if (cached !== null) return cached;
 
   const token = getToken();
+  const requestSessionGeneration = sessionGeneration;
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -214,7 +219,9 @@ async function request<T>(
 
   let canonicalSessionRefreshed = false;
   if (response.status === 401 && !skipRefresh && !authOptions.skipRefresh) {
-    const refreshed = await refreshSession();
+    const refreshed = sessionGeneration !== requestSessionGeneration
+      ? { ok: true, token: getToken() }
+      : await refreshSession();
     canonicalSessionRefreshed = refreshed.ok;
     if (refreshed.ok) {
       const retryHeaders = { ...headers };
@@ -627,6 +634,7 @@ export const authApi = {
     if (result.data?.token) {
       setToken(result.data.token);
     }
+    sessionGeneration += 1;
     return result;
   },
 
@@ -640,6 +648,7 @@ export const authApi = {
     } else {
       clearToken();
     }
+    sessionGeneration += 1;
     return result;
   },
 
@@ -672,6 +681,7 @@ export const authApi = {
       await request<void>("/bff/auth/logout", { method: "POST" });
     } finally {
       clearToken();
+      sessionGeneration += 1;
     }
   },
 };
