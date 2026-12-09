@@ -204,7 +204,7 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
     try {
       let response: Awaited<ReturnType<typeof authApi.me>>;
       try {
-        response = await authApi.me();
+        response = await authApi.me({ skipRefresh: true });
       } catch (error) {
         // Do not let an initial unauthenticated check rotate a cookie created
         // by a login that started while the check was in flight.
@@ -217,7 +217,7 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
 
         await authApi.refresh();
         if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
-        response = await authApi.me();
+        response = await authApi.me({ skipRefresh: true });
       }
 
       // A login/logout or a newer check may have completed while this request
