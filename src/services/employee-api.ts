@@ -36,7 +36,7 @@ async function request<T>(
   });
 
   if (response.status === 401) {
-    if (typeof window !== "undefined") {
+    if (token && typeof window !== "undefined") {
       window.location.href = "/";
     }
     throw new ApiError("Unauthorized", 401);
