@@ -22,6 +22,7 @@ async function signIn(page: Page, email: string) {
   }, { message: `session for ${email} should authenticate` }).toBe(200);
 
   await expect(page.getByPlaceholder("you@example.com")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 }
 
 async function projectCodes(page: Page): Promise<string[]> {
