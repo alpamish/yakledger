@@ -92,6 +92,19 @@ test("refresh cookie rotates a missing access session and restores authenticatio
 
 
 
+test("browser session restoration rotates the refresh cookie without losing the signed-in app", async ({ page }) => {
+  await signIn(page, users.alphaAdmin);
+
+  await page.context().clearCookies({ name: "yl_at" });
+  await page.reload();
+
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect.poll(async () => {
+    return (await page.request.get("/api/auth/me")).status();
+  }).toBe(200);
+  expect(await projectCodes(page)).toEqual(["E2E-A-ALLOWED", "E2E-A-RESTRICTED"]);
+});
+
 test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", async ({ page }) => {
   await signIn(page, users.alphaAdmin);
 
