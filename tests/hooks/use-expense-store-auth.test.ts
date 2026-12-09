@@ -60,7 +60,7 @@ describe("cookie-backed auth store", () => {
     });
   });
 
-  it("rotates a valid refresh cookie when restoring an expired access session", async () => {
+  it("restores the canonical session through the coordinated API client", async () => {
     const user = {
       id: "rust-user-refresh",
       email: "refresh-test@example.invalid",
@@ -74,8 +74,8 @@ describe("cookie-backed auth store", () => {
 
     await useExpenseStore.getState().checkAuth();
 
-    expect(auth.refresh).toHaveBeenCalledOnce();
-    expect(auth.me).toHaveBeenCalledTimes(2);
+    expect(auth.refresh).not.toHaveBeenCalled();
+    expect(auth.me).toHaveBeenCalledOnce();
     expect(useExpenseStore.getState()).toMatchObject({
       user,
       isAuthenticated: true,
