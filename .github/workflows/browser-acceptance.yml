@@ -127,7 +127,7 @@ jobs:
           YL_CORS_ORIGINS: http://127.0.0.1:3000
           YL_COOKIE_SECURE: "false"
         run: |
-          nohup cargo run -p yl-api --locked > /tmp/yakledger-api.log 2>&1 &
+          nohup cargo run -p yl-api --bin yl-api --locked > /tmp/yakledger-api.log 2>&1 &
           echo $! > /tmp/yakledger-api.pid
           for attempt in $(seq 1 120); do
             if curl --fail --silent http://127.0.0.1:8081/health/ready; then
