@@ -276,3 +276,61 @@ test("logout revokes the session and returns the browser to sign-in", async ({ p
   const cookies = await page.context().cookies();
   expect(cookies.some((cookie) => cookie.name === "yl_at" && cookie.value.length > 0)).toBe(false);
 });
+
+test("project administration UI creates projects and revokes removed member scope", async ({ page }) => {
+  await signIn(page, users.alphaAdmin);
+
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByLabel("Project name").fill("E2E Browser Membership Project");
+  await page.getByLabel("Status").selectOption("PLANNED");
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  await expect(page.getByText("E2E Browser Membership Project", { exact: true })).toBeVisible();
+
+  const projectsResponse = await page.request.get("/api/bff/projects");
+  expect(projectsResponse.status()).toBe(200);
+  const projects = await projectsResponse.json() as Array<{ id: string; code: string; name: string }>;
+  const created = projects.find((row) => row.name === "E2E Browser Membership Project");
+  expect(created, "created project should persist in Rust/PostgreSQL").toBeTruthy();
+
+  await page.getByLabel("Company user").selectOption({
+    label: "E2E Alpha Project Viewer · e2e.viewer.alpha@example.invalid",
+  });
+  await page.getByLabel("Project role").selectOption("VIEWER");
+  await page.getByRole("button", { name: "Assign / update role" }).click();
+  const membersUrl = `/api/bff/projects/${created!.id}/members`;
+  const assignedResponse = await page.request.get(membersUrl);
+  expect(assignedResponse.status()).toBe(200);
+  const assigned = await assignedResponse.json() as Array<{ user_id: string; role: string }>;
+  expect(assigned).toHaveLength(1);
+  expect(assigned[0]).toMatchObject({ role: "VIEWER" });
+
+  // A newly assigned viewer receives only the project explicitly granted.
+  await page.context().clearCookies();
+  await signIn(page, users.alphaViewer);
+  expect(await projectCodes(page)).toEqual(["E2E-A-ALLOWED", created!.code].sort());
+
+  // Remove the membership through the Projects UI, then verify the viewer's
+  // next authenticated session no longer contains that project.
+  await page.context().clearCookies();
+  await signIn(page, users.alphaAdmin);
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  await page.getByRole("button").filter({ hasText: created!.code }).click();
+  await expect(page.getByText("E2E Alpha Project Viewer", { exact: true }).last()).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+
+  await expect.poll(async () => {
+    const response = await page.request.get(membersUrl);
+    if (!response.ok()) return -1;
+    const rows = await response.json() as unknown[];
+    return rows.length;
+  }).toBe(0);
+
+  await page.context().clearCookies();
+  await signIn(page, users.alphaViewer);
+  expect(await projectCodes(page)).toEqual(["E2E-A-ALLOWED"]);
+});
+
