@@ -61,4 +61,22 @@ describe("Rust API URL normalization", () => {
 
     expect(rustApiUrl("/company")).toBe("https://ledger.example/api/v1/company");
   });
+
+  it("accepts callers that already include the API version prefix", async () => {
+    vi.stubEnv("NEXT_PUBLIC_RUST_API_URL", "http://127.0.0.1:8081");
+    vi.resetModules();
+    const { rustApiUrl } = await import("@/lib/bff-auth");
+
+    expect(rustApiUrl("/api/v1/auth/me")).toBe(
+      "http://127.0.0.1:8081/api/v1/auth/me",
+    );
+  });
+
+  it("normalizes an API-version-only path to the version root", async () => {
+    vi.stubEnv("NEXT_PUBLIC_RUST_API_URL", "http://127.0.0.1:8081");
+    vi.resetModules();
+    const { rustApiUrl } = await import("@/lib/bff-auth");
+
+    expect(rustApiUrl("/api/v1")).toBe("http://127.0.0.1:8081/api/v1/");
+  });
 });
