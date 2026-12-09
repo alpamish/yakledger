@@ -35,6 +35,8 @@ async function projectCodes(page: Page): Promise<string[]> {
 test("an unauthenticated visitor reaches sign-in without a refresh cookie", async ({ page }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
+  await page.reload();
+  await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
 });
 
 test("real login stores HttpOnly sessions and survives a full page reload", async ({ page }) => {
