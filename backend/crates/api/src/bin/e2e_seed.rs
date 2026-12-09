@@ -84,7 +84,33 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     let viewer = upsert_user(&mut tx, company_a, VIEWER_EMAIL, "E2E Alpha Project Viewer", password, false).await?;
     let admin_b = upsert_user(&mut tx, company_b, ADMIN_B_EMAIL, "E2E Bravo Admin", password, true).await?;
 
+    // The browser admins must receive the same canonical ADMIN role grants
+    // as real administrator accounts. is_super_admin alone is not a substitute
+    // for the explicit application permission set used by the UI and API.
+    ensure_role(&mut tx, company_a, "ADMIN", "Administrator").await?;
+    ensure_role(&mut tx, company_b, "ADMIN", "Administrator").await?;
     ensure_role(&mut tx, company_a, "E2E_VIEWER", "E2E Project Viewer").await?;
+
+    let admin_role_a: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.role WHERE company_id = $1 AND code = 'ADMIN'",
+    )
+    .bind(company_a)
+    .fetch_one(&mut *tx)
+    .await?;
+    let admin_role_b: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.role WHERE company_id = $1 AND code = 'ADMIN'",
+    )
+    .bind(company_b)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2), ($3, $4) ON CONFLICT DO NOTHING")
+        .bind(admin_a)
+        .bind(admin_role_a)
+        .bind(admin_b)
+        .bind(admin_role_b)
+        .execute(&mut *tx)
+        .await?;
+
     let role_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_VIEWER'",
     )
