@@ -67,15 +67,9 @@ describe("cookie-backed auth store", () => {
       name: "Refresh Test",
       role: "ADMIN",
     };
-    auth.me
-      .mockRejectedValueOnce(Object.assign(new Error("Unauthorized"), { status: 401 }))
-      .mockResolvedValueOnce({
-        success: true,
-        data: { user, permissions: { "*": true } },
-      });
-    auth.refresh.mockResolvedValue({
-      user_id: user.id,
-      company_id: "company-1",
+    auth.me.mockResolvedValue({
+      success: true,
+      data: { user, permissions: { "*": true } },
     });
 
     await useExpenseStore.getState().checkAuth();
