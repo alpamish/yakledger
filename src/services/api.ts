@@ -634,13 +634,15 @@ export const authApi = {
     return result;
   },
 
-  me: async (): Promise<ApiResponse<{ user: User; permissions: Record<string, boolean> }>> => {
-    // Session restoration owns refresh sequencing so an old /auth/me request
-    // cannot rotate a cookie created by a newer login.
+  me: async (
+    options: { skipRefresh?: boolean } = {},
+  ): Promise<ApiResponse<{ user: User; permissions: Record<string, boolean> }>> => {
+    // Session restoration opts out of implicit refresh and sequences it only
+    // after checking that no newer login/logout superseded the request.
     return request<ApiResponse<{ user: User; permissions: Record<string, boolean> }>>(
       "/auth/me",
       {},
-      { skipRefresh: true },
+      options,
     );
   },
 
