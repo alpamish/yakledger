@@ -81,6 +81,11 @@ const DEFAULT_FILTERS: ExpenseFilters = {};
 const DEFAULT_PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 0 };
 const DEFAULT_SORTING = { sortBy: "createdAt", sortOrder: "desc" as const };
 
+// Prevent an older cookie-session check from overwriting a newer login/logout.
+// A separate check revision also makes overlapping /auth/me checks last-writer-wins.
+let authMutationRevision = 0;
+let authCheckRevision = 0;
+
 export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   // ─── Auth state ────────────────────────────────────────────────
   user: null,
@@ -110,10 +115,14 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   // ─── Auth actions ──────────────────────────────────────────────
 
   login: async (email: string, password: string, companyCode?: string) => {
+    const operationRevision = ++authMutationRevision;
     set({ isLoadingAuth: true, error: null });
     try {
       const response = await authApi.login({ email, password, ...(companyCode ? { company_code: companyCode } : {}) });
+      if (operationRevision !== authMutationRevision) return;
       if (response.data) {
+        // Invalidate any /auth/me request that began while login was in flight.
+        authMutationRevision += 1;
         const token = response.data.token ?? null;
         if (token) setToken(token);
         else clearToken();
@@ -126,6 +135,7 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
         get().fetchPermissions();
       }
     } catch (err) {
+      if (operationRevision !== authMutationRevision) return;
       const message = err instanceof Error ? err.message : "Login failed";
       set({ isLoadingAuth: false, error: message });
       throw err;
@@ -133,10 +143,13 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   },
 
   register: async (email: string, name: string, password: string) => {
+    const operationRevision = ++authMutationRevision;
     set({ isLoadingAuth: true, error: null });
     try {
       const response = await authApi.register({ email, name, password });
+      if (operationRevision !== authMutationRevision) return;
       if (response.data) {
+        authMutationRevision += 1;
         const token = response.data.token ?? null;
         if (token) setToken(token);
         else clearToken();
@@ -149,6 +162,7 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
         get().fetchPermissions();
       }
     } catch (err) {
+      if (operationRevision !== authMutationRevision) return;
       const message = err instanceof Error ? err.message : "Registration failed";
       set({ isLoadingAuth: false, error: message });
       throw err;
@@ -156,6 +170,8 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   },
 
   logout: () => {
+    authMutationRevision += 1;
+    authCheckRevision += 1;
     clearToken();
     set({
       user: null,
@@ -182,11 +198,15 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
     // The canonical Rust session is stored in HttpOnly cookies. A missing
     // localStorage compatibility token must not be treated as a logged-out
     // browser; /auth/me validates the cookie and can rotate it when needed.
+    const mutationRevision = authMutationRevision;
+    const checkRevision = ++authCheckRevision;
     set({ isLoadingAuth: true });
     try {
       const response = await authApi.me();
+      // A login/logout or a newer check may have completed while this request
+      // was in flight. Its stale result must never overwrite newer auth state.
+      if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
       if (response.data) {
-        // /api/auth/me returns the authenticated user and effective permissions.
         set({
           user: response.data.user,
           token: getToken(),
@@ -196,19 +216,38 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
         });
       } else {
         clearToken();
-        set({ isAuthenticated: false, isLoadingAuth: false, user: null, token: null });
+        set({
+          isAuthenticated: false,
+          isLoadingAuth: false,
+          user: null,
+          token: null,
+          userPermissions: {},
+        });
       }
     } catch {
+      if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
       clearToken();
-      set({ isAuthenticated: false, isLoadingAuth: false, user: null, token: null });
+      set({
+        isAuthenticated: false,
+        isLoadingAuth: false,
+        user: null,
+        token: null,
+        userPermissions: {},
+      });
     }
   },
 
   fetchPermissions: async () => {
+    const mutationRevision = authMutationRevision;
+    const checkRevision = authCheckRevision;
     try {
       // Use the canonical cookie-backed session endpoint. The legacy
       // permissions route only understands the transitional JWT.
       const response = await authApi.me();
+      if (
+        mutationRevision !== authMutationRevision ||
+        checkRevision !== authCheckRevision
+      ) return;
       if (response.data) {
         set({ userPermissions: response.data.permissions ?? {} });
       }
