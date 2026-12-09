@@ -12,7 +12,7 @@ const users = {
 } as const;
 
 async function signIn(page: Page, email: string) {
-  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.goto("/");
   await page.getByPlaceholder("you@example.com").fill(email);
   await page.getByPlaceholder("Enter your password").fill(password!);
   await page.getByRole("button", { name: "Sign In" }).click();
