@@ -103,6 +103,24 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     .bind(company_b)
     .fetch_one(&mut *tx)
     .await?;
+    let admin_permissions_exist: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.permission WHERE code IN ('accounting:view', 'expenses:create')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if admin_permissions_exist != 2 {
+        bail!("canonical admin permissions accounting:view and expenses:create are missing; apply all migrations first");
+    }
+
+    for admin_role_id in [admin_role_a, admin_role_b] {
+        sqlx::query(
+            "INSERT INTO core.role_permission (role_id, permission_code) VALUES ($1, 'accounting:view'), ($1, 'expenses:create') ON CONFLICT DO NOTHING",
+        )
+        .bind(admin_role_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
     sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2), ($3, $4) ON CONFLICT DO NOTHING")
         .bind(admin_a)
         .bind(admin_role_a)
