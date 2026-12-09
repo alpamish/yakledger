@@ -71,6 +71,7 @@ describe("API session refresh", () => {
   it("shares one rotation between session restoration and an automatic 401 retry", async () => {
     installBrowserStorage(null);
     let refreshCalls = 0;
+    let expenseCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/bff/auth/refresh") {
@@ -87,7 +88,10 @@ describe("API session refresh", () => {
         return jsonResponse({ success: true, data: { user: { id: "rust-user" } } });
       }
       if (url === "/api/expenses/refresh-explicit-race") {
-        return jsonResponse({ error: "expired" }, 401);
+        expenseCalls += 1;
+        return expenseCalls === 1
+          ? jsonResponse({ error: "expired" }, 401)
+          : jsonResponse({ success: true, data: { id: "refresh-explicit-race" } });
       }
       return jsonResponse({ success: true, data: {} });
     });
