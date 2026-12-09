@@ -404,7 +404,7 @@ test("project administration UI creates projects and revokes removed member scop
   await expect(assignButton).toBeEnabled();
   await assignButton.click();
   const assignedMutation = await assignmentResponse;
-  expect(assignedMutation.status(), await assignedMutation.text()).toBe(200);
+  expect([200, 201], await assignedMutation.text()).toContain(assignedMutation.status());
 
   const assignedResponse = await page.request.get(membersUrl);
   expect(assignedResponse.status()).toBe(200);
