@@ -175,7 +175,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   const response = await fetch(url, { ...options, headers });
 
   if (response.status === 401) {
-    if (typeof window !== "undefined") window.location.href = "/";
+    if (token && typeof window !== "undefined") window.location.href = "/";
     throw new ApiError("Unauthorized", 401);
   }
   if (!response.ok) {
