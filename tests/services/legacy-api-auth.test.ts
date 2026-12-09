@@ -1,10 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { employeesApi } from "@/services/employee-api";
 import { payrollApi } from "@/services/payroll-api";
 
 describe("legacy API authentication for Rust-only sessions", () => {
   beforeEach(() => {
-    localStorage.removeItem("auth_token");
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+    vi.stubGlobal("window", { location: { href: "/" } });
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -14,6 +20,10 @@ describe("legacy API authentication for Rust-only sessions", () => {
         }),
       ),
     );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("does not navigate to login when payroll summary has no legacy bearer token", async () => {
