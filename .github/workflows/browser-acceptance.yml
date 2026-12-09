@@ -63,7 +63,7 @@ jobs:
         run: cargo run -p yl-db --bin migrate --locked
 
       - name: Seed isolated companies, users, roles and projects
-        run: cargo run -p yl-api --bin e2e-seed --locked
+        run: cargo run -p yl-api --bin e2e_seed --locked
 
       - name: Verify fixture counts and tenant boundaries
         run: |
