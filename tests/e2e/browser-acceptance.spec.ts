@@ -218,6 +218,8 @@ test("budget queries and expense posting remain permission- and tenant-scoped", 
   });
   expect(deniedPost.status()).toBe(403);
 
+  // This test deliberately switches identities in one browser context.
+  await page.context().clearCookies();
   await signIn(page, users.bravoAdmin);
   const alphaProjectsResponse = await page.request.get("/api/bff/projects");
   expect(alphaProjectsResponse.status()).toBe(200);
