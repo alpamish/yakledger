@@ -147,11 +147,17 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
     await panel.getByLabel("Expense date").fill(date);
     await panel.getByLabel(/Amount/).fill(amount);
     await panel.getByLabel("Description").fill(description);
+    const responsePromise = page.waitForResponse((response) =>
+      response.url().endsWith("/api/bff/expenses") &&
+      response.request().method() === "POST",
+    );
     await panel.getByRole("button", { name: "Post project expense" }).click();
+    return responsePromise;
   }
 
   // WARN: an in-budget posting succeeds without a warning.
-  await postFromPanel("2026-12-09", "50.00", "E2E WARN within budget");
+  const withinBudgetPost = await postFromPanel("2026-12-09", "50.00", "E2E WARN within budget");
+  expect(withinBudgetPost.status(), await withinBudgetPost.text()).toBe(201);
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(panel.getByRole("status")).toHaveCount(0);
 
@@ -165,7 +171,8 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   expect(warnLine).toMatchObject({ actual_minor: 5000, remaining_minor: 5000 });
 
   // WARN: an over-budget posting persists and returns the structured warning.
-  await postFromPanel("2026-12-09", "100.00", "E2E WARN over budget");
+  const overBudgetPost = await postFromPanel("2026-12-09", "100.00", "E2E WARN over budget");
+  expect(overBudgetPost.status(), await overBudgetPost.text()).toBe(201);
   await expect(panel.getByRole("status")).toContainText("Budget warning");
   await expect(panel.getByRole("status")).toContainText("50.00");
 
@@ -201,7 +208,8 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   expect(warnLine).toMatchObject({ actual_minor: 0, remaining_minor: 10000 });
 
   // STOP: over-budget posting is rejected and no expense document is persisted.
-  await postFromPanel("2026-11-15", "150.00", "E2E STOP rejected");
+  const stoppedPost = await postFromPanel("2026-11-15", "150.00", "E2E STOP rejected");
+  expect(stoppedPost.status()).toBe(409);
   await expect(panel.getByRole("alert")).toBeVisible();
   const afterStopResponse = await page.request.get(
     `/api/bff/expenses?project_id=${project!.id}`,
@@ -210,7 +218,8 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   expect(afterStop.some((row) => row.description === "E2E STOP rejected")).toBe(false);
 
   // IGNORE: over-budget posting succeeds without a warning.
-  await postFromPanel("2026-10-15", "150.00", "E2E IGNORE allowed");
+  const ignorePost = await postFromPanel("2026-10-15", "150.00", "E2E IGNORE allowed");
+  expect(ignorePost.status(), await ignorePost.text()).toBe(201);
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(panel.getByRole("status")).toHaveCount(0);
   variance = await page.request.get(varianceUrl);
@@ -280,18 +289,19 @@ test("logout revokes the session and returns the browser to sign-in", async ({ p
 test("project administration UI creates projects and revokes removed member scope", async ({ page }) => {
   await signIn(page, users.alphaAdmin);
 
+  const projectName = `E2E Browser Membership ${Date.now()}`;
   await page.getByRole("button", { name: "Projects", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "New project" }).click();
-  await page.getByLabel("Project name").fill("E2E Browser Membership Project");
+  await page.getByLabel("Project name").fill(projectName);
   await page.getByLabel("Status").selectOption("PLANNED");
   await page.getByRole("button", { name: "Create project", exact: true }).click();
-  await expect(page.getByText("E2E Browser Membership Project", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(projectName) })).toBeVisible();
 
   const projectsResponse = await page.request.get("/api/bff/projects");
   expect(projectsResponse.status()).toBe(200);
   const projects = await projectsResponse.json() as Array<{ id: string; code: string; name: string }>;
-  const created = projects.find((row) => row.name === "E2E Browser Membership Project");
+  const created = projects.find((row) => row.name === projectName);
   expect(created, "created project should persist in Rust/PostgreSQL").toBeTruthy();
 
   await page.getByLabel("Company user").selectOption({
