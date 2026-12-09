@@ -124,6 +124,44 @@ describe("API session refresh", () => {
     expect(localStorage.getItem("auth_token")).toBeNull();
   });
 
+  it("does not rotate twice when an old request returns 401 after a newer refresh", async () => {
+    installBrowserStorage(null);
+    let resolveStaleRequest!: (response: Response) => void;
+    let refreshCalls = 0;
+    let expenseCalls = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/expenses/stale-response-after-refresh") {
+        expenseCalls += 1;
+        if (expenseCalls === 1) {
+          return new Promise<Response>((resolve) => { resolveStaleRequest = resolve; });
+        }
+        return Promise.resolve(jsonResponse({ success: true, data: { id: "stale-response-after-refresh" } }));
+      }
+      if (url === "/api/bff/auth/refresh") {
+        refreshCalls += 1;
+        return Promise.resolve(jsonResponse({
+          success: true,
+          token: null,
+          user_id: "rust-user",
+          company_id: "company-1",
+        }));
+      }
+      return Promise.resolve(jsonResponse({ error: "unexpected request" }, 500));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { authApi, expensesApi } = await import("@/services/api");
+    const staleRequest = expensesApi.getById("stale-response-after-refresh");
+    await authApi.refresh();
+    resolveStaleRequest(jsonResponse({ error: "stale access cookie" }, 401));
+    await staleRequest;
+
+    expect(refreshCalls).toBe(1);
+    expect(expenseCalls).toBe(2);
+    expect(window.location.href).toBe("");
+  });
+
   it("does not redirect a valid Rust-only session when a legacy endpoint is unavailable", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
