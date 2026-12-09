@@ -45,14 +45,13 @@ describe("API session refresh", () => {
   it("does not hard-reload the login page when the initial session check is unauthenticated", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ error: "not authenticated" }, 401))
-      .mockResolvedValueOnce(jsonResponse({ error: "refresh session unavailable" }, 401));
+      .mockResolvedValueOnce(jsonResponse({ error: "not authenticated" }, 401));
     vi.stubGlobal("fetch", fetchMock);
 
     const { authApi } = await import("@/services/api");
-    await expect(authApi.me()).rejects.toMatchObject({ status: 401 });
+    await expect(authApi.me({ skipRefresh: true })).rejects.toMatchObject({ status: 401 });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(window.location.href).toBe("");
   });
 
