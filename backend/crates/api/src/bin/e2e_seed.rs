@@ -80,6 +80,12 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     .fetch_one(&mut *tx)
     .await?;
 
+    // Real expense posting requires an OPEN accounting period. Provision
+    // calendar-year periods for both disposable companies using the same
+    // idempotent domain service used by the application.
+    yl_accounting::periods::ensure_year(&mut tx, company_a, 2026).await?;
+    yl_accounting::periods::ensure_year(&mut tx, company_b, 2026).await?;
+
     let admin_a = upsert_user(&mut tx, company_a, ADMIN_A_EMAIL, "E2E Alpha Admin", password, true).await?;
     let viewer = upsert_user(&mut tx, company_a, VIEWER_EMAIL, "E2E Alpha Project Viewer", password, false).await?;
     let admin_b = upsert_user(&mut tx, company_b, ADMIN_B_EMAIL, "E2E Bravo Admin", password, true).await?;
