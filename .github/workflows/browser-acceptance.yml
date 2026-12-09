@@ -127,6 +127,13 @@ jobs:
         working-directory: .
         run: bun install --frozen-lockfile
 
+      - name: Generate PostgreSQL Prisma client
+        working-directory: .
+        env:
+          PG_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
+          PG_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
+        run: bunx prisma generate --schema=prisma/schema.pg.prisma
+
       - name: Start Rust API against disposable PostgreSQL
         env:
           YL_ENV: development
