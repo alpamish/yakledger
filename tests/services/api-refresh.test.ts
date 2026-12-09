@@ -71,7 +71,7 @@ describe("API session refresh", () => {
   it("shares one rotation between session restoration and an automatic 401 retry", async () => {
     installBrowserStorage(null);
     let refreshCalls = 0;
-    let expenseCalls = 0;
+    let accountCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/bff/auth/refresh") {
@@ -87,23 +87,24 @@ describe("API session refresh", () => {
       if (url === "/api/auth/me") {
         return jsonResponse({ success: true, data: { user: { id: "rust-user" } } });
       }
-      if (url === "/api/expenses/refresh-explicit-race") {
-        expenseCalls += 1;
-        return expenseCalls === 1
+      if (url === "/api/bff/accounts") {
+        accountCalls += 1;
+        return accountCalls === 1
           ? jsonResponse({ error: "expired" }, 401)
-          : jsonResponse({ success: true, data: { id: "refresh-explicit-race" } });
+          : jsonResponse([]);
       }
       return jsonResponse({ success: true, data: {} });
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const { authApi, expensesApi } = await import("@/services/api");
+    const { authApi, projectExpensesApi } = await import("@/services/api");
     await Promise.all([
       authApi.refresh(),
-      expensesApi.getById("refresh-explicit-race"),
+      projectExpensesApi.listAccounts(),
     ]);
 
     expect(refreshCalls).toBe(1);
+    expect(accountCalls).toBe(2);
     expect(localStorage.getItem("auth_token")).toBeNull();
   });
 
@@ -128,15 +129,15 @@ describe("API session refresh", () => {
     installBrowserStorage(null);
     let resolveStaleRequest!: (response: Response) => void;
     let refreshCalls = 0;
-    let expenseCalls = 0;
+    let accountCalls = 0;
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/expenses/stale-response-after-refresh") {
-        expenseCalls += 1;
-        if (expenseCalls === 1) {
+      if (url === "/api/bff/accounts") {
+        accountCalls += 1;
+        if (accountCalls === 1) {
           return new Promise<Response>((resolve) => { resolveStaleRequest = resolve; });
         }
-        return Promise.resolve(jsonResponse({ success: true, data: { id: "stale-response-after-refresh" } }));
+        return Promise.resolve(jsonResponse([]));
       }
       if (url === "/api/bff/auth/refresh") {
         refreshCalls += 1;
@@ -151,14 +152,14 @@ describe("API session refresh", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const { authApi, expensesApi } = await import("@/services/api");
-    const staleRequest = expensesApi.getById("stale-response-after-refresh");
+    const { authApi, projectExpensesApi } = await import("@/services/api");
+    const staleRequest = projectExpensesApi.listAccounts();
     await authApi.refresh();
     resolveStaleRequest(jsonResponse({ error: "stale access cookie" }, 401));
     await staleRequest;
 
     expect(refreshCalls).toBe(1);
-    expect(expenseCalls).toBe(2);
+    expect(accountCalls).toBe(2);
     expect(window.location.href).toBe("");
   });
 
