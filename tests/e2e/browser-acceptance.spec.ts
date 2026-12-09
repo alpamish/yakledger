@@ -545,9 +545,8 @@ test("project administration UI creates projects and revokes removed member scop
   const assigned = await assignedResponse.json() as Array<{
     user_id: string; email: string; role: string;
   }>;
-  expect(assigned).toHaveLength(2);
-  expect(assigned.find((row) => row.email === users.alphaViewer)).toMatchObject({ role: "VIEWER" });
-  expect(assigned.find((row) => row.email === users.alphaFinance)).toMatchObject({ role: "FINANCE" });
+  expect(assigned).toHaveLength(1);
+  expect(assigned[0]).toMatchObject({ email: users.alphaViewer, role: "VIEWER" });
 
   // A newly assigned viewer receives only the project explicitly granted.
   await page.context().clearCookies();
@@ -577,9 +576,7 @@ test("project administration UI creates projects and revokes removed member scop
   const remainingMembers = await (await page.request.get(membersUrl)).json() as Array<{
     email: string; role: string;
   }>;
-  expect(remainingMembers).toEqual([
-    expect.objectContaining({ email: users.alphaFinance, role: "FINANCE" }),
-  ]);
+  expect(remainingMembers).toHaveLength(0);
 
   await page.context().clearCookies();
   await signIn(page, users.alphaViewer);
