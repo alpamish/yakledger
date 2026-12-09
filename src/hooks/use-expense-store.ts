@@ -202,7 +202,24 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
     const checkRevision = ++authCheckRevision;
     set({ isLoadingAuth: true });
     try {
-      const response = await authApi.me();
+      let response: Awaited<ReturnType<typeof authApi.me>>;
+      try {
+        response = await authApi.me();
+      } catch (error) {
+        // Do not let an initial unauthenticated check rotate a cookie created
+        // by a login that started while the check was in flight.
+        if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
+        const status =
+          typeof error === "object" && error !== null && "status" in error
+            ? (error as { status?: number }).status
+            : undefined;
+        if (status !== 401) throw error;
+
+        await authApi.refresh();
+        if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
+        response = await authApi.me();
+      }
+
       // A login/logout or a newer check may have completed while this request
       // was in flight. Its stale result must never overwrite newer auth state.
       if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
