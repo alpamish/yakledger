@@ -6,7 +6,7 @@
 | Scope | Company profile/settings, project master and membership, cost centers, project budgets and controls, fiscal dimensions, legacy project mapping |
 | Safety | Source and isolated CI only; no production imports, migrations, or data writes |
 | Status | **In progress — Phase 2 is not closed** |
-| Latest verification | Current accepted code head `9694c8058e91b3bcbbc090154e0a2ca749bd8eea`: both browser acceptance runs (`48377303650`, `48377324039`) passed all 11 Playwright scenarios; Rust PR (`48377323989`) and frontend PR (`48377324181`) passed, as did frontend push (`48377303625`). The isolated workflow provisioned PostgreSQL, applied SQLx migrations, seeded three Argon2 users across two companies and three projects, started Rust API and Next.js, and passed authentication, budget posting/reversal, project creation, membership assignment/removal, cost-center hierarchy CRUD/archive, permission, and tenant-boundary checks. |
+| Latest verification | Current accepted code head `b6186a2d8d37e560f2737093339c38e88c9d36d3`: both browser acceptance runs (`48381097808`, `48381121917`) passed all 12 Playwright scenarios; Rust PR (`48381121782`) and frontend PR (`48381121901`) passed, as did frontend push (`48381097704`). The isolated workflow provisioned PostgreSQL, applied SQLx migrations, seeded three Argon2 users across two companies and three projects, started Rust API and Next.js, and passed authentication, budget posting/reversal, project create/edit, membership assignment/removal, cost-center hierarchy CRUD/archive, scoped viewer and finance-role permission checks, and tenant-boundary checks. |
 
 ## 1. Executive result
 
@@ -151,7 +151,7 @@ Pending:
 - Protected legacy snapshot profiling, reviewed mappings, and financial reconciliation.
 - Explicit operational sign-off before any production cutover.
 
-Both browser workflows passed 11/11 on `9694c8058e91b3bcbbc090154e0a2ca749bd8eea` (push `48377303650`, PR `48377324039`); frontend validation passed on push/PR (`48377303625`, `48377324181`) and Rust validation passed on PR (`48377323989`).
+Both browser workflows passed 12/12 on `b6186a2d8d37e560f2737093339c38e88c9d36d3` (push `48381097808`, PR `48381121917`); frontend validation passed on push/PR (`48381097704`, `48381121901`) and Rust validation passed on PR (`48381121782`).
 
 ## 3. Required budget-control behavior
 
