@@ -36,7 +36,7 @@ concurrency:
 jobs:
   isolated-postgres-fixtures:
     name: Native PostgreSQL / migrations / Argon2 fixtures
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
       run:
@@ -208,6 +208,14 @@ jobs:
           YL_E2E_PASSWORD: ${{ env.YL_E2E_PASSWORD }}
         run: npx playwright test
 
+      - name: Collect service logs
+        if: always()
+        working-directory: .
+        run: |
+          mkdir -p tests/e2e/diagnostics
+          cp /tmp/yakledger-api.log tests/e2e/diagnostics/ 2>/dev/null || true
+          cp /tmp/yakledger-next.log tests/e2e/diagnostics/ 2>/dev/null || true
+
       - name: Upload Playwright diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -216,7 +224,6 @@ jobs:
           path: |
             tests/e2e/test-results/
             tests/e2e/playwright-report/
-            /tmp/yakledger-api.log
-            /tmp/yakledger-next.log
+            tests/e2e/diagnostics/
           if-no-files-found: ignore
           retention-days: 7
