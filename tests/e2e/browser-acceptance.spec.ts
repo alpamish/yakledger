@@ -13,15 +13,15 @@ const users = {
 
 async function signIn(page: Page, email: string) {
   await page.goto("/");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password!);
+  await page.getByPlaceholder("you@example.com").fill(email);
+  await page.getByPlaceholder("Enter your password").fill(password!);
   await page.getByRole("button", { name: "Sign In" }).click();
 
   await expect.poll(async () => {
     return (await page.request.get("/api/auth/me")).status();
   }, { message: `session for ${email} should authenticate` }).toBe(200);
 
-  await expect(page.getByLabel("Email")).toHaveCount(0);
+  await expect(page.getByPlaceholder("you@example.com")).toHaveCount(0);
 }
 
 async function projectCodes(page: Page): Promise<string[]> {
@@ -84,7 +84,7 @@ test("logout revokes the session and returns the browser to sign-in", async ({ p
   await page.locator("header button").last().click();
   await page.getByRole("menuitem").filter({ hasText: /log\s*out|logout/i }).click();
 
-  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
   await expect.poll(async () => {
     return (await page.request.get("/api/auth/me")).status();
   }).toBe(401);
