@@ -211,7 +211,7 @@ jobs:
       - name: Run real browser acceptance tests
         working-directory: tests/e2e
         env:
-          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+          PLAYWRIGHT_BASE_URL: http://localhost:3000
           YL_E2E_PASSWORD: ${{ env.YL_E2E_PASSWORD }}
         run: npx playwright test
 
