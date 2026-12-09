@@ -1,0 +1,205 @@
+//! Creates deterministic, disposable browser-acceptance fixtures.
+//!
+//! Safety: this binary refuses every database except the explicitly named
+//! yakledger_e2e database. Run only after applying backend migrations:
+//! DATABASE_URL=postgresql://.../yakledger_e2e YL_E2E_SEED=1
+//! YL_E2E_PASSWORD='a-long-test-only-password' cargo run -p yl-api --bin e2e-seed
+
+use anyhow::{bail, Context, Result};
+use sqlx::{postgres::PgPoolOptions, PgPool};
+use std::env;
+use uuid::Uuid;
+
+const COMPANY_A: &str = "E2E-ALPHA";
+const COMPANY_B: &str = "E2E-BRAVO";
+const ADMIN_A_EMAIL: &str = "e2e.admin.alpha@example.invalid";
+const VIEWER_EMAIL: &str = "e2e.viewer.alpha@example.invalid";
+const ADMIN_B_EMAIL: &str = "e2e.admin.bravo@example.invalid";
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    if env::var("YL_E2E_SEED").as_deref() != Ok("1") {
+        bail!("refusing to seed: set YL_E2E_SEED=1 explicitly");
+    }
+
+    let database_url = env::var("DATABASE_URL").context("DATABASE_URL is required")?;
+    let database_name = database_url
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .split('?')
+        .next()
+        .unwrap_or("");
+    if database_name != "yakledger_e2e" {
+        bail!("refusing to seed database '{database_name}'; expected exactly 'yakledger_e2e'");
+    }
+
+    let password = env::var("YL_E2E_PASSWORD")
+        .context("YL_E2E_PASSWORD is required; do not use a real account password")?;
+    if password.chars().count() < 12 {
+        bail!("YL_E2E_PASSWORD must contain at least 12 characters");
+    }
+
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(&database_url)
+        .await
+        .context("connect to isolated E2E PostgreSQL database")?;
+
+    seed(&pool, &password).await?;
+    pool.close().await;
+    println!("E2E fixtures seeded successfully.");
+    println!("Company A: {COMPANY_A}; Company B: {COMPANY_B}");
+    println!("Admin A: {ADMIN_A_EMAIL}; scoped viewer: {VIEWER_EMAIL}; Admin B: {ADMIN_B_EMAIL}");
+    println!("Test password is supplied through YL_E2E_PASSWORD and is not printed.");
+    Ok(())
+}
+
+async fn seed(pool: &PgPool, password: &str) -> Result<()> {
+    let mut tx = pool.begin().await?;
+
+    let company_a = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO core.company (code, name, base_currency, country_code, timezone)
+           VALUES ($1, 'E2E Alpha Construction', 'AFN', 'AF', 'Asia/Kabul')
+           ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name
+           RETURNING id"#,
+    )
+    .bind(COMPANY_A)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let company_b = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO core.company (code, name, base_currency, country_code, timezone)
+           VALUES ($1, 'E2E Bravo Construction', 'AFN', 'AF', 'Asia/Kabul')
+           ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name
+           RETURNING id"#,
+    )
+    .bind(COMPANY_B)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let admin_a = upsert_user(&mut tx, company_a, ADMIN_A_EMAIL, "E2E Alpha Admin", password, true).await?;
+    let viewer = upsert_user(&mut tx, company_a, VIEWER_EMAIL, "E2E Alpha Project Viewer", password, false).await?;
+    let admin_b = upsert_user(&mut tx, company_b, ADMIN_B_EMAIL, "E2E Bravo Admin", password, true).await?;
+
+    ensure_role(&mut tx, company_a, "E2E_VIEWER", "E2E Project Viewer").await?;
+    let role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_VIEWER'",
+    )
+    .bind(company_a)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let permission_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM core.permission WHERE code = 'projects:view')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if !permission_exists {
+        bail!("canonical permission projects:view is missing; apply all migrations first");
+    }
+
+    sqlx::query("INSERT INTO core.role_permission (role_id, permission_code) VALUES ($1, 'projects:view') ON CONFLICT DO NOTHING")
+        .bind(role_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(viewer)
+        .bind(role_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let project_a_allowed = upsert_project(&mut tx, company_a, "E2E-A-ALLOWED", "Alpha Allowed Project").await?;
+    let _project_a_restricted = upsert_project(&mut tx, company_a, "E2E-A-RESTRICTED", "Alpha Restricted Project").await?;
+    let _project_b = upsert_project(&mut tx, company_b, "E2E-B-ONLY", "Bravo Private Project").await?;
+
+    sqlx::query("DELETE FROM projects.project_member WHERE user_id = $1")
+        .bind(viewer)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'VIEWER')",
+    )
+    .bind(project_a_allowed)
+    .bind(viewer)
+    .execute(&mut *tx)
+    .await?;
+
+    // Admin accounts intentionally have no project membership: their
+    // company-wide scope comes only from their explicit super-admin flag.
+    let _ = (admin_a, admin_b);
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn upsert_user(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    email: &str,
+    full_name: &str,
+    password: &str,
+    is_super_admin: bool,
+) -> Result<Uuid> {
+    // Use the exact Argon2id implementation used by the production login flow.
+    let password_hash = yl_core::session::hash_password(password)
+        .map_err(|error| anyhow::anyhow!("Argon2 password hashing failed: {error}"))?;
+    let id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO core.app_user
+             (company_id, email, password_hash, full_name, status, is_super_admin)
+           VALUES ($1, $2, $3, $4, 'ACTIVE', $5)
+           ON CONFLICT (company_id, email)
+           DO UPDATE SET password_hash = EXCLUDED.password_hash,
+                         full_name = EXCLUDED.full_name,
+                         status = 'ACTIVE',
+                         is_super_admin = EXCLUDED.is_super_admin
+           RETURNING id"#,
+    )
+    .bind(company_id)
+    .bind(email)
+    .bind(password_hash)
+    .bind(full_name)
+    .bind(is_super_admin)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(id)
+}
+
+async fn ensure_role(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    code: &str,
+    name: &str,
+) -> Result<()> {
+    sqlx::query(
+        r#"INSERT INTO core.role (company_id, code, name, is_system)
+           VALUES ($1, $2, $3, false)
+           ON CONFLICT (company_id, code) DO UPDATE SET name = EXCLUDED.name"#,
+    )
+    .bind(company_id)
+    .bind(code)
+    .bind(name)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn upsert_project(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    code: &str,
+    name: &str,
+) -> Result<Uuid> {
+    let id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO projects.project (company_id, code, name, status, currency)
+           VALUES ($1, $2, $3, 'ACTIVE', 'AFN')
+           ON CONFLICT (company_id, code)
+           DO UPDATE SET name = EXCLUDED.name, status = 'ACTIVE', currency = 'AFN'
+           RETURNING id"#,
+    )
+    .bind(company_id)
+    .bind(code)
+    .bind(name)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(id)
+}
