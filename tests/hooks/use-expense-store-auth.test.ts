@@ -5,6 +5,7 @@ const auth = vi.hoisted(() => ({
   login: vi.fn(),
   register: vi.fn(),
   logout: vi.fn(),
+  refresh: vi.fn(),
 }));
 const token = vi.hoisted(() => ({
   get: vi.fn(() => null as string | null),
@@ -56,6 +57,35 @@ describe("cookie-backed auth store", () => {
       isAuthenticated: true,
       isLoadingAuth: false,
       userPermissions: { "projects:view": true },
+    });
+  });
+
+  it("rotates a valid refresh cookie when restoring an expired access session", async () => {
+    const user = {
+      id: "rust-user-refresh",
+      email: "refresh-test@example.invalid",
+      name: "Refresh Test",
+      role: "ADMIN",
+    };
+    auth.me
+      .mockRejectedValueOnce(Object.assign(new Error("Unauthorized"), { status: 401 }))
+      .mockResolvedValueOnce({
+        success: true,
+        data: { user, permissions: { "*": true } },
+      });
+    auth.refresh.mockResolvedValue({
+      user_id: user.id,
+      company_id: "company-1",
+    });
+
+    await useExpenseStore.getState().checkAuth();
+
+    expect(auth.refresh).toHaveBeenCalledOnce();
+    expect(auth.me).toHaveBeenCalledTimes(2);
+    expect(useExpenseStore.getState()).toMatchObject({
+      user,
+      isAuthenticated: true,
+      isLoadingAuth: false,
     });
   });
 
