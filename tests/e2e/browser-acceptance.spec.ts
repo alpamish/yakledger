@@ -32,6 +32,11 @@ async function projectCodes(page: Page): Promise<string[]> {
   return rows.map((row) => row.code).sort();
 }
 
+test("an unauthenticated visitor reaches sign-in without a refresh cookie", async ({ page }) => {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
+});
+
 test("real login stores HttpOnly sessions and survives a full page reload", async ({ page }) => {
   await signIn(page, users.alphaAdmin);
 
