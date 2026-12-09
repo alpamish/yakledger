@@ -92,6 +92,7 @@ jobs:
              WHERE email IN (
                'e2e.admin.alpha@example.invalid',
                'e2e.viewer.alpha@example.invalid',
+               'e2e.finance.alpha@example.invalid',
                'e2e.admin.bravo@example.invalid'
              );
             SELECT count(*) INTO project_count
@@ -109,6 +110,13 @@ jobs:
              WHERE u.email = 'e2e.viewer.alpha@example.invalid'
                AND rp.permission_code = 'projects:view';
 
+            SELECT count(*) INTO finance_permission_count
+              FROM core.user_role ur
+              JOIN core.app_user u ON u.id = ur.user_id
+              JOIN core.role_permission rp ON rp.role_id = ur.role_id
+             WHERE u.email = 'e2e.finance.alpha@example.invalid'
+               AND rp.permission_code IN ('projects:view', 'expenses:view', 'expenses:create', 'accounting:view');
+
             SELECT count(*) INTO admin_permission_count
               FROM core.user_role ur
               JOIN core.app_user u ON u.id = ur.user_id
@@ -119,13 +127,13 @@ jobs:
                )
                AND rp.permission_code IN ('accounting:view', 'expenses:create');
 
-            IF company_count <> 2 OR user_count <> 3 OR project_count <> 3
+            IF company_count <> 2 OR user_count <> 4 OR project_count <> 3
                OR membership_count <> 1 OR viewer_permission_count <> 1
-               OR admin_permission_count <> 4 THEN
+               OR finance_permission_count <> 4 OR admin_permission_count <> 4 THEN
               RAISE EXCEPTION
                 'E2E fixture verification failed: companies %, users %, projects %, memberships %, viewer permissions %, admin permissions %',
                 company_count, user_count, project_count, membership_count,
-                viewer_permission_count, admin_permission_count;
+                viewer_permission_count, finance_permission_count, admin_permission_count;
             END IF;
           END $$;
           SELECT 'isolated E2E fixture verification passed' AS result;
