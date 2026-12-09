@@ -81,8 +81,13 @@ test("refresh cookie rotates a missing access session and restores authenticatio
 test("logout revokes the session and returns the browser to sign-in", async ({ page }) => {
   await signIn(page, users.alphaAdmin);
 
-  await page.locator("header button").last().click();
-  await page.getByRole("menuitem").filter({ hasText: /log\s*out|logout/i }).click();
+  await page.getByRole("button", { name: "User menu" }).click();
+  const logoutItem = page.getByRole("menuitem", { name: "Log out" });
+  await expect(logoutItem).toBeVisible();
+  // Logout immediately unmounts the authenticated shell; keyboard activation
+  // avoids waiting for a click target that is intentionally removed on success.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
 
   await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
   await expect.poll(async () => {
