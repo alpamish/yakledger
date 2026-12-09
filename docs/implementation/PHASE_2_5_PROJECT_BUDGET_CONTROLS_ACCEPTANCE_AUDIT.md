@@ -5,8 +5,8 @@
 | Branch | `phase1c/financial-data-integrity` |
 | Scope | Project budgets, versioning, approval, PostgreSQL immutability, expense posting controls, budget variance, reversal behavior, and integrated UI acceptance |
 | Status | **Implemented in backend; integrated budget browser acceptance remains open** |
-| Latest overall CI head | `791c34f46efad003e9ba2354a2a4db9cf93845e4` |
-| Browser acceptance | Push `48337399902` and PR `48337419634` passed; these five browser tests cover login/session, project scope, tenant isolation, refresh, and logout—not budget posting |
+| Latest overall CI head | `c91f2fd425d7fa9406cb0edb893220ff983080c0` |
+| Browser acceptance | Push `48339911667` and PR `48339929448` passed; these five browser tests cover login/session, project scope, tenant isolation, refresh, and logout—not budget posting |
 | Related implementation | `docs/implementation/PROJECT_BUDGET_CONTROLS.md` |
 | Safety | Isolated PostgreSQL CI only; no production migration, import, or cutover |
 
@@ -34,7 +34,7 @@ Implemented:
 
 Verification:
 - The immutable-budget test, concurrent approval test, and related PostgreSQL integration tests passed in the Rust/PostgreSQL workflow on commit `b7c623c4164ecea770c7ff880ba5cc0826c7483f`.
-- Rust validation also passed on current head `791c34f46efad003e9ba2354a2a4db9cf93845e4` (PR run `48337419590`).
+- Rust validation also passed on current head `c91f2fd425d7fa9406cb0edb893220ff983080c0` (PR run `48337419590`).
 
 ### 2.2 Expense posting controls
 
@@ -91,7 +91,7 @@ Frontend typecheck and Vitest coverage passed. The current Playwright suite does
 
 ## 3. Browser acceptance baseline — passed, budget workflow excluded
 
-On commit `791c34f46efad003e9ba2354a2a4db9cf93845e4`, the isolated browser workflow passed all five scenarios on both push and pull-request events:
+On commit `c91f2fd425d7fa9406cb0edb893220ff983080c0`, the isolated browser workflow passed all five scenarios on both push and pull-request events:
 
 | Scenario | Result |
 |---|---|
@@ -139,7 +139,7 @@ The test must use disposable PostgreSQL fixtures and real browser/API requests. 
 | Budget variance report | Implemented; DB-tested |
 | Reversal removes actual spend from budget calculations | Implemented; DB-tested |
 | Expenses-page project-budget panel | Implemented; frontend CI-tested |
-| Real browser authentication/session/project-scope baseline | Passed on `791c34f` |
+| Real browser authentication/session/project-scope baseline | Passed on `c91f2fd` |
 | Integrated browser/API WARN, STOP, IGNORE and variance acceptance | **Pending** |
 | Permission-denial and cross-tenant budget workflow acceptance | **Pending** |
 | Production migration/cutover approval | Not part of this checkpoint; separate approval required |
