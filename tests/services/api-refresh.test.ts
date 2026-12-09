@@ -124,6 +124,26 @@ describe("API session refresh", () => {
     expect(localStorage.getItem("auth_token")).toBeNull();
   });
 
+  it("does not redirect a valid Rust-only session when a legacy endpoint is unavailable", async () => {
+    installBrowserStorage(null);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "legacy endpoint requires compatibility auth" }, 401))
+      .mockResolvedValueOnce(jsonResponse({
+        success: true,
+        token: null,
+        user_id: "rust-user",
+        company_id: "company-1",
+      }))
+      .mockResolvedValueOnce(jsonResponse({ error: "legacy endpoint requires compatibility auth" }, 401));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { expensesApi } = await import("@/services/api");
+    await expect(expensesApi.getAll()).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(window.location.href).toBe("");
+  });
+
   it("shares one refresh request across concurrent calls in the same tab", async () => {
     installBrowserStorage("expired-legacy-token");
     const originalCalls = new Map<string, number>();
