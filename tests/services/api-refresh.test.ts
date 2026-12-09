@@ -21,6 +21,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  // The API module has an in-memory GET cache; isolate each test's module state.
+  vi.resetModules();
 });
 
 describe("API session refresh", () => {
