@@ -72,7 +72,7 @@ Implemented in frontend source:
 - API contract tests cover project list/create/update and membership list/upsert/remove.
 - Navigation, dynamic page wiring, and English/Dari labels.
 
-The cost-center and project administration changes pass current-head frontend and Rust validation. On `c91f2fd425d7fa9406cb0edb893220ff983080c0`, the real browser suite also passed the viewer project-scope and cross-tenant tests. The full UI CRUD workflow and complete permission/scope matrix remain outstanding.
+The cost-center and project administration changes pass current-head frontend and Rust validation. On `d73ab3622439bacfbf90b179d933b630f69fc056`, the real browser suite passed viewer project-scope and cross-tenant tests as part of the 9/9 acceptance run. The full UI CRUD workflow and complete permission/scope matrix remain outstanding.
 
 ### 2.5 Project budgets, controls, and variance reporting
 
