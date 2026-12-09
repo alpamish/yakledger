@@ -128,9 +128,9 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   const panel = page.locator("section").filter({
     has: page.getByRole("heading", { name: "Project expense (Rust budget-controlled)" }),
   });
-  await expect(panel.getByLabel("Project", { exact: true })).toBeVisible();
-  await panel.getByLabel("Project", { exact: true }).selectOption(project!.id);
-  await panel.getByLabel("Expense account").selectOption(expenseAccount!.id);
+  await expect(panel.getByRole("combobox", { name: "Project", exact: true })).toBeVisible();
+  await panel.getByRole("combobox", { name: "Project", exact: true }).selectOption(project!.id);
+  await panel.getByRole("combobox", { name: "Expense account", exact: true }).selectOption(expenseAccount!.id);
 
   const varianceUrl = `/api/bff/projects/${project!.id}/budget-variance`;
   const initialVariance = await page.request.get(varianceUrl);
