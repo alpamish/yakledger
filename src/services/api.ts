@@ -176,7 +176,8 @@ export class ApiError extends Error {
 // Base request helper
 async function request<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  authOptions: { skipRefresh?: boolean } = {},
 ): Promise<T> {
   const method = options.method || "GET";
 
@@ -206,7 +207,7 @@ async function request<T>(
     "/bff/auth/logout",
   ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
 
-  if (response.status === 401 && !skipRefresh) {
+  if (response.status === 401 && !skipRefresh && !authOptions.skipRefresh) {
     const refreshed = await refreshSession();
     if (refreshed.ok) {
       const retryHeaders = { ...headers };
@@ -634,7 +635,19 @@ export const authApi = {
   },
 
   me: async (): Promise<ApiResponse<{ user: User; permissions: Record<string, boolean> }>> => {
-    return request<ApiResponse<{ user: User; permissions: Record<string, boolean> }>>("/auth/me");
+    // Session restoration owns refresh sequencing so an old /auth/me request
+    // cannot rotate a cookie created by a newer login.
+    return request<ApiResponse<{ user: User; permissions: Record<string, boolean> }>>(
+      "/auth/me",
+      {},
+      { skipRefresh: true },
+    );
+  },
+
+  refresh: async (): Promise<{ user_id: string; company_id: string }> => {
+    return request<{ user_id: string; company_id: string }>("/bff/auth/refresh", {
+      method: "POST",
+    });
   },
 
   logout: async (): Promise<void> => {
