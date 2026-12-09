@@ -239,6 +239,8 @@ test("budget queries and expense posting remain permission- and tenant-scoped", 
 
   const accountsResponse = await page.request.get("/api/bff/accounts");
   expect(accountsResponse.status()).toBe(403);
+  // Company-wide dimensions must not leak to a project-scoped viewer.
+  expect((await page.request.get("/api/bff/cost-centers")).status()).toBe(403);
 
   const deniedPost = await page.request.post("/api/bff/expenses", {
     data: {
@@ -264,6 +266,80 @@ test("budget queries and expense posting remain permission- and tenant-scoped", 
     `/api/bff/projects/${allowedProject!.id}/budget-variance`,
   );
   expect(foreignBudget.status()).toBe(404);
+});
+
+
+
+test("cost-center UI manages hierarchy, edits versions, and safely archives nodes", async ({ page }) => {
+  await signIn(page, users.alphaAdmin);
+
+  const suffix = Date.now();
+  const groupName = `E2E Browser Cost Group ${suffix}`;
+  const leafName = `E2E Browser Cost Leaf ${suffix}`;
+  const editedLeafName = `E2E Browser Cost Leaf Edited ${suffix}`;
+
+  await page.getByRole("button", { name: "Cost Centers", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Cost centers", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "New cost center" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(groupName);
+  await page.getByLabel("Group node (not a posting leaf)").check();
+  await page.getByRole("button", { name: "Create cost center", exact: true }).click();
+
+  let response = await page.request.get("/api/bff/cost-centers");
+  expect(response.status()).toBe(200);
+  let centers = await response.json() as Array<{
+    id: string; code: string; name: string; parent_id: string | null;
+    is_group: boolean; status: string; version: number;
+  }>;
+  const group = centers.find((row) => row.name === groupName);
+  expect(group).toMatchObject({ is_group: true, parent_id: null, status: "ACTIVE" });
+
+  await page.getByRole("button", { name: "New cost center" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(leafName);
+  await page.getByLabel("Parent group").selectOption(group!.id);
+  await page.getByRole("button", { name: "Create cost center", exact: true }).click();
+
+  response = await page.request.get("/api/bff/cost-centers");
+  expect(response.status()).toBe(200);
+  centers = await response.json();
+  const leaf = centers.find((row) => row.name === leafName);
+  expect(leaf).toMatchObject({ is_group: false, parent_id: group!.id, status: "ACTIVE" });
+
+  const leafRow = page.getByRole("row").filter({ hasText: leafName });
+  await expect(leafRow).toBeVisible();
+  await leafRow.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(editedLeafName);
+  await page.getByRole("button", { name: "Save changes" }).click();
+
+  response = await page.request.get("/api/bff/cost-centers");
+  centers = await response.json();
+  const editedLeaf = centers.find((row) => row.id === leaf!.id);
+  expect(editedLeaf).toMatchObject({
+    name: editedLeafName,
+    parent_id: group!.id,
+    is_group: false,
+    status: "ACTIVE",
+    version: leaf!.version + 1,
+  });
+
+  const editedRow = page.getByRole("row").filter({ hasText: editedLeafName });
+  page.once("dialog", (dialog) => dialog.accept());
+  await editedRow.getByRole("button", { name: "Archive" }).click();
+  await expect.poll(async () => {
+    const result = await page.request.get("/api/bff/cost-centers");
+    const rows = await result.json() as typeof centers;
+    return rows.find((row) => row.id === leaf!.id)?.status;
+  }).toBe("ARCHIVED");
+
+  const groupRow = page.getByRole("row").filter({ hasText: groupName });
+  page.once("dialog", (dialog) => dialog.accept());
+  await groupRow.getByRole("button", { name: "Archive" }).click();
+  await expect.poll(async () => {
+    const result = await page.request.get("/api/bff/cost-centers");
+    const rows = await result.json() as typeof centers;
+    return rows.find((row) => row.id === group!.id)?.status;
+  }).toBe("ARCHIVED");
 });
 
 test("logout revokes the session and returns the browser to sign-in", async ({ page }) => {
