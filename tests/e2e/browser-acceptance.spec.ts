@@ -82,6 +82,154 @@ test("refresh cookie rotates a missing access session and restores authenticatio
   expect((await page.request.get("/api/auth/me")).status()).toBe(200);
 });
 
+
+
+test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", async ({ page }) => {
+  await signIn(page, users.alphaAdmin);
+
+  const projectsResponse = await page.request.get("/api/bff/projects");
+  expect(projectsResponse.status()).toBe(200);
+  const projects = await projectsResponse.json() as Array<{ id: string; code: string }>;
+  const project = projects.find((row) => row.code === "E2E-A-ALLOWED");
+  expect(project, "Alpha allowed project fixture should exist").toBeTruthy();
+
+  const accountsResponse = await page.request.get("/api/bff/accounts");
+  expect(accountsResponse.status()).toBe(200);
+  const accounts = await accountsResponse.json() as Array<{ id: string; code: string }>;
+  const expenseAccount = accounts.find((row) => row.code === "5002");
+  expect(expenseAccount, "seeded construction materials expense account should exist").toBeTruthy();
+
+  await page.getByRole("button", { name: "Expenses" }).click();
+  const panel = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Project expense (Rust budget-controlled)" }),
+  });
+  await expect(panel.getByLabel("Project")).toBeVisible();
+  await panel.getByLabel("Project").selectOption(project!.id);
+  await panel.getByLabel("Expense account").selectOption(expenseAccount!.id);
+
+  const varianceUrl = `/api/bff/projects/${project!.id}/budget-variance`;
+  const initialVariance = await page.request.get(varianceUrl);
+  expect(initialVariance.status()).toBe(200);
+  const initialLines = await initialVariance.json() as Array<{
+    control_action: string;
+    actual_minor: number;
+    remaining_minor: number;
+  }>;
+  expect(initialLines).toHaveLength(3);
+  expect(initialLines.every((line) => line.actual_minor === 0 && line.remaining_minor === 10000)).toBe(true);
+
+  async function postFromPanel(date: string, amount: string, description: string) {
+    await panel.getByLabel("Expense date").fill(date);
+    await panel.getByLabel(/Amount/).fill(amount);
+    await panel.getByLabel("Description").fill(description);
+    await panel.getByRole("button", { name: "Post project expense" }).click();
+  }
+
+  // WARN: an in-budget posting succeeds without a warning.
+  await postFromPanel("2026-12-09", "50.00", "E2E WARN within budget");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(panel.getByRole("status")).toHaveCount(0);
+
+  let variance = await page.request.get(varianceUrl);
+  let lines = await variance.json() as Array<{
+    control_action: string;
+    actual_minor: number;
+    remaining_minor: number;
+  }>;
+  let warnLine = lines.find((line) => line.control_action === "WARN");
+  expect(warnLine).toMatchObject({ actual_minor: 5000, remaining_minor: 5000 });
+
+  // WARN: an over-budget posting persists and returns the structured warning.
+  await postFromPanel("2026-12-09", "100.00", "E2E WARN over budget");
+  await expect(panel.getByRole("status")).toContainText("Budget warning");
+  await expect(panel.getByRole("status")).toContainText("50.00");
+
+  variance = await page.request.get(varianceUrl);
+  lines = await variance.json() as typeof lines;
+  warnLine = lines.find((line) => line.control_action === "WARN");
+  expect(warnLine).toMatchObject({ actual_minor: 15000, remaining_minor: -5000 });
+
+  // Reverse both posted WARN expenses through the real Rust BFF endpoint.
+  const expensesResponse = await page.request.get(
+    `/api/bff/expenses?project_id=${project!.id}`,
+  );
+  expect(expensesResponse.status()).toBe(200);
+  const expenses = await expensesResponse.json() as Array<{
+    id: string;
+    description: string;
+    status: string;
+  }>;
+  for (const description of ["E2E WARN within budget", "E2E WARN over budget"]) {
+    const expense = expenses.find((row) => row.description === description);
+    expect(expense, `posted expense ${description} should be persisted`).toBeTruthy();
+    const reversed = await page.request.post(
+      `/api/bff/expenses/${expense!.id}/reverse`,
+      { data: { reversal_date: "2026-12-09", reason: "E2E budget reversal" } },
+    );
+    expect(reversed.status(), await reversed.text()).toBe(200);
+    expect((await reversed.json()).status).toBe("REVERSED");
+  }
+
+  variance = await page.request.get(varianceUrl);
+  lines = await variance.json() as typeof lines;
+  warnLine = lines.find((line) => line.control_action === "WARN");
+  expect(warnLine).toMatchObject({ actual_minor: 0, remaining_minor: 10000 });
+
+  // STOP: over-budget posting is rejected and no expense document is persisted.
+  await postFromPanel("2026-11-15", "150.00", "E2E STOP rejected");
+  await expect(panel.getByRole("alert")).toBeVisible();
+  const afterStopResponse = await page.request.get(
+    `/api/bff/expenses?project_id=${project!.id}`,
+  );
+  const afterStop = await afterStopResponse.json() as Array<{ description: string }>;
+  expect(afterStop.some((row) => row.description === "E2E STOP rejected")).toBe(false);
+
+  // IGNORE: over-budget posting succeeds without a warning.
+  await postFromPanel("2026-10-15", "150.00", "E2E IGNORE allowed");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(panel.getByRole("status")).toHaveCount(0);
+  variance = await page.request.get(varianceUrl);
+  lines = await variance.json() as typeof lines;
+  const ignoreLine = lines.find((line) => line.control_action === "IGNORE");
+  expect(ignoreLine).toMatchObject({ actual_minor: 15000, remaining_minor: -5000 });
+});
+
+test("budget queries and expense posting remain permission- and tenant-scoped", async ({ page }) => {
+  await signIn(page, users.alphaViewer);
+
+  const projectsResponse = await page.request.get("/api/bff/projects");
+  expect(projectsResponse.status()).toBe(200);
+  const projects = await projectsResponse.json() as Array<{ id: string; code: string }>;
+  const allowedProject = projects.find((row) => row.code === "E2E-A-ALLOWED");
+  expect(allowedProject).toBeTruthy();
+
+  const accountsResponse = await page.request.get("/api/bff/accounts");
+  expect(accountsResponse.status()).toBe(403);
+
+  const deniedPost = await page.request.post("/api/bff/expenses", {
+    data: {
+      expense_date: "2026-12-09",
+      account_id: "00000000-0000-0000-0000-000000000001",
+      amount_minor: 1000,
+      currency: "AFN",
+      project_id: allowedProject!.id,
+      description: "E2E viewer forbidden expense",
+    },
+  });
+  expect(deniedPost.status()).toBe(403);
+
+  await signIn(page, users.bravoAdmin);
+  const alphaProjectsResponse = await page.request.get("/api/bff/projects");
+  expect(alphaProjectsResponse.status()).toBe(200);
+  const alphaProjects = await alphaProjectsResponse.json() as Array<{ id: string; code: string }>;
+  expect(alphaProjects.some((row) => row.code === "E2E-A-ALLOWED")).toBe(false);
+
+  const foreignBudget = await page.request.get(
+    `/api/bff/projects/${allowedProject!.id}/budget-variance`,
+  );
+  expect(foreignBudget.status()).toBe(404);
+});
+
 test("logout revokes the session and returns the browser to sign-in", async ({ page }) => {
   await signIn(page, users.alphaAdmin);
 
