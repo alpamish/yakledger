@@ -195,33 +195,13 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   },
 
   checkAuth: async () => {
-    // The canonical Rust session is stored in HttpOnly cookies. A missing
-    // localStorage compatibility token must not be treated as a logged-out
-    // browser; /auth/me validates the cookie and can rotate it when needed.
+    // The API client owns single-flight refresh and stale-response handling.
+    // Keep store revisions here so a late check cannot overwrite login/logout.
     const mutationRevision = authMutationRevision;
     const checkRevision = ++authCheckRevision;
     set({ isLoadingAuth: true });
     try {
-      let response: Awaited<ReturnType<typeof authApi.me>>;
-      try {
-        response = await authApi.me({ skipRefresh: true });
-      } catch (error) {
-        // Do not let an initial unauthenticated check rotate a cookie created
-        // by a login that started while the check was in flight.
-        if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
-        const status =
-          typeof error === "object" && error !== null && "status" in error
-            ? (error as { status?: number }).status
-            : undefined;
-        if (status !== 401) throw error;
-
-        await authApi.refresh();
-        if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
-        response = await authApi.me({ skipRefresh: true });
-      }
-
-      // A login/logout or a newer check may have completed while this request
-      // was in flight. Its stale result must never overwrite newer auth state.
+      const response = await authApi.me();
       if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
       if (response.data) {
         set({
