@@ -653,10 +653,9 @@ export const authApi = {
   },
 
   me: async (
-    options: { skipRefresh?: boolean } = { skipRefresh: true },
+    options: { skipRefresh?: boolean } = {},
   ): Promise<ApiResponse<{ user: User; permissions: Record<string, boolean> }>> => {
-    // Session restoration opts out of implicit refresh and sequences it only
-    // after checking that no newer login/logout superseded the request.
+    // Session restoration uses the same coordinated refresh path as other API calls.
     return request<ApiResponse<{ user: User; permissions: Record<string, boolean> }>>(
       "/auth/me",
       {},
