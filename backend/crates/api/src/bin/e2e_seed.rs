@@ -15,6 +15,7 @@ const COMPANY_A: &str = "E2E-ALPHA";
 const COMPANY_B: &str = "E2E-BRAVO";
 const ADMIN_A_EMAIL: &str = "e2e.admin.alpha@example.invalid";
 const VIEWER_EMAIL: &str = "e2e.viewer.alpha@example.invalid";
+const FINANCE_EMAIL: &str = "e2e.finance.alpha@example.invalid";
 const ADMIN_B_EMAIL: &str = "e2e.admin.bravo@example.invalid";
 
 #[tokio::main]
@@ -52,7 +53,7 @@ async fn main() -> Result<()> {
     println!("E2E fixtures seeded successfully.");
     println!("Company A: {COMPANY_A}; Company B: {COMPANY_B}");
     println!("Alpha allowed project includes an AFN expense account, default cost center, and approved WARN/STOP/IGNORE budgets.");
-    println!("Admin A: {ADMIN_A_EMAIL}; scoped viewer: {VIEWER_EMAIL}; Admin B: {ADMIN_B_EMAIL}");
+    println!("Admin A: {ADMIN_A_EMAIL}; scoped viewer: {VIEWER_EMAIL}; scoped finance user: {FINANCE_EMAIL}; Admin B: {ADMIN_B_EMAIL}");
     println!("Test password is supplied through YL_E2E_PASSWORD and is not printed.");
     Ok(())
 }
@@ -88,6 +89,7 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
 
     let admin_a = upsert_user(&mut tx, company_a, ADMIN_A_EMAIL, "E2E Alpha Admin", password, true).await?;
     let viewer = upsert_user(&mut tx, company_a, VIEWER_EMAIL, "E2E Alpha Project Viewer", password, false).await?;
+    let finance = upsert_user(&mut tx, company_a, FINANCE_EMAIL, "E2E Alpha Finance User", password, false).await?;
     let admin_b = upsert_user(&mut tx, company_b, ADMIN_B_EMAIL, "E2E Bravo Admin", password, true).await?;
 
     // The browser admins must receive the same canonical ADMIN role grants
@@ -96,6 +98,7 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     ensure_role(&mut tx, company_a, "ADMIN", "Administrator").await?;
     ensure_role(&mut tx, company_b, "ADMIN", "Administrator").await?;
     ensure_role(&mut tx, company_a, "E2E_VIEWER", "E2E Project Viewer").await?;
+    ensure_role(&mut tx, company_a, "E2E_FINANCE", "E2E Project Finance").await?;
 
     let admin_role_a: Uuid = sqlx::query_scalar(
         "SELECT id FROM core.role WHERE company_id = $1 AND code = 'ADMIN'",
@@ -180,6 +183,35 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     if !permission_exists {
         bail!("canonical permission projects:view is missing; apply all migrations first");
     }
+
+    let finance_role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_FINANCE'",
+    )
+    .bind(company_a)
+    .fetch_one(&mut *tx)
+    .await?;
+    let finance_permission_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.permission WHERE code IN ('projects:view', 'expenses:view', 'expenses:create', 'accounting:view')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if finance_permission_count != 4 {
+        bail!("canonical finance permissions are missing; apply all migrations first");
+    }
+    sqlx::query(
+        r#"INSERT INTO core.role_permission (role_id, permission_code)
+           VALUES ($1, 'projects:view'), ($1, 'expenses:view'),
+                  ($1, 'expenses:create'), ($1, 'accounting:view')
+           ON CONFLICT DO NOTHING"#,
+    )
+    .bind(finance_role_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(finance)
+        .bind(finance_role_id)
+        .execute(&mut *tx)
+        .await?;
 
     sqlx::query("INSERT INTO core.role_permission (role_id, permission_code) VALUES ($1, 'projects:view') ON CONFLICT DO NOTHING")
         .bind(role_id)
@@ -283,6 +315,16 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     )
     .bind(project_a_allowed)
     .bind(viewer)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"INSERT INTO projects.project_member (project_id, user_id, role)
+           VALUES ($1, $2, 'FINANCE')
+           ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role"#,
+    )
+    .bind(project_a_allowed)
+    .bind(finance)
     .execute(&mut *tx)
     .await?;
 
