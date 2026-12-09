@@ -55,6 +55,19 @@ describe("API session refresh", () => {
     expect(window.location.href).toBe("");
   });
 
+  it("does not redirect to login when an explicit session refresh has no cookie", async () => {
+    installBrowserStorage(null);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "refresh session unavailable" }, 401));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { authApi } = await import("@/services/api");
+    await expect(authApi.refresh()).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(window.location.href).toBe("");
+  });
+
   it("retries Rust-only requests without inventing a legacy bearer token", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
