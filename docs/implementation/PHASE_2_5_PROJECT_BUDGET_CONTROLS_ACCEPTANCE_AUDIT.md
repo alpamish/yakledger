@@ -4,9 +4,9 @@
 |---|---|
 | Branch | `phase1c/financial-data-integrity` |
 | Scope | Project budgets, versioning, approval, PostgreSQL immutability, expense posting controls, budget variance, reversal behavior, and integrated UI acceptance |
-| Status | **Implemented in backend; integrated budget browser acceptance remains open** |
-| Latest overall CI head | `c91f2fd425d7fa9406cb0edb893220ff983080c0` |
-| Browser acceptance | Push `48339911667` and PR `48339929448` passed; these five browser tests cover login/session, project scope, tenant isolation, refresh, and logout—not budget posting |
+| Status | **Backend and integrated browser acceptance passed; final frontend CI rerun pending** |
+| Latest overall CI head | `d73ab3622439bacfbf90b179d933b630f69fc056` |
+| Browser acceptance | PR browser workflow `48368078171` passed all 9 Playwright tests, including real WARN/STOP/IGNORE posting, reversal, budget variance, permission denial, and tenant isolation. Rust PR workflow `48368077898` also passed. Frontend tests were rerun after fixing a test-only browser-storage setup failure; that rerun is pending. |
 | Related implementation | `docs/implementation/PROJECT_BUDGET_CONTROLS.md` |
 | Safety | Isolated PostgreSQL CI only; no production migration, import, or cutover |
 
@@ -16,7 +16,9 @@ The Phase 2.5 budget-control backend is implemented and has database-backed veri
 
 The project-expense panel is integrated into the Expenses page through the Rust BFF. It displays WARN details after a successful post, reports STOP/API rejections, and refreshes budget variance.
 
-**Phase 2.5 is not closed.** The real-browser acceptance workflow now proves the shared authentication, session, viewer project-scope, and tenant-isolation baseline. It does not yet execute the project-expense panel or verify budget warning/STOP/variance behavior end to end in a browser.
+The real-browser workflow now exercises the panel against disposable PostgreSQL. It verifies an in-budget WARN posting, an over-budget WARN posting with the visible structured warning, reversal of both posted expenses and return of actual spend to zero, STOP rejection with no persisted expense, and IGNORE posting without a warning. The same suite verifies real login/reload, project viewer scope, cross-tenant isolation, refresh rotation, logout, permission denial, and cross-tenant budget-query denial.
+
+**Phase 2.5's integrated budget browser acceptance is passed.** Keep the phase open only until the frontend CI rerun after the test-environment fix passes and the final audit is recorded.
 
 ## 2. Implementation and verified behavior
 
@@ -89,9 +91,9 @@ Implemented:
 
 Frontend typecheck and Vitest coverage passed. The current Playwright suite does not yet exercise this panel.
 
-## 3. Browser acceptance baseline — passed, budget workflow excluded
+## 3. Integrated browser acceptance — passed
 
-On commit `c91f2fd425d7fa9406cb0edb893220ff983080c0`, the isolated browser workflow passed all five scenarios on both push and pull-request events:
+On commit `d73ab3622439bacfbf90b179d933b630f69fc056`, the isolated PR browser workflow `48368078171` passed all nine Playwright scenarios:
 
 | Scenario | Result |
 |---|---|
@@ -109,23 +111,11 @@ The workflow also verified:
 - PostgreSQL Prisma client generation for the PostgreSQL runtime.
 - Playwright TypeScript compilation and Chromium installation.
 
-These results validate the browser authentication and project-scope foundation required by Phase 2.5. They are **not** evidence that WARN, STOP, or budget variance works through the UI.
+These results validate the authentication and project-scope foundation and the integrated WARN/STOP/IGNORE expense workflow through the UI and Rust BFF. The browser assertions also read persisted expense records and budget variance from the real disposable PostgreSQL-backed API.
 
 ## 4. Remaining acceptance work
 
-Phase 2.5 remains open until a dedicated isolated browser/API test exercises the actual project-expense workflow:
-
-1. Sign in as a user with the required project and expense permissions.
-2. Open the Expenses page and select a seeded project/account/budget dimension.
-3. Submit an expense that stays within budget and verify successful posting and refreshed variance.
-4. Submit an over-budget WARN expense and verify the persisted expense plus structured warning are shown.
-5. Submit an over-budget STOP expense and verify a clear rejection and no expense/journal persistence.
-6. Verify IGNORE allows posting without a warning.
-7. Reverse a posted expense and verify actual spend/variance returns to the expected value.
-8. Verify a user without the necessary permission cannot use the panel or bypass the Rust API authorization.
-9. Verify project and company boundaries remain enforced for budget and expense queries.
-
-The test must use disposable PostgreSQL fixtures and real browser/API requests. It must not use mocked posting responses as a substitute for backend persistence assertions.
+The integrated browser/API workflow is complete. The remaining Phase 2.5 gate is to obtain a green frontend CI run on the current branch head after correcting the test-only browser-storage setup in `tests/services/legacy-api-auth.test.ts`, then record the final audit result. The browser acceptance itself uses disposable PostgreSQL fixtures and real browser/API requests; it does not mock posting responses.
 
 ## 5. Exit gates
 
@@ -139,17 +129,17 @@ The test must use disposable PostgreSQL fixtures and real browser/API requests. 
 | Budget variance report | Implemented; DB-tested |
 | Reversal removes actual spend from budget calculations | Implemented; DB-tested |
 | Expenses-page project-budget panel | Implemented; frontend CI-tested |
-| Real browser authentication/session/project-scope baseline | Passed on `c91f2fd` |
-| Integrated browser/API WARN, STOP, IGNORE and variance acceptance | **Pending** |
-| Permission-denial and cross-tenant budget workflow acceptance | **Pending** |
+| Real browser authentication/session/project-scope baseline | Passed |
+| Integrated browser/API WARN, STOP, IGNORE, reversal and variance acceptance | Passed on `d73ab362` (PR run `48368078171`, 9/9) |
+| Permission-denial and cross-tenant budget workflow acceptance | Passed on `d73ab362` |
+| Frontend CI rerun after test-only browser-storage fix | **Pending** |
 | Production migration/cutover approval | Not part of this checkpoint; separate approval required |
 
 ## 6. Next execution order
 
-1. Add seeded budget fixtures to the existing isolated browser acceptance environment.
-2. Extend Playwright to exercise the Rust-backed project-expense panel with real POST requests and database assertions.
-3. Cover WARN, STOP, IGNORE, variance refresh, reversal, permission denial, and tenant isolation.
-4. Run push and PR browser workflows plus frontend and Rust validation on the same commit.
-5. Update this audit only after the integrated tests pass. Keep Phase 2.5 open until then.
+1. Integrated budget fixtures and nine real browser acceptance scenarios have passed on `d73ab362`.
+2. Re-run frontend CI on the current head after the test-only browser-storage fix.
+3. Confirm browser, frontend, and Rust checks are green on the same branch head.
+4. Record Phase 2.5 as complete; keep production migration/cutover as a separately approved operation.
 
 No production database was modified. Prisma remains operational until Rust parity and the separately approved cutover gates are complete.
