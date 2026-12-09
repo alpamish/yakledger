@@ -18,7 +18,7 @@ const ADMIN_B_EMAIL: &str = "e2e.admin.bravo@example.invalid";
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    if env::var("YL_E2E_SEED").as_deref() != Ok("1") {
+    if env::var("YL_E2E_SEED").ok().as_deref() != Some("1") {
         bail!("refusing to seed: set YL_E2E_SEED=1 explicitly");
     }
 
