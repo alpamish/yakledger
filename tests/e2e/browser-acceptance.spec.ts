@@ -67,6 +67,10 @@ test("a second tenant cannot see the first tenant's projects", async ({ page }) 
 test("refresh cookie rotates a missing access session and restores authentication", async ({ page }) => {
   await signIn(page, users.alphaAdmin);
 
+  // Stop authenticated-page background requests from racing the deliberate
+  // refresh-cookie rotation below. The APIRequestContext still shares the
+  // browser context's cookies while the page itself has no running app code.
+  await page.goto("about:blank");
   await page.context().clearCookies({ name: "yl_at" });
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
 
