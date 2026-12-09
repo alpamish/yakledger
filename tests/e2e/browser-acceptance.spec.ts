@@ -120,7 +120,11 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   const expenseAccount = accounts.find((row) => row.code === "5002");
   expect(expenseAccount, "seeded construction materials expense account should exist").toBeTruthy();
 
-  await page.getByText("Expenses", { exact: true }).first().click();
+  const expensesNav = page.getByRole("button", { name: "Expenses", exact: true });
+  await expect(expensesNav, "administrator should have the Expenses navigation permission").toBeVisible();
+  await expensesNav.click();
+  await expect(page.getByRole("heading", { name: "Expenses", exact: true })).toBeVisible();
+
   const panel = page.locator("section").filter({
     has: page.getByRole("heading", { name: "Project expense (Rust budget-controlled)" }),
   });
