@@ -5,8 +5,8 @@
 | Branch | `phase1c/financial-data-integrity` |
 | Scope | Project budgets, versioning, approval, PostgreSQL immutability, expense posting controls, budget variance, reversal behavior, and integrated UI acceptance |
 | Status | **Complete — backend, integrated browser acceptance, and current-head CI passed** |
-| Latest overall CI head | `9694c8058e91b3bcbbc090154e0a2ca749bd8eea` |
-| Browser acceptance | push browser workflow `48377303650` and PR browser workflow `48377324039` both passed all 11 Playwright tests, including real WARN/STOP/IGNORE posting, reversal, budget variance, permission denial, and tenant isolation. Rust PR workflow `48377323989` and frontend PR workflow `48377324181` passed; frontend push workflow `48377303625` also passed on the same head. |
+| Latest overall CI head | `b6186a2d8d37e560f2737093339c38e88c9d36d3` |
+| Browser acceptance | push browser workflow `48381097808` and PR browser workflow `48381121917` both passed all 12 Playwright tests, including real WARN/STOP/IGNORE posting, reversal, budget variance, permission denial, and tenant isolation. Rust PR workflow `48381121782` and frontend PR workflow `48381121901` passed; frontend push workflow `48381097704` also passed on the same head. |
 | Related implementation | `docs/implementation/PROJECT_BUDGET_CONTROLS.md` |
 | Safety | Isolated PostgreSQL CI only; no production migration, import, or cutover |
 
@@ -18,7 +18,7 @@ The project-expense panel is integrated into the Expenses page through the Rust 
 
 The real-browser workflow now exercises the panel against disposable PostgreSQL. It verifies an in-budget WARN posting, an over-budget WARN posting with the visible structured warning, reversal of both posted expenses and return of actual spend to zero, STOP rejection with no persisted expense, and IGNORE posting without a warning. The same suite verifies real login/reload, project viewer scope, cross-tenant isolation, refresh rotation, logout, permission denial, and cross-tenant budget-query denial.
 
-**Phase 2.5 is complete.** Backend/database tests, integrated browser acceptance, and Rust/frontend CI all passed on current head `9694c805`. Production migration/cutover remains a separate approval.
+**Phase 2.5 is complete.** Backend/database tests, integrated browser acceptance, and Rust/frontend CI all passed on current head `b6186a2d`. Production migration/cutover remains a separate approval.
 
 ## 2. Implementation and verified behavior
 
@@ -115,7 +115,7 @@ These results validate the authentication and project-scope foundation and the i
 
 ## 4. Remaining acceptance work
 
-The integrated browser/API workflow is complete. No Phase 2.5 functional acceptance work remains. The push and PR browser runs `48377303650` and `48377324039` both passed all 11 scenarios; Rust run `48377323989` and frontend run `48377324181` passed on the same head. The browser workflow uses disposable PostgreSQL fixtures and real browser/API requests; it does not mock posting responses.
+The integrated browser/API workflow is complete. No Phase 2.5 functional acceptance work remains. The push and PR browser runs `48381097808` and `48381121917` both passed all 12 scenarios; Rust run `48381121782` and frontend run `48381121901` passed on the same head. The browser workflow uses disposable PostgreSQL fixtures and real browser/API requests; it does not mock posting responses.
 
 ## 5. Exit gates
 
@@ -130,15 +130,15 @@ The integrated browser/API workflow is complete. No Phase 2.5 functional accepta
 | Reversal removes actual spend from budget calculations | Implemented; DB-tested |
 | Expenses-page project-budget panel | Implemented; frontend CI-tested |
 | Real browser authentication/session/project-scope baseline | Passed |
-| Integrated browser/API WARN, STOP, IGNORE, reversal and variance acceptance | Passed on `9694c805` (push `48377303650` and PR `48377324039`, 11/11) |
-| Permission-denial and cross-tenant budget workflow acceptance | Passed on `9694c805` |
-| Rust and frontend CI on the same current head | Passed (`48377323989`, `48377324181`) |
+| Integrated browser/API WARN, STOP, IGNORE, reversal and variance acceptance | Passed on `b6186a2d` (push `48381097808` and PR `48381121917`, 12/12) |
+| Permission-denial and cross-tenant budget workflow acceptance | Passed on `b6186a2d` |
+| Rust and frontend CI on the same current head | Passed (`48381121782`, `48381121901`) |
 | Production migration/cutover approval | Not part of this checkpoint; separate approval required |
 
 ## 6. Next execution order
 
-1. Integrated budget fixtures and eleven real browser acceptance scenarios have passed on `d73ab362`.
-2. Browser, frontend, and Rust checks are green on the same branch head (`9694c805`).
+1. Integrated budget fixtures and twelve real browser acceptance scenarios have passed on `d73ab362`.
+2. Browser, frontend, and Rust checks are green on the same branch head (`b6186a2d`).
 3. Phase 2.5 is complete. Production migration/cutover remains a separately approved operation.
 
 No production database was modified. Prisma remains operational until Rust parity and the separately approved cutover gates are complete.
