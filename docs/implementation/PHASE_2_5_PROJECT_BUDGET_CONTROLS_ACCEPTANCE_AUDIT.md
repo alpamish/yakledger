@@ -36,7 +36,7 @@ Implemented:
 
 Verification:
 - The immutable-budget test, concurrent approval test, and related PostgreSQL integration tests passed in the Rust/PostgreSQL workflow on commit `b7c623c4164ecea770c7ff880ba5cc0826c7483f`.
-- Rust validation also passed on current head `c91f2fd425d7fa9406cb0edb893220ff983080c0` (PR run `48337419590`).
+- Rust validation passed on `d73ab3622439bacfbf90b179d933b630f69fc056` (PR run `48368077898`).
 
 ### 2.2 Expense posting controls
 
@@ -89,7 +89,7 @@ Implemented:
 - Budget variance refresh after posting.
 - The legacy Prisma expense form remains operational and unchanged.
 
-Frontend typecheck and Vitest coverage passed. The current Playwright suite does not yet exercise this panel.
+Frontend typecheck passed on the integrated UI changes. The 9-scenario Playwright suite now exercises the panel against disposable PostgreSQL; the final frontend Vitest rerun after a test-only browser-storage fix is pending.
 
 ## 3. Integrated browser acceptance — passed
 
