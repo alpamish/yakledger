@@ -1,0 +1,111 @@
+name: Browser acceptance environment
+
+on:
+  push:
+    branches:
+      - "phase1a/**"
+      - "phase1b/**"
+      - "phase1c/**"
+      - "phase1d/**"
+    paths:
+      - "backend/**"
+      - ".github/workflows/browser-acceptance.yml"
+  pull_request:
+    branches:
+      - "main-branch"
+    paths:
+      - "backend/**"
+      - ".github/workflows/browser-acceptance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-postgres-fixtures:
+    name: Native PostgreSQL / migrations / Argon2 fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
+      YL_E2E_SEED: "1"
+      YL_E2E_PASSWORD: "e2e-only-password-not-for-real-accounts"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate workspace lockfile
+        run: cargo generate-lockfile
+
+      - name: Install native PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql postgresql-client
+          sudo systemctl start postgresql
+
+      - name: Create disposable E2E database
+        run: |
+          sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'postgres';"
+          sudo -u postgres createdb yakledger_e2e
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT current_database();"
+
+      - name: Apply backend SQLx migrations
+        run: cargo run -p yl-db --bin migrate --locked
+
+      - name: Seed isolated companies, users, roles and projects
+        run: cargo run -p yl-api --bin e2e-seed --locked
+
+      - name: Verify fixture counts and tenant boundaries
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            company_count integer;
+            user_count integer;
+            project_count integer;
+            membership_count integer;
+            viewer_permission_count integer;
+          BEGIN
+            SELECT count(*) INTO company_count
+              FROM core.company WHERE code IN ('E2E-ALPHA', 'E2E-BRAVO');
+            SELECT count(*) INTO user_count
+              FROM core.app_user
+             WHERE email IN (
+               'e2e.admin.alpha@example.invalid',
+               'e2e.viewer.alpha@example.invalid',
+               'e2e.admin.bravo@example.invalid'
+             );
+            SELECT count(*) INTO project_count
+              FROM projects.project
+             WHERE code IN ('E2E-A-ALLOWED', 'E2E-A-RESTRICTED', 'E2E-B-ONLY');
+            SELECT count(*) INTO membership_count
+              FROM projects.project_member pm
+              JOIN core.app_user u ON u.id = pm.user_id
+             WHERE u.email = 'e2e.viewer.alpha@example.invalid'
+               AND pm.role = 'VIEWER';
+            SELECT count(*) INTO viewer_permission_count
+              FROM core.user_role ur
+              JOIN core.app_user u ON u.id = ur.user_id
+              JOIN core.role_permission rp ON rp.role_id = ur.role_id
+             WHERE u.email = 'e2e.viewer.alpha@example.invalid'
+               AND rp.permission_code = 'projects:view';
+
+            IF company_count <> 2 OR user_count <> 3 OR project_count <> 3
+               OR membership_count <> 1 OR viewer_permission_count <> 1 THEN
+              RAISE EXCEPTION
+                'E2E fixture verification failed: companies %, users %, projects %, memberships %, viewer permissions %',
+                company_count, user_count, project_count, membership_count, viewer_permission_count;
+            END IF;
+          END $$;
+          SELECT 'isolated E2E fixture verification passed' AS result;
+          SQL
