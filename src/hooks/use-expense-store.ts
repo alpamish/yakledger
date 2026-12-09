@@ -179,19 +179,17 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   },
 
   checkAuth: async () => {
-    const currentToken = getToken();
-    if (!currentToken) {
-      set({ isAuthenticated: false, isLoadingAuth: false, user: null, token: null });
-      return;
-    }
+    // The canonical Rust session is stored in HttpOnly cookies. A missing
+    // localStorage compatibility token must not be treated as a logged-out
+    // browser; /auth/me validates the cookie and can rotate it when needed.
     set({ isLoadingAuth: true });
     try {
       const response = await authApi.me();
       if (response.data) {
-        // /api/auth/me now returns { user, permissions } in a single response.
+        // /api/auth/me returns the authenticated user and effective permissions.
         set({
           user: response.data.user,
-          token: currentToken,
+          token: getToken(),
           isAuthenticated: true,
           isLoadingAuth: false,
           userPermissions: response.data.permissions ?? {},
@@ -208,17 +206,14 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
 
   fetchPermissions: async () => {
     try {
-      const response = await fetch("/api/auth/permissions", {
-        headers: { Authorization: `Bearer ${get().token}` },
-      });
-      if (response.ok) {
-        const body = await response.json();
-        if (body.data) {
-          set({ userPermissions: body.data });
-        }
+      // Use the canonical cookie-backed session endpoint. The legacy
+      // permissions route only understands the transitional JWT.
+      const response = await authApi.me();
+      if (response.data) {
+        set({ userPermissions: response.data.permissions ?? {} });
       }
     } catch {
-      // silently fail
+      // silently fail; checkAuth/login owns the authentication state.
     }
   },
 
