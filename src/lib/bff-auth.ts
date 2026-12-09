@@ -42,7 +42,12 @@ export function rustApiUrl(path: string): string {
   const versionedBase = RUST_API_URL.endsWith("/api/v1")
     ? RUST_API_URL
     : `${RUST_API_URL}/api/v1`;
-  return `${versionedBase}${path.startsWith("/") ? path : `/${path}`}`;
+  const normalizedPath = path.startsWith("/api/v1/")
+    ? path.slice("/api/v1".length)
+    : path === "/api/v1"
+      ? "/"
+      : path;
+  return `${versionedBase}${normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`}`;
 }
 
 /**
