@@ -216,9 +216,16 @@ async function request<T>(
     "/bff/auth/refresh",
     "/bff/auth/logout",
   ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
+  const usesCanonicalCookieSession = endpoint === "/auth/me" || endpoint.startsWith("/bff/");
+  const hasLegacyBearerSession = token !== null;
 
   let canonicalSessionRefreshed = false;
-  if (response.status === 401 && !skipRefresh && !authOptions.skipRefresh) {
+  if (
+    response.status === 401 &&
+    !skipRefresh &&
+    !authOptions.skipRefresh &&
+    (hasLegacyBearerSession || usesCanonicalCookieSession)
+  ) {
     const refreshed = sessionGeneration !== requestSessionGeneration
       ? { ok: true, token: getToken() }
       : await refreshSession();
@@ -242,6 +249,7 @@ async function request<T>(
     if (
       typeof window !== "undefined" &&
       !canonicalSessionRefreshed &&
+      (hasLegacyBearerSession || usesCanonicalCookieSession) &&
       endpoint !== "/auth/login" &&
       endpoint !== "/auth/me" &&
       endpoint !== "/bff/auth/refresh" &&
