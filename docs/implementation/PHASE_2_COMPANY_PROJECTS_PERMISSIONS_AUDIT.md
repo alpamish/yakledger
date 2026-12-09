@@ -6,13 +6,13 @@
 | Scope | Company profile/settings, project master and membership, cost centers, project budgets and controls, fiscal dimensions, legacy project mapping |
 | Safety | Source and isolated CI only; no production imports, migrations, or data writes |
 | Status | **In progress — Phase 2 is not closed** |
-| Latest verification | Current accepted code head `c4c8c4256318cd49eb2af7f2d61f6f857c253058`: both browser acceptance runs (`48375920905`, `48375932352`) passed all 11 Playwright scenarios; Rust PR (`48375932212`) and frontend PR (`48375932287`) passed, as did frontend push (`48375920794`). The isolated workflow provisioned PostgreSQL, applied SQLx migrations, seeded three Argon2 users across two companies and three projects, started Rust API and Next.js, and passed authentication, budget posting/reversal, project creation, membership assignment/removal, cost-center hierarchy CRUD/archive, permission, and tenant-boundary checks. |
+| Latest verification | Current accepted code head `9694c8058e91b3bcbbc090154e0a2ca749bd8eea`: both browser acceptance runs (`48377303650`, `48377324039`) passed all 11 Playwright scenarios; Rust PR (`48377323989`) and frontend PR (`48377324181`) passed, as did frontend push (`48377303625`). The isolated workflow provisioned PostgreSQL, applied SQLx migrations, seeded three Argon2 users across two companies and three projects, started Rust API and Next.js, and passed authentication, budget posting/reversal, project creation, membership assignment/removal, cost-center hierarchy CRUD/archive, permission, and tenant-boundary checks. |
 
 ## 1. Executive result
 
 Phase 2 has progressed beyond the original audit. Company settings import, project/member management, cost-center lifecycle, budget versioning, approval, database immutability, expense budget controls, and a project budget variance endpoint now exist in the Rust/PostgreSQL codebase.
 
-This is still not a production cutover or Phase 2 closure. The cost-center and project/member administration surfaces exist and current-head CI is green. Browser acceptance now proves real login, HttpOnly cookie persistence after reload, project-viewer scoping, cross-tenant isolation, refresh-cookie rotation, logout/session revocation, the full Rust-backed project-expense WARN/STOP/IGNORE/reversal/variance workflow, Projects UI create → assign viewer → verify scope → remove membership → verify revoked scope, and Cost Centers UI group/leaf create, edit, version increment, and archive. Project edit remains untested. Legacy project strings have not been profiled against a protected database snapshot.
+This is still not a production cutover or Phase 2 closure. The cost-center and project/member administration surfaces exist and current-head CI is green. Browser acceptance now proves real login, HttpOnly cookie persistence after reload, project-viewer scoping, cross-tenant isolation, refresh-cookie rotation, logout/session revocation, the full Rust-backed project-expense WARN/STOP/IGNORE/reversal/variance workflow, Projects UI create → assign viewer → verify scope → remove membership → verify revoked scope, and Cost Centers UI group/leaf create, edit, version increment, and archive. Project edit now has browser coverage for description and contract-value updates, including version increment. Legacy project strings have not been profiled against a protected database snapshot.
 
 ## 2. Implementation inventory
 
@@ -129,7 +129,7 @@ Required work:
 
 ### 2.8 Next.js project experience
 
-Implemented in source and current-head CI: the Expenses page contains a separate Rust-backed project-expense panel with project/account selection, optional cost-center selection where company-wide scope permits it, posting, WARN/STOP feedback, and approved-budget variance display. Finance → Projects provides Rust-backed project list/create/edit and membership administration. Finance → Cost Centers provides hierarchy and lifecycle administration. These surfaces have API contract tests and pass current-head frontend and Rust CI. Browser acceptance now covers project creation, member assignment/removal, resulting viewer-scope changes, and cost-center group/leaf create/edit/archive. Project edit and the complete permission/scope matrix remain outstanding. Budget create/approve workflow UI remains incomplete.
+Implemented in source and current-head CI: the Expenses page contains a separate Rust-backed project-expense panel with project/account selection, optional cost-center selection where company-wide scope permits it, posting, WARN/STOP feedback, and approved-budget variance display. Finance → Projects provides Rust-backed project list/create/edit and membership administration. Finance → Cost Centers provides hierarchy and lifecycle administration. These surfaces have API contract tests and pass current-head frontend and Rust CI. Browser acceptance now covers project creation, member assignment/removal, resulting viewer-scope changes, and cost-center group/leaf create/edit/archive. The complete permission/scope matrix remains outstanding. Budget create/approve workflow UI remains incomplete.
 
 Prisma remains operational until Rust parity is demonstrated. Do not remove Prisma or change the frontend stack as part of this checkpoint.
 
@@ -151,7 +151,7 @@ Pending:
 - Protected legacy snapshot profiling, reviewed mappings, and financial reconciliation.
 - Explicit operational sign-off before any production cutover.
 
-Both browser workflows passed 11/11 on `c4c8c4256318cd49eb2af7f2d61f6f857c253058` (push `48375920905`, PR `48375932352`); frontend validation passed on push/PR (`48375920794`, `48375932287`) and Rust validation passed on PR (`48375932212`).
+Both browser workflows passed 11/11 on `9694c8058e91b3bcbbc090154e0a2ca749bd8eea` (push `48377303650`, PR `48377324039`); frontend validation passed on push/PR (`48377303625`, `48377324181`) and Rust validation passed on PR (`48377323989`).
 
 ## 3. Required budget-control behavior
 
@@ -189,7 +189,7 @@ Phase 2 remains open until all of the following are true:
 
 1. Phase 2.5 is complete: migration 0035, immutability, concurrent approval, STOP/WARN/IGNORE, variance, reversal, and backup/restore coverage passed; the real browser budget workflow passed as part of 10/10 scenarios, and Rust/frontend CI passed on the accepted head. Production cutover remains separate.
 2. Phase 2.1 importer and settings UI tests are green in current-head CI. Next perform an isolated-copy end-to-end rehearsal of preview, stale-source rejection, explicit apply, and conflict handling. Do not run a production import.
-3. Phase 2.4 project administration now has browser coverage for project creation and member assignment/removal with verified viewer-scope revocation. Next test project editing through the browser, then complete the full permission/scope matrix.
+3. Phase 2.4 project administration now has browser coverage for project creation and member assignment/removal with verified viewer-scope revocation. Project create/edit, member assignment/removal, and cost-center CRUD/archive are browser-tested. Next complete the full permission/scope matrix, then perform the isolated-copy settings-import rehearsal.
 4. Continue legacy project-string profiling only after a protected read-only snapshot is available.
 6. Keep the AI Assistant as a separate cross-cutting workstream governed by `docs/implementation/AI_ASSISTANT_CHAT_MODULE.md`; do not enable provider calls or expose ERP data until its permission, Rust-owned conversation storage, provider configuration, and read-only data-tool gates are implemented and tested.
 
