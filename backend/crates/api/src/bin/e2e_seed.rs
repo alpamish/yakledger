@@ -9,6 +9,7 @@ use anyhow::{bail, Context, Result};
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::env;
 use uuid::Uuid;
+use yl_core::account_role::AccountRole;
 
 const COMPANY_A: &str = "E2E-ALPHA";
 const COMPANY_B: &str = "E2E-BRAVO";
@@ -50,6 +51,7 @@ async fn main() -> Result<()> {
     pool.close().await;
     println!("E2E fixtures seeded successfully.");
     println!("Company A: {COMPANY_A}; Company B: {COMPANY_B}");
+    println!("Alpha allowed project includes an AFN expense account, default cost center, and approved WARN/STOP/IGNORE budgets.");
     println!("Admin A: {ADMIN_A_EMAIL}; scoped viewer: {VIEWER_EMAIL}; Admin B: {ADMIN_B_EMAIL}");
     println!("Test password is supplied through YL_E2E_PASSWORD and is not printed.");
     Ok(())
@@ -112,6 +114,85 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     let project_a_allowed = upsert_project(&mut tx, company_a, "E2E-A-ALLOWED", "Alpha Allowed Project").await?;
     let _project_a_restricted = upsert_project(&mut tx, company_a, "E2E-A-RESTRICTED", "Alpha Restricted Project").await?;
     let _project_b = upsert_project(&mut tx, company_b, "E2E-B-ONLY", "Bravo Private Project").await?;
+
+    // Seed a real company chart, posting dimension, and approved control lines
+    // so Playwright exercises the actual Rust expense and budget endpoints.
+    yl_accounting::accounts::seed_chart(&mut *tx, company_a)
+        .await
+        .context("seed Alpha chart of accounts")?;
+    let expense_account_id = yl_accounting::accounts::resolve_role(
+        &mut *tx,
+        company_a,
+        AccountRole::ConstructionCostMaterials,
+    )
+    .await
+    .context("resolve Alpha construction materials expense account")?
+    .id;
+
+    let cost_center_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO projects.cost_center (company_id, code, name, is_group, status)
+           VALUES ($1, 'E2E-CC-ROAD', 'E2E Road Works', false, 'ACTIVE')
+           ON CONFLICT (company_id, code)
+           DO UPDATE SET name = EXCLUDED.name, is_group = false, status = 'ACTIVE'
+           RETURNING id"#,
+    )
+    .bind(company_a)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE projects.project SET default_cost_center_id = $3 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_a)
+    .bind(project_a_allowed)
+    .bind(cost_center_id)
+    .execute(&mut *tx)
+    .await?;
+
+    // The three approved budgets use distinct date windows so a single
+    // project/account/cost-center combination can exercise each policy.
+    // All test writes remain inside the guarded yakledger_e2e database.
+    sqlx::query("DELETE FROM projects.project_budget WHERE company_id = $1 AND project_id = $2")
+        .bind(company_a)
+        .bind(project_a_allowed)
+        .execute(&mut *tx)
+        .await?;
+    for (version, start, end, action) in [
+        (1_i32, "2026-12-01", "2026-12-31", "WARN"),
+        (2_i32, "2026-11-01", "2026-11-30", "STOP"),
+        (3_i32, "2026-10-01", "2026-10-31", "IGNORE"),
+    ] {
+        let budget_id: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO projects.project_budget
+                 (company_id, project_id, version_no, status, period_start, period_end)
+               VALUES ($1, $2, $3, 'DRAFT', $4::date, $5::date)
+               RETURNING id"#,
+        )
+        .bind(company_a)
+        .bind(project_a_allowed)
+        .bind(version)
+        .bind(start)
+        .bind(end)
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO projects.budget_line
+                 (budget_id, account_id, cost_center_id, amount_minor, control_action)
+               VALUES ($1, $2, $3, 10000, $4)"#,
+        )
+        .bind(budget_id)
+        .bind(expense_account_id)
+        .bind(cost_center_id)
+        .bind(action)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE projects.project_budget SET status = 'APPROVED', approved_by = $2, approved_at = now() WHERE id = $1",
+        )
+        .bind(budget_id)
+        .bind(admin_a)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     sqlx::query("DELETE FROM projects.project_member WHERE user_id = $1")
         .bind(viewer)
