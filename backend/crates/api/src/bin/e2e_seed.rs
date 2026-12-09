@@ -129,6 +129,36 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
         .execute(&mut *tx)
         .await?;
 
+    // These companies are created after migrations run in the E2E workflow,
+    // so migration-time default-role grants do not exist for their ADMIN roles.
+    // Seed only the explicit permissions required by the exercised UI/API paths.
+    sqlx::query(
+        r#"INSERT INTO core.role_permission (role_id, permission_code)
+           SELECT r.id, p.code
+             FROM core.role r
+             CROSS JOIN core.permission p
+            WHERE r.id IN ($1, $2)
+              AND p.code IN (
+                'accounting:view',
+                'expenses:view',
+                'expenses:create',
+                'expenses:reverse',
+                'projects:view',
+                'projects:create',
+                'projects:edit',
+                'projects:members:manage',
+                'projects:costCenters:create',
+                'projects:costCenters:edit',
+                'projects:costCenters:archive',
+                'users:view'
+              )
+           ON CONFLICT (role_id, permission_code) DO NOTHING"#,
+    )
+    .bind(admin_role_a)
+    .bind(admin_role_b)
+    .execute(&mut *tx)
+    .await?;
+
     let role_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_VIEWER'",
     )
