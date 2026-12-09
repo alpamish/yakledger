@@ -8,6 +8,7 @@ if (!password || password.length < 12) {
 const users = {
   alphaAdmin: "e2e.admin.alpha@example.invalid",
   alphaViewer: "e2e.viewer.alpha@example.invalid",
+  alphaFinance: "e2e.finance.alpha@example.invalid",
   bravoAdmin: "e2e.admin.bravo@example.invalid",
 } as const;
 
@@ -295,6 +296,88 @@ test("budget queries and expense posting remain permission- and tenant-scoped", 
 });
 
 
+
+
+
+test("scoped finance role can post expenses but cannot administer projects, budgets, or reversals", async ({ page }) => {
+  await signIn(page, users.alphaFinance);
+
+  const projectsResponse = await page.request.get("/api/bff/projects");
+  expect(projectsResponse.status()).toBe(200);
+  const projects = await projectsResponse.json() as Array<{
+    id: string; code: string; default_cost_center_id: string | null;
+  }>;
+  expect(projects.map((row) => row.code)).toEqual(["E2E-A-ALLOWED"]);
+  const project = projects[0];
+  expect(project.default_cost_center_id).toBeTruthy();
+
+  const accountsResponse = await page.request.get("/api/bff/accounts");
+  expect(accountsResponse.status()).toBe(200);
+  const accounts = await accountsResponse.json() as Array<{ id: string; code: string }>;
+  const account = accounts.find((row) => row.code === "5002");
+  expect(account).toBeTruthy();
+
+  expect((await page.request.get("/api/bff/cost-centers")).status()).toBe(403);
+  expect((await page.request.get(`/api/bff/projects/${project.id}/budget-variance`)).status()).toBe(200);
+
+  const createProject = await page.request.post("/api/bff/projects", {
+    data: { name: "E2E finance forbidden project", status: "PLANNED", currency: "AFN" },
+  });
+  expect(createProject.status()).toBe(403);
+
+  const editProject = await page.request.patch(`/api/bff/projects/${project.id}`, {
+    data: { description: "unauthorized finance edit" },
+  });
+  expect(editProject.status()).toBe(403);
+
+  const manageMember = await page.request.put(`/api/bff/projects/${project.id}/members`, {
+    data: { user_id: "00000000-0000-0000-0000-000000000001", role: "VIEWER" },
+  });
+  expect(manageMember.status()).toBe(403);
+
+  const createBudget = await page.request.post(`/api/bff/projects/${project.id}/budgets`, {
+    data: {
+      period_start: "2026-12-01",
+      period_end: "2026-12-31",
+      lines: [{
+        account_id: account!.id,
+        cost_center_id: project.default_cost_center_id,
+        amount_minor: 1000,
+        control_action: "WARN",
+      }],
+    },
+  });
+  expect(createBudget.status()).toBe(403);
+
+  const description = "E2E scoped finance role expense";
+  const existingExpenses = await page.request.get(
+    `/api/bff/expenses?project_id=${project.id}`,
+  );
+  expect(existingExpenses.status()).toBe(200);
+  let expenses = await existingExpenses.json() as Array<{ id: string; description: string }>;
+  let expense = expenses.find((row) => row.description === description);
+  if (!expense) {
+    const posted = await page.request.post("/api/bff/expenses", {
+      data: {
+        expense_date: "2026-12-09",
+        account_id: account!.id,
+        amount_minor: 1,
+        currency: "AFN",
+        project_id: project.id,
+        cost_center_id: project.default_cost_center_id,
+        description,
+      },
+    });
+    expect(posted.status(), await posted.text()).toBe(201);
+    expense = await posted.json();
+  }
+  expect(expense).toBeTruthy();
+
+  const reverse = await page.request.post(`/api/bff/expenses/${expense!.id}/reverse`, {
+    data: { reversal_date: "2026-12-09", reason: "finance role is not allowed to reverse" },
+  });
+  expect(reverse.status()).toBe(403);
+});
 
 test("cost-center UI manages hierarchy, edits versions, and safely archives nodes", async ({ page }) => {
   await signIn(page, users.alphaAdmin);
