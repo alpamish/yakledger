@@ -170,6 +170,8 @@ jobs:
           YL_REFRESH_TTL: "2592000"
           JWT_SECRET: "yakledger-e2e-only-jwt-secret-not-for-real-use-000000000000000000000000000000"
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
+          PG_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
+          PG_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
         run: |
           nohup bunx next dev -p 3000 > /tmp/yakledger-next.log 2>&1 &
           echo $! > /tmp/yakledger-next.pid
