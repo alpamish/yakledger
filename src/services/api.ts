@@ -212,8 +212,10 @@ async function request<T>(
     "/bff/auth/logout",
   ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
 
+  let canonicalSessionRefreshed = false;
   if (response.status === 401 && !skipRefresh && !authOptions.skipRefresh) {
     const refreshed = await refreshSession();
+    canonicalSessionRefreshed = refreshed.ok;
     if (refreshed.ok) {
       const retryHeaders = { ...headers };
       if (refreshed.token) {
@@ -232,6 +234,7 @@ async function request<T>(
     clearToken();
     if (
       typeof window !== "undefined" &&
+      !canonicalSessionRefreshed &&
       endpoint !== "/auth/login" &&
       endpoint !== "/auth/me" &&
       endpoint !== "/bff/auth/refresh" &&
