@@ -76,6 +76,8 @@ The cost-center and project administration changes pass current-head frontend an
 
 ### 2.5 Project budgets, controls, and variance reporting
 
+Detailed acceptance status and remaining gates are tracked in [`PHASE_2_5_PROJECT_BUDGET_CONTROLS_ACCEPTANCE_AUDIT.md`](./PHASE_2_5_PROJECT_BUDGET_CONTROLS_ACCEPTANCE_AUDIT.md). The implementation contract is documented in [`PROJECT_BUDGET_CONTROLS.md`](./PROJECT_BUDGET_CONTROLS.md).
+
 Implemented in source:
 - Draft budget creation with sequential project-scoped version allocation under a project row lock.
 - Approval serialized by the project row lock. A newly approved version supersedes the previously approved version for the same project and exact accounting period; superseded versions cannot be re-approved.
