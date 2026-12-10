@@ -1002,3 +1002,39 @@ Thus setting YL_TEST_DATABASE_REQUIRED=1 while leaving only DATABASE_URL configu
 ### A2 test-safety status correction
 
 A2 remains open. The API claims test helper and accounting integration helper both have DATABASE_URL fallback behavior and must be isolated before any database-backed test execution. The broader workspace test-target inventory is also still pending.
+
+
+## 41. Contractor advance/payment and machinery-assignment service validation — A3/A5/A6
+
+### 41.1 Advance contract relationship is not validated in the service
+
+The advance route verifies that the contractor is visible to the caller, then passes optional contractId into createAdvance. The service confirms the contractor exists, but does not load/validate the selected contract or assert contract.contractorId == contractorId. The advance row and contractor-ledger entry can therefore carry a contract reference that does not belong to the selected contractor. The target must validate company, contractor and contract as one relationship before posting the advance.
+
+### 41.2 Payment contract relationship and allocation dimensions
+
+- Payment creation verifies the selected contractor is visible, then passes optional contractId to recordPayment. The service confirms the contractor exists, but the inspected creation path does not validate that the optional contract belongs to that contractor.
+- Payment allocation validates that every claim belongs to the same contractor as the payment and is POSTED/PARTIALLY_PAID, and checks the amount against the outstanding balance.
+- If a payment has a non-null contractId, the allocation service does not also require claim.contractId to match payment.contractId. This can attribute a contract-specific payment to a different contract for the same contractor unless the business explicitly intends contract-level payments to be freely fungible.
+- If cross-contract allocation is intended, it must be an explicit, auditable rule; otherwise enforce contract equality when payment.contractId is set. Project allocation must be considered as part of that policy.
+
+### 41.3 Machinery assignment relationship controls
+
+The assignment route scopes the machinery parent and checks that the target contract belongs to the selected contractor. It resolves the target contractor and contract with global ID lookups, however, rather than proving both are visible to the caller. The assignment service itself maintains the temporal history and denormalized active-contractor pointer transactionally, but does not validate the contract/contractor/project relationship. The target must preserve the temporal history behavior while enforcing caller scope and company/project relationship constraints at the service boundary.
+
+### 41.4 Existing strengths
+
+- Contractor advance creation and contractor payment creation use transactions to couple the expense/wallet and contractor-ledger effects.
+- Payment creation has an idempotency-key short circuit and a compliance gate before money rows are written.
+- Payment allocations are constrained to the payment's contractor, posted/payable claims, available payment amount and claim outstanding balance.
+- Payment reversal unwinds allocations and records compensating financial activity rather than deleting the payment.
+- Machinery assignment transfer closes superseded assignments, creates a new history row and updates the machinery's denormalized contractor pointer in one transaction.
+
+### 41.5 Required acceptance tests
+
+- Reject an advance whose contract belongs to another contractor or company.
+- Reject a payment whose contract belongs to another contractor or company.
+- When a payment has a contractId, reject allocation to a claim for another contract unless an explicitly approved cross-contract allocation policy is implemented.
+- Verify a contractor with multiple projects cannot have a contract-specific advance/payment silently attributed to a different project.
+- Verify assignment target contractor and contract are visible to the caller and valid for the machine/company/project.
+- Verify assignment history and active pointer remain consistent after transfer, backdated transfer and assignment edit.
+
