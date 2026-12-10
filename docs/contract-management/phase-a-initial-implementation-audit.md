@@ -2332,3 +2332,34 @@ The design contract is now consolidated, but A5 is not closed. Closure still req
 5. Reconcile any intentionally broad legacy permissions into explicit company/project roles.
 
 No source implementation should be migrated merely because a route has a permission check or a scope helper call. The route must satisfy all five dimensions and relationship constraints.
+
+
+## 71. Phase A progress checkpoint — 2026-12-10 (A5 consolidation)
+
+| Checkpoint | Current status | Remaining exit criteria |
+|---|---|---|
+| A1 — Repository/PR baseline | Complete; reverified at latest commit | Preserve PR #1 open/draft/unmerged |
+| A2 — Rust schema/routes/permissions/tests | Static inventory and coverage review documented | Remediate test DB URL fallbacks; execute isolated PostgreSQL suites; finish route-to-test coverage |
+| A3 — Legacy models/API/services/tests | Major contractor, contract, machinery, inventory, fuel, assets, employee/payroll, expense, wallet, cash, loan, report, upload and approval families inspected | Complete remaining endpoint/method matrix and verify remaining route exceptions |
+| A4 — Frontend/API mapping | Main service client families and direct Next.js vs BFF boundary documented | Complete exact DTO/permission/side-effect parity per endpoint migration slice |
+| A5 — Authorization/tenant integrity | Source-level findings sections 55–69 documented; target authorization contract section 70 written | Remaining method-level route review; implement target policy/FKs/tests; isolated security and browser acceptance |
+| A6 — Financial lifecycle | Rust stock, procurement, claims, advances, payments and reversal posting crosswalk documented; missing reconciliation families identified | Approve supply COA policy; implement and execute subledger reconciliation and cross-domain tests |
+| A7 — Requirements crosswalk | 19 confirmed user requirements mapped preliminarily | Finalize against A2–A6 and the consolidated authorization model |
+| A8 — Final review / Phase B approval | Pending | Complete all exit criteria, final design review and explicit Phase B gate |
+
+### A5 newly reviewed families in this continuation
+
+- Employee nested leave, assignment, contract, document and upload routes.
+- Payroll payment history, payment posting, project allocation, line editing, delete, bulk approval, adjustment deletion and expense reconciliation.
+- Expense update/bulk create/bulk delete and their employee/contractor/wallet references.
+- Attendance single/bulk create, update and payroll recalculation effects.
+- Loan create/edit/repayment and employee-wallet service methods.
+- Cash advance/return/adjustment, employee-to-employee transfer and employee-to-company wallet transfer.
+- Contractor advances, asset assignment, maintenance and machinery nested assignment/log/downtime/rate child IDs.
+- Contractor/employee/machinery ID-image uploads and shared employee/asset upload helpers.
+
+### Latest verified branch boundary
+
+Latest audit commit at time of this checkpoint: `9cddb32a9f97af8fa54a9f0981f7d69f5c1a7930`. Compared with PR #1's original base `a4bcfd25ddca461a9e0286dc929ae847a6527ce9`, branch is 45 commits ahead and 0 behind. The comparison reports exactly one changed file, this audit document, with 2,334 additions and 0 deletions. PR #1 remains open, draft and unmerged on `phase1c/financial-data-integrity`.
+
+No application source, schema, migrations or database records were changed. No tests, builds or browser acceptance were executed in this documentation-only continuation.
