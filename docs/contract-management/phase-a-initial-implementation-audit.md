@@ -1238,3 +1238,47 @@ A2's Rust test-source inventory is now complete. A2 remains open only for actual
 8. The existing Vitest SQLite suite and Rust/PostgreSQL/E2E suites cover useful but different behavior; a green result in one layer does not substitute for another.
 
 **No application code, Prisma schema, SQL migrations or database rows were changed in Phase A.** All changes on this branch remain the audit document only. No tests or builds were executed.
+
+
+## 48. Remaining report, bulk-operation and upload handler review — A3/A5
+
+### 48.1 Contractor reports and bulk operations
+
+Positive controls:
+- Contractor bulk activate/suspend/archive/delete applies buildAccessScope and withScope to all target IDs before mutation. Archive-only users cannot hard-delete a contractor with no history.
+- Contractor dashboard scopes contractor, expense, timesheet and fuel aggregate datasets.
+- The seven contractor portfolio reports use a contractor access scope and pass it into report services. The individual statement endpoint additionally resolves the requested contractor under scope before generating the statement.
+- Machinery bulk status updates constrain IDs through machinery access scope.
+- Machinery fuel variance and summary endpoints generally scope the machine parent and their timesheet/fuel aggregates.
+
+Remaining issues:
+- Contractor dashboard derives top contractor IDs from scoped expenses, then fetches contractor names with an unscoped findMany by ID. The result is not a full contractor record leak, but the final target should apply contractor scope to this enrichment query as well.
+- Machinery contractor-summary, fuel-summary and work-hours-summary search contractor names using unscoped contractor queries. Machinery rows are subsequently scoped, but the search/enrichment should also use contractor scope and never disclose out-of-scope party identity.
+- Machinery work-hours-summary loads machinery-rate tiers with machineryId IN (...) but without machineryRate access scope, unlike the contractor financial-report endpoint. Ensure the rate rows are constrained to the already-scoped machine set and the same company.
+- Contractor financial-report is a POST report endpoint guarded by contractors:view rather than reports:view. Confirm whether this is intentional in the permission catalogue and make report permission semantics consistent.
+- Contractor and machinery upload routes accept contractorId/machineryId from multipart form data and interpolate that untrusted value into path.join under public/uploads. They do not resolve the record under caller access scope, do not verify it exists, and do not constrain the resolved path to the intended upload root. A traversal value can escape the expected per-record directory. The contractor route also selects create/edit permission based on the presence of contractorId but does not verify that the selected record is editable by the caller. Treat this as a high-priority file-write/path-containment defect. Use opaque server-generated storage keys, validate parent scope, and enforce path containment after resolution.
+- The contractor/machinery image handlers validate declared MIME and size but should additionally validate actual decoded content and reject malformed/mismatched payloads. Avoid preserving untrusted metadata unless required.
+
+### 48.2 Bulk timesheet creation bypasses record-scope validation
+
+POST /api/timesheets/bulk accepts contractorId, optional machineryId, machineryRateId and contractId. It prefetches machinery and active contracts using global ID filters, then creates timesheets in a transaction. The handler does not resolve those parent records under the caller's contractor/machinery/contract access scopes or verify that contractor, machinery, contract and selected machinery rate belong to one consistent company/contractor/project relationship. The rate resolver looks up the supplied contract's approved rate, but does not itself establish caller authorization or contract-to-contractor ownership.
+
+The individual timesheet create path and bulk path must share one validated domain service. Add tests for out-of-scope contractor/machinery IDs, contract belonging to another contractor, machinery-rate belonging to another machine, and cross-project/company references. Preserve the effective-dated rate snapshot behavior.
+
+### 48.3 Bulk fuel-usage creation bypasses relationship/scope validation
+
+POST /api/fuel-usage/bulk accepts contractorId, machineryId and containerId, then writes FuelTransaction ISSUE and FuelUsage rows in a transaction. It checks container fuel type and sufficient stock, but the inspected handler does not resolve contractor, machinery or container through caller access scope, nor validate that the machinery belongs to the contractor or that the source container is in the same company/project context. It creates paired records without a per-record idempotency key.
+
+The target bulk operation must call the same validated single-issue domain service for every row, validate contractor/machinery/container/project/company relationships, and make replay safe. Add tests for cross-tenant/cross-project IDs, contractor-machine mismatch, container ownership, concurrent duplicate submissions and rollback when one row fails.
+
+### 48.4 Machinery-supply endpoint context
+
+The machinery-supply GET/detail/installations/consumption/pending-settlement routes pass only filters or a record ID into service functions; they do not pass the authenticated user or an access scope. POST issue passes only userId. Service-level existence checks are not a substitute for company/project/record authorization. All reads and writes must receive an authorized company/project context and validate item, warehouse, recipient, machinery, contract and project relationships together.
+
+### 48.5 Asset assignment context
+
+Asset create/update accepts assignedToId directly. The route does not resolve the selected employee under caller scope or validate company membership before writing. The target must bind asset, employee, warehouse/container and fuel transaction relations to the same company and enforce employee visibility.
+
+### 48.6 Test mapping
+
+The current contractor/machinery test suites cover many happy paths and several scope cases, but no reviewed assertion covers the upload path containment, bulk timesheet cross-scope relationship, bulk fuel cross-scope relationship, or machinery-supply service authorization context. Add explicit regression tests before migrating these endpoint families.
