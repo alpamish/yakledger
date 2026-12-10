@@ -1,14 +1,10 @@
 //! Integration tests for the accounting engine against a live PostgreSQL.
 //!
-//! The `yl` database role can create schemas but not databases, and no
-//! superuser / disposable cluster is available, so an
-//! ephemeral-database-per-test approach is not possible. Instead every test
-//! opens a single connection, begins a transaction, seeds an isolated company
-//! (chart of accounts, user, project, cost center, fiscal year) and exercises
-//! the posting pipeline and financial statements — then **rolls the
-//! transaction back**. Nothing is persisted, so the tests are safe to run
-//! against a shared development database and need no cleanup or extra
-//! privileges.
+//! Every test opens one connection, begins a transaction, seeds uniquely
+//! identified company fixtures, exercises the accounting pipeline, and rolls
+//! the transaction back. This limits fixture persistence but does not make a
+//! runtime/shared database an acceptable test target: configure a dedicated
+//! disposable database through `YL_TEST_DATABASE_URL`.
 //!
 //! DB-backed tests connect only when `YL_TEST_DATABASE_URL` is explicitly set.
 //! Without it they skip locally, unless `YL_TEST_DATABASE_REQUIRED=1` (or
@@ -57,19 +53,11 @@ async fn maybe_connect() -> Option<PgConnection> {
             return None;
         }
     };
-    match PgConnection::connect(&url).await {
-        Ok(conn) => Some(conn),
-        Err(err) => {
-            let required = std::env::var("YL_TEST_DATABASE_REQUIRED")
-                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
-            if required {
-                panic!("YL_TEST_DATABASE_REQUIRED is set, but PostgreSQL connection failed: {err}");
-            }
-            eprintln!("SKIP: could not connect to database: {err}");
-            None
-        }
-    }
+    Some(
+        PgConnection::connect(&url)
+            .await
+            .unwrap_or_else(|err| panic!("configured YL_TEST_DATABASE_URL is unreachable: {err}")),
+    )
 }
 
 /// An isolated company seeded inside the caller's transaction.
