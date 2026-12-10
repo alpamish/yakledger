@@ -10,7 +10,7 @@ use uuid::Uuid;
 use yl_api::{
     app::AppState,
     auth_ext::{CurrentUser, require_project_in_company, validate_project_dimensions_in_company},
-    routes::{claims, contractors, expenses, journals, projects},
+    routes::{assets, claims, contractors, expenses, inventory, journals, payments, payroll, procurement, projects},
 };
 use yl_core::{
     config::Config,
@@ -2037,3 +2037,104 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
     // integration-test database rather than bypassing accounting guards.
 
 }
+
+
+#[tokio::test]
+async fn project_scope_policy_matrix_blocks_company_wide_catalogues_and_operations() {
+    let Some(pool) = test_pool().await else { return };
+    let company_id = insert_company(&pool, "SCOPE-MATRIX").await;
+    let user_id = insert_user(&pool, company_id).await;
+    let project_id = insert_project(&pool, company_id, "MATRIX-A").await;
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let auth = scoped_user(
+        company_id,
+        user_id,
+        project_id,
+        &[
+            "assets:view",
+            "inventory:view",
+            "warehouses:view",
+            "suppliers:view",
+            "employees:view",
+            "payments:view",
+            "contractors:view",
+        ],
+    );
+
+    // These domains expose company-wide master data or operations. Until their
+    // endpoints implement row-level project filtering, scoped users must be denied.
+    assert!(matches!(
+        assets::list_assets(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Query(assets::AssetQuery { status: None, category_id: None, limit: Some(10) }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "asset register must not leak across projects");
+
+    assert!(matches!(
+        inventory::list_items(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Query(inventory::ItemQuery { category: None, active: None, limit: Some(10) }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "inventory item catalogue must require company-wide scope");
+
+    assert!(matches!(
+        inventory::list_warehouses(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Query(inventory::WarehouseQuery { active: None }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "warehouse catalogue must require company-wide scope");
+
+    assert!(matches!(
+        procurement::list_suppliers(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Query(procurement::SupplierQuery { status: None, limit: Some(10) }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "supplier catalogue must require company-wide scope");
+
+    assert!(matches!(
+        payroll::list_employees(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Query(contractors::ContractorQuery { status: None, limit: Some(10) }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "employee records must require company-wide scope");
+
+    assert!(matches!(
+        payments::list_payments(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Query(payments::PaymentQuery {
+                from: None, to: None, party_type: None, party_id: None,
+                status: None, wallet_id: None, limit: Some(10),
+            }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "payments must require company-wide scope");
+
+    assert!(matches!(
+        contractors::list_contractors(
+            State(state.clone()),
+            CurrentUser(auth.clone()),
+            Query(contractors::ContractorQuery { status: None, limit: Some(10) }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "contractor master data must require company-wide scope");
+
+    sqlx::query("DELETE FROM projects.project WHERE id = $1")
+        .bind(project_id).execute(&pool).await.expect("cleanup scope matrix project");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(user_id).execute(&pool).await.expect("cleanup scope matrix user");
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup scope matrix company");
+    pool.close().await;
+}
+
