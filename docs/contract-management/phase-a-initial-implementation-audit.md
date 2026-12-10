@@ -1705,3 +1705,16 @@ The legacy design may intentionally give MANAGER/ADMIN central approval authorit
 7. Add tests for a company-A approver attempting to process a company-B record.
 8. Test company-wide approvers explicitly and ensure that this privilege is a distinct, auditable assignment.
 9. Ensure bulk requests are atomic per item with clear partial-success semantics and no cross-scope mutation.
+
+
+## 58. Approval and record-access regression test gap — A2/A5
+
+The test files were inspected after the approval route findings:
+
+- `tests/api/approvals-list.test.ts` tests pagination, total counts, page clamping and unauthenticated/no-approval-permission rejection. It does not test record visibility, company/project scope or cross-project approver access.
+- `tests/api/approvals-bulk.test.ts` tests empty payload, multi-record approval, already-approved skips and per-record audit logging. It does not test cross-project/company IDs, actor scope, wallet/claim side effects on denied items or view/edit grants.
+- `tests/api/contractors-scoping.test.ts` tests admin vs restricted WATCHER list visibility and bulk-action scope. It does not test view-only vs edit RecordAccess grants at PUT/DELETE boundaries.
+- `tests/api/visibility-scoping.test.ts` tests creator visibility and aggregate approval status behavior for timesheets/fuel usage, plus contractor/employee dashboards and financial summaries. It does not exercise the generic approval queue/action routes or edit-scope enforcement.
+- `tests/lib/access-control.test.ts` tests helper shape, including default view grant inclusion in buildAccessScope and content-permission scope relaxation; no route-level mutation tests are present in the inspected suite.
+
+These are coverage gaps, not claims that the existing positive tests are invalid. Add the regression cases in sections 55 and 57 before migrating or reusing these routes.
