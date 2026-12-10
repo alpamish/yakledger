@@ -663,3 +663,73 @@ The current BFF catch-all does not intercept these direct `/api/*` requests. A s
 | A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Core lifecycle comparison and test gaps documented; chart-of-accounts reconciliation pending |
 | A7 | Produce requirements crosswalk and migration recommendation | Initial recommendation; final crosswalk awaits remaining evidence |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
+
+## 32. Financial posting and account-role crosswalk — A6 follow-up
+
+### Current Rust account-role vocabulary
+
+The shared Rust account-role enum includes separate roles for:
+- contractor AP, supplier AP and contractor receivable;
+- contractor advances and retention payable;
+- supplier advances;
+- materials and fuel inventory;
+- GR/IR clearing;
+- construction labour, materials, subcontract, machinery and fuel costs;
+- billable fuel income and fuel variance;
+- general receivables/payables, cash and bank.
+
+This is a strong base for the requested contractor/supplier and construction ERP workflows. The existence of a role does not by itself prove a complete operational posting flow uses it.
+
+### Verified contractor claim posting
+
+The inspected claim-posting handler builds the claim journal as follows:
+
+| Claim component | Debit | Credit |
+|---|---|---|
+| Gross measured/approved work | Each claim line's selected expense/cost account | Accounts Payable — Contractor |
+| Retention held | Accounts Payable — Contractor | Retention Payable |
+| Advance recovery | Accounts Payable — Contractor | Contractor Advance |
+| Claim deductions | Accounts Payable — Contractor | Each deduction's configured account |
+
+The journal lines carry project/cost-center dimensions and contractor party attribution. Posting is performed through the common accounting pipeline, which validates balanced debits/credits, posting period, account resolution, source uniqueness, budget control and audit/outbox creation. Claim reversal first reverses unreversed retention-release journals, then the original claim journal, restores advance recovery balances and marks recovery rows reversed. Claims with payments must have payments reversed first.
+
+### Verified stock issue and adjustment posting
+
+The Rust stock issue path uses the item inventory role to credit inventory and debits either an explicitly selected expense/cost account or the item-role-derived issue account. The stock move and journal are inserted in the same transaction, with project/cost-center dimensions and an idempotency key. Stock adjustments debit/credit inventory and the Inventory Adjustment account according to gain/loss direction.
+
+### Unresolved posting design for the requested supply treatments
+
+The current account-role vocabulary and existing claim deduction mechanism do not yet constitute a complete, dedicated contractor supply settlement lifecycle in Rust. Before implementation, Phase B/C/F must define and test separate accounting events for:
+
+1. **Free company issue:** debit the appropriate project/material/fuel cost account; credit inventory; no contractor receivable or payable deduction.
+2. **Direct sale / credit sale:** debit contractor receivable (or cash/bank on immediate settlement); credit the appropriate sales/recovery income account; credit inventory and recognize cost of goods sold as a separate cost entry.
+3. **Recoverable issue for work deduction:** define whether the issue creates a contractor receivable or a separately controlled recoverable-supply asset; when approved against a claim, clear that balance against contractor AP with a traceable claim deduction. Do not silently create a sale or income merely because a later claim deduction occurs.
+4. **Returnable company asset:** track custody/asset assignment separately from stock consumption; no expense or contractor debt merely on handover. Approved damage/loss requires a separate charge event and accounting policy.
+5. **Fuel issue:** distinguish fuel consumed by company machinery, contractor-owned machinery and direct contractor supply; define cost basis, billable price snapshot, quantity/unit, project attribution and reversal.
+
+The exact chart-of-accounts roles for sale revenue, cost of goods sold, recoverable supply, contractor receivable and any setoff clearing must be approved before posting code is written. In particular, `BILLABLE_FUEL_INCOME` exists but must not be reused automatically for oils/materials or other goods without an approved accounting policy.
+
+### Financial audit evidence gap
+
+Existing tests verify claim retention idempotency and selected project-scope behavior, but the inspected API test suite does not yet demonstrate end-to-end reconciliation across:
+- stock move value and inventory journal;
+- contractor supply settlement and claim deduction;
+- claim payable, retention, advance recovery and contractor ledger;
+- payment allocation and payable reduction;
+- reversed issue/claim/payment and all compensating journal entries.
+
+This is a Phase F/Phase G implementation acceptance requirement, not a blocker to designing the shared Business Partner identity table itself.
+
+## 33. Phase A checkpoint update — accounting crosswalk
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust schema, routes, permissions and integration tests | Core inspection complete; embedded test inventory and final route edge cases pending |
+| A3 | Inspect legacy Prisma models, API routes and tests | Model and endpoint-family inventory complete; detailed nested-handler review pending |
+| A4 | Map frontend service clients to actual Next.js/Rust handlers | Main service-client/BFF split mapped; full endpoint/method parity matrix pending |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Main gaps documented; nested-resource and FK matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Claim and stock posting paths mapped; complete COA decisions and cross-domain tests pending |
+| A7 | Produce requirements crosswalk and migration recommendation | Initial recommendation; final crosswalk awaits remaining evidence |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
