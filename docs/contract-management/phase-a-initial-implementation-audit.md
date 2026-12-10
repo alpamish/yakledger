@@ -2626,3 +2626,47 @@ This scan is static and pattern-based, not a proof that every SQL statement is s
 8. Verify delete/update behavior preserves posted financial history and does not cascade-delete accounting evidence.
 
 **A5 status:** the Rust route review found strong application-level company/project checks in core handlers, but the migration spot audit identified a broader defense-in-depth gap: separate company and parent FKs do not enforce same-company relationships. The eventual ERP schema should address this with composite tenant-safe keys and migration preflight. A5 remains open pending exhaustive SQL/schema verification and tests.
+
+
+## 76. Database-test connection isolation — exact helper verification (A2)
+
+The audit's two identified unsafe database-test helpers were re-fetched from the active audit branch and their current implementations confirmed.
+
+### 76.1 Accounting integration helper
+
+File: `backend/crates/accounting/tests/integration.rs`
+
+The module documentation explicitly describes this resolution order:
+1. `YL_TEST_DATABASE_URL`;
+2. process `DATABASE_URL`;
+3. `DATABASE_URL` parsed from `backend/.env`.
+
+The `database_url()` helper iterates over `["YL_TEST_DATABASE_URL", "DATABASE_URL"]`, then falls back to reading `backend/.env`. Its missing-configuration panic and skip messages also refer to either URL. This is unsafe for test isolation: a developer or CI runner with a runtime `DATABASE_URL` can cause a DB-backed test to connect to a non-test database when the explicit test URL is absent.
+
+### 76.2 Project-scoped claim-recovery helper
+
+File: `backend/crates/api/src/routes/claims.rs`
+
+The `project_scoped_advance_recovery_tests::database_url()` helper first reads `YL_TEST_DATABASE_URL`, then falls back to process `DATABASE_URL`. The adjacent `concurrent_advance_recovery_tests::database_url()` helper accepts only `YL_TEST_DATABASE_URL`, providing an existing in-repository example of the required fail-closed selection rule.
+
+### 76.3 Required remediation contract
+
+Apply one shared test-only connection policy consistently to every DB-backed test helper:
+
+- Read only `YL_TEST_DATABASE_URL`; do not read `DATABASE_URL`, `backend/.env`, or runtime configuration from tests.
+- If the explicit test URL is absent/blank, print a clear `SKIP` and return when `YL_TEST_DATABASE_REQUIRED` is not enabled.
+- If `YL_TEST_DATABASE_REQUIRED=1`, fail immediately when `YL_TEST_DATABASE_URL` is absent/blank.
+- If the explicit URL is present but unreachable, fail the test; do not silently skip a broken configured test database.
+- Keep runtime application configuration and the migration binary on their normal `DATABASE_URL` contract. This is a test-helper-only change, not a runtime environment rename.
+- Ensure test fixtures use unique, isolated records and clean up only records created by that test; never truncate shared tables or target a runtime database.
+
+### 76.4 Required regression checks
+
+1. With only `DATABASE_URL` set, the test helper must skip (or fail under required mode) and must not attempt a connection.
+2. With neither variable set and required mode off, the helper must skip.
+3. With neither variable set and `YL_TEST_DATABASE_REQUIRED=1`, it must fail with an explicit missing-test-URL message.
+4. With a valid disposable `YL_TEST_DATABASE_URL`, the test must connect and execute.
+5. With an invalid/unreachable explicit test URL, the test must fail rather than skip.
+6. A source scan of all Rust test modules must show no test-only `DATABASE_URL` fallback and no test-time read of `backend/.env`.
+
+**A2 status:** the two known unsafe helpers are confirmed in current branch source. The adjacent concurrency helper demonstrates the correct explicit-variable-only pattern. Remediation has not yet been applied and no DB tests have been executed. A2 remains open until all helpers are scanned, changed, and the required positive/negative isolation checks pass against a disposable PostgreSQL instance.
