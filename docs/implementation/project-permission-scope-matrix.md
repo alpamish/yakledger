@@ -18,7 +18,7 @@ This matrix records the current Rust API policy and the regression coverage in `
 | Route family | Permission gate | Project-scope rule | Regression evidence |
 |---|---|---|---|
 | Project list/detail | `projects:view` | List/detail filtered by scope; foreign-company and out-of-scope projects hidden | `project_and_financial_routes_hide_other_projects_unassigned_rows_and_other_companies` |
-| Project create and cost-center administration | `projects:manage` | Company-wide scope required for company-wide administration | Same project-scope test |
+| Project create and cost-center administration | `projects:create`, `projects:costCenters:create` (and their respective edit/archive permissions) | Company-wide scope required for company-wide administration | Same project-scope test |
 | Project membership list | `projects:view` | Actor must be in scope for the project | `project_membership_crud_is_company_scoped_and_audited` |
 | Project membership create/update/remove | `projects:members:manage` | Actor must be in scope; target user must belong to same company; roles restricted to MANAGER, ENGINEER, FINANCE, VIEWER | Same membership test; browser acceptance verifies fresh-session revocation |
 | Expenses | `expenses:view/create/edit/...` | Project and cost-center dimensions checked; list and detail filtered to allowed project rows; unassigned and mixed/other-project rows hidden | Project/financial route test |
