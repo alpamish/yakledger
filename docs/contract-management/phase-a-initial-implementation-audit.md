@@ -2506,3 +2506,68 @@ The reviewed API test inventory has no dedicated approvals queue isolation test 
 10. Every document/file retrieval path enforces parent entity authorization.
 
 **A5 status:** approval queue/action authorization, singleton company settings, contractor project-cost report scope, project API inventory and document-download boundary have now been reviewed. The source-level review is broad across all major Next.js API families; final closure still needs the method-level ledger reconciled against the Rust API and explicit classification of intended company-wide exceptions. No source code or tests were changed/run.
+
+
+## 74. Rust API tenant/project authorization cross-check — A5 (source-verified)
+
+The Rust API is materially more explicit about tenant and project boundaries than the legacy Next.js API. This distinction matters: the final ERP must preserve the Rust security model where sound, while not treating the legacy Next.js findings as proof that every Rust route is also vulnerable.
+
+### 74.1 Shared Rust authorization primitives
+
+`backend/crates/api/src/auth_ext.rs` provides:
+- `require(user, permission)` for explicit action permission;
+- `require_project_scope` and `require_optional_project_scope`, returning NotFound for out-of-scope IDs to avoid project enumeration;
+- `require_company_wide_project_scope` for operations that intentionally require a company-wide actor;
+- `require_project_in_company`, which checks project company membership and then actor project assignment;
+- `validate_project_dimensions_in_company` and `require_project_dimensions`, which validate project and cost-center membership against the current company.
+
+Unit tests in the same module cover allowed/denied project IDs, unassigned-record handling and company-wide report restrictions. These are source-level tests observed in the repository; they were not executed in this continuation.
+
+### 74.2 Project master and membership endpoints
+
+The Rust project routes provide a real project API (unlike the inspected Next.js route tree):
+- List filters by current company and either all projects or the user's project-scope ID set.
+- Detail resolves `company_id + project_id` and applies project scope; foreign/out-of-scope projects are returned as NotFound.
+- Create requires company-wide project scope and validates manager/cost-center references in the same company.
+- Update scopes and locks the project, validates manager/cost-center references, uses optimistic versioning and records before/after audit data.
+- Project-member list and add/remove first resolve the project under actor scope; member user is resolved in the same company and membership changes are audited.
+- Cost-center catalogue/create/update endpoints intentionally require company-wide project scope; parent/child cost centers are validated in-company.
+
+This is the desired baseline for tenant/project authorization. Still verify role policy for who may grant project membership and which member roles can be assigned; project visibility alone should not imply membership-administration authority.
+
+### 74.3 Rust route-family findings and intended company-wide policy
+
+Source inspection across the Rust route modules found consistent current-company predicates and explicit project checks in the main operational flows:
+
+- **Expenses:** create validates project/cost-center dimensions; list filters by company and actor project-scope set; detail/reverse resolve company + ID and then require project dimensions.
+- **Contractors/contracts/advances/claims:** contractor master/catalogue and compliance routes intentionally require company-wide project scope; contract creation validates project-in-company and contractor-in-company; contract list applies project scope; advance and claim creation validate project/cost-center and contract/project consistency; detail and lifecycle actions recheck project dimensions.
+- **Inventory:** item/warehouse/stock helpers are company-keyed; warehouse and stock operations validate project dimensions and company-owned references.
+- **Assets:** fixed-asset/category/depreciation routes currently require company-wide project scope and query by company + ID; supplier reference on asset creation is checked in the same company.
+- **Payroll/HR:** employee master, employee advances/loans, attendance and payroll runs currently require company-wide project scope; employee/wallet/loan references are resolved by company ID. This is stricter than the legacy Next.js route but means project-scoped users cannot perform these HR workflows. Confirm this is intentional before introducing project-level HR roles.
+- **Wallets/payments/reports:** wallet, payment and financial statement/reconciliation routes intentionally require company-wide project scope; wallet/payment/target references are resolved within current company.
+- **Procurement:** supplier, PO, receipt and supplier invoice operations intentionally require company-wide project scope; parent records, PO lines and suppliers are loaded with company predicates and posting/reversal checks.
+
+These company-wide requirements are not automatically defects. They are explicit access-policy decisions. Phase A must record them as intended restrictions or approve a change to project-scoped operations; never loosen them implicitly while porting the UI.
+
+### 74.4 Remaining Rust verification questions
+
+The source cross-check is not a substitute for exhaustive route and SQL verification. The remaining Rust checks are:
+1. Review every handler and every SQL statement in all 17 route modules for unqualified ID lookups and joins that omit company_id.
+2. Verify all child rows are constrained by both company_id and parent ID, not only by globally unique UUID.
+3. Verify project-scoped access on every query that supports projectId, including counts, reports, exports and pagination.
+4. Verify no projectless record is accidentally visible to a project-scoped actor; `require_optional_project_scope` should deny unassigned rows unless explicit policy says otherwise.
+5. Verify permission separation for project membership, contractor master, HR/payroll, wallets, procurement and reports.
+6. Inspect migrations for composite tenant-safe FKs and uniqueness constraints; application-level company predicates are necessary but not a replacement for relational constraints.
+7. Execute API integration and adversarial cross-company/project tests against disposable PostgreSQL after test URL isolation is fixed.
+
+### 74.5 A5 consolidation status
+
+A5 now has:
+- broad static review of the 203 legacy Next.js API route handlers, with targeted source analysis of the major authorization-sensitive families;
+- source-grounded findings in sections 55–69;
+- target authorization contract in section 70;
+- checkpoint matrix in section 71;
+- remaining grant/document/fuel/supply and approvals/settings findings in sections 72–73;
+- initial Rust API contrast and project-scope baseline in this section.
+
+A5 is still **not closed**. The final review must reconcile the remaining 17 Rust route modules and their SQL, verify schema constraints, classify company-wide vs project-scoped policy, and run the complete isolated authorization regression matrix. No implementation code, schema or test files were changed/run.
