@@ -1776,3 +1776,27 @@ For every route/client method, record:
 - browser acceptance evidence.
 
 A resource family is not ready for migration until every write method has behavioral and financial parity and every read/report method has equivalent scope and filtering. Keep each family independently switchable in BFF configuration; never change a shared API_BASE globally.
+
+
+## 61. Phase A gate update — 2026-12-10 (continued)
+
+| Checkpoint | Status | Remaining exit criteria |
+|---|---|---|
+| A1 — Repository/PR baseline | Complete | Preserve PR #1 as open/draft/unmerged |
+| A2 — Schema/routes/permissions/tests | Source inventories and targeted test mappings updated | Isolated PostgreSQL execution; test-only URL fallback remediation; final route-to-test coverage closure |
+| A3 — Legacy models/API/services/tests | Core contractor, contract, machinery, fuel, inventory, asset, maintenance, report, bulk and upload route families reviewed | Confirm remaining nested resource and endpoint method details; complete legacy behavior crosswalk |
+| A4 — Frontend client/API mapping | Main service clients and method families mapped | Complete per-method DTO/permission/behavior/test parity matrix for each migration slice |
+| A5 — Tenant/project/record authorization | RecordAccess view/edit and content-permission scope bypasses mapped; generic approval queue/action scope bypass documented | Finish resource-by-resource project/company matrix and target tenant-safe FK/authorization design |
+| A6 — Financial lifecycle | Claim, advance, payment, stock, fuel and approval posting paths reviewed | Final account treatment matrix and cross-domain reconciliation acceptance criteria |
+| A7 — Requirements crosswalk | 19 confirmed requirements mapped preliminarily to phases | Reconcile with final A2–A6 findings and publish final coverage/gap matrix |
+| A8 — Final review / Phase B approval | Pending | Review all Phase A exit criteria; approve Business Partner foundation design before implementation |
+
+### Newly elevated A5 blockers
+
+1. RecordAccess view-only grants can satisfy write-path scope checks where buildAccessScope is used for mutation.
+2. Transitive content:* reference permissions can cause buildAccessScope to return unrestricted scope inside write paths; filtering only by accessType is insufficient.
+3. Generic approval queue and approve/reject/bulk routes do not apply caller record/project scope. Claim posting service entry points accept claim ID and user ID without authorization context.
+4. Generic access-grant GET/DELETE routes do not enforce owner/editor authority; the contract entity is listed as shareable but omitted from the creation model registry.
+5. These findings require a centralized authorization model and route-level regression tests before the legacy behavior is migrated or reused.
+
+**Change boundary:** this branch still changes only `docs/contract-management/phase-a-initial-implementation-audit.md`. No application source, schema, migrations or database data have been changed. No tests, builds or browser acceptance were executed.
