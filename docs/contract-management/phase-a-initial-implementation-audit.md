@@ -1380,3 +1380,21 @@ Additional legacy least-privilege inconsistencies:
 - Contractor financial-report POST uses contractors:view while the portfolio reports use reports:view.
 
 These may be deliberate permission reuse in the current permission catalogue, but they should be resolved explicitly in the target matrix rather than copied accidentally.
+
+
+## 51. Test assertions checked against the new handler findings — A2/A3/A5
+
+The following test files were inspected by test-name inventory and relevant setup/assertion review:
+
+| Test file | Existing useful coverage | Remaining gap against source findings |
+|---|---|---|
+| assets-upload.test.ts | Asset document upload, image/PDF handling, invalid type/size, unauthenticated | Does not exercise contractor/machinery ID upload routes, untrusted record IDs, scope checks or filesystem containment |
+| fuel.test.ts | Fuel purchase/transfer/issue stock arithmetic, no-negative stock, fuel type mismatch, detail read | Does not assert cross-company container/contractor/machinery/asset references or transfer destination ownership |
+| fuel-billing.test.ts | Charge snapshots, pending settlement resync, applied/posted locks, deletion/reversal behavior | Does not assert contractor/machinery identity reassignment consistency, direct contractor-only fuel issue, or cross-project/tenant references |
+| machinery.test.ts | Machinery auth/create/detail/default-rate behavior | Does not cover rate child access when parent machine is out of scope |
+| machinery-ops.test.ts | Assignment chronology, contract-to-contractor validation, daily-log readings, downtime and some watcher scope | Assignment mismatch test does not establish daily-log contract relationship validation; no test for daily-log contract belonging to another contractor/project or scoped parent rate access |
+| timesheets-hours.test.ts | Hour calculations and bulk overtime derivation | No test for bulk contractor/machinery/contract/rate scope and relationship mismatch |
+| contractor-ops-reports.test.ts | Machinery utilization/downtime/fuel variance/project cost and watcher scope | Does not cover every report's cross-tenant aggregation/enrichment |
+| contractor-reports.test.ts | Contractor reports, statement scope, payable reconciliation, report permission scope | Positive report scope coverage; does not cover every portfolio enrichment lookup or all nested handler permission combinations |
+
+This test inventory supports the source review: substantial business-rule tests exist, but a number of the security and relationship defects are not represented by regression assertions. No tests were executed during this pass.
