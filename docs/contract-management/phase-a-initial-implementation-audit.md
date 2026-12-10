@@ -1177,3 +1177,37 @@ The legacy tests cover item price rules, free vs recoverable contractor supplies
 ### 45.4 Target controls
 
 All inventory master data and stock operations must carry companyId and relational project/warehouse dimensions. Enforce company ownership on item/category/UOM/warehouse references, and project authorization on stock movement, valuation, alerts, reconciliation, approval and reversal. A company-wide inventory permission may widen project visibility only inside the active company; it must never widen company tenancy.
+
+
+## 46. Rust workspace source-level test-target scan — A2
+
+A recursive tree scan identified 61 Rust source/test files across the six workspace crates. All 61 files were inspected for inline unit-test attributes and database URL resolution.
+
+### 46.1 Test locations found
+
+- API integration tests: 10 files under backend/crates/api/tests.
+- Accounting PostgreSQL integration tests: 1 file under backend/crates/accounting/tests, containing 8 test functions.
+- Inline unit tests exist in:
+  - API bootstrap and middleware;
+  - API auth_ext project guards;
+  - API routes for AI, claims, company, payroll, projects and reports;
+  - accounting reconciliation and reports;
+  - core account roles, config, idempotency, money and sessions;
+  - DB connection/migration helper tests.
+- The API test files cover AI access, claim retention integrity, company settings and HTTP routes, explicit legacy user identity mapping, project/company scope, session expiry/refresh replay, user lifecycle, user permissions and provisioning.
+- The project_scope integration suite contains tests for company/project isolation, contractor/contract/claim scope, project membership, budget versioning and immutability, budget STOP/WARN/IGNORE, and blocking project-scoped access to company-wide catalogues/operations.
+
+### 46.2 Database test URL scan
+
+- The API integration tests use YL_TEST_DATABASE_URL and their shared test harness supports optional local skipping / required CI execution.
+- The accounting integration helper is the exception: it falls back to DATABASE_URL and backend/.env after checking YL_TEST_DATABASE_URL. It must be changed to test-only URL resolution before running the accounting integration suite.
+- e2e_seed is not a test helper fallback: it requires explicit YL_E2E_SEED=1 and rejects database names other than yakledger_e2e.
+- The db migrate binary reads DATABASE_URL by design because it is an operational migration command, not a test target.
+
+### 46.3 Coverage boundary
+
+This completes the **Rust source-level test-target inventory**. It does not prove that all Rust unit/integration tests pass, and it does not replace a fresh cargo test run against isolated PostgreSQL. The audit did not execute cargo, Vitest, TypeScript, lint, build or Playwright.
+
+### 46.4 A2 status
+
+A2's Rust test-source inventory is now complete. A2 remains open only for actual isolated test execution and final handler-by-handler verification against the source-level coverage map.
