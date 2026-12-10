@@ -2182,3 +2182,51 @@ The following legacy upload handlers derive a filesystem directory from an ID su
 The reviewed `tests/api/employee-uploads.test.ts` covers valid image/PDF upload and declared type/size rejection. `tests/api/assets-upload.test.ts` covers image/PDF behavior, invalid type/size and unauthenticated access. Neither covers ID path traversal, record-level parent authorization, cross-company ID values, MIME/content mismatch or private-document read authorization. No equivalent contractor/machinery upload authorization tests were found in the inspected suite.
 
 **A5 status:** cash advances, employee transfers and ID-based uploads are now mapped. The remaining A5 review includes project CRUD/assignment, generic document/download routes, asset parent/child authorization and final route-level consolidation. No application code or tests were changed/run.
+
+
+## 69. Machinery child-record and asset relationship authorization — A5 (source-verified)
+
+### 69.1 Nested machinery child IDs are not consistently bound to the parent
+
+The nested machinery route families generally resolve the parent machinery through `buildAccessScope(user, "machinery")`. However, child lookup/update/delete then uses the child ID alone in several handlers:
+
+| Route | Method | Parent check | Child check | Gap |
+|---|---|---|---|---|
+| `/api/machinery/[id]/assignments/[assignmentId]` | PUT | Machinery parent scoped | `machineryAssignment.findUnique({id: assignmentId})` | Does not prove assignment belongs to path machinery before update |
+| `/api/machinery/[id]/daily-logs/[logId]` | PUT/DELETE | Machinery parent scoped | `machineryDailyLog.findUnique({id: logId})` | Does not bind child to path machinery |
+| `/api/machinery/[id]/downtime/[recordId]` | PUT/DELETE | Machinery parent scoped | `downtimeRecord.findUnique({id: recordId})` | Does not bind child to path machinery |
+| `/api/machinery/[id]/rates/[rateId]` | PUT/DELETE | Rate lookup includes both rateId and machineryId, plus rate scope | Composite parent-child predicate present | Stronger pattern; preserve |
+
+A caller authorized for Machinery A may supply a child ID belonging to Machinery B to the first three route families unless the later update service independently proves the relation. The inspected handlers use child-ID updates/deletes after the parent check; do not assume nested URL structure enforces ownership.
+
+Required: every child lookup and mutation must use `{ id: childId, machineryId: parentId }` (or equivalent relational predicate) plus company/project scope. Add mismatch tests for A parent + B assignment/log/downtime child, proving no mutation or deletion.
+
+### 69.2 Machinery child creation validates selected references inconsistently
+
+- Assignment creation scopes the parent machinery, but contractor and contract are fetched by raw IDs. Validate both against the machinery's company/project and validate contract belongs to selected contractor.
+- Daily-log creation scopes parent machinery, but selected contract is fetched by raw ID. Verify that contract is in the same company/project and that the machinery is eligible under the contract's contractor/machinery relationship.
+- Downtime creation scopes the parent machinery; confirm all optional linked work/contractor references follow the same relationship validation policy.
+- Machinery rates use a scoped rate lookup including machineryId for updates/deletes; keep this as the reference pattern for child-resource integrity.
+
+### 69.3 Asset and maintenance relationships
+
+- Asset GET/PUT/DELETE resolves the asset through asset access scope. The inspected asset update accepts `assignedToId` and writes it directly; it does not resolve the target employee under employee scope or prove same-company membership before assignment.
+- Maintenance POST follows a stronger pattern: it resolves the asset through asset scope before creating the maintenance record and updating asset status.
+- Maintenance GET/PUT/DELETE resolve the maintenance record through maintenance scope. On update, ensure any replacement asset/operator/reference is validated and remains in the same company; do not rely on the maintenance record's original scope to authorize a newly supplied foreign parent.
+- Asset-log create/update routes similarly require parent asset/operator relationship checks; the previously documented asset-log findings include missing assetId/operatorId validation and unscoped enrichment in stats.
+
+Required target model: assets, employees/operators, machinery, maintenance, fuel containers, warehouse items, project and company must be related through tenant-safe foreign keys and service-level relationship validation. Assignment and custody changes should be temporal/audited rather than overwriting an unqualified assignee.
+
+### 69.4 Test coverage and acceptance additions
+
+The inspected machinery test suites cover assignment chronology, contract-to-contractor validation, daily-log readings, downtime and some watcher scope, but do not establish:
+1. Parent A + child B ID mismatch rejection for assignment, daily log and downtime update/delete.
+2. Assignment contractor/contract/company/project mismatch.
+3. Daily-log contract/machinery/contractor/project mismatch.
+4. Asset assignment to an out-of-scope or cross-company employee.
+5. Maintenance update changing asset to a cross-company/out-of-scope asset.
+6. Scoped machinery child rate/report enrichment cannot load unrelated rows.
+
+Every denied child mutation must leave source row, audit events, timesheet/fuel totals, project cost and financial aggregates unchanged.
+
+**A5 status:** nested machinery child ownership and asset employee relationships are now mapped. Remaining A5 work is the final cross-resource consolidation, target relational constraints and exhaustive method-level matrix; no source code or tests were changed/run.
