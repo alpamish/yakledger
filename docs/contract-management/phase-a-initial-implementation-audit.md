@@ -1327,3 +1327,56 @@ The bulk endpoint has the same parent-validation gap and additionally needs repl
 - Transfer with incompatible fuel types and invalid destination/source ownership.
 - Fuel usage create with contractor/machinery mismatch, inaccessible container or cross-company linked expense.
 - Fuel stock detail and usage summary cannot disclose inaccessible container/machinery metadata.
+
+
+## 50. Asset-log and fuel transaction route matrix; permission granularity correction — A2/A3/A5
+
+### 50.1 Legacy asset-log routes
+
+| Endpoint | Method | Permission | Scope / relationship observation |
+|---|---|---|---|
+| /api/asset-logs | GET | assets:view | Uses assetLog list scope |
+| /api/asset-logs | POST | assets:create | Does not validate assetId/operatorId through caller scope |
+| /api/asset-logs/[id] | GET | assets:view | Uses assetLog list scope |
+| /api/asset-logs/[id] | PUT | assets:edit | Scopes existing log; replacement operatorId is not validated |
+| /api/asset-logs/[id] | PATCH | assets:edit | Scopes existing log; approval/rejection shares general edit permission |
+| /api/asset-logs/[id] | DELETE | assets:delete | Scopes existing log |
+| /api/asset-logs/stats | GET | assets:view | Aggregate log scope; asset-name enrichment is unscoped |
+
+### 50.2 Legacy maintenance routes
+
+| Endpoint | Method | Permission | Scope / relationship observation |
+|---|---|---|---|
+| /api/maintenance | GET | assets:view | Uses maintenance scope |
+| /api/maintenance | POST | assets:create | Resolves asset under asset scope before create |
+| /api/maintenance/[id] | GET | assets:view | Uses maintenance scope |
+| /api/maintenance/[id] | PUT | assets:edit | Scopes existing maintenance row |
+| /api/maintenance/[id] | DELETE | assets:delete | Scopes existing maintenance row |
+
+This is a stronger legacy parent-validation pattern than asset-log creation. Dedicated maintenance approval is not currently represented.
+
+### 50.3 Legacy fuel routes — authorization and data validation
+
+- Fuel transaction GET/list/detail and fuel usage GET/list/detail use record/list scope helpers.
+- Fuel transaction POST requires fuelUsage:create and validates basic transfer fields and available source stock, but accepts asset/container/destination/contractor/machinery IDs without proving those references belong to the caller's company/project context.
+- Fuel usage POST requires fuelUsage:create and validates container fuel type and stock, but accepts contractor/machinery/container/linkedExpense IDs without an explicit caller-scope and same-company relationship check.
+- Fuel usage bulk creation has the same relationship issue and lacks an explicit per-row idempotency key.
+- Fuel transaction stock detail loads the requested container without asset scope; fuel usage summary enriches machinery types without machinery scope.
+- Fuel usage monthly analysis/daily detail first resolves the machinery under scope and applies aggregate scopes to fuel/timesheet rows. Preserve that pattern.
+
+### 50.4 Permission granularity correction
+
+The legacy Next.js claim route has a more differentiated mapping than the Rust route:
+- Claim draft edit, submit, verify, finance review and void use contractors:claims:edit.
+- Approve/post, reject, reverse and retention release use contractors:claims:approve.
+- Claim read uses contractors:claims:view.
+
+The Rust route registry inspected earlier uses a shared contractors:claims:approve permission for several lifecycle transitions, including submit/verify/finance review/post/retention release, with reversal separate. Keep these as two distinct current implementations in the audit; do not conflate their permission maps. The target policy should split submit, technical verify, finance review, approve/post, reject, void, retention release and reverse into explicit actions/permissions with separation-of-duties constraints.
+
+Additional legacy least-privilege inconsistencies:
+- Contractor advance PUT (edit recovery terms/notes) uses contractors:advances:create.
+- Contractor payment allocation POST/DELETE uses contractors:payments:create.
+- Asset-log PATCH approval/rejection uses assets:edit.
+- Contractor financial-report POST uses contractors:view while the portfolio reports use reports:view.
+
+These may be deliberate permission reuse in the current permission catalogue, but they should be resolved explicitly in the target matrix rather than copied accidentally.
