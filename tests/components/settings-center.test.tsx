@@ -5,11 +5,12 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsCenter } from "@/components/settings/settings-center";
 
-const access = vi.hoisted(() => ({ viewFinance: true, editFinance: true, viewHr: false }));
+const access = vi.hoisted(() => ({ viewFinance: true, editFinance: true, viewHr: false, viewLocalization: false }));
 const hasPermission = (permission: string) => {
       if (permission === "settings:finance:view") return access.viewFinance;
       if (permission === "settings:finance:edit") return access.editFinance;
       if (permission === "settings:hr:view") return access.viewHr;
+      if (permission === "settings:localization:view") return access.viewLocalization;
       return false;
 };
 vi.mock("@/hooks/use-permissions", () => ({
@@ -51,6 +52,7 @@ describe("SettingsCenter", () => {
     access.viewFinance = true;
     access.editFinance = true;
     access.viewHr = false;
+    access.viewLocalization = false;
     fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -194,12 +196,14 @@ describe("SettingsCenter", () => {
 
 
   it("applies RTL direction and the configured locale to the localization section", async () => {
+    access.viewFinance = false;
+    access.viewLocalization = true;
     fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
       json: async () => ({
-        domain: "finance",
-        settings: { baseCurrency: "AFN", direction: "rtl", language: "fa-AF" },
+        domain: "localization",
+        settings: { defaultCurrency: "AFN", direction: "rtl", language: "fa-AF" },
         version: 2,
         updated_at: "2026-12-10T00:00:00Z",
       }),
@@ -211,8 +215,8 @@ describe("SettingsCenter", () => {
       await Promise.resolve();
     });
     const section = container.querySelector('section[aria-label="Settings Center"]');
-    expect(section?.getAttribute("dir")).toBe("ltr");
-    expect(section?.getAttribute("lang")).toBeNull();
+    expect(section?.getAttribute("dir")).toBe("rtl");
+    expect(section?.getAttribute("lang")).toBe("fa-AF");
   });
 
   it("shows a recoverable inline error when loading settings fails", async () => {
