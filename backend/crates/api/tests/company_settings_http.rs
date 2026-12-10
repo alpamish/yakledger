@@ -128,6 +128,12 @@ async fn domain_settings_http_routes_enforce_cookie_auth_permissions_versions_an
     assert_eq!(created["version"], 1);
     assert_eq!(created["settings"]["baseCurrency"], "AFN");
 
+    let (status, read_back) = send(
+        app.clone(), "GET", "/api/v1/company/settings/domains/finance", Some(&editor_cookie), None,
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read_back["version"], 1, "HTTP GET must return the persisted version");
+
     let (status, _) = send(
         app.clone(), "PUT", "/api/v1/company/settings/domains/finance", Some(&editor_cookie),
         Some(json!({"expected_version": 0, "settings": {"baseCurrency": "USD"}})),
@@ -145,6 +151,12 @@ async fn domain_settings_http_routes_enforce_cookie_auth_permissions_versions_an
     ).await;
     assert_eq!(status, StatusCode::OK, "a valid user in another tenant can read only their own settings row");
     assert_eq!(foreign, Value::Null, "tenant B must not see tenant A settings");
+
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.audit_event WHERE company_id = $1 AND actor_id = $2 AND action = 'COMPANY_SETTING_DOMAIN_UPDATED'",
+    )
+    .bind(company_a).bind(editor).fetch_one(&pool).await.expect("count HTTP settings audit events");
+    assert_eq!(audit_count, 1, "only the successful HTTP write should create an audit event");
 
     let (status, _) = send(
         app.clone(), "GET", "/api/v1/company/settings/domains/not-a-domain", Some(&editor_cookie), None,
