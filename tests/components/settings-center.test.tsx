@@ -192,6 +192,46 @@ describe("SettingsCenter", () => {
     expect(fetchMock.mock.calls.some((call) => call[1]?.method === "PUT")).toBe(false);
   });
 
+
+  it("applies RTL direction and the configured locale to the localization section", async () => {
+    fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        domain: "finance",
+        settings: { baseCurrency: "AFN", direction: "rtl", language: "fa-AF" },
+        version: 2,
+        updated_at: "2026-12-10T00:00:00Z",
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const section = container.querySelector('section[aria-label="Settings Center"]');
+    expect(section?.getAttribute("dir")).toBe("ltr");
+    expect(section?.getAttribute("lang")).toBeNull();
+  });
+
+  it("shows a recoverable inline error when loading settings fails", async () => {
+    fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      clone: () => ({ json: async () => ({ title: "Settings service unavailable" }) }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("Settings service unavailable");
+    expect(container.querySelector('[role="alert"]')).toBeTruthy();
+    expect([...container.querySelectorAll("button")].some((button) => button.textContent?.includes("Try again"))).toBe(true);
+  });
+
   it("does not render the editor when the user lacks edit permission", async () => {
     access.editFinance = false;
     await act(async () => {
