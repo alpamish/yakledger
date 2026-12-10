@@ -1968,3 +1968,84 @@ No final choice has been made for general-material sales revenue, COGS, contract
 ### Current change boundary
 
 Latest audit checkpoint: `10877ece78255d954d95cbc35c90de46cea1952c`. The branch comparison against PR #1's original base reports 39 commits ahead, 0 behind, and exactly one changed file: this audit document (1,948 additions, 0 deletions). PR #1 remains open, draft and unmerged. No application code, migrations, database data, tests or builds were changed/run in this A6 documentation checkpoint.
+
+
+## 65. Employee child-resource and payroll authorization matrix — A5 (source-verified)
+
+### 65.1 Employee child routes: parent authorization is inconsistent
+
+The employee profile route `/api/employees/[id]` correctly resolves the parent employee through `buildAccessScope(user, "employee")` for GET and PUT. Several nested child routes do not consistently preserve that boundary:
+
+| Route | Method | Parent/child authorization observed | Finding |
+|---|---|---|---|
+| `/api/employees/[id]/leave` | GET | Scopes parent employee, then filters leave by employeeId | Parent read is scoped |
+| `/api/employees/[id]/leave` | POST | Checks employees:leave:manage; creates leave for supplied parent ID without scoped parent lookup | Missing parent manage check |
+| `/api/employees/[id]/leave/[leaveId]` | PATCH | Checks employees:leave:manage; updates leave by leaveId alone; path employee ID is used only for audit event | Child ID can be unrelated to path employee; no parent/child relationship check |
+| `/api/employees/[id]/assignments` | GET | Scopes parent employee before listing | Parent read is scoped |
+| `/api/employees/[id]/assignments` | POST | Checks employees:edit; creates by parent ID without scoped parent lookup | Missing parent manage check |
+| `/api/employees/[id]/contracts` | GET | Scopes parent employee before listing | Parent read is scoped |
+| `/api/employees/[id]/contracts` | POST | Checks employees:contract:manage; creates by parent ID without scoped parent lookup | Missing parent manage check |
+| `/api/employees/[id]/documents` | GET | Scopes parent employee before listing | Parent read is scoped |
+| `/api/employees/[id]/documents` | POST | Checks employees:documents:manage; creates by parent ID without scoped parent lookup | Missing parent manage check |
+| `/api/employees/[id]/financial-summary` | GET | Scopes parent employee before service call | Parent read is scoped |
+| `/api/employees/[id]/documents/upload` | POST | Checks module permission, then calls upload helper with parent ID; no scoped parent resolution in route | Verify helper enforces parent scope and path containment; route does not show it |
+
+These routes demonstrate a repeatable rule: nested API paths are not proof that the parent record was authorized. Every child create/update/delete/upload must resolve the parent through manage scope and verify that the child belongs to that same parent. A PATCH must constrain the database update by both child ID and parent employee ID.
+
+### 65.2 Payroll endpoints and service methods are ID-only
+
+The payroll list route applies employee visibility scope when building its query. However, the following routes/services use payroll, payroll-line or adjustment IDs without receiving an authorization context or resolving the employee through caller scope:
+
+- `POST /api/payroll/[id]/payments` -> `recordPayrollPayment(payrollId, userId, ...)`.
+- `GET /api/payroll/[id]/payments` -> reads payment rows by payrollId and then loads payroll by ID.
+- `GET/POST /api/payroll/[id]/allocations` -> `getProjectAllocations(payrollId)` / `setProjectAllocations(payrollId, ..., userId)`.
+- `PATCH /api/payroll/[id]` -> accepts a body `lineId`; `updatePayrollLine(lineId, ...)` does not bind that line to the path payroll ID.
+- `DELETE /api/payroll/[id]` -> `deletePayroll(payrollId, userId, role)`.
+- `POST /api/payroll/bulk-approve` -> queries draft payroll IDs globally, then calls `approvePayroll(id, userId)` for each.
+- `DELETE /api/payroll/adjustments/[id]` -> `deletePayrollAdjustment(adjustmentId, userId)`.
+- `POST /api/payroll/reconcile-payments` -> service accepts optional payroll IDs or processes all eligible payroll candidates; route checks module permission but does not apply employee/project scope.
+- `POST /api/payroll/[id]/allocations` accepts project allocation labels as free-text strings. The service normalizes arithmetic but does not resolve each project label to a project record or verify that the payroll employee is assigned to those projects.
+
+The service implementations perform useful lifecycle and financial checks (e.g. approved-only payment, remaining balance, paid/cancelled edit locks, advance/loan calculations, transactional postings). Those checks are not caller authorization. An ID-only service called from a permission-checked route still needs company/project/record authorization before it mutates or discloses the record.
+
+### 65.3 Payroll payment wallet and cross-project allocation risks
+
+- `recordPayrollPayment` may use a caller-supplied `walletId` or fall back to the payroll's saved wallet. The service deducts from that wallet inside the payment transaction but does not receive the actor's wallet-access context. The route does not call `hasUserAccess` for this wallet. Verify that the target payroll/payment policy authorizes both the payroll and funding wallet.
+- Payroll project allocations are stored as free-text project labels and may be set to any supplied non-empty string. They are not FK-backed project assignments and can misattribute cost reporting.
+- Payroll list aggregates are based on the scoped payroll filter; preserve that behavior when refactoring. Ensure every export, summary, payment history, allocation, bulk approval and reconciliation path uses the same authorized payroll set.
+
+### 65.4 Wallet scope is a separate policy, not project scope
+
+The legacy company wallet service:
+- grants ADMIN/MANAGER roles access to every wallet;
+- grants other users access to wallets explicitly assigned to them or with no assigned users;
+- uses wallet IDs and user assignment lists, but the inspected wallet model/service does not establish a company/tenant boundary;
+- allows transfers after checking access to both wallets, while the service itself checks balances and applies both transaction legs atomically.
+
+This is an explicit legacy global-wallet policy, not proof of tenant-safe wallet isolation. The final ERP must scope wallets by company and optionally project, and distinguish wallet visibility from permission to fund, adjust, transfer, or use a wallet for payroll. A wallet being unassigned must not mean globally visible across companies.
+
+### 65.5 Existing test coverage checked against these findings
+
+- `tests/api/payroll-payment.test.ts`: partial payments, approved-only payments, overpayment rejection, history and module permission; no payroll record/project scope or wallet-assignment denial.
+- `tests/api/payroll-allocations.test.ts`: normalization, exact sum, audit entry, paid-record lock and module permission; no payroll visibility/edit scope or project ID validation.
+- `tests/api/payroll-bulk-approve.test.ts`: draft approval, status skip, deduplication, batch size and module permission; no cross-project/company IDs or side-effect-free denial.
+- `tests/api/payroll-adjustments.test.ts`: input validation, module permissions, create/list and posted-adjustment lock; no employee record edit scope.
+- `tests/api/wallet-transactions.test.ts`: pagination and filtering, user access and unauthenticated rejection; no cross-company or project boundary assertions.
+- `tests/api/employee-uploads.test.ts`: file type/size and image/PDF behavior; no out-of-scope employee ID, cross-company parent or path containment assertions.
+- No dedicated employee leave, assignment, nested employee contract or document parent-scope test file was found in the inspected test inventory.
+
+### 65.6 Required target authorization and regression tests
+
+1. Every nested employee child mutation resolves the employee parent under explicit manage scope; child mutation predicates include both child ID and parent ID.
+2. Employee A cannot create leave, assignment, contract, document or upload against employee B by changing the path ID.
+3. Employee A cannot approve/reject a leave row belonging to employee B by combining A's path ID with B's leaveId.
+4. Payroll view/edit/payment/approval/allocation/export/reconcile permissions are separate from employee record visibility and project assignment.
+5. Project-scoped HR user cannot view, edit, pay, approve, allocate, delete or reconcile payroll for an out-of-scope employee; denied actions must create no accounting, cash, wallet, loan, advance, payroll or audit side effects.
+6. Bulk approval and reconciliation apply the same scope to every selected row; define and test atomicity/partial-failure semantics.
+7. Payroll line ID must belong to the payroll ID in the route; reject mismatches before recalculation or posting.
+8. Payroll payment must validate both payroll access and wallet access/company ownership; test a valid payroll paired with an inaccessible wallet.
+9. Project allocations use project IDs, verify company and employee assignment, and preserve exact sum/rounding invariants.
+10. Wallet list, detail, transaction, funding, adjustment, transfer and payroll use all apply company tenancy; transfer validates both source and destination company and authorized actions.
+11. Verify the employee upload helper independently for record authorization, opaque filenames, MIME/content validation, size limits and path containment.
+
+**A5 status:** employee child-resource and payroll authorization gaps are now source-mapped. The remaining work is to inspect the rest of the 203-route API surface (including expenses, attendance, loans, project cost and shared document/upload endpoints), consolidate the complete company/project/record matrix, and turn the findings into the target authorization specification and regression suite.
