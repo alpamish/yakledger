@@ -842,3 +842,33 @@ Before migrating these workflows to Rust/PostgreSQL, the target design and accep
 | A7 | Produce final requirements crosswalk and migration recommendation | Pending A2–A6 closure |
 | A8 | Review Phase A and approve Phase B scope | Pending |
 
+
+
+## 37. Frontend service-client to handler map — A4 method-level update
+
+The service-client inspection confirms that the contractor/contract, machinery, fuel, inventory and machinery-supply clients use the legacy API base directly. Their requests are not sent through the BFF catch-all.
+
+| Frontend client | Direct request families observed | Current execution path |
+|---|---|---|
+| contract-api.ts | GET/POST /contracts; GET/PUT/DELETE /contracts/[id]; GET/POST /contracts/[id]/rates; PUT/DELETE /contracts/[id]/rates/[rateId]; POST /contracts/[id]/rates/[rateId]/approve; GET/POST /contracts/[id]/variations; POST /contracts/[id]/variations/[variationId] | Direct /api/* legacy Next.js route family |
+| contractor-api.ts | /contractors and nested contractor operations; /timesheets and monthly-summary/approve/bulk; /fuel-usage and summary/monthly-analysis/daily-detail/PDF/bulk; /machinery and its summary/report/rate/assignment-related operations | Direct /api/* legacy Next.js route family |
+| asset-api.ts | /assets; /fuel-transactions; /fuel-containers; related maintenance, asset-log and fuel reporting routes | Direct /api/* legacy Next.js route family |
+| inventory-api.ts | /inventory/items, categories, units, warehouses, transactions, adjustments, stock, alerts and valuation; /machinery-supplies, installations, settlements and consumption reports; /contractor-claims/[claimId]/supply-settlements | Direct /api/* legacy Next.js route family |
+
+### Routing consequence
+
+- The shared service request helpers use API_BASE = "/api" and concatenate the feature endpoint.
+- The BFF catch-all is mounted at /api/bff/[...path]. It is only entered when the client explicitly requests /api/bff/....
+- The BFF then selects Rust or legacy based on the prefix catalogue. It does not intercept or rewrite a direct /api/contracts, /api/inventory or /api/machinery-supplies request.
+- Therefore the current Rust prefix entries for /contracts, /contractors, /inventory, /assets and /machinery do not establish that these frontend feature clients use Rust.
+- No global API_BASE rewrite is safe. The clients expose different response envelopes and lifecycle expectations, and some feature paths have no matching Rust endpoint family at all.
+
+### Safe migration unit
+
+Migrate one resource family at a time. For each family, record the exact method/path matrix, request and response DTO parity, permission and scope parity, idempotency/reversal behavior, financial reconciliation, and browser acceptance. Only then switch that family to the BFF/Rust path. Keep the direct legacy endpoint available until the new path passes those checks and rollback behavior is documented.
+
+This closes the client-base/BFF routing question for the inspected service files, but the exhaustive method-to-individual-handler authorization and test matrix is still open. In particular, the nested contract rates/variations, contractor claims/advances/payments, machinery operations, fuel detail/update/delete, inventory stock actions and settlement application routes still require individual handler review.
+
+### A4 status correction
+
+A4 is now **service-client family mapping complete; individual method/handler parity matrix pending**. No client was modified and no route was switched.
