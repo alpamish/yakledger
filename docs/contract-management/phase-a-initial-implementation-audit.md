@@ -376,3 +376,92 @@ Before Phase B schema implementation, close:
 | A7 | Produce final requirements crosswalk and migration recommendation | Initial crosswalk and staged recommendation complete |
 | A8 | Review Phase A deliverables and approve Phase B scope | Ready for final audit closure |
 
+
+
+## 20. Supplier identity and action-level authorization — A2/A5 follow-up
+
+### Separate supplier and contractor identities confirmed
+
+The Rust route and model inspection confirms two independent master records:
+
+- `contractors.contractor` is read/written through `routes/contractors.rs`, with `contractors:create/view/edit` permissions.
+- `procurement.supplier` is read/written through `routes/procurement.rs`, with `suppliers:create/view/edit` permissions.
+- Procurement purchase orders, goods receipts and supplier invoices reference `supplier_id`; contractor contracts, advances and claims reference `contractor_id`.
+- Supplier invoice posting uses `PartyRef::Supplier` and the supplier AP account role; contractor claims use contractor-specific posting and recovery flows.
+
+This proves the Rust target currently has separate supplier and contractor identities. It does **not** prove whether legacy Prisma records contain duplicates for the same legal person, because a complete Prisma schema and legacy supplier API/model crosswalk has not yet been retrieved in this audit. Duplicate counts and exact source identifiers remain unverified.
+
+**Design consequence:** Phase B must introduce a shared identity/Business Partner layer by a staged bridge and role mapping. Existing contractor and supplier operational records remain intact until references, balances, open documents, permissions and duplicate resolution have been reconciled. Do not merge rows by matching names alone.
+
+### Procurement scope and permissions observed
+
+The inspected procurement handlers consistently require company-wide project scope for supplier, purchase-order, goods-receipt and supplier-invoice operations. Project/cost-center dimensions are validated against the company on PO creation and receipt lines; supplier and procurement lists are company-filtered.
+
+| Resource/action | Permission observed | Additional scope/guard |
+|---|---|---|
+| Supplier list/detail | `suppliers:view` | Company-wide scope; company-filtered lookup |
+| Supplier create | `suppliers:create` | Company-wide scope |
+| Supplier edit | `suppliers:edit` | Company-wide scope; company-filtered update |
+| Purchase-order list/detail | `procurement:view` | Company-wide scope |
+| Purchase-order create | `procurement:purchaseOrders:create` | Company-wide scope; project/cost-center belongs to company; supplier must be active |
+| Purchase-order approval | `procurement:approve` | Company-wide scope; row lock and DRAFT-state guard |
+| Goods-receipt list/detail | `procurement:view` | Company-wide scope |
+| Goods-receipt create | `procurement:goodsReceipts:create` | Company-wide scope; PO/line/item consistency and quantity checks |
+| Goods-receipt reversal | `procurement:goodsReceipts:reverse` | Company-wide scope; POSTED-state guard and journal reversal |
+| Supplier-invoice list | `procurement:view` | Company-wide scope |
+| Supplier-invoice create | `procurement:invoices:create` | Company-wide scope; supplier/PO consistency and invoice matching |
+| Supplier-invoice post | `procurement:invoices:post` | Company-wide scope; MATCHED-state guard and AP/GRIR posting |
+| Supplier-invoice reverse | `procurement:invoices:reverse` | Company-wide scope; controlled journal reversal |
+
+This is a notable existing policy: scoped project users are denied access to these company-wide supplier/procurement catalogues and operations rather than receiving project-filtered procurement records. New contractor supply/issue flows must not inherit this policy accidentally; their permission and project-scope behavior must be specified independently.
+
+### Contractor and claim action permissions observed
+
+| Resource/action | Permission observed | Project/relationship guard |
+|---|---|---|
+| Contractor list/detail | `contractors:view` | Company-wide scope |
+| Contractor create/edit | `contractors:create` / `contractors:edit` | Company-wide scope |
+| Compliance document add | `contractors:authorize` | Company-wide scope; contractor loaded by company |
+| Compliance list/status | `contractors:view` | Company-wide scope |
+| Contract create | `contracts:create` | Project must belong to company; contractor must belong to company |
+| Contract list/detail | `contractors:view` | Company filter; project scope enforced on list/detail |
+| Advance create | `contractors:advances:create` | Project dimensions and contract/project consistency |
+| Advance list/detail | `contractors:view` | Company filter; project dimensions enforced on detail |
+| Claim create/list/detail | `contractors:claims:create/view` | Project and cost-center dimensions; claim derives contractor from contract |
+| Claim submit/verify/finance review/post | `contractors:claims:approve` | Project dimensions; explicit lifecycle state transitions |
+| Retention release | `contractors:claims:approve` | Project dimensions; idempotency key and row lock |
+| Claim reverse | `contractors:claims:reverse` | Project dimensions; controlled reversal |
+
+The shared `contractors:claims:approve` permission currently spans workflow stages with materially different financial risk, including posting and retention release. The target authorization design should separate at least submit, verify, finance review, post, retention release and reverse actions, with approval separation-of-duties rules defined explicitly. This is a target-design recommendation, not an immediate permission change.
+
+### Inventory and fixed-asset permission observations
+
+- Inventory catalogue and warehouse reads use `inventory:view` and require company-wide project scope.
+- Stock issue uses `inventory:issue`, validates company-owned project/cost-center dimensions and uses the transactional stock/journal path.
+- Stock adjustment uses `inventory:adjust` with dimension validation.
+- Fixed-asset read operations use `assets:view`; create uses `assets:create`; depreciation uses `assets:depreciate`; disposal uses `assets:dispose`.
+- The inspected Rust asset module is a financial fixed-asset/depreciation surface; it does not yet expose operational contractor custody assignment, return inspection or damage/loss settlement.
+
+**Target design requirement:** issuing warehouse/fuel stock to a contractor or subcontractor must require a dedicated business action permission in addition to inventory issue authority. Return, approve charge/recovery, apply to claim, reverse issue, custody handover and payment attribution should each have explicit permission checks and relationship validation.
+
+### Remaining evidence gaps
+
+- Retrieve and inspect the full legacy Prisma schema and supplier/contractor API/service routes to establish duplicate-identity mapping and confirm legacy permission behavior.
+- Complete every registered route's permission/scope matrix, including nested handlers and any exports/reports.
+- Inspect the remaining handler bodies for contractor advance post/reversal and payment allocation dimensions.
+- Search the full Rust workspace for all unit/integration tests covering contractor, supplier, procurement, claims and inventory; the integration directory listing alone is not a sufficient absence proof.
+- Map each financial action to chart-of-accounts roles and identify any missing contractor-specific account policy.
+
+## 21. Revised Phase A checkpoint status
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset/procurement schema and routes | Core route and permission review advanced; full workspace test inventory pending |
+| A3 | Inspect legacy Prisma models and Next.js contractor/contract/machinery/fuel/supply workflows | Initial model/UI/service/test inventory; complete Prisma supplier identity and route audit pending |
+| A4 | Map active frontend API paths to Prisma or Rust backend | Initial route-path mapping complete; full client-by-client map pending |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Supplier/contractor split and core action permissions documented; exhaustive matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Initial lifecycle comparison complete; full account mapping and test evidence pending |
+| A7 | Produce final requirements crosswalk and migration recommendation | Initial crosswalk and staged recommendation complete; revise after remaining evidence |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
