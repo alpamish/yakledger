@@ -35,7 +35,7 @@ For candidate generation, use `scripts/migration/reconcile-legacy-project-string
 - the intended target company ID;
 - an optional explicit legacy-ID crosswalk CSV (`legacy_project_id,target_project_id`).
 
-The tool opens SQLite with `mode=ro`, filters target projects to the selected company, excludes cancelled projects, preserves original source values, and writes only a candidate CSV. Text values are matched by exact normalized code/name only. ID values are never fuzzy-matched. Decisions include `MATCHED_EXACT`, `AMBIGUOUS`, `UNMATCHED`, `BLANK`, `NEEDS_ID_CROSSWALK`, and `INVALID_CROSSWALK`. It does not update the ERP database.
+The tool opens SQLite with `mode=ro`, filters target projects to the selected company, preserves original source values, and writes only a candidate CSV. Text values are matched by exact normalized code/name only. ID values are never fuzzy-matched. Decisions include `MATCHED_EXACT`, `AMBIGUOUS`, `UNMATCHED`, `BLANK`, `NEEDS_ID_CROSSWALK`, and `INVALID_CROSSWALK`, and `REVIEW_CANCELLED_TARGET`. Cancelled project matches are flagged for manual review rather than auto-mapped. It does not update the ERP database.
 
 ## Reconciliation policy
 
