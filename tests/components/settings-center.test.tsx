@@ -214,7 +214,7 @@ describe("SettingsCenter", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    const section = container.querySelector('section[aria-label="Settings Center"]');
+    const section = container.querySelector('section[lang="fa-AF"]');
     expect(section?.getAttribute("dir")).toBe("rtl");
     expect(section?.getAttribute("lang")).toBe("fa-AF");
     expect(container.textContent).toContain("واحد پول پیش‌فرض");
