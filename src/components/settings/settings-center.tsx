@@ -229,12 +229,15 @@ export function SettingsCenter() {
         body: JSON.stringify({ expected_version: record?.version ?? 0, settings }),
       });
       if (response.status === 409) {
+        setConflict(true);
         toast.error("These settings changed elsewhere. Reload before saving.");
         return;
       }
       if (!response.ok) throw new Error((await response.text()) || "Unable to save settings");
       const updated = (await response.json()) as DomainRecord;
       setRecord(updated);
+      setSavedValues(values);
+      setConflict(false);
       toast.success("Settings saved");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to save settings");
@@ -263,8 +266,19 @@ export function SettingsCenter() {
             <CardTitle className="text-base">Configuration</CardTitle>
             <CardDescription>Only sections you can view are shown.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-1">
-            {visibleDomains.map((domain) => (
+          <CardContent className="space-y-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                aria-label="Search settings sections"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search settings sections"
+                className="pl-9"
+              />
+            </div>
+            <div className="space-y-1">
+            {filteredDomains.map((domain) => (
               <button
                 key={domain.id}
                 type="button"
@@ -276,6 +290,8 @@ export function SettingsCenter() {
                 <ChevronRight className="size-4 text-muted-foreground" />
               </button>
             ))}
+            {filteredDomains.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">No matching settings sections.</p>}
+            </div>
           </CardContent>
         </Card>
 
@@ -319,10 +335,24 @@ export function SettingsCenter() {
                     {record ? `Version ${record.version} · Updated ${new Date(record.updated_at).toLocaleString()}` : "Not configured yet"}
                   </p>
                   {canEdit && (
-                    <Button type="button" onClick={save} disabled={saving || loading}>
-                      {saving ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Check className="mr-2 size-4" />}
-                      Save settings
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          setValues(savedValues);
+                          setFieldErrors({});
+                          setConflict(false);
+                        }}
+                        disabled={!dirty || saving || loading}
+                      >
+                        <RotateCcw className="mr-2 size-4" /> Discard
+                      </Button>
+                      <Button type="button" onClick={save} disabled={!dirty || saving || loading}>
+                        {saving ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Check className="mr-2 size-4" />}
+                        Save settings
+                      </Button>
+                    </div>
                   )}
                 </div>
               </>
