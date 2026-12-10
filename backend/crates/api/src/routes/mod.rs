@@ -69,6 +69,10 @@ pub fn router() -> Router<AppState> {
             get(company::get_company_settings).patch(company::patch_company_settings),
         )
         .route(
+            "/company/settings/domains/{domain}",
+            get(company::get_company_setting_domain).put(company::put_company_setting_domain),
+        )
+        .route(
             "/company/settings/import",
             post(company::import_legacy_app_settings),
         )
