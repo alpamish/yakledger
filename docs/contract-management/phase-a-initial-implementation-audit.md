@@ -1211,3 +1211,30 @@ This completes the **Rust source-level test-target inventory**. It does not prov
 ### 46.4 A2 status
 
 A2's Rust test-source inventory is now complete. A2 remains open only for actual isolated test execution and final handler-by-handler verification against the source-level coverage map.
+
+
+## 47. Phase A current gate — 2026-12-10
+
+| Checkpoint | Current status | Remaining exit condition |
+|---|---|---|
+| A1 — Repo/PR/branch baseline | Complete | None; continue preserving PR #1 as open/draft/unmerged |
+| A2 — Rust/legacy schema, routes, permissions and tests | Rust source-level test inventory complete; key route/test families inspected | Fix test-only DB URL resolution before executing accounting integration tests; execute isolated test suites; finish remaining legacy handler-to-test assertions |
+| A3 — Legacy models, routes, services and tests | Core contractor, contract, machinery, supply, fuel and inventory families inspected | Finish remaining report/upload/bulk/asset and nested route families; complete exact method-to-test mapping |
+| A4 — Frontend client to handler map | Client families and direct API/BFF split complete | Complete the per-method request/response/permission parity matrix for migration sequencing |
+| A5 — Tenant/project/record authorization and FK matrix | Major legacy gaps and positive controls documented | Complete all resource/child/aggregate/report FK and permission rows; define final target constraints |
+| A6 — Posting, settlement, reversal and reconciliation | Main claim, advance, payment, stock, fuel and supply service flows inspected; material identity/scope gaps recorded | Finish full account-role crosswalk and end-to-end stock/settlement/claim/payment/reversal reconciliation policy/tests |
+| A7 — Requirements crosswalk and migration recommendation | Preliminary findings available | Produce final requirement-by-requirement coverage/gap/phase mapping after A2–A6 closure |
+| A8 — Final audit review and Phase B approval | Not started | Independent review of the completed audit and Phase B design gate |
+
+### Phase A findings that must remain visible in the final recommendation
+
+1. Legacy inventory is global/shared and lacks company/project foreign keys; do not reuse its schema as the target tenant model.
+2. Legacy machinery-supply routes/reports/pending settlements lack caller record scope; settlement DELETE is not bound to the authorized route claim.
+3. Legacy timesheet approval is permission-only by ID and lacks record-scope lookup.
+4. Fuel edits can desynchronize the source transaction/usage/settlement contractor or machinery identities; direct contractor-only fuel issue is unsupported.
+5. Machinery/contract/daily-log/assignment references need relational contractor/project validation.
+6. Advances and contract-specific payments do not validate the selected contract belongs to the selected contractor; payment allocation needs an explicit cross-contract rule.
+7. API and accounting PostgreSQL test helpers must not fall back to runtime DATABASE_URL.
+8. The existing Vitest SQLite suite and Rust/PostgreSQL/E2E suites cover useful but different behavior; a green result in one layer does not substitute for another.
+
+**No application code, Prisma schema, SQL migrations or database rows were changed in Phase A.** All changes on this branch remain the audit document only. No tests or builds were executed.
