@@ -188,3 +188,54 @@ Verified findings:
 | A7 | Produce final requirements crosswalk and migration recommendation | Pending |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
 
+
+
+## 13. Tenant, project-scope and authorization review — A5 initial findings
+
+### Existing protections observed
+
+- Rust contractor creation requires `contractors:create`; reads require `contractors:view`; editing requires `contractors:edit`.
+- Rust contract creation requires `contracts:create`, validates that the project belongs to the current company and checks the contractor through a company-scoped lookup.
+- Contract list/detail handlers apply company filtering and project-scope checks.
+- Claims use dedicated `contractors:claims:*` permissions, validate project/cost-center dimensions, derive the contractor from the selected contract and verify the contract's project.
+- Contractor advance creation checks `contractors:advances:create`, project dimensions, contract/project consistency, and locks the relevant advance rows during recovery-related operations.
+- Inventory item/warehouse/stock handlers use `inventory:view/create/issue/adjust` permissions and validate project dimensions.
+- Inventory stock issue locks the item, checks on-hand balance, posts the corresponding journal and stock movement transactionally, and supports idempotency keys.
+- Fixed-asset operations use dedicated `assets:*` permissions and validate project dimensions where relevant.
+- Shared auth helpers enforce company membership and project-scope checks at the service layer.
+
+### Integrity gap to address in physical design
+
+The inspected migrations commonly declare independent foreign keys such as `contractor_id REFERENCES contractors.contractor(id)`, `project_id REFERENCES projects.project(id)` and `company_id REFERENCES core.company(id)`. These are not composite tenant-scoped foreign keys tying `(company_id, contractor_id)` to the same-company parent row.
+
+The inspected Rust handlers compensate with company-scoped queries and explicit project validation. That is useful service-layer protection, but the final design should add composite unique keys and composite tenant-aware foreign keys wherever the model permits, so a programming mistake or future write path cannot connect records across companies.
+
+This finding is a design hardening requirement, not proof of an exploitable cross-tenant vulnerability in the currently inspected handlers.
+
+### Project scope inheritance still requires route-by-route proof
+
+The final matrix must verify all read, update, approve, post, reverse, export and nested-resource endpoints. In particular:
+- Contract access must be checked through the contract's project.
+- Claims must inherit project scope through their contract and project.
+- A future contractor supply issue must check the recipient, contract, project and machinery relationship together.
+- A machinery assignment must not attach a machine to another company's contractor or project.
+- A settlement must not deduct from a claim belonging to a different contractor, contract, project or tenant.
+- A parent/subcontract relationship must remain within the same company and permitted project scope.
+
+### Authorization design implication
+
+New permissions should be action-specific for contractor machinery, contractor/subcontractor issue creation, issue reversal, settlement approval and payment attribution. Existing broad `inventory:issue` permission alone should not authorize a user to create or settle contractor obligations without the relevant contractor/contract scope.
+
+## 14. Revised Phase A checkpoint status
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset schema and route surface | Initial inspection complete; exhaustive route review pending |
+| A3 | Inspect legacy Prisma models and Next.js contractor/contract/machinery/fuel/supply workflows | Initial inspection complete; service/test mapping pending |
+| A4 | Map active frontend API paths to Prisma or Rust backend | Initial route-path mapping complete |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Initial findings documented; exhaustive matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Pending |
+| A7 | Produce final requirements crosswalk and migration recommendation | Pending |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
