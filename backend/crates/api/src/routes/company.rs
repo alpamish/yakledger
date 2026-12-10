@@ -265,28 +265,78 @@ fn validate_setting_domain(domain: &str, settings: &Value) -> AppResult<()> {
     if !SETTING_DOMAINS.contains(&domain) {
         return Err(AppError::Validation("unsupported settings domain".to_string()));
     }
-    let object = settings.as_object().ok_or_else(|| {
-        AppError::Validation("domain settings must be a JSON object".to_string())
-    })?;
+    let object = settings.as_object().ok_or_else(|| AppError::Validation("domain settings must be a JSON object".to_string()))?;
     if object.is_empty() {
         return Err(AppError::Validation("domain settings must contain at least one property".to_string()));
     }
-    if matches!(domain, "security" | "integrations") {
-        for key in object.keys() {
-            let normalized = key.to_ascii_lowercase();
-            if ["password", "secret", "token", "privatekey", "private_key", "credential"]
-                .iter()
-                .any(|blocked| normalized.contains(blocked))
-            {
-                return Err(AppError::Validation(
-                    "credentials and secrets must use a dedicated secret store, not company settings".to_string()
-                ));
+    fn text_value<'a>(value: &'a Value, field: &str, max: usize) -> AppResult<&'a str> {
+        let text = value.as_str().ok_or_else(|| AppError::Validation(format!("{field} must be a string")))?;
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > max {
+            return Err(AppError::Validation(format!("{field} must contain 1 to {max} characters")));
+        }
+        Ok(text)
+    }
+    fn integer(value: &Value, field: &str, min: i64, max: i64) -> AppResult<()> {
+        let number = value.as_i64().ok_or_else(|| AppError::Validation(format!("{field} must be an integer")))?;
+        if !(min..=max).contains(&number) {
+            return Err(AppError::Validation(format!("{field} must be between {min} and {max}")));
+        }
+        Ok(())
+    }
+    fn boolean(value: &Value, field: &str) -> AppResult<()> {
+        if !value.is_boolean() {
+            return Err(AppError::Validation(format!("{field} must be a boolean")));
+        }
+        Ok(())
+    }
+    fn choice(value: &Value, field: &str, allowed: &[&str]) -> AppResult<()> {
+        let value = text_value(value, field, 40)?;
+        if !allowed.contains(&value) {
+            return Err(AppError::Validation(format!("{field} has an unsupported value")));
+        }
+        Ok(())
+    }
+    for (key, value) in object {
+        match (domain, key.as_str()) {
+            ("company", "legalName") => { text_value(value, key, 200)?; }
+            ("company", "registrationNumber") => { text_value(value, key, 80)?; }
+            ("localization", "defaultCurrency") | ("finance", "baseCurrency") => {
+                let currency = text_value(value, key, 3)?;
+                if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_alphabetic()) {
+                    return Err(AppError::Validation(format!("{key} must be a three-letter currency code")));
+                }
             }
+            ("localization", "language") | ("documents", "defaultDocumentLanguage") => { text_value(value, key, 20)?; }
+            ("localization", "timezone") => { text_value(value, key, 64)?; }
+            ("localization", "dateFormat") => { choice(value, key, &["yyyy/MM/dd", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd"])?; }
+            ("localization", "numberFormat") => { choice(value, key, &["1,234.56", "1.234,56", "1 234,56", "1234.56"])?; }
+            ("localization", "direction") => { choice(value, key, &["rtl", "ltr"])?; }
+            ("finance", "fiscalYearStartMonth") => { integer(value, key, 1, 12)?; }
+            ("finance", "roundingMode") => { choice(value, key, &["HALF_UP", "HALF_EVEN", "DOWN", "UP"])?; }
+            ("projects", "projectCodePrefix") => {
+                let prefix = text_value(value, key, 12)?;
+                if prefix.len() < 2 || !prefix.bytes().all(|b| b.is_ascii_alphanumeric() || *b == b'-') {
+                    return Err(AppError::Validation("projectCodePrefix must be 2 to 12 letters, numbers or hyphens".to_string()));
+                }
+            }
+            ("projects", "budgetControlDefault") => { choice(value, key, &["STOP", "WARN", "IGNORE"])?; }
+            ("inventory", "defaultWarehouseCode") => { text_value(value, key, 30)?; }
+            ("inventory", "valuationMethod") => { choice(value, key, &["FIFO", "WEIGHTED_AVERAGE"])?; }
+            ("inventory", "allowNegativeStock") => { boolean(value, key)?; }
+            ("hr", "payrollPeriod") => { choice(value, key, &["MONTHLY", "WEEKLY", "BIWEEKLY"])?; }
+            ("hr", "workingDaysPerMonth") => { integer(value, key, 1, 31)?; }
+            ("documents", "pageSize") => { choice(value, key, &["A4", "A3", "LETTER"])?; }
+            ("documents", "showCompanyLogo") => { boolean(value, key)?; }
+            ("security", "approvalPolicy") => { choice(value, key, &["ROLE_BASED", "MANAGER", "WORKFLOW"])?; }
+            ("integrations", "provider") => { text_value(value, key, 80)?; }
+            ("integrations", "enabled") => { boolean(value, key)?; }
+            ("operations", "backupRetentionDays") => { integer(value, key, 1, 3650)?; }
+            _ => return Err(AppError::Validation(format!("unsupported setting {key} for domain {domain}"))),
         }
     }
     Ok(())
 }
-
 pub async fn get_company_setting_domain(
     State(state): State<AppState>,
     user: CurrentUser,
