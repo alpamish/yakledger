@@ -408,6 +408,14 @@ async fn legacy_app_settings_import_is_dry_run_conflict_checked_and_idempotent()
     .await
     .expect("verify imported company name");
     assert_eq!(company_name, "Example Construction Company");
+    let imported_tax_id: Option<String> = sqlx::query_scalar(
+        "SELECT tax_id FROM core.company WHERE id = $1",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify imported tax ID");
+    assert_eq!(imported_tax_id.as_deref(), Some("AF-SANITIZED-001"));
 
     let settings: serde_json::Value = sqlx::query_scalar(
         "SELECT settings FROM core.company_setting WHERE company_id = $1",
@@ -418,7 +426,12 @@ async fn legacy_app_settings_import_is_dry_run_conflict_checked_and_idempotent()
     .expect("verify imported settings");
     assert_eq!(settings["customPreference"], "preserve-me");
     assert_eq!(settings["companyLogo"], "/uploads/example-logo.png");
+    assert_eq!(settings["address"], "Sanitized Sample Address, Afghanistan");
+    assert_eq!(settings["phone"], "+93-700-000-000");
+    assert_eq!(settings["email"], "migration-fixture@example.invalid");
+    assert_eq!(settings["website"], "https://example.invalid");
     assert_eq!(settings["legacyCompatibility"]["allowSignup"], false);
+    assert!(settings.get("allowSignup").is_none(), "legacy allowSignup must not become a runtime setting");
 
     let Json(replayed) = company::import_legacy_app_settings(
         State(state.clone()),
