@@ -2230,3 +2230,105 @@ The inspected machinery test suites cover assignment chronology, contract-to-con
 Every denied child mutation must leave source row, audit events, timesheet/fuel totals, project cost and financial aggregates unchanged.
 
 **A5 status:** nested machinery child ownership and asset employee relationships are now mapped. Remaining A5 work is the final cross-resource consolidation, target relational constraints and exhaustive method-level matrix; no source code or tests were changed/run.
+
+
+## 70. Target authorization contract — A5 design consolidation
+
+This section consolidates the source findings into a target policy. It is a design requirement for YakLedger + NextErp, not a claim that the current legacy implementation already enforces it.
+
+### 70.1 Five independent authorization dimensions
+
+Every request must satisfy the applicable dimensions independently:
+
+1. **Tenant membership:** actor belongs to the target company; every referenced row belongs to that same company.
+2. **Project scope:** actor is company-wide or explicitly assigned to the target project(s); project assignment is checked against the target record's relational project ID, not a free-text project label.
+3. **Record authority:** actor is owner/creator, has an explicit view grant for reads, or an explicit edit/manage grant for mutations. A view grant never implies edit.
+4. **Action permission:** actor holds the exact action permission (create, edit, submit, verify, approve, post, pay, reverse, write-off, upload, etc.). Record authority never implies the action permission.
+5. **Workflow authority / separation of duties:** approval assignment and actor eligibility for the current state transition are checked separately. Where required, creator/submitter cannot approve or post their own transaction.
+
+A broad role can satisfy a dimension only through an explicit, auditable policy assignment. Do not allow an incidental permission dependency to widen tenant, project or record scope.
+
+### 70.2 Read and manage scopes must be different types
+
+Replace the overloaded legacy `buildAccessScope` concept with typed policies:
+
+- `ReferenceReadScope`: read-only dropdown/reference data; may allow broader catalogue visibility within the caller's company, but never grants record mutation.
+- `RecordReadScope`: owner + explicit view/edit grants + authorized company/project role; approval-state visibility applied according to workflow policy.
+- `RecordManageScope`: owner + explicit edit grant + authorized company/project role; a view-only grant is excluded.
+- `AggregateReadScope`: same tenant/project visibility as detail reads, applied before grouping/summing; totals and rows must derive from the same scoped dataset.
+- `ApprovalQueueScope`: records explicitly assigned to approver or visible through a distinct company-wide approval role; never every record merely because the actor has an approval action permission.
+
+The query layer should require the appropriate typed scope for every read or write. Avoid passing a generic empty Prisma where object as a signal for unrestricted access. Reference visibility must not be represented as unrestricted record authority.
+
+### 70.3 Tenant-safe relational design
+
+Every tenant-owned business table should carry `company_id` and use tenant-aware foreign keys where practical. For relationships that require composite uniqueness, use a parent unique key such as `(company_id, id)` and child FK `(company_id, parent_id)` so cross-company references are rejected by PostgreSQL, not merely by route code.
+
+Apply this to:
+- BusinessPartner and role associations;
+- contracts, parties, hierarchy, lines, rates, BOQ and claims;
+- projects, project assignments and cost centers;
+- machinery, assignments, logs, rates, downtime and maintenance;
+- warehouses, items, stock movements, fuel containers and supply settlements;
+- employees, payroll, attendance, loans, cash transactions and wallets;
+- suppliers, purchase orders, receipts, invoices and payment allocations;
+- attachments, documents, approval tasks, record grants and audit events.
+
+All multi-parent relationships (e.g. issue + contractor + contract + project + machine) must prove every participant belongs to the same company and the selected project/contract hierarchy. Use restrictive deletion or explicit lifecycle/reversal rather than cascade deletion for posted financial history.
+
+### 70.4 Record grants and access administration
+
+- Grant tuple: `company_id, entity_type, entity_id, user_id, access_level, granted_by, created_at, expires_at, revoked_at`.
+- Access levels are explicit and ordered only if product policy needs it; minimum levels: VIEW and EDIT. Approval is a separate workflow assignment, not an access level.
+- Grant creation/revocation requires authority over the exact parent record and an access-management action permission.
+- Grant listing is filtered by parent record authority; a caller cannot enumerate grants for arbitrary entity IDs.
+- Revocation checks ownership/manage authority for the referenced entity and company.
+- Revocation takes effect immediately for subsequent reads/writes.
+- Record grants never cross company boundaries.
+- Reference-list content permissions never auto-create a record grant or satisfy a manage predicate.
+
+### 70.5 Child resources and relationship validation
+
+Every nested route/service must:
+- resolve the parent under tenant + project + record scope;
+- resolve the child with both child ID and parent ID in one predicate;
+- resolve all newly supplied foreign IDs under their own policy;
+- verify relationship compatibility (contractor↔contract, machinery↔assignment, employee↔project, asset↔operator, wallet↔company);
+- write only after all checks pass, ideally in the same transaction with row locks for mutable financial state.
+
+A path such as `/employees/{employeeId}/leave/{leaveId}` is not an authorization boundary unless the query includes both IDs.
+
+### 70.6 Bulk and reporting rules
+
+- Bulk operations validate every row independently before side effects.
+- Define all-or-nothing vs per-row partial success explicitly; never silently skip unauthorized rows while reporting aggregate success.
+- Deduplicate by stable business key and enforce idempotency at the database boundary.
+- For reports, scope the source set before joins, grouping, pagination counts or sums. Enrichment queries must use IDs from that scoped set and the same tenant filter.
+- Queue count, per-entity count, list, export and action endpoints must share the same visibility predicate.
+
+### 70.7 Required security acceptance matrix
+
+Build automated tests for each entity family across:
+- company A vs company B;
+- project A vs project B in the same company;
+- owner vs non-owner;
+- no grant vs VIEW grant vs EDIT grant;
+- reference-content permission vs action permission;
+- read vs edit vs approve/post/pay/reverse;
+- parent ID vs mismatched child ID;
+- direct vs bulk request;
+- active vs revoked/expired grant;
+- same-company valid references vs cross-company foreign IDs.
+
+For each denied write assert zero side effects across business row, child rows, stock, journal, wallet/cash, payroll/claim/payment, audit log and external file storage. For denied reads assert no row, count, amount, name, metadata or timing-sensitive aggregate leaks.
+
+### 70.8 A5 exit criteria and remaining work
+
+The design contract is now consolidated, but A5 is not closed. Closure still requires:
+1. Complete method-level review of remaining route families and confirm every exception is explicitly intended.
+2. Implement the target policy and tenant-safe FK constraints in the eventual new ERP schema.
+3. Add regression coverage for the source-level gaps recorded in sections 55–69.
+4. Run the suite against isolated test PostgreSQL and complete browser acceptance.
+5. Reconcile any intentionally broad legacy permissions into explicit company/project roles.
+
+No source implementation should be migrated merely because a route has a permission check or a scope helper call. The route must satisfy all five dimensions and relationship constraints.
