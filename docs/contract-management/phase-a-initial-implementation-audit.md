@@ -1282,3 +1282,48 @@ Asset create/update accepts assignedToId directly. The route does not resolve th
 ### 48.6 Test mapping
 
 The current contractor/machinery test suites cover many happy paths and several scope cases, but no reviewed assertion covers the upload path containment, bulk timesheet cross-scope relationship, bulk fuel cross-scope relationship, or machinery-supply service authorization context. Add explicit regression tests before migrating these endpoint families.
+
+
+## 49. Asset logs, maintenance and fuel transaction parent validation — A3/A5/A6
+
+### 49.1 Asset-log create does not validate the asset or operator under scope
+
+POST /api/asset-logs checks assets:create and validates the payload shape, but writes assetId and optional operatorId directly. It does not resolve the asset through buildAccessScope(user, "asset") or the operator through employee/user scope before creating the log. The log is therefore caller-created against an arbitrary supplied parent ID, subject only to database FK existence. The list/detail/edit/delete paths do use assetLog scopes.
+
+Asset-log PUT validates the log row itself, but accepts a replacement operatorId without resolving the operator under scope. PATCH approval uses assets:edit and record scope; the approval transition should have a dedicated approval permission rather than being bundled into general edit.
+
+Asset-log stats aggregates scoped log rows but then resolves asset names using an unscoped asset.findMany by IDs. Apply asset scope to this enrichment query too.
+
+The target must use relational project/company IDs rather than free-text project/workSite labels and validate asset/operator/project/company in the same transaction.
+
+### 49.2 Maintenance has a stronger parent-validation pattern
+
+Maintenance POST resolves the asset under the caller's asset scope before creating the maintenance row. Maintenance list/detail/update/delete use maintenance scope. Preserve this parent-first validation pattern. The legacy model still lacks an enforceable tenant key, so this is record-level scope, not complete multi-company isolation.
+
+### 49.3 Fuel transaction creation accepts unvalidated foreign IDs
+
+POST /api/fuel-transactions requires fuelUsage:create and validates basic transfer shape/stock quantity, but does not resolve the supplied containerId, destinationContainerId, assetId, contractorId or machineryId under the caller's access scopes. Transfer validation confirms source/destination IDs are present and different, but does not verify both containers are authorized, same-company, compatible fuel type/capacity or project context before the row is created. A contractor issue can link a contractor and machine without checking their relationship.
+
+The target must validate all referenced records under one company/project context and enforce container ownership, source/destination compatibility, recipient/asset/machinery relationship and contractor assignment. Stock decrement and transaction creation must remain atomic.
+
+### 49.4 Fuel usage single-create has the same relationship boundary
+
+POST /api/fuel-usage requires contractorId, machineryId and containerId, then validates container fuel type and available stock. It does not visibly resolve the contractor, machinery or container through the caller's access scope or validate that the machine belongs to the selected contractor. Optional linkedExpenseId is also accepted without an explicit same-company/source relationship check in this handler. The transaction creates a source FuelTransaction and a FuelUsage mirror atomically, and creates a settlement for billable usage only when a machinery link exists.
+
+The bulk endpoint has the same parent-validation gap and additionally needs replay/idempotency coverage. Reuse one domain service for both single and bulk creation.
+
+### 49.5 Fuel read-side enrichment
+
+- Fuel transaction stock detail loads the requested container by unscoped asset.findUnique before reading scoped transactions. Return 404 unless the container itself is visible under asset scope.
+- Fuel usage summary resolves machinery type names using an unscoped machinery.findMany by IDs obtained from scoped fuel aggregate rows. Apply machinery scope to the enrichment query.
+- Fuel transaction financial summary and other aggregate reports scope the transaction rows and machinery list; preserve this.
+- Fuel-container content permission intentionally bypasses legacy record scope, but it must not bypass company tenancy in the target.
+
+### 49.6 Regression tests required
+
+- Asset-log create with an out-of-scope asset/operator; update to out-of-scope operator.
+- Asset-log stats cannot enrich with out-of-scope asset names.
+- Fuel transaction create/transfer with inaccessible or cross-company containers, contractor, machinery or asset.
+- Transfer with incompatible fuel types and invalid destination/source ownership.
+- Fuel usage create with contractor/machinery mismatch, inaccessible container or cross-company linked expense.
+- Fuel stock detail and usage summary cannot disclose inaccessible container/machinery metadata.
