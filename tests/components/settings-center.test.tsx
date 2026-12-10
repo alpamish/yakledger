@@ -314,6 +314,76 @@ describe("SettingsCenter", () => {
     expect(save?.disabled).toBe(true);
   });
 
+
+  it("keeps the saved Dari locale and RTL layout across other settings domains", async () => {
+    access.viewLocalization = true;
+    fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith("/localization")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            domain: "localization",
+            settings: { language: "fa-AF", direction: "rtl" },
+            version: 1,
+            updated_at: "2026-12-10T00:00:00Z",
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          domain: "finance",
+          settings: { baseCurrency: "AFN" },
+          version: 3,
+          updated_at: "2026-12-10T00:00:00Z",
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const financeButton = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("مالی و حسابداری"));
+    await act(async () => {
+      financeButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const section = container.querySelector('section[aria-label="مرکز تنظیمات"]');
+    expect(section?.getAttribute("dir")).toBe("rtl");
+    expect(section?.getAttribute("lang")).toBe("fa-AF");
+    expect(container.textContent).toContain("ارز پایه");
+  });
+
+  it("prevents switching sections while unsaved changes would be lost", async () => {
+    access.viewHr = true;
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const currency = container.querySelector<HTMLInputElement>("#setting-baseCurrency");
+    await act(async () => {
+      if (currency) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(currency, "USD");
+        currency.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    const hrButton = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("HR & payroll"));
+    await act(async () => {
+      hrButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("Finance & accounting");
+    expect(container.textContent).not.toContain("Payroll period");
+    expect(currency?.value).toBe("USD");
+  });
+
   it("does not render the editor when the user lacks edit permission", async () => {
     access.editFinance = false;
     await act(async () => {
