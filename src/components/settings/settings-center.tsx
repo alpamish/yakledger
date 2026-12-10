@@ -215,7 +215,8 @@ export function SettingsCenter() {
       toast.error("Correct the highlighted fields before saving");
       return;
     }
-    setFieldErrors({});\n    if (Object.keys(settings).length === 0) {
+    setFieldErrors({});
+    if (Object.keys(settings).length === 0) {
       toast.error("Enter at least one setting before saving");
       return;
     }
