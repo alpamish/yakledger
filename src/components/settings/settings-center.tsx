@@ -160,6 +160,43 @@ const DARI_FIELD_LABELS: Record<string, string> = {
   backupRetentionDays: "مدت نگهداری نسخه پشتیبان (روز)",
 };
 
+const DARI_DOMAIN_TEXT: Record<Domain, { title: string; description: string }> = {
+  company: { title: "شرکت و هویت بصری", description: "هویت شرکت، ثبت و تنظیمات برند." },
+  localization: { title: "منطقه و بومی‌سازی", description: "زبان، ارز، منطقه زمانی و تنظیمات نمایش." },
+  finance: { title: "مالی و حسابداری", description: "تنظیمات سال مالی، ارز و گرد کردن." },
+  projects: { title: "پروژه‌ها و ساختمان", description: "شماره‌گذاری پروژه و تنظیمات کنترل بودجه." },
+  inventory: { title: "گدام و تدارکات", description: "تنظیمات موجودی و گدام. خدمات مربوطه مرجع نهایی هستند." },
+  hr: { title: "منابع بشری و معاشات", description: "تقویم معاشات و تنظیمات حاضری." },
+  documents: { title: "اسناد و چاپ", description: "تنظیمات اسناد و چاپ." },
+  security: { title: "کاربران، امنیت و تأییدها", description: "سیاست امنیتی و تنظیمات تأیید." },
+  integrations: { title: "یکپارچه‌سازی‌ها", description: "تنظیمات اتصال به خدمات بیرونی." },
+  operations: { title: "پشتیبان‌گیری و عملیات", description: "تنظیمات پشتیبان‌گیری و عملیات." },
+};
+
+const DARI_VALIDATION_ERRORS: Record<string, string> = {
+  "Must be 200 characters or fewer.": "حداکثر ۲۰۰ نویسه مجاز است.",
+  "Must be 80 characters or fewer.": "حداکثر ۸۰ نویسه مجاز است.",
+  "Enter a 3-letter currency code.": "کد ارز باید سه حرف باشد.",
+  "Must be 20 characters or fewer.": "حداکثر ۲۰ نویسه مجاز است.",
+  "Must be 64 characters or fewer.": "حداکثر ۶۴ نویسه مجاز است.",
+  "Choose a supported date format.": "قالب تاریخ پشتیبانی‌شده را انتخاب کنید.",
+  "Choose a supported number format.": "قالب عدد پشتیبانی‌شده را انتخاب کنید.",
+  "Use rtl or ltr.": "یکی از مقادیر rtl یا ltr را وارد کنید.",
+  "Enter a 3-letter currency code.": "کد ارز باید سه حرف باشد.",
+  "Enter a whole month from 1 to 12.": "ماه را به صورت عدد صحیح از ۱ تا ۱۲ وارد کنید.",
+  "Choose HALF_UP, HALF_EVEN, DOWN or UP.": "یکی از روش‌های HALF_UP، HALF_EVEN، DOWN یا UP را انتخاب کنید.",
+  "Use 2–12 letters, numbers or hyphens.": "از ۲ تا ۱۲ حرف، عدد یا خط تیره استفاده کنید.",
+  "Choose STOP, WARN or IGNORE.": "یکی از گزینه‌های STOP، WARN یا IGNORE را انتخاب کنید.",
+  "Must be 30 characters or fewer.": "حداکثر ۳۰ نویسه مجاز است.",
+  "Choose FIFO or WEIGHTED_AVERAGE.": "یکی از روش‌های FIFO یا WEIGHTED_AVERAGE را انتخاب کنید.",
+  "Enter true or false.": "مقدار true یا false را وارد کنید.",
+  "Choose MONTHLY, WEEKLY or BIWEEKLY.": "یکی از دوره‌های MONTHLY، WEEKLY یا BIWEEKLY را انتخاب کنید.",
+  "Enter a whole number from 1 to 31.": "عدد صحیحی از ۱ تا ۳۱ وارد کنید.",
+  "Choose A4, A3 or LETTER.": "یکی از اندازه‌های A4، A3 یا LETTER را انتخاب کنید.",
+  "Choose ROLE_BASED, MANAGER or WORKFLOW.": "یکی از سیاست‌های ROLE_BASED، MANAGER یا WORKFLOW را انتخاب کنید.",
+  "Enter a whole number from 1 to 3650.": "عدد صحیحی از ۱ تا ۳۶۵۰ وارد کنید.",
+};
+
 function formatUpdatedAt(value: string, locale: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
@@ -245,11 +282,27 @@ export function SettingsCenter() {
   const [conflict, setConflict] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const displayLocale = values.language?.trim() || "en-US";
-  const languageImpliesRtl = /^(fa|ps|ar|ur)(-|$)/i.test(displayLocale);
-  const isRtl = activeDomain === "localization" && (values.direction === "rtl" || (!values.direction && languageImpliesRtl));
+  const [localeSettings, setLocaleSettings] = useState({ language: "en-US", direction: "" });
+  const displayLocale = activeDomain === "localization"
+    ? values.language?.trim() || localeSettings.language
+    : localeSettings.language;
+  const displayDirection = activeDomain === "localization"
+    ? values.direction?.trim() || localeSettings.direction
+    : localeSettings.direction;
+  const languageImpliesRtl = /^(fa|prs|ps|ar|ur)(-|$)/i.test(displayLocale);
+  const isRtl = displayDirection === "rtl" || (!displayDirection && languageImpliesRtl);
+  const isDari = /^(fa|prs)(-|$)/i.test(displayLocale);
+  const uiText = (english: string, dari: string) => isDari ? dari : english;
   const dirty = useMemo(() => JSON.stringify(values) !== JSON.stringify(savedValues), [values, savedValues]);
-  const filteredDomains = useMemo(() => visibleDomains.filter((domain) => `${domain.title} ${domain.description}`.toLowerCase().includes(search.toLowerCase().trim())), [visibleDomains, search]);
+  const filteredDomains = useMemo(
+    () => visibleDomains.filter((domain) => {
+      const dari = DARI_DOMAIN_TEXT[domain.id];
+      return `${domain.title} ${domain.description} ${dari.title} ${dari.description}`
+        .toLowerCase()
+        .includes(search.toLowerCase().trim());
+    }),
+    [visibleDomains, search],
+  );
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const canEdit = activeDomain ? hasPermission(`settings:${activeDomain}:edit`) : false;
@@ -269,6 +322,12 @@ export function SettingsCenter() {
         throw new Error(problem?.detail || problem?.title || "Unable to load settings. Check your access and try again.");
       }
       const data = (await response.json()) as DomainRecord | null;
+      if (domain === "localization") {
+        setLocaleSettings({
+          language: typeof data?.settings?.language === "string" ? data.settings.language : "en-US",
+          direction: typeof data?.settings?.direction === "string" ? data.settings.direction : "",
+        });
+      }
       setRecord(data);
       const definition = DOMAINS.find((item) => item.id === domain);
       const next: Record<string, string> = {};
@@ -288,6 +347,28 @@ export function SettingsCenter() {
       setLoading(false);
     }
   }, []);
+
+  const loadLocale = useCallback(async () => {
+    if (!hasPermission("settings:localization:view")) return;
+    try {
+      const response = await fetch("/api/bff/company/settings/domains/localization", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as DomainRecord | null;
+      setLocaleSettings({
+        language: typeof data?.settings?.language === "string" ? data.settings.language : "en-US",
+        direction: typeof data?.settings?.direction === "string" ? data.settings.direction : "",
+      });
+    } catch {
+      // Locale loading is best-effort; it must not prevent settings access.
+    }
+  }, [hasPermission]);
+
+  useEffect(() => {
+    void loadLocale();
+  }, [loadLocale]);
 
   useEffect(() => {
     if (!activeDomain && visibleDomains.length > 0) setActiveDomain(visibleDomains[0].id);
@@ -322,13 +403,13 @@ export function SettingsCenter() {
     }
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      toast.error("Correct the highlighted fields before saving");
+      toast.error(uiText("Correct the highlighted fields before saving", "پیش از ذخیره، خطاهای مشخص‌شده را اصلاح کنید."));
       return;
     }
     setFieldErrors({});
     setSaveError(null);
     if (Object.keys(settings).length === 0) {
-      toast.error("Enter at least one setting before saving");
+      toast.error(uiText("Enter at least one setting before saving", "پیش از ذخیره، حداقل یک مقدار را وارد کنید."));
       return;
     }
     setSaving(true);
@@ -341,19 +422,25 @@ export function SettingsCenter() {
       });
       if (response.status === 409) {
         setConflict(true);
-        toast.error("These settings changed elsewhere. Reload before saving.");
+        toast.error(uiText("These settings changed elsewhere. Reload before saving.", "این تنظیمات در جای دیگری تغییر کرده‌اند. پیش از ذخیره، آخرین نسخه را بارگذاری کنید."));
         return;
       }
       if (!response.ok) {
         const problem = await response.clone().json().catch(() => null) as { detail?: string; title?: string } | null;
-        throw new Error(problem?.detail || problem?.title || "Unable to save settings. Review your values and try again.");
+        throw new Error(problem?.detail || problem?.title || uiText("Unable to save settings. Review your values and try again.", "ذخیره تنظیمات انجام نشد. مقادیر را بررسی و دوباره تلاش کنید."));
       }
       const updated = (await response.json()) as DomainRecord;
       setRecord(updated);
       setSavedValues(values);
+      if (activeDomain === "localization") {
+        setLocaleSettings({
+          language: values.language?.trim() || "en-US",
+          direction: values.direction?.trim() || "",
+        });
+      }
       setConflict(false);
       setSaveError(null);
-      toast.success("Settings saved");
+      toast.success(uiText("Settings saved", "تنظیمات ذخیره شد"));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to save settings. Check your connection and try again.";
       setSaveError(message);
@@ -364,33 +451,33 @@ export function SettingsCenter() {
   };
 
   return (
-    <section className="space-y-4" aria-label="Settings Center" dir={isRtl ? "rtl" : "ltr"} lang={activeDomain === "localization" ? displayLocale : undefined}>
+    <section className="space-y-4" aria-label={uiText("Settings Center", "مرکز تنظیمات")} dir={isRtl ? "rtl" : "ltr"} lang={displayLocale}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-lg font-semibold">
-            <Settings2 className="size-5" /> Settings Center
+            <Settings2 className="size-5" /> {uiText("Settings Center", "مرکز تنظیمات")}
           </h3>
           <p className="text-sm text-muted-foreground">
-            Company-scoped configuration, organized by ERP domain.
+            {uiText("Company-scoped configuration, organized by ERP domain.", "تنظیمات اختصاصی شرکت که بر اساس بخش‌های سیستم سازمان‌دهی شده‌اند.")}
           </p>
         </div>
-        <Badge variant="outline">Domain settings</Badge>
+        <Badge variant="outline">{uiText("Domain settings", "تنظیمات بخش‌ها")}</Badge>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,2fr)]">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Configuration</CardTitle>
-            <CardDescription>Only sections you can view are shown.</CardDescription>
+            <CardTitle className="text-base">{uiText("Configuration", "پیکربندی")}</CardTitle>
+            <CardDescription>{uiText("Only sections you can view are shown.", "فقط بخش‌هایی که اجازه مشاهده آن‌ها را دارید نمایش داده می‌شوند.")}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="relative">
               <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                aria-label="Search settings sections"
+                aria-label={uiText("Search settings sections", "جستجوی بخش‌های تنظیمات")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search settings sections"
+                placeholder={uiText("Search settings sections", "جستجوی بخش‌های تنظیمات")}
                 className="ps-9"
               />
             </div>
@@ -403,11 +490,11 @@ export function SettingsCenter() {
                 className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-start text-sm transition-colors hover:bg-muted ${activeDomain === domain.id ? "bg-muted font-medium" : ""}`}
                 aria-current={activeDomain === domain.id ? "page" : undefined}
               >
-                <span>{domain.title}</span>
+                <span>{isDari ? DARI_DOMAIN_TEXT[domain.id].title : domain.title}</span>
                 <ChevronRight className={`size-4 text-muted-foreground ${isRtl ? "rotate-180" : ""}`} />
               </button>
             ))}
-            {filteredDomains.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">No matching settings sections.</p>}
+            {filteredDomains.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">{uiText("No matching settings sections.", "بخش تنظیماتی با این عبارت پیدا نشد.")}</p>}
             </div>
           </CardContent>
         </Card>
@@ -416,34 +503,34 @@ export function SettingsCenter() {
           <CardHeader>
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <CardTitle>{DOMAINS.find((item) => item.id === activeDomain)?.title ?? "Settings"}</CardTitle>
+                <CardTitle>{activeDomain ? (isDari ? DARI_DOMAIN_TEXT[activeDomain].title : DOMAINS.find((item) => item.id === activeDomain)?.title) : uiText("Settings", "تنظیمات")}</CardTitle>
                 <CardDescription>
-                  {DOMAINS.find((item) => item.id === activeDomain)?.description}
+                  {activeDomain ? (isDari ? DARI_DOMAIN_TEXT[activeDomain].description : DOMAINS.find((item) => item.id === activeDomain)?.description) : null}
                 </CardDescription>
               </div>
-              <Button type="button" variant="outline" size="sm" onClick={() => activeDomain && void loadDomain(activeDomain)} disabled={loading || !activeDomain}>
-                <RefreshCw className={`me-2 size-4 ${loading ? "animate-spin" : ""}`} /> Reload
+              <Button type="button" variant="outline" size="sm" onClick={() => activeDomain && void loadDomain(activeDomain)} disabled={loading || !activeDomain || (dirty && !conflict)}>
+                <RefreshCw className={`me-2 size-4 ${loading ? "animate-spin" : ""}`} /> {uiText("Reload", "بارگذاری مجدد")}
               </Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
              {loading ? (
-              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground" role="status"><Loader2 className="size-4 animate-spin" /> Loading domain settings…</div>
+              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground" role="status"><Loader2 className="size-4 animate-spin" /> {uiText("Loading domain settings…", "در حال بارگذاری تنظیمات بخش…")}</div>
             ) : loadError ? (
               <div className="space-y-3 py-6">
                 <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">{loadError}</div>
                 <Button type="button" variant="outline" onClick={() => activeDomain && void loadDomain(activeDomain)}>
-                  <RefreshCw className="me-2 size-4" /> Try again
+                  <RefreshCw className="me-2 size-4" /> {uiText("Try again", "تلاش دوباره")}
                 </Button>
               </div>
             ) : (
               <>
-                {conflict && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">Settings were changed by another user. Reload this section before making further changes.</div>}
+                {conflict && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">{uiText("Settings were changed by another user. Reload this section before making further changes.", "تنظیمات توسط کاربر دیگری تغییر کرده‌اند. برای ادامه، آخرین نسخه را بارگذاری کنید.")}</div>}
                 {saveError && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">{saveError}</div>}
                 <div className="grid gap-4 sm:grid-cols-2">
                   {(DOMAINS.find((item) => item.id === activeDomain)?.fields ?? []).map((field) => (
                     <div key={field.key} className="space-y-2">
-                      <Label htmlFor={`setting-${field.key}`}>{isRtl ? DARI_FIELD_LABELS[field.key] ?? field.label : field.label}</Label>
+                      <Label htmlFor={`setting-${field.key}`}>{isDari ? DARI_FIELD_LABELS[field.key] ?? field.label : field.label}</Label>
                       <Input
                         id={`setting-${field.key}`}
                         type={field.type === "number" ? "number" : "text"}
@@ -466,7 +553,7 @@ export function SettingsCenter() {
                       />
                       {fieldErrors[field.key] && (
                         <p id={`setting-error-${field.key}`} role="alert" className="text-sm text-destructive">
-                          {fieldErrors[field.key]}
+                          {isDari ? DARI_VALIDATION_ERRORS[fieldErrors[field.key]] ?? fieldErrors[field.key] : fieldErrors[field.key]}
                         </p>
                       )}
                     </div>
@@ -474,7 +561,7 @@ export function SettingsCenter() {
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                   <p className="text-xs text-muted-foreground">
-                    {record ? `Version ${record.version} · Updated ${formatUpdatedAt(record.updated_at, displayLocale)}` : "Not configured yet"}
+                    {record ? `${uiText("Version", "نسخه")} ${record.version} · ${uiText("Updated", "به‌روزرسانی")} ${formatUpdatedAt(record.updated_at, displayLocale)}` : uiText("Not configured yet", "هنوز پیکربندی نشده است")}
                   </p>
                   {canEdit && (
                     <div className="flex flex-wrap gap-2">
@@ -483,17 +570,23 @@ export function SettingsCenter() {
                         variant="outline"
                         onClick={() => {
                           setValues(savedValues);
+                          if (activeDomain === "localization") {
+                            setLocaleSettings({
+                              language: savedValues.language?.trim() || "en-US",
+                              direction: savedValues.direction?.trim() || "",
+                            });
+                          }
                           setFieldErrors({});
                           setConflict(false);
                           setSaveError(null);
                         }}
                         disabled={!dirty || saving || loading}
                       >
-                        <RotateCcw className="me-2 size-4" /> Discard
+                        <RotateCcw className="me-2 size-4" /> {uiText("Discard", "لغو تغییرات")}
                       </Button>
                       <Button type="button" onClick={save} disabled={!dirty || saving || loading || conflict}>
                         {saving ? <Loader2 className="me-2 size-4 animate-spin" /> : <Check className="me-2 size-4" />}
-                        Save settings
+                        {uiText("Save settings", "ذخیره تنظیمات")}
                       </Button>
                     </div>
                   )}
