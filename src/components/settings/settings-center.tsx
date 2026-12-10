@@ -430,12 +430,18 @@ export function SettingsCenter() {
         throw new Error(problem?.detail || problem?.title || uiText("Unable to save settings. Review your values and try again.", "ذخیره تنظیمات انجام نشد. مقادیر را بررسی و دوباره تلاش کنید."));
       }
       const updated = (await response.json()) as DomainRecord;
+      const updatedValues: Record<string, string> = {};
+      for (const field of definition?.fields ?? []) {
+        const value = updated.settings?.[field.key];
+        updatedValues[field.key] = value == null ? "" : String(value);
+      }
       setRecord(updated);
-      setSavedValues(values);
+      setValues(updatedValues);
+      setSavedValues(updatedValues);
       if (activeDomain === "localization") {
         setLocaleSettings({
-          language: values.language?.trim() || "en-US",
-          direction: values.direction?.trim() || "",
+          language: typeof updated.settings?.language === "string" ? updated.settings.language : "en-US",
+          direction: typeof updated.settings?.direction === "string" ? updated.settings.direction : "",
         });
       }
       setConflict(false);
