@@ -1610,3 +1610,59 @@ Add route-level tests using real users, module permissions and RecordAccess rows
 ### 55.6 Test inventory correction
 
 The existing `tests/lib/access-control.test.ts` confirms that a default view grant appears in `buildAccessScope`, but it does not test the promised view/edit distinction at a mutation boundary. Its current assertion is a helper-shape test, not evidence that a view grant should authorize writes. Add explicit tests for buildViewScope/buildManageScope and route behavior; update the helper test so the policy is unambiguous.
+
+
+## 56. Permission dependency interaction with RecordAccess scopes — A5 (source-verified)
+
+### 56.1 Content permissions are transitive dependencies
+
+The shared `shared/permission-catalog.json` defines these reference dependencies:
+- `expenses:create` and `expenses:edit` -> `content:contractors`, `wallets:view`, `cashAdvance:view`.
+- `timesheets:create` and `timesheets:edit` -> `content:machinery`, `content:machinery-rates`.
+- `fuelUsage:create` and `fuelUsage:edit` -> `content:machinery`, `content:fuel-containers`.
+- `contractors:claims:create/edit` -> `contracts:view`, `content:contractors`.
+- `contractors:payments:create` -> `contractors:view`, `content:contractors`, `wallets:view`.
+- `contractors:advances:create` -> `contractors:view`, `content:contractors`, `wallets:view`.
+
+The shared permission resolver expands these dependencies transitively. This is intentional for forms/reference dropdowns.
+
+### 56.2 Why this amplifies the scope defect
+
+`ENTITY_CONTENT_PERMISSION` in access-control.ts maps:
+- contractor -> content:contractors;
+- contract -> content:contractors;
+- machinery -> content:machinery;
+- employee -> content:employees;
+- machineryRate -> content:machinery-rates.
+
+For those entities, `buildAccessScope` returns an empty scope when the user has the corresponding content permission. Because the dependencies above are automatically added to several action permissions, a route that checks a workflow/action permission and then uses `buildAccessScope` on a related parent can become effectively unscoped for that parent.
+
+Examples requiring specific route-level confirmation and regression tests:
+- Claim create/edit/payment/advance operations that scope the parent contractor can inherit content:contractors through their action permission.
+- Timesheet operations that scope machinery or machinery rates can inherit content:machinery/content:machinery-rates through timesheets:create/edit.
+- Fuel usage operations that scope machinery can inherit content:machinery through fuelUsage:create/edit.
+
+This does not mean content permissions alone grant writes: the route still checks its action permission. The defect is that content permission is then incorrectly reused as a substitute for owner/edit-grant record authority inside the write path. This is separate from the view-only-grant issue and can affect a user with no RecordAccess row at all.
+
+### 56.3 Existing tests do not cover the combined permission path
+
+- `tests/lib/permissions.test.ts` verifies that TIMESHEET_USER and EXPENSE_USER roles receive reference dependencies.
+- `tests/lib/access-control.test.ts` verifies that a content-permission grant relaxes buildAccessScope to unrestricted.
+- The tests do not combine those facts at mutation routes to prove that reference visibility cannot authorize edits.
+- No dedicated access-route test files were found at the inspected paths; no route-level GET/DELETE grant ownership tests were found in the reviewed test inventory.
+
+### 56.4 Required policy and tests
+
+1. Reference permissions may authorize selecting/reading reference rows only; they must not satisfy mutation scope.
+2. Build a manage predicate that never returns unrestricted merely because of content:*.
+3. Keep action permission, record edit authority and tenant/project policy as separate checks.
+4. Add tests using real permission dependency expansion, not manually granting only the final permission:
+   - timesheets:edit dependency expansion + no machinery grant -> cannot mutate another user's machine/rate;
+   - fuelUsage:edit dependency expansion + no machinery grant -> cannot mutate another user's machine-linked record;
+   - contractors:claims:edit dependency expansion + no contractor edit grant -> cannot mutate another user's claim/contractor;
+   - expenses:edit dependency expansion + no contractor edit grant -> cannot edit another user's expense solely because the paid-to contractor is visible.
+5. Confirm the intended behavior for MANAGER and other broad roles separately. If a role is meant to have company-wide management, encode that as an explicit company/project role policy, not as an accidental side effect of a reference-list dependency.
+
+### 56.5 Severity refinement
+
+The issue is broader than an incorrect view/edit grant check: the same helper conflates three distinct capabilities—reference visibility, record read access and record mutation authority. Fixing only the `accessType` filter would still leave the `content:*` empty-scope bypass. Both paths must be separated before legacy handler migration or reuse.
