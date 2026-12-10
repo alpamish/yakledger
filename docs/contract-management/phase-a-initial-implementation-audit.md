@@ -1398,3 +1398,43 @@ The following test files were inspected by test-name inventory and relevant setu
 | contractor-reports.test.ts | Contractor reports, statement scope, payable reconciliation, report permission scope | Positive report scope coverage; does not cover every portfolio enrichment lookup or all nested handler permission combinations |
 
 This test inventory supports the source review: substantial business-rule tests exist, but a number of the security and relationship defects are not represented by regression assertions. No tests were executed during this pass.
+
+
+## 52. RecordAccess view/edit grant enforcement defect — A5 (high priority)
+
+### 52.1 Confirmed view grants enter mutation scopes
+
+The legacy RecordAccess model supports accessType values "view" and "edit", and defaults new grants to "view". The UI explicitly tells the owner that a view grant permits viewing only and an edit grant permits editing.
+
+However:
+- buildAccessScope loads every RecordAccess row for the user/entity and returns all entityIds without filtering accessType.
+- Many mutation handlers use buildAccessScope to prove the target record is accessible, then perform PUT/DELETE or workflow mutation after checking the broad module permission.
+- Therefore a user who has a module-level edit/delete permission and only a record-level view grant can pass the same scope check used by an editor. The view grant is effectively upgraded to edit for those handlers.
+- canManageRecord correctly checks accessType === "edit", but the inspected contractor/machinery/assets/timesheet/fuel mutation routes generally use buildAccessScope instead of canManageRecord.
+
+This is a confirmed access-level enforcement defect in the shared helper/route pattern. It affects any record entity where a user has the relevant module action permission and a view-only record grant, not only contractor records.
+
+### 52.2 Generic access-grant endpoints lack owner checks on read/revoke
+
+- POST /api/access correctly uses canManageRecord before granting access.
+- GET /api/access checks expenses:view and validates entity name, but does not verify that the caller owns or can manage the requested entityId before returning the grant list.
+- DELETE /api/access/[id] checks expenses:edit, loads the grant by ID and deletes it without proving the caller owns/manages the referenced record.
+
+A user with the broad permission can therefore enumerate access grants for arbitrary record IDs and revoke grants they do not own. The generic GET/DELETE operations must resolve the referenced record and require owner/admin or explicit edit-management authority.
+
+### 52.3 Test gap
+
+tests/lib/access-control.test.ts creates a RecordAccess row with the default accessType ("view") and asserts that its ID appears in buildAccessScope. It does not test mutation authorization, and it does not assert that view grants are excluded from edit scope. The helper test therefore codifies the current inclusion behavior without verifying the promised view/edit distinction.
+
+Required tests:
+1. View-only grant + module edit permission can read but cannot update/delete.
+2. Edit grant + module edit permission can update.
+3. View-only grant cannot approve, reverse or perform financial actions.
+4. A user cannot enumerate another owner's grants through GET /api/access.
+5. A user cannot revoke another owner's grant through DELETE /api/access/[id].
+6. Owner/admin can manage grants; revoked access takes effect immediately.
+7. Verify content:* permissions widen only the intended reference-list visibility and never override company tenancy.
+
+### 52.4 Required target policy
+
+Separate read scope from mutation scope. For mutations require creator/owner, explicit edit grant, or an authorized company/project role with the corresponding action permission. Do not reuse a generic visibility predicate as an edit authorization check. Keep action permission and record-level edit authority as two independent required conditions.
