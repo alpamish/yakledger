@@ -1666,3 +1666,42 @@ This does not mean content permissions alone grant writes: the route still check
 ### 56.5 Severity refinement
 
 The issue is broader than an incorrect view/edit grant check: the same helper conflates three distinct capabilities—reference visibility, record read access and record mutation authority. Fixing only the `accessType` filter would still leave the `content:*` empty-scope bypass. Both paths must be separated before legacy handler migration or reuse.
+
+
+## 57. Generic approval queue and action routes bypass record/project scope — A5/A6 (source-verified)
+
+### 57.1 Approval queue reads are global
+
+`GET /api/approvals` checks that the caller has at least one permission in APPROVE_PERMISSIONS, then queries every configured approval entity by approvalStatus. It does not apply buildListScope, buildAccessScope, company scope or project scope to the underlying queries. The response includes creator, contractor, machinery, employee and financial summary fields.
+
+This may be intended as a company-wide central approver queue in the legacy app, but it is not project-scoped. The target ERP must make approval scope explicit: company-wide approver vs project-assigned approver, and apply it consistently to both counts and rows.
+
+### 57.2 Approval action by ID is not record-scoped
+
+`POST /api/approvals/[entity]/[id]`:
+- checks the configured action permission;
+- for ordinary entities, fetches the record with findUnique({ id }) without caller scope;
+- updates approvalStatus and applies wallet effects;
+- for contractorClaim, calls approveAndPostClaim/rejectClaim with claim ID and user ID only.
+
+The claim service methods use direct findUnique/findUniqueOrThrow and do not accept an AuthUser, company/project scope or record-management context. The generic approval route therefore cannot enforce project assignment or record-level view/edit grants for claims.
+
+`POST /api/approvals/bulk` repeats the same pattern: it checks the entity's action permission, fetches each record by ID without scope and approves/posts it. The bulk path does not inherit any scope from the approval queue.
+
+### 57.3 Why this matters
+
+A user holding the relevant approval action permission can submit an arbitrary record ID to the approval action route. No owner/grant/project guard is visible in these handlers. Where approval causes a wallet effect, claim posting, advance recovery or financial status transition, the impact is more than a read disclosure.
+
+The legacy design may intentionally give MANAGER/ADMIN central approval authority. That policy must be explicit. For the final multi-company/project ERP, an approval permission alone must not imply access to every tenant/project record.
+
+### 57.4 Required target behavior and tests
+
+1. Resolve the approval record through a server-side entity registry that also supplies its company/project/owner relationship.
+2. Enforce the actor's company membership and project assignment before exposing the item or performing the transition.
+3. Separate approval action permission from record/project visibility and approval assignment.
+4. Apply identical scope to queue rows, total counts, per-entity counts, single approve/reject and bulk approve.
+5. For contractor claims, pass a validated authorization context into the claim lifecycle service or expose a scoped application-service entry point; never accept only an arbitrary ID plus user ID.
+6. Add tests for an approver in Project A attempting to view, approve, reject or bulk-approve a Project B record; verify no status, journal, wallet, recovery or audit side effects occur.
+7. Add tests for a company-A approver attempting to process a company-B record.
+8. Test company-wide approvers explicitly and ensure that this privilege is a distinct, auditable assignment.
+9. Ensure bulk requests are atomic per item with clear partial-success semantics and no cross-scope mutation.
