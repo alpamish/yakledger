@@ -205,6 +205,10 @@ export function SettingsCenter() {
   const [search, setSearch] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [conflict, setConflict] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const isRtl = activeDomain === "localization" && values.direction === "rtl";
+  const displayLocale = values.language?.trim() || "en-US";
   const dirty = useMemo(() => JSON.stringify(values) !== JSON.stringify(savedValues), [values, savedValues]);
   const filteredDomains = useMemo(() => visibleDomains.filter((domain) => `${domain.title} ${domain.description}`.toLowerCase().includes(search.toLowerCase().trim())), [visibleDomains, search]);
   const [loading, setLoading] = useState(false);
@@ -214,12 +218,17 @@ export function SettingsCenter() {
   const loadDomain = useCallback(async (domain: Domain) => {
     setLoading(true);
     setRecord(null);
+    setLoadError(null);
+    setSaveError(null);
     try {
       const response = await fetch(`/api/bff/company/settings/domains/${domain}`, {
         credentials: "same-origin",
         cache: "no-store",
       });
-      if (!response.ok) throw new Error((await response.text()) || "Unable to load settings");
+      if (!response.ok) {
+        const problem = await response.clone().json().catch(() => null) as { detail?: string; title?: string } | null;
+        throw new Error(problem?.detail || problem?.title || "Unable to load settings. Check your access and try again.");
+      }
       const data = (await response.json()) as DomainRecord | null;
       setRecord(data);
       const definition = DOMAINS.find((item) => item.id === domain);
@@ -233,7 +242,9 @@ export function SettingsCenter() {
       setFieldErrors({});
       setConflict(false);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to load settings");
+      const message = error instanceof Error ? error.message : "Unable to load settings. Check your connection and try again.";
+      setLoadError(message);
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -276,6 +287,7 @@ export function SettingsCenter() {
       return;
     }
     setFieldErrors({});
+    setSaveError(null);
     if (Object.keys(settings).length === 0) {
       toast.error("Enter at least one setting before saving");
       return;
@@ -293,21 +305,27 @@ export function SettingsCenter() {
         toast.error("These settings changed elsewhere. Reload before saving.");
         return;
       }
-      if (!response.ok) throw new Error((await response.text()) || "Unable to save settings");
+      if (!response.ok) {
+        const problem = await response.clone().json().catch(() => null) as { detail?: string; title?: string } | null;
+        throw new Error(problem?.detail || problem?.title || "Unable to save settings. Review your values and try again.");
+      }
       const updated = (await response.json()) as DomainRecord;
       setRecord(updated);
       setSavedValues(values);
       setConflict(false);
+      setSaveError(null);
       toast.success("Settings saved");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to save settings");
+      const message = error instanceof Error ? error.message : "Unable to save settings. Check your connection and try again.";
+      setSaveError(message);
+      toast.error(message);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <section className="space-y-4" aria-label="Settings Center">
+    <section className="space-y-4" aria-label="Settings Center" dir={isRtl ? "rtl" : "ltr"} lang={isRtl ? displayLocale : undefined}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-lg font-semibold">
@@ -328,13 +346,13 @@ export function SettingsCenter() {
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label="Search settings sections"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search settings sections"
-                className="pl-9"
+                className="ps-9"
               />
             </div>
             <div className="space-y-1">
@@ -343,11 +361,11 @@ export function SettingsCenter() {
                 key={domain.id}
                 type="button"
                 onClick={() => setActiveDomain(domain.id)}
-                className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted ${activeDomain === domain.id ? "bg-muted font-medium" : ""}`}
+                className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-start text-sm transition-colors hover:bg-muted ${activeDomain === domain.id ? "bg-muted font-medium" : ""}`}
                 aria-current={activeDomain === domain.id ? "page" : undefined}
               >
                 <span>{domain.title}</span>
-                <ChevronRight className="size-4 text-muted-foreground" />
+                <ChevronRight className={`size-4 text-muted-foreground ${isRtl ? "rotate-180" : ""}`} />
               </button>
             ))}
             {filteredDomains.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">No matching settings sections.</p>}
@@ -365,16 +383,24 @@ export function SettingsCenter() {
                 </CardDescription>
               </div>
               <Button type="button" variant="outline" size="sm" onClick={() => activeDomain && void loadDomain(activeDomain)} disabled={loading || !activeDomain}>
-                <RefreshCw className={`mr-2 size-4 ${loading ? "animate-spin" : ""}`} /> Reload
+                <RefreshCw className={`me-2 size-4 ${loading ? "animate-spin" : ""}`} /> Reload
               </Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            {loading ? (
-              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading domain settings…</div>
+             {loading ? (
+              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground" role="status"><Loader2 className="size-4 animate-spin" /> Loading domain settings…</div>
+            ) : loadError ? (
+              <div className="space-y-3 py-6">
+                <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">{loadError}</div>
+                <Button type="button" variant="outline" onClick={() => activeDomain && void loadDomain(activeDomain)}>
+                  <RefreshCw className="me-2 size-4" /> Try again
+                </Button>
+              </div>
             ) : (
               <>
                 {conflict && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">Settings were changed by another user. Reload this section before making further changes.</div>}
+                {saveError && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">{saveError}</div>}
                 <div className="grid gap-4 sm:grid-cols-2">
                   {(DOMAINS.find((item) => item.id === activeDomain)?.fields ?? []).map((field) => (
                     <div key={field.key} className="space-y-2">
@@ -390,6 +416,7 @@ export function SettingsCenter() {
                         onChange={(event) => {
                           const nextValue = event.target.value;
                           setValues((current) => ({ ...current, [field.key]: nextValue }));
+                          setSaveError(null);
                           setFieldErrors((current) => {
                             if (!current[field.key]) return current;
                             const next = { ...current };
@@ -408,7 +435,7 @@ export function SettingsCenter() {
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                   <p className="text-xs text-muted-foreground">
-                    {record ? `Version ${record.version} · Updated ${new Date(record.updated_at).toLocaleString()}` : "Not configured yet"}
+                    {record ? `Version ${record.version} · Updated ${new Intl.DateTimeFormat(displayLocale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(record.updated_at))}` : "Not configured yet"}
                   </p>
                   {canEdit && (
                     <div className="flex flex-wrap gap-2">
@@ -419,13 +446,14 @@ export function SettingsCenter() {
                           setValues(savedValues);
                           setFieldErrors({});
                           setConflict(false);
+                          setSaveError(null);
                         }}
                         disabled={!dirty || saving || loading}
                       >
-                        <RotateCcw className="mr-2 size-4" /> Discard
+                        <RotateCcw className="me-2 size-4" /> Discard
                       </Button>
                       <Button type="button" onClick={save} disabled={!dirty || saving || loading}>
-                        {saving ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Check className="mr-2 size-4" />}
+                        {saving ? <Loader2 className="me-2 size-4 animate-spin" /> : <Check className="me-2 size-4" />}
                         Save settings
                       </Button>
                     </div>
