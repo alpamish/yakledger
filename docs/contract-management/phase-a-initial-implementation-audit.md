@@ -1064,3 +1064,54 @@ The assignment route scopes the machinery parent and checks that the target cont
 For the target Rust model, assignment, rates, daily logs and downtime must all inherit company and machine authorization. A contract reference must be checked against the assigned contractor and project at the effective date. A contractor transfer must validate the destination Business Partner/contract relationship and preserve temporal assignment history. Project dimensions must be relational IDs, not labels.
 
 Add tests for unauthorized contractor reassignment, a contract from a different contractor, a project mismatch, child-ID/parent-ID mismatch, and a user who can access a child record but not its parent.
+
+
+## 43. Legacy automated-test tree inventory — A2/A3/A5/A6
+
+A recursive Git tree inventory on this branch found **111 frontend test/spec files**:
+- 61 API tests;
+- 2 component tests;
+- 1 Playwright E2E spec;
+- 1 hook test;
+- 15 HR tests;
+- 19 library tests;
+- 12 service tests.
+
+The backend has 10 API integration-test source files plus one accounting integration-test file, in addition to embedded Rust unit tests. This is a source-tree count, not a test execution result or assertion count.
+
+### 43.1 Relevant positive coverage
+
+- contracts.test.ts covers contract creation/list/detail, effective-dated rates, approval, timesheet rate snapshots, variation approval/rejection and contract delete/update.
+- contractors-scoping.test.ts covers contractor list scope, own-record visibility, permission gates and bulk-action scope.
+- contractor-compliance.test.ts covers compliance gates, payment authorization, contractor lifecycle, bank-account verification, contacts, and out-of-scope compliance/child access.
+- contractor-financials.test.ts covers claim math/workflow, concurrent double-approval exactly once, advances/FIFO recovery/write-off, payment idempotency/allocation/reversal, retention release, ledger/outstanding and out-of-scope claim IDs.
+- machinery-ops.test.ts covers assignment history, transfer chronology, contract belonging to target contractor, daily-log validation, downtime, fuel variance and some watcher scope behavior.
+- fuel-billing.test.ts covers issue/usage settlement creation, amount snapshot, repricing, applied/posted locks and deletion behavior.
+- machinery-supplies.test.ts covers issue/read/actions, settlement lifecycle, installation, consumption reports and permission gates.
+- inventory-billing.test.ts covers billable pricing, free vs deductible issues, direct contractor recipient, stock valuation and permission distinction between inventory issue and contractor supply.
+- inventory.test.ts, stock.test.ts and service-level inventory/stock tests cover catalogue validation, no-negative-stock, transfers, idempotency, adjustment approval, reversal and deterministic balance rebuild.
+- access-control.test.ts covers creator/grant scope, content permission, approval list scope and approved-only aggregate behavior.
+
+### 43.2 Important missing regression assertions
+
+The inspected relevant suites do not currently assert:
+- timesheet approval rejects an out-of-scope timesheet ID;
+- inventory items/warehouses/transactions/adjustments/stock cards and stock actions are filtered/denied according to project/tenant scope;
+- machinery supply list/detail/installation/consumption report/pending settlement endpoints enforce caller scope;
+- settlement DELETE rejects a settlement attached to a different route claim;
+- a same-contractor settlement cannot be applied to a different project/contract claim;
+- fuel transaction/usage contractor or machinery reassignment keeps settlement identity synchronized;
+- a billable direct-to-contractor fuel issue with no machinery is supported;
+- a daily log or assignment cannot reference a contract from a different contractor/project;
+- an advance/payment contractId must belong to the selected contractor/company;
+- contract-specific payment allocation cannot cross to another contract unless policy explicitly allows it.
+
+### 43.3 Historical testing report caveat
+
+TESTING_REPORT.md contains a dated 2026-10-15 update stating 66 files / 625 tests. That is a historical report and is not current verification. The present branch tree has 111 frontend test/spec files; no current test run, case count, lint, type-check or build result is claimed here.
+
+The Playwright E2E spec exists in the tree, but its presence alone does not prove the required native-PostgreSQL browser acceptance journey has passed.
+
+### 43.4 A2/A3 test-mapping status
+
+The repository-wide test file inventory is now available at tree level and the contractor/machinery/fuel/inventory test families have been sampled. Remaining work is to map individual handlers to assertions, inspect the full Playwright E2E coverage and reconcile the test inventory with the workspace's actual configured test commands. Database-backed tests remain unexecuted until the test URL fallback is fixed and isolated PostgreSQL is confirmed.
