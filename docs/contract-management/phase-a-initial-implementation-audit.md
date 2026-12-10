@@ -1438,3 +1438,51 @@ Required tests:
 ### 52.4 Required target policy
 
 Separate read scope from mutation scope. For mutations require creator/owner, explicit edit grant, or an authorized company/project role with the corresponding action permission. Do not reuse a generic visibility predicate as an edit authorization check. Keep action permission and record-level edit authority as two independent required conditions.
+
+
+## 53. User-confirmed requirements crosswalk — preliminary A7 (not final)
+
+This preliminary crosswalk maps the confirmed Contractor & Contract Management requirements to the inspected legacy and Rust foundations. It is intentionally not the final Phase B design approval: A2–A6 still have open work.
+
+| # | Confirmed requirement | Existing implementation evidence | Gap / target direction |
+|---|---|---|---|
+| 1 | Unified individual/company identity | Legacy Contractor stores person/company-like fields; Rust has Contractor and normalized Supplier separately | Introduce BusinessPartner with individual/organization identity and preserve old source identities |
+| 2 | One party may be contractor, supplier or both | Rust Supplier and Contractor are separate; legacy supplier/vendor is often free text | Role associations on shared BusinessPartner; no destructive table merge |
+| 3 | Eight business categories: construction, machinery, materials, plants, transport, property, services, other | Legacy contractorType and Rust supplier type do not establish this unified taxonomy | Configurable partner/category taxonomy, distinct from legal party type and role |
+| 4 | Multi-level subcontract hierarchy | No complete first-class parent/subcontract contract relation in Rust; legacy free-text project/contract links | Contract relationships with parent contract, child contract and validated hierarchy; prevent cycles |
+| 5 | Fixed-price, unit-rate, hourly/daily/monthly, milestone and mixed workflows | Legacy contracts have rates/schedules/claims; Rust contract model is single contractor/project with no full rate/line model | Common contract engine with typed payment methods and mixed lines |
+| 6 | Labor-only execution where company supplies resources | Can be approximated with claims/deductions and company stock issue, but not modeled as a contract responsibility pattern | Contract line responsibility separates labor, materials, equipment and execution obligations |
+| 7 | m³, m², ton, meter, day, hour and fixed measurement | Legacy rate tiers exist; no complete BOQ measurement model | Unit catalogue, BOQ lines, measurement sheets and approved quantity snapshots |
+| 8 | Company material issue/return, consumption, waste and reconciliation | Rust stock movement supports issue/return/consumption/reversal; legacy supplies support issue and settlement | Contract/project/recipient-linked material ledger, returns, approved waste and reconciliation to measured work |
+| 9 | Multiple contractors/parties on one contract | Current Rust contract has one contractor_id; legacy contract has one contractorId | ContractParty join with roles, shares and effective dates |
+| 10 | Responsibility allocation per contract line | Not present as a first-class model | ContractLineResponsibility with party, responsibility type and share/quantity/value allocation |
+| 11 | Configurable guarantees | Rust has retention/advance recovery percentages; no complete guarantee instrument lifecycle | Guarantee type, amount/percentage, issuer, validity, claim/release/expiry and accounting treatment |
+| 12 | JV/consortium | No first-class consortium/JV contract-party model | Support consortium identity and multiple member partners with responsibility and payment allocation |
+| 13 | One contractor may have multiple machinery; machinery may optionally relate to payment | Legacy machinery supports multiple records and temporal contractor assignment; payments are contractor-level | Preserve assignment history; allow optional machinery attribution without making machine a mandatory payment parent |
+| 14 | Fuel from fuel stock; oils/materials from warehouse | FuelTransaction/FuelUsage separate from inventory stock; machinery supply handles oils/filters/spares | Unified supply source abstraction over fuel and warehouse stock with domain-specific valuation rules |
+| 15 | Free and chargeable/recoverable issues | Legacy machinery supply supports FREE_COMPANY_SUPPLIED and DEDUCT_FROM_CONTRACTOR; fuel has billable flag/settlement | Preserve explicit treatment and snapshots; do not infer settlement from item category alone |
+| 16 | Oils/materials may be sold, deducted later or free | Current settlement enum has only free vs deduct; direct contractor recipient is supported for machinery supply | Distinguish cash sale, credit sale/receivable, recoverable issue, work deduction and free issue |
+| 17 | Fuel/oils/materials/assets may be issued to subcontractor and optionally deducted from work | Supply settlement can apply to a claim; fuel settlement requires machinery in legacy flow; returnable asset custody is not a consumption issue | General recipient model supports contractor/subcontractor and optional machinery; separate custody from consumption |
+| 18 | Direct sale, recoverable supply, work deduction, free issue and returnable asset are distinct | Existing model only partially separates free and deduction; return transaction type exists in stock but not a full custody workflow | Explicit supply treatment state machine and separate asset custody/return/damage/loss lifecycle |
+| 19 | No project-specific hardcoding; hierarchy now, advanced allocation later | Existing project strings and single-project contract are insufficient for the general model | Generic hierarchy and contract-party model now; advanced multi-project allocation/certification remains deferred |
+
+### 53.1 Phase mapping proposal
+
+- **Phase B — Business Partner foundation:** legal identity, individual/organization, partner roles, category taxonomy, contacts, documents, bank details, compliance, tenant-safe identity mapping and duplicate-resolution workflow.
+- **Phase C — Common Contract Engine:** contract parties, parent/subcontract links, typed contract/payment methods, lines, rates, units, responsibilities, guarantees, JV/consortium, approvals and versioned snapshots.
+- **Phase D — Construction and basic subcontracting:** BOQ/measurement, labor-only and mixed responsibility, measured work, claims and approved quantities.
+- **Phase E — Machinery:** temporal assignment history, multiple machinery per contractor, machine/contract/project validation and usage records.
+- **Phase F — Fuel, warehouse and contractor supply:** fuel/warehouse stock integration, free/sale/recoverable/deductible treatments, returnable custody and consumption/waste reconciliation.
+- **Phase G — Contract financial lifecycle:** claims, advances, retention, guarantee accounting, payment allocations, setoff and reversal/reconciliation.
+- **Phase H — Interface, reports and localization:** simple UX, Dari/RTL/Vazirmatn, reports, audit and role-specific workspaces.
+- **Phase I — Advanced project allocation:** deferred multi-project allocations and upstream/downstream certification.
+
+### 53.2 Design constraints carried forward
+
+1. Shared BusinessPartner is an identity layer, not a reason to merge operational tables before reconciliation.
+2. Keep supplier, contractor and employee roles explicit; one partner may have several roles.
+3. Every new business record must be company-scoped and project-scoped where applicable, with tenant-safe composite foreign keys and service-level relationship validation.
+4. Separate party identity, contract party role, contract line responsibility, machinery custody and financial settlement.
+5. Preserve historical rates, measurements, issue costs, billing prices and approved snapshots; corrections use controlled reversals/adjustments.
+6. All money in the new Rust/PostgreSQL financial core remains integer minor units with explicit AFN formatting; do not silently carry legacy Prisma Float semantics forward.
+7. Do not import the Qaisar–Laman example as hard-coded business logic; support general percentages and hierarchy only.
