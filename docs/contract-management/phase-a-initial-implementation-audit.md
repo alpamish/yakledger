@@ -494,3 +494,71 @@ Claims have a much more complete registered lifecycle, but submit, verify, finan
 | A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Initial comparison; complete account map and test evidence pending |
 | A7 | Produce final requirements crosswalk and migration recommendation | Initial recommendation; close after remaining A2–A6 evidence |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
+
+## 24. Legacy Prisma supplier identity crosswalk — A3/A5
+
+### Confirmed legacy model shape
+
+The complete fetched `prisma/schema.prisma` contains a `Contractor` model but no `Supplier`, `Vendor`, `PurchaseOrder`, `GoodsReceipt` or `SupplierInvoice` Prisma model. In the legacy schema, supplier information is represented as free-text fields (for example, `FuelTransaction.supplier` and `FuelUsage.vendor`), rather than a normalized supplier master with stable identity and operational relationships.
+
+The legacy `Contractor` record contains personal/company name fields, contact details, national ID, contractor type, status, creator and operational relationships. It has no `companyId` field in the inspected model. Legacy contract has a single `contractorId`, a free-text `projectName`, and no relational project FK. It supports rates, variations, timesheets, claims, schedules and machinery assignments through related records.
+
+The newer Rust/PostgreSQL procurement subsystem is materially different: it has a normalized supplier master and supplier-linked purchase orders, receipts and invoices. Rust contractor master remains separate. Consequently, this is not a simple duplicate-table merge:
+- legacy contractors may represent individuals or companies;
+- legacy fuel supplier/vendor values are unstructured names and cannot safely be promoted to canonical supplier identities without review;
+- Rust procurement suppliers are normalized identities with AP/procurement history;
+- a single legal party may legitimately act as contractor and supplier, but the current systems do not provide a proven cross-system identity key for matching them.
+
+**Data-migration rule:** do not auto-merge on name, phone, address or national-ID string alone. Stage candidate matches with evidence and confidence, preserve source IDs, require manual resolution for ambiguous or financially active records, and reconcile open balances/documents before linking operational records to a shared Business Partner.
+
+### Legacy contractor schema limitations relevant to the target
+
+- No tenant/company FK on the legacy Contractor model.
+- Legacy contract project is `projectName` text, not a relational project ID.
+- One contractor per legacy contract; no contract-party allocation model.
+- Monetary fields in contractor contracts/claims/payments/ledger are Prisma `Float` major-unit values. The Rust finance model uses integer minor units. Migration requires explicit decimal normalization and reconciliation, not binary floating-point conversion.
+- Legacy machinery is linked to one `assignedContractorId`; the target must preserve assignment history and support optional/temporal contractor and contract links without assuming permanent ownership.
+- Legacy fuel supplier/vendor values are text, while contractor and machinery references are nullable relations.
+- Legacy supply settlement records identify one supply or fuel source and one contractor, with a claim relationship; the target must preserve this traceability while expanding recipients to subcontractors and explicit sale/free/custody treatments.
+
+## 25. Frontend API client-to-backend routing — A4 follow-up
+
+The inspected frontend service clients use `API_BASE = "/api"` and call ordinary paths such as `/api/contracts`, `/api/contractors`, `/api/fuel-transactions`, `/api/machinery-supplies` and `/api/inventory/*`.
+
+The BFF catch-all is registered under `/api/bff/[...path]`, and its Rust/legacy routing logic only applies to requests sent through that BFF path. The prefix list in `src/lib/bff-routing.ts` therefore does not by itself migrate existing direct `/api/*` service clients. The inspected direct API paths resolve to Next.js route handlers where those handlers exist.
+
+| Frontend service | Client path(s) observed | Backend currently used by that path |
+|---|---|---|
+| `contract-api.ts` | `/api/contracts`, nested rates and variations | Legacy Next.js/Prisma route family |
+| `contractor-api.ts` | `/api/contractors`, `/api/timesheets`, `/api/machinery`, `/api/fuel-usage` and reports | Legacy Next.js route family |
+| `asset-api.ts` | `/api/assets`, `/api/fuel-transactions`, `/api/fuel-containers`, maintenance and asset logs | Legacy Next.js route family |
+| `inventory-api.ts` | `/api/inventory/*` and `/api/machinery-supplies/*` | Mixed: inventory routes exist in the Rust BFF prefix catalogue, but this client calls direct `/api`; machinery-supplies is not in the Rust prefix catalogue and its inspected handler is legacy Next.js/Prisma |
+| BFF catch-all | `/api/bff/{path}` | Rust for configured prefixes; legacy Next.js fallback for other paths |
+
+This means a route being listed as Rust-known in `bff-routing.ts` is not evidence that the corresponding frontend client is using Rust. The endpoint path and actual route handler must both be traced. Do not change `API_BASE` globally or redirect the entire inventory client in one step: split and migrate resource groups only after request/response parity, permission parity, idempotency, financial reconciliation and browser acceptance.
+
+### Fuel issue limitation re-confirmed
+
+The legacy fuel route creates a billable settlement only when the transaction is an ISSUE with both `contractorId` and `machineryId` and `billable=true`. The settlement creation path then uses the machinery ID. A direct billable issue to a contractor without a machinery link is therefore not covered by that specific settlement path. The target must allow a contractor recipient with an optional machinery link and must distinguish direct sale/receivable from deduction against work.
+
+## 26. Audit conclusions sharpened by the identity and routing crosswalk
+
+1. There are three different legacy/new data shapes, not one consistent supplier/contractor model: legacy contractor master, legacy free-text supplier/vendor labels, and Rust normalized supplier master.
+2. The shared Business Partner should be an identity and role layer first. Operational contractor, supplier, contract, procurement and ledger records remain domain-owned until a controlled bridge and reconciliation is proven.
+3. The legacy Prisma contractor/contract subsystem is not tenant-ready by schema shape: no company FK and free-text project reference. Do not use it as the target PostgreSQL schema baseline.
+4. Direct frontend API clients remain legacy for the inspected contractor, contract, fuel and machinery-supply endpoints. BFF routing configuration alone does not migrate them.
+5. Rust/PostgreSQL is the target foundation, but current Rust contractor/contract lifecycle coverage is incomplete relative to legacy behavior. Keep both paths until feature-by-feature parity is verified.
+
+## 27. Revised Phase A checkpoint status
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset/procurement schema, routes and permissions | Core review complete; exhaustive test inventory and remaining handler-level checks pending |
+| A3 | Inspect legacy Prisma identity and operational models | Contractor/contract/machinery/fuel/supply model crosswalk complete; no Prisma Supplier master found; full legacy route/test matrix pending |
+| A4 | Map frontend service clients to actual Next.js/Rust handlers | Direct client/BFF distinction documented; exhaustive endpoint matrix pending |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Main identity and permission gaps documented; exhaustive nested-resource matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Main lifecycle comparison documented; full account mapping and reconciliation tests pending |
+| A7 | Produce requirements crosswalk and migration recommendation | Initial recommendations sharpened; final crosswalk awaits A2/A4/A5/A6 closure |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
