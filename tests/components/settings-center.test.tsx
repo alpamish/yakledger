@@ -113,6 +113,50 @@ describe("SettingsCenter", () => {
     );
   });
 
+  it("filters configuration sections with the search box", async () => {
+    access.viewHr = true;
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="Search settings sections"]');
+    expect(search).toBeTruthy();
+    await act(async () => {
+      if (search) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(search, "payroll");
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    expect(container.textContent).toContain("HR & payroll");
+    expect(container.textContent).not.toContain("Finance & accounting");
+  });
+
+  it("enables discard after edits and restores the saved value", async () => {
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const currency = container.querySelector<HTMLInputElement>("#setting-baseCurrency");
+    expect(currency?.value).toBe("AFN");
+    await act(async () => {
+      if (currency) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(currency, "USD");
+        currency.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    const discard = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Discard"));
+    expect(discard).toBeTruthy();
+    expect(discard?.disabled).toBe(false);
+    await act(async () => {
+      discard?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(currency?.value).toBe("AFN");
+  });
+
   it("does not render the editor when the user lacks edit permission", async () => {
     access.editFinance = false;
     await act(async () => {
