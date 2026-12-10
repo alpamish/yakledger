@@ -237,6 +237,83 @@ describe("SettingsCenter", () => {
     expect([...container.querySelectorAll("button")].some((button) => button.textContent?.includes("Try again"))).toBe(true);
   });
 
+
+  it("infers RTL when the selected locale is Dari or Pashto and direction is unset", async () => {
+    access.viewFinance = false;
+    access.viewLocalization = true;
+    fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        domain: "localization",
+        settings: { defaultCurrency: "AFN", language: "ps-AF" },
+        version: 1,
+        updated_at: "2026-12-10T00:00:00Z",
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const section = container.querySelector('section[aria-label="Settings Center"]');
+    expect(section?.getAttribute("dir")).toBe("rtl");
+    expect(section?.getAttribute("lang")).toBe("ps-AF");
+  });
+
+  it("shows a save failure inline and keeps the edited value available", async () => {
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const currency = container.querySelector<HTMLInputElement>("#setting-baseCurrency");
+    await act(async () => {
+      if (currency) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(currency, "USD");
+        currency.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      clone: () => ({ json: async () => ({ detail: "Settings service temporarily unavailable" }) }),
+    });
+    const save = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Save settings"));
+    await act(async () => {
+      save?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("Settings service temporarily unavailable");
+    expect(currency?.value).toBe("USD");
+  });
+
+  it("blocks saving after a version conflict until the section is reloaded or discarded", async () => {
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const currency = container.querySelector<HTMLInputElement>("#setting-baseCurrency");
+    await act(async () => {
+      if (currency) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(currency, "USD");
+        currency.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 409 });
+    const save = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Save settings"));
+    await act(async () => {
+      save?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("Settings were changed by another user");
+    expect(save?.disabled).toBe(true);
+  });
+
   it("does not render the editor when the user lacks edit permission", async () => {
     access.editFinance = false;
     await act(async () => {
