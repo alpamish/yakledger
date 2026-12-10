@@ -12,7 +12,7 @@ The legacy Prisma schema declares **75 models**. The current SQLx migration set 
 - Some legacy models have no Rust/PostgreSQL equivalent yet.
 - A similarly named table does not establish workflow, reporting, or data parity.
 
-The old SQLite database is a historical source only. The final ERP model must be based on approved future requirements and the new logical model, not a mechanical conversion of the 75 Prisma models.
+The repository contains both `prisma/schema.prisma` (SQLite via `DATABASE_URL`) and `prisma/schema.pg.prisma` (PostgreSQL via `PG_DATABASE_URL`/`PG_DIRECT_URL`). The SQLite database is a historical source only; the PostgreSQL Prisma schema is an alternate legacy/application schema, not the Rust SQLx migration target and not automatically the final ERP model. The final ERP model must be based on approved future requirements and the new logical model, not a mechanical conversion of either Prisma schema.
 
 ## 2. Parity vocabulary
 
