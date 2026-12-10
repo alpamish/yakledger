@@ -275,18 +275,12 @@ async fn legacy_app_settings_import_is_dry_run_conflict_checked_and_idempotent()
     .await
     .expect("read settings version");
 
-    let source = company::LegacyAppSettings {
-        company_name: "ARIA KHAN".to_string(),
-        company_logo: Some("/uploads/company-logo.png".to_string()),
-        address: Some("Qaisar Road, Afghanistan".to_string()),
-        phone: Some("+93-700-000-000".to_string()),
-        email: Some("office@example.invalid".to_string()),
-        website: Some("https://example.invalid".to_string()),
-        tax_id: Some("AF-TAX-001".to_string()),
-        allow_signup: false,
-        updated_at: None,
-        last_sync_timestamp: None,
-    };
+    // This sanitized export fixture was generated from the legacy AppSettings schema.
+    // It contains synthetic values only; the source custom.db contains no AppSettings rows.
+    let source: company::LegacyAppSettings = serde_json::from_str(include_str!(
+        "fixtures/legacy_app_settings_sanitized.json"
+    ))
+    .expect("parse sanitized legacy AppSettings export fixture");
 
     let Json(preview) = company::import_legacy_app_settings(
         State(state.clone()),
@@ -413,7 +407,7 @@ async fn legacy_app_settings_import_is_dry_run_conflict_checked_and_idempotent()
     .fetch_one(&pool)
     .await
     .expect("verify imported company name");
-    assert_eq!(company_name, "ARIA KHAN");
+    assert_eq!(company_name, "Example Construction Company");
 
     let settings: serde_json::Value = sqlx::query_scalar(
         "SELECT settings FROM core.company_setting WHERE company_id = $1",
@@ -423,7 +417,7 @@ async fn legacy_app_settings_import_is_dry_run_conflict_checked_and_idempotent()
     .await
     .expect("verify imported settings");
     assert_eq!(settings["customPreference"], "preserve-me");
-    assert_eq!(settings["companyLogo"], "/uploads/company-logo.png");
+    assert_eq!(settings["companyLogo"], "/uploads/example-logo.png");
     assert_eq!(settings["legacyCompatibility"]["allowSignup"], false);
 
     let Json(replayed) = company::import_legacy_app_settings(
