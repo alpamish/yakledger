@@ -465,3 +465,32 @@ The shared `contractors:claims:approve` permission currently spans workflow stag
 | A7 | Produce final requirements crosswalk and migration recommendation | Initial crosswalk and staged recommendation complete; revise after remaining evidence |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
 
+
+
+## 22. Registered Rust contract lifecycle routes — A2 follow-up
+
+The route registry at `backend/crates/api/src/routes/mod.rs` exposes the following contractor/contract/claim endpoints:
+
+- Contractors: list/create, get, patch, compliance list/add/status.
+- Contracts: list/create and get.
+- Contractor advances: list/create and get.
+- Claims: list/create, get, submit, verify, finance review, post, retention release and reverse.
+
+The route registry does **not** currently expose contract update, contract approval/activation, contract variation create/approve/reject, or contractor-advance reversal endpoints. The contract variation table and related schema therefore must not be mistaken for a complete externally reachable Rust lifecycle. This is a confirmed route-registry gap in the inspected branch; whether any internal-only service exists does not change the absence of registered HTTP endpoints.
+
+Claims have a much more complete registered lifecycle, but submit, verify, finance review, post and retention release currently share `contractors:claims:approve`. Claim reversal uses `contractors:claims:reverse`.
+
+**Phase B/C implication:** contract status and variation workflow must be explicitly designed as first-class authorized operations, not inferred from the existence of the variation table. Any new contract update/approval/variation endpoints need lifecycle state guards, project scope checks, immutable approved snapshots, audit events and tests.
+
+## 23. Phase A checkpoint update
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset/procurement schema and routes | Route registry and action permissions reviewed; full workspace test search still pending |
+| A3 | Inspect legacy Prisma models and Next.js contractor/contract/machinery/fuel/supply workflows | Initial legacy inventory; full schema and supplier duplicate mapping pending |
+| A4 | Map active frontend API paths to Prisma or Rust backend | Initial mapping; complete route-by-route frontend client matrix pending |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Key findings recorded; exhaustive nested-resource matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Initial comparison; complete account map and test evidence pending |
+| A7 | Produce final requirements crosswalk and migration recommendation | Initial recommendation; close after remaining A2–A6 evidence |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
