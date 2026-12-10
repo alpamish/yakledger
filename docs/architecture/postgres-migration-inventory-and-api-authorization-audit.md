@@ -10,7 +10,7 @@
 
 - **37 ordered SQLx migrations**, from `0001_core.sql` through `0037_company_setting_domains.sql`.
 - **71 PostgreSQL tables** are created by those migrations (including tables added after initial domain migrations).
-- **17 feature route modules** are registered under `/api/v1` (accounts, AI, assets, claims, company, contractors, expenses, health, inventory, journals, payments, payroll, procurement, projects, reports, wallets; health is included as the seventeenth module).
+- **16 feature route modules** are registered under `/api/v1` (accounts, AI, assets, claims, company, contractors, expenses, health, inventory, journals, payments, payroll, procurement, projects, reports, wallets; health is included as the seventeenth module).
 - **75 Prisma models** are declared in the legacy schema.
 - The current Rust/PostgreSQL API has substantive finance, project, contractor-claim, payroll, procurement, inventory, fixed-asset, wallet, settings, and AI-chat foundations.
 - The PostgreSQL model is materially different from the legacy SQLite model; there is no one-to-one model/table parity and no justification for copying the legacy schema wholesale.
@@ -65,7 +65,7 @@ No migration was found after 0037 at the audited branch head.
 
 The table list below is the complete set created by the migration files at the audited head. “Company key” means the table carries a tenant company identifier directly; child tables may instead inherit tenant ownership through a parent. Review the actual DDL before changing any FK or delete policy.
 
-### 3.1 Core — 15 tables
+### 3.1 Core — 16 tables
 
 | Table | Principal data / relationships |
 |---|---|
@@ -86,7 +86,6 @@ The table list below is the complete set created by the migration files at the a
 | `core.legacy_import_receipt` | Source hash and idempotent AppSettings import receipt |
 | `core.company_setting_domain` | Versioned JSON settings per company/domain |
 
-**Correction:** Core contains **16 tables**, not 15; the table count above is 16.
 
 ### 3.2 Projects — 5 tables
 
