@@ -1251,14 +1251,13 @@ mod project_scoped_advance_recovery_tests {
         std::env::var("YL_TEST_DATABASE_URL")
             .ok()
             .filter(|value| !value.trim().is_empty())
-            .or_else(|| std::env::var("DATABASE_URL").ok().filter(|value| !value.trim().is_empty()))
     }
 
     #[tokio::test]
     async fn claim_recovery_reads_only_open_advances_from_the_claim_project() {
         let Some(url) = database_url() else {
             if std::env::var("YL_TEST_DATABASE_REQUIRED")
-                .map(|value| value == "1")
+                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
                 .unwrap_or(false)
             {
                 panic!("YL_TEST_DATABASE_REQUIRED is set but no test database URL is configured");
