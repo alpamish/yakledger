@@ -2996,3 +2996,63 @@ Legacy behavior:
 The fuel, daily-log, downtime and rate routes are now mapped to their service behavior and target disposition. These families reinforce the need for temporal contract/machinery relationships and for separating operational records from financial claims.
 
 **A3 remains open.** Remaining legacy crosswalk includes machinery financial/report summaries, contractor compliance and bank/document lifecycle, contractor reports, inventory/warehouse/adjustment lifecycle, asset lifecycle and their DTO/frontend consumers. A3 closure still requires an explicit preserved/replaced/deferred/unsupported decision and test gap mapping for each family.
+
+
+## 84. A3 contractor compliance, bank/document lifecycle and reports
+
+### 84.1 Contractor compliance and payment gate
+
+Legacy behavior:
+- Contractor compliance aggregates document expiry, bank-account verification and payment authorizations into a payment eligibility view.
+- Payment creation calls the compliance gate before creating any cash, wallet, expense or ledger rows.
+- The compliance route first scopes the contractor, then calls a service using contractor ID only.
+
+**Disposition:** preserve one authoritative payment-eligibility policy and run it inside the same transaction/consistency boundary as payment authorization. The service must receive tenant context or resolve the contractor with the caller's scope; its result must be reproducible from dated documents, verification events and authorization limits. Add tests for expired/expiring/missing documents, unverified accounts, authorization amount/date boundaries, revoked authorizations and race between compliance change and payment creation.
+
+### 84.2 Contractor bank accounts
+
+Legacy behavior:
+- Bank accounts are children of contractors; the routes scope the parent contractor and ensure a bank-account child belongs to the path contractor before verification.
+- Creating a default account clears the previous default inside a transaction.
+- Verification/unverification is a separate `contractors:authorize` action, distinct from ordinary contractor editing.
+
+Gaps:
+- Bank account list/create parent lookup is scoped, but account mutations and audit writes are separate transactions in verification.
+- Account number is returned in list/detail responses and included in verification audit details; target needs explicit masking and sensitive-data access policy.
+- Default-account uniqueness should be enforced against concurrent writes, not only read/update logic.
+- No evidence in the reviewed routes that payment execution requires the selected account to be verified for bank-transfer methods.
+
+**Disposition:** preserve parent-child relationship, default selection and separate verification authority. Replace plain-text broad exposure with masked display and narrowly authorized reveal, store sensitive account values securely according to approved policy, enforce one default per contractor transactionally, and require verified account selection where bank transfer is used. Test cross-company access, default races, verify/unverify audit atomicity and payment method enforcement.
+
+### 84.3 Contractor documents
+
+Legacy behavior:
+- Document types are enumerated; records carry title, number, issue/expiry dates, file URL and notes.
+- Create validates expiry is not before issue date.
+- Update/delete first scope the contractor and then verify the document belongs to that exact contractor.
+- Editing expiry is treated as renewal and payment compliance is re-evaluated on subsequent payment.
+
+Gaps:
+- `fileUrl` can be supplied/changed as a string; route-level evidence does not establish that the uploaded file belongs to this contractor or is stored privately.
+- Update/delete mutation and any audit trail are not shown as atomic.
+- Compliance must handle missing/invalid dates, document replacement history and whether old versions remain auditable.
+
+**Disposition:** preserve document type, issue/expiry and payment-gate semantics. Replace public/unverified URL references with attachment IDs linked to the parent contractor, immutable version history and authorized download. Record renewals/replacements as events; do not overwrite compliance evidence silently. Test cross-parent document IDs, invalid dates, expiry boundary and inaccessible attachment paths.
+
+### 84.4 Contractor lifecycle
+
+Legacy lifecycle route scopes the contractor and requires `contractors:suspend` before calling the lifecycle service. It supports suspend, blacklist and reactivate with reason validation in the service. The service accepts contractor ID/user ID without explicit actor scope.
+
+**Disposition:** preserve lifecycle states, reasoned actions and audit history; define permitted transitions, restrictions on payments/claims/new contracts and who may reactivate. Pass scoped actor context into the service and make status plus audit atomic. Add transition matrix, cross-tenant, duplicate action and financial-lock tests.
+
+### 84.5 Contractor reports and statements
+
+Legacy statement route checks `reports:view`, scopes the contractor, then calls the report service by contractor ID. Retention report passes contractor access scope into the report service. Other report families include claims/payments, contract summary, deductions, advance recovery and payable aging.
+
+**Disposition:** preserve chronological statement, opening/closing balance, retention held/released, aging and claim/payment totals as useful reporting concepts. Replace report-by-report implicit filters with a shared aggregate-read scope that constrains every joined claim, payment, contract, deduction, advance, retention release and ledger row to the same company/project. Keep summary counts, totals, drill-down and exports under identical scope. Reconcile report outputs to subledgers and GL; test cross-project enrichment, date-window boundaries, void/reversal handling and total/detail equality.
+
+### 84.6 A3 disposition and remaining scope
+
+The reviewed contractor compliance, bank, document, lifecycle and report routes now have target dispositions. Their core business purpose should be retained, while service-level scope, privacy, temporal evidence and report reconciliation need a stronger target design.
+
+**A3 remains open.** Remaining substantial route families include inventory item/category/unit/warehouse/stock/adjustment/valuation, asset create/update/disposal/maintenance/logs, machinery financial reports and dashboard summaries, plus the frontend consumers and legacy tests. The next pass should close those domain crosswalks before final A3 reconciliation.
