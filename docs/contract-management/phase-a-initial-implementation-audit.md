@@ -2113,3 +2113,72 @@ Required: define report read scope separately from record manage scope; aggregat
 6. All report filters and aggregates must use identical tenant/project constraints, including pagination counts and export paths.
 
 **A5 status:** this pass mapped attendance creation, loans, expense reference reassignment and project-cost aggregate boundaries. Remaining route families still require inspection, especially cash transactions/advances, employee wallet, asset upload helpers, project APIs and generic upload/catch-all handlers. No source code or tests were changed/run.
+
+
+## 67. Cash advances, employee-wallet transfers and contractor advances — A5 (source-verified)
+
+### 67.1 Employee cash transaction create paths
+
+`GET /api/cash-transactions` and detail GET use `buildListScope(user, "cashTransaction")`. PATCH/DELETE resolve the existing cash transaction through `buildAccessScope(user, "cashTransaction")`, subject to the previously documented view/edit and content-permission conflation.
+
+The create path is materially different:
+- `POST /api/cash-transactions` checks `cashAdvance:create`, then dispatches ADVANCE/RETURN/ADJUSTMENT to wallet service methods using the supplied employeeId.
+- `walletService.createAdvance`, `createReturn` and `createAdjustment` call `getOrCreateAccount(employeeId)` and create the cash transaction; they do not receive or validate an employee/project authorization context.
+- An immediately approved advance can also disburse funds and deduct from a supplied company wallet. The inspected route does not independently call `companyWalletService.hasUserAccess` for the walletId.
+- `PATCH /api/cash-transactions/[id]` scopes the existing transaction before calling the service, but if walletId changes, the route does not visibly validate access to the replacement wallet before service update/reprocessing.
+
+Required: authorize employee and wallet references before calling financial services; validate company/project ownership and action authority; test no unauthorized cash transaction, employee balance, wallet deduction or payroll recalculation.
+
+### 67.2 Employee-to-employee and employee-to-company transfers
+
+- `POST /api/employee-wallet/transfer` checks `cashAdvance:create`, validates distinct IDs and positive amount, then calls `walletService.createTransfer(fromEmployeeId, toEmployeeId, ...)`. The service creates/ensures both employee accounts and creates a transfer; no source or destination employee scope is passed or checked.
+- `POST /api/employee-wallet/transfer-to-wallet` checks both `cashAdvance:create` and `wallets:manage`, but calls `transferToCompanyWallet(employeeId, walletId, ...)` without employee or wallet scope context. The service checks existence and employee balance (unless force is set), then writes the employee RETURN transaction and credits the company wallet.
+- `GET /api/employee-wallet` and employee ledger GET correctly resolve the employee under employee access scope.
+- `GET /api/employee-wallet/transfer` applies transfer scope.
+- The employee transfer service is a financial operation between two employee subledgers; both sides must be independently authorized and belong to the same company. A valid source employee does not authorize an arbitrary destination employee.
+
+Required: authorize both employees and the company wallet; enforce same-company constraints; require distinct permissions for force transfer; test out-of-scope source/destination, cross-company pair, inaccessible wallet and forced transfer. Denials must not create either side of a transfer or change either balance.
+
+### 67.3 Contractor advances
+
+The contractor advance list/detail/update/write-off routes resolve the advance through its related contractor using contractor scope before mutation. This is stronger than several employee advance routes. However, the helper is still `buildAccessScope`, so view-only grants and `content:contractors` bypass semantics remain relevant. Write-off service should also be callable only through a validated scoped application-service entry point, not by arbitrary ID from another route.
+
+### 67.4 Required tests
+
+- Cash transaction create: out-of-scope employee rejected for ADVANCE, RETURN and ADJUSTMENT.
+- Company-wallet funded advance: inaccessible or cross-company wallet rejected before any deduction.
+- Advance edit: changing walletId to an inaccessible wallet rejected with payroll/balance state unchanged.
+- Employee transfer: both employee IDs independently scoped; cross-company transfer rejected.
+- Employee-to-company transfer: employee and wallet same-company and accessible; force override separately authorized and audited.
+- Contractor advance view-only grant cannot write or write off; content permission alone does not authorize mutation.
+
+## 68. Upload authorization and storage-boundary review — A5
+
+### 68.1 ID-based upload routes
+
+The following legacy upload handlers derive a filesystem directory from an ID supplied by the request, without resolving that record under caller scope:
+
+- `POST /api/contractors/upload`: contractorId is a multipart form value. Presence selects `contractors:edit`; absence selects `contractors:create`. It does not fetch the contractor or prove caller edit authority. `saveImage` uses `path.join(..., "contractors", contractorId, ...)`.
+- `POST /api/machinery/upload`: requires `machinery:create` even when machineryId is supplied, does not resolve that machinery record or require edit authority, and uses machineryId in `path.join`.
+- `POST /api/employees/upload`: requires `employees:create` even when employeeId is supplied, does not resolve that employee record or require edit authority, and uses employeeId in `path.join`.
+- `POST /api/employees/[id]/documents/upload` and `/contracts/upload`: check module permission and call `saveEmployeeUpload(id,...)` without resolving the parent employee under manage scope.
+- `saveEmployeeUpload` uses the supplied employeeId directly as a path segment in `path.join`. The contractor/machinery/employee ID-image handlers likewise interpolate request-supplied IDs into directory paths. Treat this as a path-containment risk: path segments must be server-validated opaque IDs and the resolved destination must be proven to remain under the intended upload root.
+- Contractor and machinery image handlers pass the uploaded bytes through Sharp, which does decode/transform the image; still validate actual format against the allowed set and cap decoded dimensions/pixel count. The employee image routes use the same Sharp pattern.
+- Generic employee/asset upload helper validates declared MIME and size and processes selected image types, but does not verify PDF magic bytes or ensure declared file type matches actual content. Expense upload checks declared MIME only and stores original bytes.
+
+### 68.2 Target upload policy
+
+1. Resolve the parent entity by ID under company/project manage scope before accepting an entity-bound upload.
+2. Use server-generated opaque storage keys; never concatenate an untrusted caller string into a filesystem path.
+3. Resolve and verify canonical destination containment under the upload root after path normalization.
+4. Validate file signatures/content, MIME agreement, decoded image dimensions/pixel limits, size, extension and allowed document types.
+5. Keep temporary uploads separate from attached records, with short-lived signed upload intents and cleanup.
+6. Store metadata and attachment linkage in a transaction after successful upload; avoid public exposure of sensitive identity documents by default.
+7. Enforce per-entity download authorization; a hard-to-guess public URL is not access control.
+8. Test traversal payloads, malformed images/PDFs, MIME spoofing, cross-company parent IDs, view-only grants and unauthorized replacement/deletion.
+
+### 68.3 Existing upload test coverage
+
+The reviewed `tests/api/employee-uploads.test.ts` covers valid image/PDF upload and declared type/size rejection. `tests/api/assets-upload.test.ts` covers image/PDF behavior, invalid type/size and unauthenticated access. Neither covers ID path traversal, record-level parent authorization, cross-company ID values, MIME/content mismatch or private-document read authorization. No equivalent contractor/machinery upload authorization tests were found in the inspected suite.
+
+**A5 status:** cash advances, employee transfers and ID-based uploads are now mapped. The remaining A5 review includes project CRUD/assignment, generic document/download routes, asset parent/child authorization and final route-level consolidation. No application code or tests were changed/run.
