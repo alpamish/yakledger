@@ -2863,3 +2863,75 @@ The asset upload route checks `assets:create` but accepts no parent asset ID and
 This focused verification adds concrete method-level evidence for claim settlement, bulk timesheet, bulk fuel, machinery supply actions and upload routes. It confirms that legacy workflows contain business rules worth preserving, but also confirms that endpoint presence and broad permission checks are not sufficient evidence of tenant-safe behavior.
 
 **A3 remains open.** Remaining work is to complete the method-to-DTO/service/test crosswalk for the remaining route families and record each legacy behavior as (a) preserve, (b) replace, (c) intentionally defer, or (d) unsafe/unsupported. A3 must not be closed by simply counting route files. Findings requiring tenant/project/record authorization remain cross-referenced to A5; posting and reconciliation implications remain cross-referenced to A6.
+
+
+## 82. A3 financial lifecycle, machinery assignment and asset-log crosswalk
+
+A second focused pass reviewed contractor advance/payment lifecycle services, machinery assignment history and asset-log routes. These are material legacy workflows that must be modeled deliberately in the target rather than copied as isolated CRUD endpoints.
+
+### 82.1 Contractor advances
+
+Legacy behavior:
+- Disbursement creates a cash-out Expense, optionally deducts a company wallet, creates a ContractorAdvance, and writes a negative `ADVANCE_DISBURSED` contractor-ledger entry in one transaction.
+- Claim posting recovers advances FIFO, applying the configured recovery percentage and recording `ADVANCE_RECOVERY` entries.
+- Write-off calculates the unrecovered remainder, marks the advance WRITTEN_OFF, and writes a positive `WRITE_OFF` ledger entry to close the advance balance.
+- Advance detail is scoped through its contractor. The PUT route currently checks `contractors:advances:create` for editing recovery terms/notes rather than a distinct edit permission.
+- The write-off route performs a scoped precheck, but `writeOffAdvance` itself accepts only advance ID/reason/user ID and loads the advance by ID. The service has no actor/company/project scope.
+
+**Disposition:** preserve the expense/wallet/advance/ledger atomicity, FIFO recovery, recovery percentage and non-destructive write-off entry. Replace the permission mismatch with a dedicated edit action and pass authorization context into the write-off service. Test company/project crossing, concurrency with claim posting, repeated write-off, partial recovery, wallet failure rollback and exact ledger/subledger balance.
+
+### 82.2 Contractor payments and allocations
+
+Legacy behavior:
+- Payment creation is documented in the service as one transaction coupling cash-out Expense, optional wallet deduction, ContractorPayment, contractor-ledger PAYMENT entry and audit log. An idempotency key returns the original payment on retry.
+- Payment compliance authorization is checked before money rows are written.
+- Allocation is limited to COMPLETED payments, allows partial distribution, checks total unallocated payment and each claim's outstanding balance, requires claim contractor to match payment contractor, and only permits POSTED/PARTIALLY_PAID claims.
+- Removing an allocation requires the allocation to belong to the path payment and the payment to remain COMPLETED; it restores the claim's paid amount/status.
+- Reversal is compensating, not destructive: allocations are unwound, wallet deduction is credited back, PAYMENT_REVERSAL ledger entry is written, and payment becomes REVERSED.
+
+Gaps:
+- Payment route prechecks scope the payment through its contractor, but service functions accept payment/claim IDs and user ID without tenant/project/record authorization context.
+- Allocation service checks contractor equality but does not independently enforce company/project relationship scope or verify claim/payment contract compatibility.
+- Allocation aggregation and claim balance updates need concurrency-safe row locking/conditional updates; current read-then-write calculations can race under concurrent allocation requests.
+- Reverse service resolves payment and claims by ID and relies on caller precheck rather than service-level scope. The route's precheck alone is not a safe boundary for future internal callers.
+
+**Disposition:** preserve payment idempotency, compliance gate, wallet/expense/ledger atomicity, partial allocations, outstanding checks and compensating reversal. Replace ID-only service contracts with scoped actor context and transactional locking/optimistic versioning. Define whether a payment tied to one contract can allocate to claims on another contract for the same contractor; do not assume contractor equality alone is sufficient. Add replay, concurrent over-allocation, cross-company/project, contract mismatch, reversal and wallet rollback tests.
+
+### 82.3 Machinery assignment history
+
+Legacy behavior:
+- `MachineryAssignment` is the temporal history; `Machinery.assignedContractorId` is a denormalized current/last-known pointer maintained with assignment changes.
+- Transfer closes superseded/open assignments, may backfill an initial assignment for older machines, creates a new assignment and updates the pointer transactionally.
+- Ending/updating assignment recomputes the pointer from active/latest history.
+- Route validates the machine through machinery access scope and validates contract belongs to selected contractor.
+
+Gaps:
+- Target contractor and contract are fetched by ID without explicit company/project scope before transfer.
+- Assignment service functions (`listAssignments`, `updateAssignment`, `endAssignment`, pointer recomputation) accept IDs without actor/access context. Some route handlers perform a scoped machine precheck, but service methods remain callable without that boundary.
+- Assignment records use free-text `projectName` in addition to optional contract ID; this is not a reliable relational project scope.
+- Transfer route uses `machinery:create` for assignment mutation; permission semantics should be reviewed against a dedicated assignment action.
+
+**Disposition:** preserve full temporal history, backfill, active/latest pointer derivation and transactional transfer. Replace free-text project linkage with a relational project reference in the target. Validate machinery, contractor, contract and project as one same-company tuple, and scope all service methods. Test overlapping/backdated assignments, transfer boundary dates, cross-company contractor/contract IDs, concurrent transfers and pointer/history consistency.
+
+### 82.4 Asset logs and approvals
+
+Legacy behavior:
+- Asset logs capture odometer and engine-hour readings, derive distance/usage when explicit totals are absent, record fuel consumption and operating context, and have approval state.
+- List/detail routes use asset-log scopes. Update and delete first locate the log through access scope.
+- Approval/rejection is performed through PATCH but uses the ordinary `assets:edit` permission rather than a dedicated approval permission.
+
+Gaps:
+- Create accepts `assetId` and optional `operatorId` and writes directly without first resolving the asset/operator through caller company/project scope.
+- Update permits changing `operatorId` without scoped relationship validation.
+- `project` is free text, not a relational project FK.
+- Derived distance and engine-hours values can become negative when end readings precede start readings; schemas validate each reading as nonnegative but do not validate the relationship.
+- Update/approval/delete perform mutation and audit logging as separate operations rather than one transaction; an audit failure can leave an unrecorded mutation.
+- Approval/rejection is not separated from ordinary edit permission and status is mirrored across `status` and `approvalStatus`.
+
+**Disposition:** preserve operational readings and derived metrics, but enforce end >= start, validate asset/operator/project relationships, use relational project scope, separate review authority from edit authority, define a single authoritative lifecycle state, and commit mutation plus audit atomically. Add cross-company asset/operator, project mismatch, negative delta, approval separation-of-duties and audit rollback tests.
+
+### 82.5 A3 progress update
+
+This pass adds service-level evidence for advance, payment, assignment and asset-log families. It reinforces a consistent target rule: route-level prechecks are useful defense in depth, but domain services must receive authenticated actor and scope context and enforce their own tenant/project/record constraints before financial or operational mutation.
+
+**A3 remains open.** The remaining crosswalk still needs to cover fuel transaction edit/transfer/reversal lifecycle, machinery daily logs/downtime/rates, contractor compliance/documents/bank details, contractor reports and inventory/asset lifecycle routes, with matching test coverage and explicit disposition. A3 cannot close until these families and their cross-domain dependencies are reconciled.
