@@ -224,29 +224,58 @@ Do not assume that the presence of `company_id` on both tables alone proves the 
 
 ## 5. API route and authorization map
 
-All routes are mounted under `/api/v1`. `AuthLayer` authenticates the session; handlers use `CurrentUser`, `require(permission)`, project-scope helpers, and company-filtered SQL. Permission names below are representative handler gates, not a substitute for checking each endpoint's exact handler.
+All business routes are mounted under `/api/v1`. The global `AuthLayer` resolves the session and attaches the authenticated user; each handler then applies its permission gate and tenant/project query constraints. The following list is extracted from the route handler source at the audited branch. Scope helper requirements are summarized after the permission catalogue.
 
-| Route family / module | Data domains | Observed authorization model |
-|---|---|---|
-| `/auth/*`, `/admin/users/*` | Sessions, identities, user administration, overrides | Auth/session required except login; user administration and permission management are separate capabilities; company-scoped target lookup |
-| `/company/*` | Company profile, settings, import receipts | Authenticated tenant context; profile edit uses `company:edit`; settings and each domain use view/edit permission; importer requires company/settings edit capabilities |
-| `/projects/*`, `/cost-centers/*` | Project, members, cost centers, budgets | `projects:view/create/edit`, `projects:members:manage`, `projects:costCenters:create/edit/archive`, `projects:budgets:create`, `projects:approve`; membership snapshot is enforced |
-| `/accounts/*`, `/fiscal-years/*`, `/periods/*` | COA and fiscal periods | Company-wide project scope required for company-wide catalogue/period operations; period status changes audited |
-| `/journals/*` | Journal headers/lines and reversals | `accounting:view/post/reverse`; each line's project/cost center is validated against company and user scope |
-| `/expenses/*` | Expenses and budget checks | Expense permissions plus project-dimension scope; budget STOP/WARN/IGNORE checked transactionally |
-| `/payments/*` | Payments and allocations | `payments:view/create/reverse`; current handler requires company-wide project scope |
-| `/wallets/*` | Wallet and wallet transactions | `wallets:view/create/edit/fund/reimburse/reverse/adjust/transfer`; company-wide project scope |
-| `/contractors/*`, `/contracts/*`, `/contractors/advances/*` | Contractor master, compliance, contracts, advances | Contractor master/catalogue operations require company-wide scope; project-specific contract/advance reads and writes validate project scope |
-| `/claims/*` | Claims, approvals, posting, retention | Workflow transitions are separate handlers; project/cost-center scope checked; posting uses transactional lock/idempotency/ledger effects |
-| `/payroll/*` | Employees, attendance, advances, loans, payroll, payments | Employee/payroll/cash-advance permission gates; current payroll handlers require company-wide project scope |
-| `/suppliers/*`, `/purchase-orders/*`, `/goods-receipts/*`, `/supplier-invoices/*` | Procurement | Supplier/procurement permissions; handlers require company-wide scope for catalogues and procurement operations |
-| `/inventory/*` | Items, warehouses, movements, on-hand | Item/warehouse catalogue and movement handlers currently require company-wide project scope; stock issue uses item lock and idempotency |
-| `/assets/*` | Asset categories/register/depreciation/disposal | Current asset handlers require company-wide project scope; project dimensions are validated against company |
-| `/reports/*` | Financial and reconciliation reports | `reports:view`; report handlers currently require company-wide project scope because aggregate reports cannot safely omit inaccessible projects |
-| `/ai/*` | Chat persistence and read-only project data tools | `ai:chat` is opt-in; conversations are owner-scoped; data tools additionally require underlying finance/project permission and project scope |
-| `/health/*` | Liveness/readiness | Health routes are operational endpoints, not business-data permissions |
+| Route family | Handler-level permission gates |
+|---|---|
+| `/auth/*`, `/admin/users/*` | `users:view` (list users), `users:create`, `users:edit`, `users:managePermissions`; login/logout/me/refresh and explicit legacy identity mapping use authenticated/session/company checks rather than a normal business permission |
+| `/company` | `company:view`, `company:edit` |
+| `/company/settings` | `settings:view`, `settings:edit` |
+| `/company/settings/domains/{domain}` | Dynamic `settings:{domain}:view` and `settings:{domain}:edit` (domain is validated against the allowlist) |
+| `/company/settings/import` | `company:edit` and `settings:edit` |
+| `/projects/*` | `projects:view/create/edit`; project member mutation: `projects:members:manage` |
+| `/cost-centers/*` | `projects:view`, `projects:costCenters:create/edit/archive` |
+| `/projects/{id}/budgets/*` | `projects:view`, `projects:budgets:create`, `projects:approve` |
+| `/accounts`, `/account-roles`, `/fiscal-years`, `/periods` | `accounting:view`, `accounting:accounts:create`, `accounting:periods:manage` |
+| `/journals/*` | `accounting:view`, `accounting:post`, `accounting:reverse` |
+| `/expenses/*` | `expenses:view/create/reverse` |
+| `/payments/*` | `payments:view/create/reverse` |
+| `/wallets/*` | `wallets:view/create/edit/fund/reimburse/reverse/adjust/transfer` |
+| `/contractors/*` | `contractors:view/create/edit/authorize`; advance operations use `contractors:advances:create` and `contractors:view` |
+| `/contracts/*` | `contracts:create`, `contractors:view` |
+| `/claims/*` | `contractors:claims:create/view/approve/reverse`; submit, verify, finance review, post and retention release use approve capability |
+| `/payroll/employees/*` | `employees:view/create` |
+| `/payroll/attendance/*` | `employees:payroll:view`, `employees:payroll:manage` |
+| `/payroll/advances/*`, `/payroll/loans/*` | `cashAdvance:view/create/approve` |
+| `/payroll/runs/*`, `/payroll/payments/*` | `employees:payroll:view/manage/approve/post/reverse/payment:create` |
+| `/suppliers/*` | `suppliers:view/create/edit` |
+| `/purchase-orders/*` | `procurement:view`, `procurement:purchaseOrders:create`, `procurement:approve` |
+| `/goods-receipts/*` | `procurement:view`, `procurement:goodsReceipts:create/reverse` |
+| `/supplier-invoices/*` | `procurement:view`, `procurement:invoices:create/post/reverse` |
+| `/inventory/*` | `inventory:view/create/edit/issue/adjust` |
+| `/assets/*` | `assets:view/create/depreciate/dispose` |
+| `/reports/*` | `reports:view` |
+| `/ai/conversations/*` | `ai:chat`; project data tools additionally require `expenses:view`, `projects:view`, `contractors:view`, and/or `contractors:claims:view` according to the tool |
+| `/health/*` | Operational health endpoints; no business permission |
 
 ### 5.1 Project scope helper behavior
+
+The audited `auth_ext.rs` helpers implement:
+- `require_project_scope`: allow only a project in the authenticated user's project snapshot; return NotFound for inaccessible IDs to avoid probing.
+- `require_optional_project_scope`: unassigned records are visible only to company-wide project-scope users.
+- `require_company_wide_project_scope`: blocks company-wide aggregate/catalogue operations for project-scoped users.
+- `require_project_in_company`: checks project belongs to current company before checking membership.
+- `validate_project_dimensions_in_company`: checks project and cost center belong to company.
+- `require_project_dimensions`: combines tenant ownership and user scope for project/cost-center dimensions.
+
+Observed scope behavior by module:
+- Projects: project list is filtered by membership; create and company-wide cost-center administration require company-wide scope; individual project operations check membership.
+- Expenses and claims: list queries filter project IDs; detail/mutation paths validate the target project and cost center.
+- Contractor master, supplier, inventory catalogue, assets, payroll, wallets, payments, accounting catalogues and aggregate financial reports currently require company-wide project scope.
+- Contract and contractor-advance operations check the associated project; AI data tools require the relevant project membership and underlying module permissions.
+- Company-wide scope means all projects in the user's company, never cross-company access.
+
+
 
 The audited `auth_ext.rs` helpers implement:
 - `require_project_scope`: allow only a project in the authenticated user's project snapshot; return NotFound for inaccessible IDs to avoid probing.
