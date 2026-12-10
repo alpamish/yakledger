@@ -1486,3 +1486,28 @@ This preliminary crosswalk maps the confirmed Contractor & Contract Management r
 5. Preserve historical rates, measurements, issue costs, billing prices and approved snapshots; corrections use controlled reversals/adjustments.
 6. All money in the new Rust/PostgreSQL financial core remains integer minor units with explicit AFN formatting; do not silently carry legacy Prisma Float semantics forward.
 7. Do not import the Qaisar–Laman example as hard-coded business logic; support general percentages and hierarchy only.
+
+
+## 54. Phase A gate update — 2026-12-10 (continued review)
+
+| Checkpoint | Status after this pass | Exit condition still required |
+|---|---|---|
+| A1 — Repository/PR baseline | Complete | Preserve PR #1 as open/draft/unmerged |
+| A2 — Rust/legacy schema, routes, permissions and tests | Source inventories and main suites reviewed | Isolate accounting test URL fallback; execute the required test suites; complete final method-to-assertion review |
+| A3 — Legacy models/API/services/tests | Contractor, contract, machinery, fuel, inventory, asset-log, maintenance, report, upload and bulk families reviewed | Remaining route families and full method-to-handler/test matrix still need closure |
+| A4 — Frontend service client to handler map | Client families and direct API/BFF distinction mapped | Finish DTO/request/response and permission parity per method before any migration |
+| A5 — Tenant/project/record authorization | Major defects documented, including view-grant mutation access, grant enumeration/revocation, unscoped upload IDs, bulk parent IDs and fuel/supply/asset relationships | Build exhaustive resource/child/report/aggregate matrix and define target constraints |
+| A6 — Financial posting/settlement/reversal | Core flows and fuel/supply/claim/payment relationships reviewed | Complete COA treatment matrix and cross-domain reconciliation acceptance cases |
+| A7 — Requirements crosswalk | Preliminary 19-requirement crosswalk added | Reconcile against completed A2–A6 and finalize phase allocation |
+| A8 — Final Phase A review | Pending | Independent audit review and Phase B design gate |
+
+### New high-priority findings from the continued review
+
+1. RecordAccess grants default to view, but buildAccessScope includes all grant types and is reused by many mutation handlers. View-only grants can therefore satisfy the record-scope check for a user who already has the module edit permission.
+2. GET /api/access does not verify ownership before listing grants for an arbitrary record ID; DELETE /api/access/[id] does not verify ownership before revoking a grant.
+3. Contractor/machinery ID uploads interpolate untrusted record IDs into filesystem paths without record-scope validation or path-containment enforcement.
+4. Bulk timesheet and bulk fuel usage accept parent IDs without complete caller-scope and cross-entity relationship validation.
+5. Asset-log creation accepts arbitrary asset/operator IDs; fuel transaction and fuel usage creation accept unvalidated linked records.
+6. Machinery-supply service reads and writes do not receive caller scope, so route permission checks alone do not constrain record visibility or tenant boundaries.
+
+**No production/application implementation was changed.** The only file changed on this branch remains the Phase A audit document. No database was accessed for mutation and no tests/builds were run.
