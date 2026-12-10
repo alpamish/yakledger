@@ -770,3 +770,75 @@ This means running the claims module tests with a normal runtime `DATABASE_URL` 
 | A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Main posting flows and coverage mapped; account policy and cross-domain reconciliation pending |
 | A7 | Produce requirements crosswalk and migration recommendation | Initial recommendation; final crosswalk awaits remaining evidence |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
+
+## 36. Nested legacy handler review — inventory, machinery supplies and contractor contracts (A2–A5)
+
+This review inspected the route handlers, authorization helpers and service implementations for inventory transactions/adjustments/items/warehouses, machinery supplies and settlements, fuel transactions/usage, machinery assignments, contractor lifecycle/compliance and contract root/detail.
+
+### 36.1 Confirmed positive controls
+
+- The legacy requirePermission helper authenticates the caller and checks the named permission. It does not itself apply record ownership, project scope or tenant scope.
+- Contractor lifecycle and compliance detail routes additionally call buildAccessScope(user, "contractor") and resolve the parent contractor before operating/reading.
+- Contract list/detail/update/delete routes use buildAccessScope(user, "contract"); contract creation checks that the selected contractor is visible under the contractor scope.
+- Machinery list and assignment-history routes use buildAccessScope(user, "machinery"); assignment writes first resolve the scoped machine.
+- Fuel transaction listing applies buildAccessScope(user, "fuelTransaction"); fuel usage listing applies buildListScope(user, "fuelUsage").
+- Timesheet listing applies buildListScope(user, "timesheet").
+- The access-control helper distinguishes admin/content-permission full visibility from creator/grant visibility for supported record entities. This is application-level record sharing, not a tenant boundary.
+
+### 36.2 Confirmed legacy scope gaps
+
+**Machinery supply endpoints are not record-scoped in the inspected implementation.**
+
+- GET /api/machinery-supplies checks machinerySupplies:view, then calls listSupplies(filters); the service constructs filters only from user-supplied query parameters and runs count/list/aggregate queries without caller ownership or project predicates.
+- GET /api/machinery-supplies/[id] checks the same permission and calls getSupply(id); the service loads by ID without caller scope.
+- POST /api/machinery-supplies/[id]/actions checks machinerySupplies:approve for reversal or machinerySupplies:create for installation, then calls service methods that load the supply by ID without caller scope.
+- GET /api/machinery-supplies/settlements checks machinerySupplies:view, then calls listPendingSettlements(contractorId?); the service query is not scoped to the caller. A caller able to use this permission can request all pending settlements if no contractor filter is supplied.
+- issueMachinerySupply validates recipient existence/status and item existence, but the inspected service does not verify that the warehouse, item, machine, contractor and optional project belong to one company/project context. projectId is accepted as a nullable string and copied to the stock movement/supply.
+- The settlement-to-claim service checks that the claim is DRAFT and that its contractor matches the settlement contractor. It does not verify a shared project/contract context between the issue and claim. The settlement carries no enforced project FK; the legacy claim project reference is not a tenant-safe relational key.
+
+These are confirmed authorization/integrity gaps in the inspected legacy code paths. Whether they are reachable by a particular non-admin role depends on its effective permission grants; no live role configuration or HTTP exploit test was run in this audit.
+
+**Inventory catalogue and ledger endpoints have no caller/project predicates in the inspected handlers.**
+
+- GET /api/inventory/items, /warehouses, /transactions and /adjustments require inventory:view but query their tables without buildAccessScope, buildListScope or a project predicate.
+- The inspected legacy schema has no companyId on InventoryItem, Warehouse, StockTransaction or InventoryBalance. Warehouse projectName and StockTransaction projectId are nullable free-form strings, not project foreign keys.
+- This legacy data model cannot enforce company/project ownership at the database level. It is effectively a shared catalogue/ledger for the current legacy application, not a tenant-ready inventory schema.
+- The Rust API's project-scope policy tests must not be taken as proof that these separate Next.js/Prisma endpoints enforce the same policy.
+
+This should be treated as a Phase A blocking design finding for any multi-company or project-scoped cutover. It does not, by itself, prove exposure across distinct legal companies in the currently deployed legacy installation.
+
+### 36.3 Other cross-record integrity points
+
+- Machinery assignment POST scopes the machine, but resolves the destination contractor and optional contract with global findUnique lookups. It verifies that the contract belongs to the selected contractor, but does not prove that the contractor/contract are visible in the caller's record scope or share a project/tenant with the machine.
+- Contract create verifies contractor visibility, but projectName remains free text. The legacy contract model therefore cannot enforce project ownership or project-scope inheritance.
+- Fuel transaction list is record-scoped, but the creation flow accepts nullable asset/container/contractor/machinery references and uses the record's creator/approval behavior; a full referenced-entity ownership matrix is still needed for the detail/update/delete and related expense paths.
+- The supply reversal service has a strong business-state guard: it refuses to reverse a supply whose applied deduction is on a non-DRAFT claim, and stock restoration is performed through a ledger reversal. However, its service entry point is called after permission checking without first proving caller access to the target supply.
+- Supply settlement application is transactional and prevents duplicate application through the settlement state/unique source relationship, but same-contractor matching alone is insufficient when that contractor has work across multiple projects/contracts.
+
+### 36.4 Required target controls
+
+Before migrating these workflows to Rust/PostgreSQL, the target design and acceptance tests must enforce:
+
+1. Company ownership on every inventory, warehouse, machinery, contractor, contract, fuel, supply and settlement record.
+2. Composite tenant-aware foreign keys for related company-owned records where feasible.
+3. Project foreign keys rather than free-form project labels for financial/operational records.
+4. Caller authorization on list, detail, update, approve, post, install, settle, reverse, export and aggregate operations—not only the root page.
+5. Parent-child scope inheritance for nested resources; a valid ID must not bypass parent authorization.
+6. Cross-reference validation at write time: warehouse/item, machinery/contractor, contract/contractor, issue/claim, project/contract and settlement/claim must agree on company and applicable project/contract.
+7. Explicit tests for cross-user, cross-project and cross-company denial, including aggregates and pending settlement pickers.
+8. A separate test proving that a settlement cannot be deducted from a claim for a different project or contract merely because the contractor is the same.
+
+### 36.5 Phase A status correction
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust schema/routes/permissions/tests and legacy nested handlers | Core Rust review complete; legacy nested review expanded; full workspace test inventory and remaining handler families still pending |
+| A3 | Inspect legacy Prisma models, API routes, services and tests | Core models and route families reviewed; machinery-supply service and several nested handlers reviewed; remaining endpoint families/test mapping pending |
+| A4 | Map frontend service clients to actual handlers | Main client/BFF split documented; method-level endpoint map remains pending |
+| A5 | Complete ownership, tenant/project FK and authorization matrix | Material legacy inventory/supply scope gaps identified; exhaustive cross-resource matrix remains pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Claim/stock/supply settlement paths inspected; full account reconciliation and edge-case tests pending |
+| A7 | Produce final requirements crosswalk and migration recommendation | Pending A2–A6 closure |
+| A8 | Review Phase A and approve Phase B scope | Pending |
+
