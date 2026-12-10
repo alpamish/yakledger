@@ -1038,3 +1038,29 @@ The assignment route scopes the machinery parent and checks that the target cont
 - Verify assignment target contractor and contract are visible to the caller and valid for the machine/company/project.
 - Verify assignment history and active pointer remain consistent after transfer, backdated transfer and assignment edit.
 
+
+
+## 42. Machinery nested-resource and parent-scope review — A3/A5
+
+### 42.1 Controls that correctly bind children to a scoped machine
+
+- Assignment history list/create resolves the machine through buildAccessScope before listing or creating assignment rows.
+- Assignment update resolves the scoped machine and verifies assignment.machineryId equals the route machine ID.
+- Daily-log list/create and detail update/delete resolve the scoped machine and bind the log's machineryId to the route machine.
+- Downtime list/create and detail update/delete follow the same scoped-parent and child-to-parent binding pattern.
+- Machinery list/detail and the primary summary/report endpoints generally use machinery record scope; aggregate fuel/timesheet totals use the corresponding aggregate scope.
+
+### 42.2 Remaining relationship and parent-scope gaps
+
+- Machinery PUT can change assignedContractorId. The handler scopes the current machine, but the inspected update path does not first resolve the new contractor through contractor scope or validate that the contractor is active/valid. It then creates a transfer-history row from the supplied ID.
+- Assignment PUT can change contractId and projectName. It binds the assignment to the scoped machine, but the route/service does not validate that the new contract belongs to the assignment's contractor or that its project agrees with the machine/assignment context.
+- Daily-log PUT can change contractId. It scopes the machine and confirms the log belongs to it, but the service simply writes the supplied contractId; it does not repeat contract existence/contractor/project validation.
+- Daily-log POST checks only that an optional contract ID exists; it does not compare that contract with the machine's assigned contractor or project.
+- Machinery rates nested GET/PUT/DELETE scope the rate records by machineryRate ownership/grants and constrain machineryId, but do not consistently first resolve the route machine through machinery scope. The target must enforce parent authorization before exposing or mutating nested rates, not rely only on child-record ownership.
+- Machinery assignment and daily-log projectName fields are free text. They cannot serve as enforceable project authorization or financial dimensions.
+
+### 42.3 Target requirements
+
+For the target Rust model, assignment, rates, daily logs and downtime must all inherit company and machine authorization. A contract reference must be checked against the assigned contractor and project at the effective date. A contractor transfer must validate the destination Business Partner/contract relationship and preserve temporal assignment history. Project dimensions must be relational IDs, not labels.
+
+Add tests for unauthorized contractor reassignment, a contract from a different contractor, a project mismatch, child-ID/parent-ID mismatch, and a user who can access a child record but not its parent.
