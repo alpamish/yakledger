@@ -1,0 +1,155 @@
+# Phase A — Contractor & Contract Management: Initial Implementation Audit
+
+**Repository:** `alpamish/yakledger`  
+**Audit branch:** `phase2a/contractor-contract-management`  
+**Audit base commit:** `a4bcfd25ddca461a9e0286dc929ae847a6527ce9`  
+**PR #1:** remains open, draft and unmerged; this work is isolated on a new branch.  
+**Scope:** initial source inspection of the Rust/PostgreSQL backend, legacy Prisma schemas and existing Next.js screens.  
+**Status:** initial audit checkpoint; not a final parity sign-off.
+
+## 1. Executive finding
+
+YakLedger already contains substantial contractor, contract, claim, advance, retention, payment, inventory, fixed-asset, machinery, fuel and supply workflows in the legacy Next.js/Prisma application.
+
+The Rust/PostgreSQL implementation has a smaller, normalized foundation for contractors/contracts, claims, advances, retention, stock movements, payments and fixed assets. It does **not** yet expose equivalent first-class Rust domains for machinery, fuel operations, contractor machinery supplies, or supply settlements in the inspected route/migration surface.
+
+Therefore the correct implementation strategy is **parity-led extension**, not greenfield replacement and not direct reuse of legacy SQLite/Prisma records as the final schema. Before adding domain tables, finish the route/service/source-of-truth map and compare all existing Prisma workflows with Rust services.
+
+## 2. Repository and delivery baseline
+
+- Repository: `alpamish/yakledger`.
+- Active financial-integrity PR #1 targets `main-branch`, is open and draft, and is not merged.
+- PR #1 head at audit start: `a4bcfd25ddca461a9e0286dc929ae847a6527ce9`.
+- A separate branch, `phase2a/contractor-contract-management`, was created from that exact head for this module's work.
+- No application code, database migration, production data or PR merge was changed in this checkpoint.
+- Existing architecture audit records 37 SQLx migrations through `0037_company_setting_domains.sql`, 71 PostgreSQL tables, 16 Rust feature route modules and 75 legacy Prisma models. The 71 count is a static migration-file count, not a fresh runtime catalog query.
+
+## 3. Existing Rust/PostgreSQL foundation
+
+### 3.1 Contractor and contract schema
+
+Migration `backend/migrations/0007_contractors.sql` currently defines:
+
+- `contractors.contractor`: company-scoped contractor master with code, name, legal name, contact, phone, email, national ID, tax ID, address, status, payment limit and notes.
+- `contractors.contract`: exactly one `contractor_id` and one `project_id`, contract number/title, dates, base/current value, retention percentage, advance recovery percentage, currency, status and notes.
+- `contractors.contract_variation`: contract value variation with draft/approved/rejected state.
+- `contractors.compliance_document`: contractor compliance document metadata and expiry/blocking state.
+- `contractors.contractor_advance`: contractor/project/optional-contract advance, funding account or wallet, recovery balance and idempotency key.
+- `contractors.claim`: one contractor, one contract and one project per claim; period, lifecycle, gross, retention, advance recovery, deductions, net, paid and journal references.
+- `contractors.claim_line` and `claim_deduction`: account-coded monetary lines, not BOQ measurement lines.
+- `claim_advance_recovery` and `retention_release`: recovery and release records.
+
+The Rust `Contract` and `CreateContract` DTO in `backend/crates/api/src/routes/contractors.rs` mirrors this single-contractor/single-project contract shape. The create DTO accepts contractor, project, contract number/title, dates, base value, retention, advance recovery, currency and notes.
+
+### 3.2 Current Rust route surface
+
+The inspected route registry contains `contractors.rs`, `claims.rs`, `inventory.rs`, `assets.rs`, `payments.rs`, `procurement.rs`, `projects.rs` and related modules.
+
+The contractor route file contains contractor, contract, compliance and advance handlers. Claims have a separate lifecycle route. Inventory has item, warehouse, movement, on-hand, issue and adjustment handlers.
+
+No separate Rust route module for machinery or fuel operations was present in the inspected route registry. This is a route-surface finding, not a claim that no related helper code exists anywhere in the repository.
+
+### 3.3 Inventory and stock ledger
+
+Migration `backend/migrations/0009_inventory.sql` defines:
+
+- `inventory.warehouse`, optionally associated with a project and cost center.
+- `inventory.item`, with categories MATERIAL, FUEL, SPARE_PART and CONSUMABLE; a unit; and inventory role MATERIALS or FUEL.
+- `inventory.stock_move`, an immutable signed movement with item, warehouse, quantity, value, project/cost center, journal, generic source type/source ID and idempotency key.
+
+The Rust inventory route posts stock issues with the corresponding GL journal and derives on-hand/value from stock movements. The current stock-move row does not directly model a contractor/subcontractor recipient, machinery recipient, free-versus-recoverable commercial treatment, or claim settlement. Those relationships would need to be represented through a domain source/issue record and linked stock move, not by overloading the stock ledger.
+
+### 3.4 Fixed assets
+
+Migration `backend/migrations/0011_assets.sql` defines a financial fixed-asset register and depreciation. It is not, by itself, a full operational machinery register: contractor ownership, assignments, operators, daily logs, meter readings, downtime, maintenance and fuel history are not represented in that migration.
+
+## 4. Existing legacy Prisma and Next.js capabilities
+
+The inspected PostgreSQL Prisma schema contains legacy models for Contractor, ContractorContract, ContractorClaim, ContractorPayment, ContractorLedgerEntry, Machinery, Asset, FuelTransaction, MachinerySupply and SupplySettlement, among others.
+
+Notable legacy capabilities:
+
+- Contractor master has contractor type/status, individual/company identity fields, contacts, documents, bank-account and payment-authorization relations, machinery, contracts, claims, advances, payments and ledger entries.
+- ContractorContract supports contract type, project name, value, payment terms/cycle, retention, advance eligibility, work hours/days, fuel/operator/maintenance responsibility flags, rates, variations, timesheets, claims, schedule items, machinery assignments and daily logs.
+- Machinery supports an assigned contractor, fuel type, hourly consumption, hourly/daily/monthly rates, ownership type, rental terms, assignments, timesheets, fuel usage/transactions, daily logs, downtime, compatibility, supplies and installations.
+- FuelTransaction supports source container, recipient asset, contractor, machinery, quantity, price, billing price/total and a settlement relation.
+- MachinerySupply references an inventory StockTransaction, optional machinery, contractor, item, warehouse, quantity, frozen cost and charge snapshots, settlement method/status, project and reversal.
+- SupplySettlement supports a unique source supply or fuel transaction, contractor, machinery, amount, claim link and PENDING/APPLIED/POSTED/REVERSED-style state.
+
+The Next.js UI already includes contractor contracts and supplies tabs, machinery pages and supplies/timesheets tabs, fuel issue forms and inventory screens. The fuel issue form has contractor/machinery selectors, a billable switch and optional billing-price override. The contractor supplies tab displays free versus charged supplies and pending/applied/posted/reversed settlement states.
+
+**Compatibility warning:** These are legacy Prisma/application capabilities. Their presence does not prove that equivalent workflows are implemented in the Rust/PostgreSQL API or that the legacy schema is the final database target.
+
+## 5. Initial requirements crosswalk
+
+| Required capability | Legacy Prisma / Next.js | Rust/PostgreSQL inspected surface | Initial status |
+|---|---|---|---|
+| Contractor master | Rich master and relations | Company-scoped contractor master | Partial / redesigned |
+| Unified Business Partner roles | Contractor/supplier models exist separately | Separate contractor and supplier tables | Missing in target |
+| Multiple contracts per contractor | Yes | Yes, one contractor per contract | Foundation |
+| Multiple parties per contract / JV | Not established by inspected models | One contractor FK per contract | Missing |
+| Contract categories and subtypes | ContractType enum and UI metadata | No category/subtype fields in migration 0007 | Missing in target |
+| Mixed pricing and measurement | Rates, schedule items, timesheets | No first-class contract lines/rates/measurements in inspected SQLx schema | Missing in target |
+| Line-level responsibilities | Several contract-wide flags | No responsibility matrix | Missing |
+| Variations | Yes | Yes | Foundation |
+| Claims, advances, retention | Yes | Yes | Foundation; validate parity |
+| Contractor payments and allocations | Yes | Generic payments/allocations; claim settlement needs detailed mapping | Partial |
+| Machinery master and operations | Rich legacy models and UI | No first-class machinery migration/route in inspected surface | Legacy-only / target gap |
+| Fuel stock and issue | Rich legacy fuel/container workflow | Inventory item supports FUEL role; generic stock ledger | Partial |
+| Oil/material issue to contractor | MachinerySupply and SupplySettlement | Generic stock issue only in inspected Rust surface | Legacy-only / target gap |
+| Free vs recoverable supplies | Explicit legacy settlement methods/states | No equivalent contractor issue settlement in inspected Rust surface | Legacy-only / target gap |
+| Optional machinery-linked payment | Legacy machinery attribution exists on operational events; payment mapping needs review | No machinery domain to reference | Not established |
+| Returnable asset custody | Legacy Asset/AssetLog concepts; exact contractor custody flow needs review | Fixed-asset accounting register only | Partial / target gap |
+| Multi-level subcontracting | Not established by inspected legacy model excerpt | No parent contract/party relationship in migration 0007 | Missing |
+| Project/company authorization | Legacy access framework | Rust company/project auth foundations | Must test by route and relationship |
+
+## 6. Important design implications
+
+1. Keep the Rust stock ledger authoritative for posted inventory movements if Rust is the target application path. A contractor issue record should reference its stock move; it should not maintain another stock balance.
+2. Treat free, credit sale/recoverable, work deduction and returnable custody as distinct business treatments. A stock issue alone is not a contractor payment or payable settlement.
+3. Keep the issue valuation and charge valuation as immutable snapshots. Legacy implementation already demonstrates this pattern and should inform parity design.
+4. Link any deduction to a specific recipient, contract, claim and source issue. Prevent recovery from both parent and child contractor by default.
+5. Keep fixed-asset financial accounting separate from operational machinery custody/usage.
+6. Do not use free-text project names as foreign keys in the final model.
+7. Enforce company ownership and project scope on every contract, party, claim, machinery, stock issue and settlement relationship.
+8. Preserve posted stock and financial facts through reversals/adjustments, not silent edits.
+
+## 7. Risks and questions to close during Phase A
+
+- Confirm which Next.js screens currently call Prisma-backed API routes versus Rust/BFF endpoints for each contractor, contract, machinery, fuel, inventory and settlement workflow.
+- Complete the route/service authorization matrix, including project scope inherited through parent records.
+- Inspect all relevant Prisma models, enums, API routes, service functions and tests—not only schema declarations and UI components.
+- Compare the exact legacy settlement lifecycle and accounting effects with Rust claim deductions and payment allocations.
+- Inspect the current PostgreSQL contract/claim handlers for transaction, idempotency, immutability and tenant-FK guarantees.
+- Verify whether the latest branch has any additional migrations or route changes beyond the previously documented audit head.
+- Inspect asset issue/return, damage/loss and disposal workflows before deciding how durable assets are assigned to contractors.
+
+## 8. Phase A remaining work
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset schema and route surface | Initial inspection complete; detailed authorization review pending |
+| A3 | Inspect legacy Prisma models and Next.js contractor/contract/machinery/fuel/supply workflows | Initial inspection complete; route/service/test mapping pending |
+| A4 | Map active frontend API paths to Prisma or Rust backend | Pending |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Pending |
+| A7 | Produce final requirements crosswalk and migration recommendation | Pending |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
+## 9. Explicit non-actions
+
+This checkpoint does not:
+- Add or alter database migrations.
+- Change runtime code or API behavior.
+- Change production or test data.
+- Replace Prisma.
+- Create a new contractor, machinery, fuel or inventory ledger.
+- Implement advanced Qaisar–Laman percentage allocation or upstream certification.
+- Merge PR #1.
+
+## 10. Gate to Phase B
+
+Phase A is complete only when A2–A7 are evidenced and the final crosswalk identifies exactly which legacy behaviors must be preserved, which Rust capabilities can be reused, which target gaps require implementation, and how every new relationship will enforce company/project ownership.
+
+Only then should the Business Partner/Contractor foundation be designed for incremental implementation.
