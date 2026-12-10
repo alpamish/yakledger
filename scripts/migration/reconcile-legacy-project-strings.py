@@ -52,7 +52,6 @@ def read_projects(path: Path, company_id: str) -> list[dict[str, str]]:
     return [
         row for row in rows
         if row["company_id"].strip() == company_id
-        and row["status"].strip().upper() != "CANCELLED"
     ]
 
 def read_crosswalk(path: Path | None) -> dict[str, str]:
@@ -114,7 +113,9 @@ def profile(
                     decision, matches, reason = "BLANK", [], "No project value supplied"
                 else:
                     matches = list(index.get(normalized, {}).values())
-                    if len(matches) == 1:
+                    if len(matches) == 1 and matches[0]["status"].strip().upper() == "CANCELLED":
+                        decision, reason = "REVIEW_CANCELLED_TARGET", "Exact match points to a cancelled target project; manual review required"
+                    elif len(matches) == 1:
                         decision, reason = "MATCHED_EXACT", "Unique exact normalized code/name match"
                     elif len(matches) > 1:
                         decision, reason = "AMBIGUOUS", "More than one target project matches"
@@ -143,7 +144,10 @@ def profile(
                     if target is None:
                         decision, matches, reason = "INVALID_CROSSWALK", [], "Crosswalk target is not a project in the selected company"
                     else:
-                        decision, matches, reason = "MATCHED_ID_CROSSWALK", [target], "Explicit legacy ID crosswalk validated against selected company"
+                        if target["status"].strip().upper() == "CANCELLED":
+                            decision, matches, reason = "REVIEW_CANCELLED_TARGET", [target], "Crosswalk points to a cancelled target project; manual review required"
+                        else:
+                            decision, matches, reason = "MATCHED_ID_CROSSWALK", [target], "Explicit legacy ID crosswalk validated against selected company"
                 output.append(make_row(table, row["id"], field, original, original, decision, matches, reason))
         return output
     finally:
