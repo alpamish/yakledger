@@ -166,6 +166,32 @@ describe("SettingsCenter", () => {
     expect(currency?.value).toBe("AFN");
   });
 
+  it("shows field-level validation errors and blocks invalid saves", async () => {
+    await act(async () => {
+      root.render(<SettingsCenter />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const currency = container.querySelector<HTMLInputElement>("#setting-baseCurrency");
+    expect(currency?.value).toBe("AFN");
+    await act(async () => {
+      if (currency) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(currency, "A1");
+        currency.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    const save = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Save settings"),
+    );
+    await act(async () => {
+      save?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(currency?.getAttribute("aria-invalid")).toBe("true");
+    expect(container.textContent).toContain("Enter a 3-letter currency code.");
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === "PUT")).toBe(false);
+  });
+
   it("does not render the editor when the user lacks edit permission", async () => {
     access.editFinance = false;
     await act(async () => {
