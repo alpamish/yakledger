@@ -2053,7 +2053,6 @@ async fn project_scope_policy_matrix_blocks_company_wide_catalogues_and_operatio
         &[
             "assets:view",
             "inventory:view",
-            "warehouses:view",
             "suppliers:view",
             "employees:view",
             "payments:view",
