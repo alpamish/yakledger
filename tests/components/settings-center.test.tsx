@@ -6,15 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsCenter } from "@/components/settings/settings-center";
 
 const access = vi.hoisted(() => ({ viewFinance: true, editFinance: true, viewHr: false }));
-vi.mock("@/hooks/use-permissions", () => ({
-  usePermissions: () => ({
-    hasPermission: (permission: string) => {
+const hasPermission = (permission: string) => {
       if (permission === "settings:finance:view") return access.viewFinance;
       if (permission === "settings:finance:edit") return access.editFinance;
       if (permission === "settings:hr:view") return access.viewHr;
       return false;
-    },
-  }),
+};
+vi.mock("@/hooks/use-permissions", () => ({
+  usePermissions: () => ({ hasPermission }),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("lucide-react", () => ({
