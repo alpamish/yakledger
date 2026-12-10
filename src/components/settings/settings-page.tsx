@@ -39,6 +39,8 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { settingsApi, type AppSettings } from "@/services/settings";
+import { LegacySettingsImportPanel } from "@/components/settings/legacy-settings-import-panel";
+import { SettingsCenter } from "@/components/settings/settings-center";
 import { syncApi } from "@/services/sync-api";
 import { backupApi } from "@/services/backup";
 import { format } from "date-fns";
@@ -61,7 +63,7 @@ const settingsSchema = z.object({
 type SettingsFormValues = z.infer<typeof settingsSchema>;
 
 export function SettingsPage() {
-  const { canView, canEdit } = usePermissions();
+  const { canView, canEdit, hasPermission } = usePermissions();
   const isAdmin = useExpenseStore((s) => s.user)?.role === "ADMIN";
 
   const [isLoading, setIsLoading] = useState(true);
@@ -151,10 +153,14 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    fetchSettings();
-    fetchSyncStatus();
+    if (canView("settings")) {
+      fetchSettings();
+      fetchSyncStatus();
+    } else {
+      setIsLoading(false);
+    }
     if (isAdmin) fetchBackups();
-  }, [fetchSettings, fetchSyncStatus, fetchBackups, isAdmin]);
+  }, [canView, fetchSettings, fetchSyncStatus, fetchBackups, isAdmin]);
 
   const onSubmit = async (values: SettingsFormValues) => {
     setIsSaving(true);
@@ -285,7 +291,12 @@ export function SettingsPage() {
     }
   }, [restoreTarget, restorePassword]);
 
-  if (!canView('settings')) return null;
+  const canViewSettingsCenter = [
+    "company", "localization", "finance", "projects", "inventory",
+    "hr", "documents", "security", "integrations", "operations",
+  ].some((domain) => hasPermission(`settings:${domain}:view`));
+
+  if (!canView("settings") && !canViewSettingsCenter) return null;
 
   if (isLoading) {
     return (
@@ -304,7 +315,13 @@ export function SettingsPage() {
         </p>
       </div>
 
-      <Form {...form}>
+      <SettingsCenter />
+
+      {canView("settings") && (
+        <>
+          <LegacySettingsImportPanel />
+
+          <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
           {/* Company Logo */}
           <Card>
@@ -729,7 +746,9 @@ export function SettingsPage() {
             </div>
           )}
         </form>
-      </Form>
+          </Form>
+        </>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 //! Route registry: mounts all feature route modules under /api/v1.
 
 use axum::{
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post, put},
     Router,
 };
 
@@ -9,6 +9,7 @@ use crate::app::AppState;
 use crate::auth;
 
 pub mod accounts;
+pub mod ai;
 pub mod assets;
 pub mod claims;
 pub mod company;
@@ -26,6 +27,13 @@ pub mod wallets;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        // AI assistant conversations (provider and data tools are separate checkpoints)
+        .route("/ai/conversations", get(ai::list_conversations).post(ai::create_conversation))
+        .route("/ai/conversations/{conversation_id}/messages", get(ai::list_messages))
+        .route("/ai/conversations/{conversation_id}", delete(ai::delete_conversation))
+        .route("/ai/data/project-expenses", get(ai::project_expenses))
+        .route("/ai/data/projects/{project_id}/budget-variance", get(ai::project_budget_variance))
+        .route("/ai/data/contractor-balances", get(ai::contractor_balances))
         // Health
         .route("/health", get(health::check))
         .route("/health/live", get(health::live))
@@ -35,8 +43,39 @@ pub fn router() -> Router<AppState> {
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
         .route("/auth/refresh", post(auth::refresh))
+        .route(
+            "/auth/legacy-identity-mappings",
+            get(auth::list_legacy_identity_mappings).post(auth::create_legacy_identity_mapping),
+        )
+        .route("/admin/users", get(auth::list_company_users).post(auth::create_company_user))
+        .route("/admin/users/{user_id}", patch(auth::users::update_company_user))
+        .route(
+            "/admin/users/{user_id}/permissions",
+            get(auth::permissions::list_user_permissions)
+                .put(auth::permissions::set_user_permission)
+                .delete(auth::permissions::clear_user_permission),
+        )
+        .route(
+            "/admin/legacy-users/{legacy_user_id}/permissions",
+            put(auth::set_legacy_user_permission).delete(auth::clear_legacy_user_permission),
+        )
         // Company
-        .route("/company", get(company::get_company))
+        .route(
+            "/company",
+            get(company::get_company).put(company::update_company),
+        )
+        .route(
+            "/company/settings",
+            get(company::get_company_settings).patch(company::patch_company_settings),
+        )
+        .route(
+            "/company/settings/domains/{domain}",
+            get(company::get_company_setting_domain).put(company::put_company_setting_domain),
+        )
+        .route(
+            "/company/settings/import",
+            post(company::import_legacy_app_settings),
+        )
         // Projects and dimensions
         .route(
             "/projects",
@@ -47,12 +86,26 @@ pub fn router() -> Router<AppState> {
             get(projects::get_project).patch(projects::update_project),
         )
         .route(
+            "/projects/{id}/members",
+            get(projects::list_project_members).put(projects::upsert_project_member),
+        )
+        .route(
+            "/projects/{id}/members/{user_id}",
+            delete(projects::remove_project_member),
+        )
+        .route(
             "/cost-centers",
             get(projects::list_cost_centers).post(projects::create_cost_center),
         )
+        .route("/cost-centers/{id}", get(projects::get_cost_center).put(projects::update_cost_center))
+        .route("/cost-centers/{id}/archive", post(projects::archive_cost_center))
         .route(
             "/projects/{id}/budgets",
             get(projects::list_budgets).post(projects::create_budget),
+        )
+        .route(
+            "/projects/{id}/budget-variance",
+            get(projects::project_budget_variance),
         )
         .route(
             "/projects/{id}/budgets/{budget_id}",
@@ -159,7 +212,33 @@ pub fn router() -> Router<AppState> {
         .route("/claims/{id}/post", post(claims::post_claim))
         .route("/claims/{id}/retention-release", post(claims::release_retention))
         .route("/claims/{id}/reverse", post(claims::reverse_claim))
+        // Payroll attendance (new Rust policy; legacy Prisma records remain untouched)
+        .route(
+            "/payroll/attendance",
+            get(payroll::list_attendance_records).post(payroll::create_attendance_record),
+        )
+        .route("/payroll/attendance/{id}", patch(payroll::revise_rejected_attendance_record))
+        .route("/payroll/attendance/{id}/approve", post(payroll::approve_attendance_record))
+        .route("/payroll/attendance/{id}/reject", post(payroll::reject_attendance_record))
         // Payroll
+        .route(
+            "/payroll/advances",
+            get(payroll::list_employee_advances).post(payroll::create_employee_advance),
+        )
+        .route("/payroll/advances/{id}/reverse", post(payroll::reverse_employee_advance))
+        .route(
+            "/payroll/loans",
+            get(payroll::list_employee_loans).post(payroll::create_employee_loan),
+        )
+        .route("/payroll/loans/{id}/reverse", post(payroll::reverse_employee_loan))
+        .route(
+            "/payroll/loans/{id}/repayments",
+            get(payroll::list_employee_loan_repayments).post(payroll::create_employee_loan_repayment),
+        )
+        .route(
+            "/payroll/loans/{loan_id}/repayments/{repayment_id}/reverse",
+            post(payroll::reverse_employee_loan_repayment),
+        )
         .route(
             "/payroll/employees",
             get(payroll::list_employees).post(payroll::create_employee),
@@ -181,6 +260,7 @@ pub fn router() -> Router<AppState> {
             "/payroll/payments",
             get(payroll::list_payroll_payments),
         )
+        .route("/payroll/payments/{id}/reverse", post(payroll::reverse_payroll_payment))
         // Suppliers
         .route(
             "/suppliers",
@@ -296,6 +376,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/reports/reconciliation/salary",
             get(reports::reconciliation_salary),
+        )
+        .route(
+            "/reports/reconciliation/employee-loans",
+            get(reports::reconciliation_employee_loans),
         )
         .route(
             "/reports/reconciliation/advances",

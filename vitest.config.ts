@@ -11,9 +11,9 @@ export default defineConfig({
     setupFiles: ["./tests/setup.ts"],
     env: {
       DATABASE_URL: TEST_DB,
-      JWT_SECRET: "vitest-test-secret",
+      JWT_SECRET: "vitest-test-secret-with-at-least-32-characters-long",
     },
-    include: ["tests/**/*.test.ts"],
+    include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
     // Isolate each test file so DB state created in one file doesn't bleed
     // into another; setup.ts re-syncs schema per file.
     fileParallelism: false,

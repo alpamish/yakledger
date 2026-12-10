@@ -19,6 +19,8 @@ import {
   Wallet,
   Droplets,
   Boxes,
+  FolderTree,
+  FolderKanban,
 } from 'lucide-react';
 
 import {
@@ -41,7 +43,7 @@ import { useTranslations } from 'next-intl';
 import { useLocaleSwitcher } from '@/i18n/locale-provider';
 import Image from 'next/image';
 
-export type NavSection = 'dashboard' | 'projectCost' | 'expenses' | 'employees' | 'payroll' | 'wallets' | 'contractors' | 'timesheets' | 'fuelUsage' | 'fuelStock' | 'machinery' | 'reports' | 'cashAdvance' | 'approvals' | 'settings' | 'assets' | 'inventory' | 'users';
+export type NavSection = 'dashboard' | 'projects' | 'projectCost' | 'expenses' | 'employees' | 'payroll' | 'wallets' | 'contractors' | 'timesheets' | 'fuelUsage' | 'fuelStock' | 'machinery' | 'reports' | 'cashAdvance' | 'approvals' | 'settings' | 'assets' | 'inventory' | 'users' | 'costCenters';
 
 interface NavItem {
   id: NavSection;
@@ -54,10 +56,12 @@ interface NavItem {
 const allNavItems: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'dashboard:view', group: 'main' },
 
+  { id: 'projects', label: 'Projects', icon: FolderKanban, permission: 'projects:view', group: 'finance' },
   { id: 'expenses', label: 'Expenses', icon: Receipt, permission: 'expenses:view', group: 'finance' },
   { id: 'cashAdvance', label: 'Cash & Advances', icon: HandCoins, permission: 'cashAdvance:view', group: 'finance' },
   { id: 'wallets', label: 'Wallets', icon: Wallet, permission: 'wallets:view', group: 'finance' },
   { id: 'projectCost', label: 'Project Cost', icon: Calculator, permission: 'projectCost:view', group: 'finance' },
+  { id: 'costCenters', label: 'Cost Centers', icon: FolderTree, permission: 'projects:view', group: 'finance' },
   { id: 'reports', label: 'Reports', icon: BarChart3, permission: 'reports:view', group: 'finance' },
 
   { id: 'employees', label: 'Employees', icon: Users, permission: 'employees:view', group: 'people' },

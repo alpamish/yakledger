@@ -11,6 +11,8 @@ import {
 import { walletService } from "@/services/wallet.service";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function makeUser(role: string, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
@@ -72,7 +74,7 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
 
   it("applies a deduction and an earning additively to open drafts", async () => {
     const june = await juneDraft(emp.id, user.id);
-    expect(june.lines[0].grossPayMinor).toBe(toMinor(25000));
+    expect(june.lines[0].grossPayMinor).toBe(JUNE_GROSS);
 
     // Existing draft follows the new adjustment immediately (hook).
     await createPayrollAdjustment({
@@ -84,7 +86,7 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
       createdById: user.id,
     });
     let line = (await lineOf(june.id))!.lines[0];
-    expect(line.grossPayMinor).toBe(toMinor(24500));
+    expect(line.grossPayMinor).toBe(JUNE_GROSS - toMinor(500));
     expect(line.adjustmentsDeductedMinor).toBe(toMinor(500));
     expect(line.adjustmentsEarnedMinor).toBe(0);
 
@@ -107,7 +109,7 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
       createdById: user.id,
     });
     line = (await lineOf(june.id))!.lines[0];
-    expect(line.grossPayMinor).toBe(toMinor(24800));
+    expect(line.grossPayMinor).toBe(JUNE_GROSS - toMinor(200));
     expect(line.adjustmentsDeductedMinor).toBe(toMinor(500));
     expect(line.adjustmentsEarnedMinor).toBe(toMinor(300));
   });
@@ -123,7 +125,7 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
     });
     const june = await juneDraft(emp.id, user.id);
     const approved = await approvePayroll(june.id, user.id);
-    expect(approved.lines[0].grossPayMinor).toBe(toMinor(24500));
+    expect(approved.lines[0].grossPayMinor).toBe(JUNE_GROSS - toMinor(500));
 
     const adjustment = await db.payrollAdjustment.findFirst({
       where: { employeeId: emp.id, reason: "Tool loss deduction" },
@@ -134,7 +136,7 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
     const entry = await db.accountingEntry.findFirst({
       where: { payrollId: june.id, type: "PAYROLL_APPROVAL" },
     });
-    expect(entry!.amountMinor).toBe(-toMinor(24500));
+    expect(entry!.amountMinor).toBe(-(JUNE_GROSS - toMinor(500)));
 
     // A later draft must not pick the posted adjustment up again.
     const july = await generatePayroll({
@@ -162,7 +164,7 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
 
     const after = await lineOf(june.id);
     expect(after!.status).toBe("NEEDS_RECALCULATION");
-    expect(after!.lines[0].grossPayMinor).toBe(toMinor(24000));
+    expect(after!.lines[0].grossPayMinor).toBe(JUNE_GROSS - toMinor(1000));
     // Repeated recomputation stays idempotent and keeps it unposted until
     // the next approval applies it.
     expect(
@@ -200,7 +202,7 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
     ).toBeNull();
 
     const again = await approvePayroll(june.id, user.id);
-    expect(again.lines[0].grossPayMinor).toBe(toMinor(24500));
+    expect(again.lines[0].grossPayMinor).toBe(JUNE_GROSS - toMinor(500));
     expect(
       (
         await db.payrollAdjustment.findFirst({
@@ -225,12 +227,12 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
     });
 
     const june = await juneDraft(emp.id, user.id);
-    expect(june.lines[0].grossPayMinor).toBe(toMinor(25000));
+    expect(june.lines[0].grossPayMinor).toBe(JUNE_GROSS);
     expect(june.lines[0].previousAdjustmentsDeductedMinor).toBe(toMinor(1000));
     expect(june.lines[0].adjustmentsDeductedMinor).toBe(0);
 
     const approved = await approvePayroll(june.id, user.id);
-    expect(approved.lines[0].grossPayMinor).toBe(toMinor(25000));
+    expect(approved.lines[0].grossPayMinor).toBe(JUNE_GROSS);
     expect(approved.lines[0].previousAdjustmentsDeductedMinor).toBe(toMinor(1000));
   });
 
@@ -274,7 +276,7 @@ describe("Manual payroll adjustments (Plan-payroll.pdf §1)", () => {
     });
     const june = await juneDraft(emp.id, user.id);
     const approved = await approvePayroll(june.id, user.id);
-    expect(approved.lines[0].netPayableMinor).toBe(toMinor(24500));
+    expect(approved.lines[0].netPayableMinor).toBe(JUNE_GROSS - toMinor(500));
 
     await recordPayrollPayment(june.id, user.id, { paymentMethod: "CASH" });
     await walletService.recomputeBalance(emp.id);

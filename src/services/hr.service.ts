@@ -28,6 +28,7 @@ export function sanitizeSalaryFields<T extends Record<string, any>>(
  */
 import { db } from "../lib/db";
 import { toMinor, fromMinor } from "../lib/money";
+import { attendancePaidDayFactor, calculatePaidAttendanceDays } from "../lib/attendance-pay";
 import {
   ALLOCATING_PAYROLL_STATUSES,
   adjustmentDirectionForKind,
@@ -303,12 +304,7 @@ export async function generatePayroll(params: {
    * against their debt in this payroll. Defaults to false — reimbursements
    * happen outside payroll unless HR chooses to include them. */
   deductExpenses?: boolean;
-  /** Number of days the employee worked in this period. Auto-calculated from hireDate if omitted.
-   * Capped at daysPerMonth for base-salary proration; worked days beyond the base
-   * become PayrollLine.extraDays, paid via extraDaysPayMinor. */
-  workDays?: number;
-  /** Month base for salary proration: 28 or 30 days (default 30). Stored on the
-   * payroll so edit/recalc paths reuse the same divisor. */
+  /** New payrolls use the fixed 31-day construction payroll divisor. */
   daysPerMonth?: number;
   /** Payroll type: a FINAL_SETTLEMENT covers the window up to termination. */
   type?: "STANDARD" | "FINAL_SETTLEMENT";
@@ -339,15 +335,17 @@ export async function generatePayroll(params: {
   const salary = await getEmployeeSalaryAtDate(params.employeeId, periodEnd);
   if (!salary) throw new Error("No salary found for employee in this period");
 
-  // Month base for proration (28 or 30). Anything else falls back to 30.
-  const daysPerMonth = params.daysPerMonth === 28 ? 28 : 30;
+  // New payrolls always use a 31-day divisor. Historical payrolls retain
+  // their stored 28/30 divisor during recalculation.
+  const daysPerMonth = params.daysPerMonth ?? 31;
+  if (daysPerMonth !== 31) {
+    throw new Error("New payrolls must use the fixed 31-day monthly basis");
+  }
 
-  // Auto-calculate workDays from the employment window if not provided.
-  // Salary starts at the hire date and stops at the termination date
-  // (Plan-payroll.pdf §1 "Attendance & Hiring/Termination"), so the same
-  // window drives both a regular mid-period run and a final settlement.
-  let workDays = params.workDays ?? 0;
-  if (!workDays) {
+  // Fallback paid days when no attendance records exist: the employment
+  // window (hire date through the earlier of period end and termination).
+  let workDays = 0;
+  {
     const employee = await db.employee.findUnique({
       where: { id: params.employeeId },
       select: { hireDate: true, terminationDate: true, quitingDate: true },
@@ -367,50 +365,38 @@ export async function generatePayroll(params: {
     } else {
       workDays = daysPerMonth; // fallback
     }
-  } else {
-    // Base salary never exceeds one full month at the chosen base; days worked
-    // beyond the base are compensated as extra-day pay instead.
-    workDays = Math.min(workDays, daysPerMonth);
-    workDays = Math.max(workDays, 0);
   }
 
-  const attendance = await db.attendance.aggregate({
+  const attendanceRecords = await db.attendance.findMany({
     where: {
       employeeId: params.employeeId,
       date: { gte: periodStart, lte: periodEnd },
-      status: "PRESENT",
-      approvalStatus: "APPROVED",
     },
-    _count: { _all: true },
+    select: { status: true, approvalStatus: true, overtimeHours: true },
   });
-  const halfDays = await db.attendance.count({
-    where: {
-      employeeId: params.employeeId,
-      date: { gte: periodStart, lte: periodEnd },
-      status: "HALF_DAY",
-      approvalStatus: "APPROVED",
-    },
-  });
-  const overtime = await db.attendance.aggregate({
-    where: {
-      employeeId: params.employeeId,
-      date: { gte: periodStart, lte: periodEnd },
-      approvalStatus: "APPROVED",
-    },
-    _sum: { overtimeHours: true },
-  });
+  if (attendanceRecords.some((record) => record.approvalStatus === "PENDING")) {
+    throw new Error("Pending attendance must be approved or rejected before payroll generation");
+  }
+  const approvedAttendance = attendanceRecords.filter(
+    (record) => record.approvalStatus === "APPROVED"
+  );
+  const attendanceDays = calculatePaidAttendanceDays(approvedAttendance);
+  const overtimeHours = approvedAttendance.reduce(
+    (total, record) =>
+      total + (attendancePaidDayFactor(record.status) > 0 ? (record.overtimeHours ?? 0) : 0),
+    0
+  );
+  const hasAttendanceRecords = attendanceRecords.length > 0;
+  if (hasAttendanceRecords) workDays = Math.floor(attendanceDays);
+  const basePaidDays = hasAttendanceRecords ? attendanceDays : workDays;
 
-  const attendanceDays = attendance._count._all + halfDays * 0.5;
-  const overtimeHours = overtime._sum.overtimeHours ?? 0;
-
-  // Days worked beyond the month base (e.g. 30 attended days on a 28-day
-  // base) are paid on top of the prorated salary. The amount is auto-suggested
-  // at the plain daily rate; HR can edit it before approval.
+  // Days beyond the fixed 31-day basis are paid at the daily rate.
   const extraDays = Math.max(0, attendanceDays - daysPerMonth);
   const extraDaysPayMinor = Math.round(salary.amountMinor / daysPerMonth * extraDays);
 
-  // Pro-rate base salary based on workDays (out of daysPerMonth)
-  const baseSalaryMinor = Math.round(salary.amountMinor * workDays / daysPerMonth);
+  // Attendance is the base-pay source of truth when records exist. With no
+  // attendance rows, preserve the hire/termination-window fallback.
+  const baseSalaryMinor = Math.round(salary.amountMinor * basePaidDays / daysPerMonth);
   // Overtime rate uses full monthly salary for fair calculation
   const { rate, paidDailyHours } = await employeePayrollParams(params.employeeId);
   const hourlyMinor = Math.round(salary.amountMinor / daysPerMonth / paidDailyHours);
@@ -909,7 +895,7 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
     payroll.employeeId,
     payroll.periodStart,
     payroll.periodEnd,
-    payroll.daysPerMonth || 30,
+    payroll.daysPerMonth || 31,
     { ...line, ...adj }
   );
 
@@ -1014,6 +1000,8 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
           update: {
             where: { id: line.id },
             data: {
+              baseSalaryMinor: att.baseSalaryMinor,
+              workDays: att.workDays,
               attendanceDays: att.attendanceDays,
               extraDays: att.extraDays,
               extraDaysPayMinor: att.extraDaysPayMinor,
@@ -1580,11 +1568,15 @@ export async function updatePayrollLine(
   const extraDaysPayMinor = updates.extraDaysPayMinor ?? line.extraDaysPayMinor;
   const deductExpenses = updates.deductExpenses ?? line.deductExpenses;
 
-  // Recompute overtime pay if hours changed. The divisor is the month base
-  // the payroll was generated with (28 or 30), not a hardcoded 30.
+  // Recompute overtime using the full salary applicable to the period, not
+  // the attendance-prorated base salary.
   const { rate, paidDailyHours } = await employeePayrollParams(line.employeeId);
-  const daysPerMonth = payroll.daysPerMonth || 30;
-  const hourlyMinor = Math.round(line.baseSalaryMinor / daysPerMonth / paidDailyHours);
+  const daysPerMonth = payroll.daysPerMonth || 31;
+  const salaryAtPeriod = await getEmployeeSalaryAtDate(line.employeeId, payroll.periodEnd);
+  const hourlyBaseMinor = daysPerMonth === 31
+    ? (salaryAtPeriod?.amountMinor ?? line.baseSalaryMinor)
+    : line.baseSalaryMinor;
+  const hourlyMinor = Math.round(hourlyBaseMinor / daysPerMonth / paidDailyHours);
   const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
 
   // Recompute gross — stored manual adjustments stay inside it until the
@@ -1991,6 +1983,7 @@ async function computeAttendanceFigures(
   daysPerMonth: number,
   line: {
     baseSalaryMinor: number;
+    workDays: number;
     allowancesMinor: number;
     bonusesMinor: number;
     deductionsMinor: number;
@@ -2002,71 +1995,74 @@ async function computeAttendanceFigures(
   }
 ): Promise<{
   attendanceDays: number;
+  workDays: number;
+  baseSalaryMinor: number;
   overtimeHours: number;
   overtimePayMinor: number;
   extraDays: number;
   extraDaysPayMinor: number;
   grossPayMinor: number;
 }> {
-  const [attendance, halfDays, overtime] = await Promise.all([
-    db.attendance.aggregate({
-      where: {
-        employeeId,
-        date: { gte: periodStart, lte: periodEnd },
-        status: "PRESENT",
-        approvalStatus: "APPROVED",
-      },
-      _count: { _all: true },
-    }),
-    db.attendance.count({
-      where: {
-        employeeId,
-        date: { gte: periodStart, lte: periodEnd },
-        status: "HALF_DAY",
-        approvalStatus: "APPROVED",
-      },
-    }),
-    db.attendance.aggregate({
-      where: {
-        employeeId,
-        date: { gte: periodStart, lte: periodEnd },
-        approvalStatus: "APPROVED",
-      },
-      _sum: { overtimeHours: true },
-    }),
-  ]);
-
-  const attendanceDays = attendance._count._all + halfDays * 0.5;
-  const overtimeHours = overtime._sum.overtimeHours ?? 0;
-  // Worked days beyond the payroll's month base (extra-day compensation).
+  const attendanceRecords = await db.attendance.findMany({
+    where: { employeeId, date: { gte: periodStart, lte: periodEnd } },
+    select: { status: true, approvalStatus: true, overtimeHours: true },
+  });
+  if (attendanceRecords.some((record) => record.approvalStatus === "PENDING")) {
+    throw new Error("Pending attendance must be approved or rejected before payroll approval");
+  }
+  const approvedAttendance = attendanceRecords.filter(
+    (record) => record.approvalStatus === "APPROVED"
+  );
+  const isCurrentPolicy = daysPerMonth === 31;
+  const attendanceDays = isCurrentPolicy
+    ? calculatePaidAttendanceDays(approvedAttendance)
+    : approvedAttendance.reduce(
+        (total, record) =>
+          total + (record.status === "PRESENT" ? 1 : record.status === "HALF_DAY" ? 0.5 : 0),
+        0
+      );
+  const overtimeHours = approvedAttendance.reduce(
+    (total, record) =>
+      total + (
+        !isCurrentPolicy || attendancePaidDayFactor(record.status) > 0
+          ? (record.overtimeHours ?? 0)
+          : 0
+      ),
+    0
+  );
+  const hasAttendanceRecords = attendanceRecords.length > 0;
+  const workDays = isCurrentPolicy && hasAttendanceRecords
+    ? Math.floor(attendanceDays)
+    : line.workDays;
+  const basePaidDays = isCurrentPolicy && hasAttendanceRecords
+    ? attendanceDays
+    : line.workDays;
   const extraDays = Math.max(0, attendanceDays - daysPerMonth);
-  // inputs generatePayroll uses. Without a salary record the stored overtime
-  // Overtime pay uses the salary applicable at the period end — the same
-  // inputs generatePayroll uses. Without a salary record the stored overtime
-  // pay is kept as-is rather than zeroed.
+
   const salary = await getEmployeeSalaryAtDate(employeeId, periodEnd);
+  let baseSalaryMinor = line.baseSalaryMinor;
   let overtimePayMinor = line.overtimePayMinor;
   let extraDaysPayMinor = line.extraDaysPayMinor;
   if (salary) {
+    // Legacy 28/30-day payrolls retain their original base pay. The weighted
+    // attendance rule applies only to new 31-day policy runs.
+    if (isCurrentPolicy) {
+      baseSalaryMinor = Math.round(salary.amountMinor * basePaidDays / daysPerMonth);
+    }
     const { rate, paidDailyHours } = await employeePayrollParams(employeeId);
     const hourlyMinor = Math.round(salary.amountMinor / daysPerMonth / paidDailyHours);
     overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
-    // Extra-day pay is auto-suggested at the plain daily rate. If the stored
-    // value matches the suggestion for the previously known attendance, it was
-    // never manually overridden — refresh the suggestion. An HR-edited amount
-    // (different from the old suggestion) survives the recomputation.
+    // Refresh only an untouched auto-suggestion; an HR-edited amount survives.
     const suggestedForOld = Math.round(
       salary.amountMinor / daysPerMonth * Math.max(0, line.attendanceDays - daysPerMonth)
     );
     if (extraDaysPayMinor === suggestedForOld) {
-      extraDaysPayMinor = Math.round(
-        salary.amountMinor / daysPerMonth * extraDays
-      );
+      extraDaysPayMinor = Math.round(salary.amountMinor / daysPerMonth * extraDays);
     }
   }
 
   const grossPayMinor =
-    line.baseSalaryMinor +
+    baseSalaryMinor +
     overtimePayMinor +
     extraDaysPayMinor +
     line.allowancesMinor +
@@ -2075,7 +2071,16 @@ async function computeAttendanceFigures(
     line.adjustmentsEarnedMinor -
     line.adjustmentsDeductedMinor;
 
-  return { attendanceDays, overtimeHours, overtimePayMinor, extraDays, extraDaysPayMinor, grossPayMinor };
+  return {
+    attendanceDays,
+    workDays,
+    baseSalaryMinor,
+    overtimeHours,
+    overtimePayMinor,
+    extraDays,
+    extraDaysPayMinor,
+    grossPayMinor,
+  };
 }
 
 /**
@@ -2116,10 +2121,12 @@ export async function refreshPayrollAttendance(
     payroll.employeeId,
     payroll.periodStart,
     payroll.periodEnd,
-    payroll.daysPerMonth || 30,
+    payroll.daysPerMonth || 31,
     { ...line, ...adj }
   );
   const changed =
+    att.baseSalaryMinor !== line.baseSalaryMinor ||
+    att.workDays !== line.workDays ||
     att.attendanceDays !== line.attendanceDays ||
     att.overtimeHours !== line.overtimeHours ||
     att.overtimePayMinor !== line.overtimePayMinor ||
@@ -2303,7 +2310,7 @@ export async function recalculatePayroll(
     payroll.employeeId,
     payroll.periodStart,
     payroll.periodEnd,
-    payroll.daysPerMonth || 30,
+    payroll.daysPerMonth || 31,
     { ...line, ...adj }
   );
 
@@ -2355,6 +2362,8 @@ export async function recalculatePayroll(
           update: {
             where: { id: line.id },
             data: {
+              baseSalaryMinor: att.baseSalaryMinor,
+              workDays: att.workDays,
               attendanceDays: att.attendanceDays,
               extraDays: att.extraDays,
               extraDaysPayMinor: att.extraDaysPayMinor,
@@ -2698,7 +2707,6 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
         where: {
           employeeId,
           date: { gte: hireDateObj, lte: endDate },
-          status: { in: ["PRESENT", "HALF_DAY"] },
           approvalStatus: "APPROVED",
         },
         select: { status: true, overtimeHours: true },
@@ -2727,6 +2735,7 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
         where: {
           employeeId,
           date: { gte: hireDateObj, lte: endDate },
+          status: { in: ["PRESENT", "HALF_DAY", "SICK", "HOLIDAY", "OFF_DAY"] },
           approvalStatus: "APPROVED",
         },
         _sum: { overtimeHours: true },
@@ -2752,13 +2761,7 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
 
   let daysWorked = 0;
   if (attendanceRecords.length > 0) {
-    let present = 0;
-    let half = 0;
-    for (const r of attendanceRecords) {
-      if (r.status === "PRESENT") present++;
-      else if (r.status === "HALF_DAY") half++;
-    }
-    daysWorked = present + half * 0.5;
+    daysWorked = calculatePaidAttendanceDays(attendanceRecords);
   } else {
     // Fallback: elapsed calendar days since hire.
     daysWorked = Math.max(
@@ -2768,9 +2771,9 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
   }
 
   const totalOvertimeHours = otAgg._sum.overtimeHours ?? 0;
-  // Month base for the daily-salary estimate: the employee's most recent
-  // payroll defines it (28 or 30); legacy payrolls default to 30.
-  const daysPerMonth = payrollLines[0]?.payroll.daysPerMonth || 30;
+  // Month base for the daily-salary estimate: historical payrolls retain
+  // their stored divisor; new payrolls use the fixed 31-day policy.
+  const daysPerMonth = payrollLines[0]?.payroll.daysPerMonth || 31;
   const dailySalary = (employee.salary ?? 0) / daysPerMonth;
   const workHours =
     employee.workHoursPerDay && employee.workHoursPerDay > 0

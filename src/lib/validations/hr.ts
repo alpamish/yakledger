@@ -70,10 +70,8 @@ export const payrollGenerateSchema = z.object({
   deductionsMinor: z.number().int().min(0).optional(),
   walletId: z.string().optional(),
   deductExpenses: z.boolean().optional(),
-  workDays: z.number().int().min(1).max(31).optional(),
-  // Month base for salary proration: 28 or 30 days (default 30). Stored on
-  // each generated payroll so edits/recalculations reuse the same divisor.
-  daysPerMonth: z.union([z.literal(28), z.literal(30)]).optional(),
+  // Construction payroll uses a fixed 31-day salary divisor.
+  daysPerMonth: z.literal(31).optional(),
   type: z.enum(PAYROLL_TYPES).optional(),
 });
 

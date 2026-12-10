@@ -21,7 +21,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::inventory::{
     insert_move, inventory_role_for_item, item_by_id, round_minor, NewStockMove,
 };
@@ -368,10 +368,11 @@ async fn header_dimensions(
     project_id: Option<Uuid>,
     cost_center_id: Option<Uuid>,
 ) -> AppResult<(Option<Uuid>, Option<Uuid>)> {
+    validate_project_dimensions_in_company(conn, company_id, project_id, cost_center_id).await?;
     if project_id.is_none() && cost_center_id.is_none() {
-        Ok((None, Some(
-            crate::routes::wallets::default_cost_center(&mut *conn, company_id).await?,
-        )))
+        let default_cost_center = crate::routes::wallets::default_cost_center(&mut *conn, company_id).await?;
+        validate_project_dimensions_in_company(conn, company_id, None, Some(default_cost_center)).await?;
+        Ok((None, Some(default_cost_center)))
     } else {
         Ok((project_id, cost_center_id))
     }
@@ -417,6 +418,8 @@ pub async fn list_suppliers(
     Query(query): Query<SupplierQuery>,
 ) -> AppResult<Json<Vec<Supplier>>> {
     require(&user.0, "suppliers:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let rows = sqlx::query_as::<_, Supplier>(&format!(
         "SELECT {SUPPLIER_COLUMNS} FROM procurement.supplier \
@@ -436,7 +439,9 @@ pub async fn create_supplier(
     user: CurrentUser,
     Json(payload): Json<CreateSupplier>,
 ) -> AppResult<(StatusCode, Json<Supplier>)> {
-    require(&user.0, "suppliers:manage")?;
+    require(&user.0, "suppliers:create")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.name.trim().is_empty() {
         return Err(AppError::Validation("name is required".to_string()));
     }
@@ -477,6 +482,8 @@ pub async fn get_supplier(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Supplier>> {
     require(&user.0, "suppliers:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(supplier_by_id(&mut conn, user.0.company_id, id).await?))
 }
@@ -487,7 +494,9 @@ pub async fn update_supplier(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateSupplier>,
 ) -> AppResult<Json<Supplier>> {
-    require(&user.0, "suppliers:manage")?;
+    require(&user.0, "suppliers:edit")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let status = payload.status.map(|s| s.to_ascii_uppercase());
     if let Some(status) = status.as_deref() {
         if !matches!(status, "ACTIVE" | "INACTIVE" | "BLOCKED") {
@@ -564,6 +573,8 @@ pub async fn list_purchase_orders(
     Query(query): Query<PoQuery>,
 ) -> AppResult<Json<Vec<PurchaseOrder>>> {
     require(&user.0, "procurement:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let rows = sqlx::query_as::<_, PurchaseOrder>(&format!(
         "SELECT {PO_COLUMNS} FROM procurement.purchase_order \
@@ -590,7 +601,9 @@ pub async fn create_purchase_order(
     user: CurrentUser,
     Json(payload): Json<CreatePurchaseOrder>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:purchaseOrders:create")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.lines.is_empty() {
         return Err(AppError::Validation("a purchase order needs at least one line".to_string()));
     }
@@ -605,6 +618,7 @@ pub async fn create_purchase_order(
         .unwrap_or(Currency::AFN);
 
     let mut tx = state.pool.begin().await?;
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, payload.project_id, payload.cost_center_id).await?;
     let supplier = supplier_by_id(&mut tx, user.0.company_id, payload.supplier_id).await?;
     if supplier.status != "ACTIVE" {
         return Err(AppError::Conflict(format!(
@@ -701,6 +715,8 @@ pub async fn get_purchase_order(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "procurement:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let po = po_by_id(&mut conn, user.0.company_id, id).await?;
     let lines = po_lines(&mut conn, user.0.company_id, id).await?;
@@ -712,7 +728,9 @@ pub async fn approve_purchase_order(
     user: CurrentUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<PurchaseOrder>> {
-    require(&user.0, "procurement.approve")?;
+    require(&user.0, "procurement:approve")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut tx = state.pool.begin().await?;
     let po = sqlx::query_as::<_, PurchaseOrder>(&format!(
         "SELECT {PO_COLUMNS} FROM procurement.purchase_order \
@@ -779,6 +797,8 @@ pub async fn list_goods_receipts(
     Query(query): Query<GrnQuery>,
 ) -> AppResult<Json<Vec<GoodsReceipt>>> {
     require(&user.0, "procurement:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let rows = sqlx::query_as::<_, GoodsReceipt>(&format!(
         "SELECT {GRN_COLUMNS} FROM procurement.goods_receipt \
@@ -803,7 +823,9 @@ pub async fn create_goods_receipt(
     user: CurrentUser,
     Json(payload): Json<CreateGoodsReceipt>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:goodsReceipts:create")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.lines.is_empty() {
         return Err(AppError::Validation("a goods receipt needs at least one line".to_string()));
     }
@@ -889,6 +911,7 @@ pub async fn create_goods_receipt(
         }
         let project_id = input.project_id.or(po.project_id);
         let cost_center_id = input.cost_center_id.or(po.cost_center_id);
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
         prepared.push(PreparedLine {
             po_line_id: line.id,
             item_id,
@@ -1049,6 +1072,8 @@ pub async fn get_goods_receipt(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "procurement:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let grn = grn_by_id(&mut conn, user.0.company_id, id).await?;
     let lines = grn_lines(&mut conn, user.0.company_id, id).await?;
@@ -1061,7 +1086,9 @@ pub async fn reverse_goods_receipt(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:goodsReceipts:reverse")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
 
@@ -1185,6 +1212,8 @@ pub async fn list_supplier_invoices(
     Query(query): Query<InvoiceQuery>,
 ) -> AppResult<Json<Vec<SupplierInvoice>>> {
     require(&user.0, "procurement:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let rows = sqlx::query_as::<_, SupplierInvoice>(&format!(
         "SELECT {INVOICE_COLUMNS} FROM procurement.supplier_invoice \
@@ -1209,7 +1238,9 @@ pub async fn create_supplier_invoice(
     user: CurrentUser,
     Json(payload): Json<CreateSupplierInvoice>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:invoices:create")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.lines.is_empty() {
         return Err(AppError::Validation("a supplier invoice needs at least one line".to_string()));
     }
@@ -1384,6 +1415,8 @@ pub async fn get_supplier_invoice(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "procurement:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let invoice = invoice_by_id(&mut conn, user.0.company_id, id).await?;
     let lines = invoice_lines(&mut conn, user.0.company_id, id).await?;
@@ -1401,7 +1434,9 @@ pub async fn post_supplier_invoice(
     Path(id): Path<Uuid>,
     Json(payload): Json<PostSupplierInvoice>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:invoices:post")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let posting_date = payload.posting_date.unwrap_or_else(|| Utc::now().date_naive());
 
     let mut tx = state.pool.begin().await?;
@@ -1513,7 +1548,9 @@ pub async fn reverse_supplier_invoice(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "procurement:manage")?;
+    require(&user.0, "procurement:invoices:reverse")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
 

@@ -24,7 +24,7 @@ async function request<T>(
   });
 
   if (response.status === 401) {
-    if (typeof window !== "undefined") {
+    if (token && typeof window !== "undefined") {
       window.location.href = "/";
     }
     throw new ApiError("Unauthorized", 401);
@@ -102,9 +102,8 @@ export interface PayrollGenerateBody {
   deductionsMinor?: number;
   walletId?: string;
   deductExpenses?: boolean;
-  workDays?: number;
-  /** Month base for salary proration: 28 or 30 days (default 30). */
-  daysPerMonth?: 28 | 30;
+  /** New payrolls use the fixed 31-day salary divisor. */
+  daysPerMonth?: 31;
   type?: "STANDARD" | "FINAL_SETTLEMENT";
 }
 

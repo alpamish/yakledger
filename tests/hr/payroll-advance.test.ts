@@ -97,11 +97,11 @@ describe("Payroll advance / debt allocation", () => {
 
     // Gross 25,000; carried-in debt from 30,000 advance = 30,000.
     // Applied 25,000 of it => net payable -5,000, remaining debt 5,000.
-    expect(juneLine.grossPayMinor).toBe(toMinor(25000));
+    expect(juneLine.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
     expect(juneLine.previousDebtMinor).toBe(toMinor(30000));
-    expect(juneLine.amountAlreadyReceivedMinor).toBe(toMinor(25000));
-    expect(juneLine.netPayableMinor).toBe(-toMinor(5000));
-    expect(juneLine.remainingEmployeeDebtMinor).toBe(toMinor(5000));
+    expect(juneLine.amountAlreadyReceivedMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
+    expect(juneLine.netPayableMinor).toBe(Math.round(toMinor(25000) * 30 / 31) - toMinor(30000));
+    expect(juneLine.remainingEmployeeDebtMinor).toBe(toMinor(30000) - Math.round(toMinor(25000) * 30 / 31));
 
     const approved = await approvePayroll(june.id, user.id);
     const aLine = approved.lines[0];
@@ -109,15 +109,15 @@ describe("Payroll advance / debt allocation", () => {
     // Negative net payable => nothing paid out
     expect(aLine.paymentStatus).toBe("UNPAID");
 
-    // Wallet: +30,000 advance - 25,000 earned = +5,000 owed by employee
-    expect(Math.round((await walletBalance(emp.id)) * 100)).toBe(toMinor(5000));
+    // Wallet: the June partial-month debt is cleared by the July salary.
+    expect(Math.round((await walletBalance(emp.id)) * 100)).toBe(toMinor(30000) - Math.round(toMinor(25000) * 30 / 31));
 
     // Advance allocated to June (FIFO): 25,000 of the 30,000 advance
     const alloc = await db.payrollAdvanceAllocation.aggregate({
       _sum: { amountMinor: true },
       where: { payrollId: june.id },
     });
-    expect(alloc._sum.amountMinor).toBe(toMinor(25000));
+    expect(alloc._sum.amountMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
   });
 
   it("next month automatically recovers the previous debt", async () => {
@@ -131,7 +131,7 @@ describe("Payroll advance / debt allocation", () => {
     });
     await approvePayroll(june.id, user.id);
 
-    // July salary still 25,000, previous debt 5,000 => net payable 20,000
+    // July has 31 paid days; it first clears the carried June debt.
     const { payroll: july } = await generatePayroll({
       employeeId: emp.id,
       periodStart: new Date("2026-07-01"),
@@ -140,9 +140,9 @@ describe("Payroll advance / debt allocation", () => {
     });
     const julyLine = july.lines[0];
     expect(julyLine.grossPayMinor).toBe(toMinor(25000));
-    expect(julyLine.previousDebtMinor).toBe(toMinor(5000));
-    expect(julyLine.amountAlreadyReceivedMinor).toBe(toMinor(5000));
-    expect(julyLine.netPayableMinor).toBe(toMinor(20000));
+    expect(julyLine.previousDebtMinor).toBe(toMinor(30000) - Math.round(toMinor(25000) * 30 / 31));
+    expect(julyLine.amountAlreadyReceivedMinor).toBe(toMinor(30000) - Math.round(toMinor(25000) * 30 / 31));
+    expect(julyLine.netPayableMinor).toBe(toMinor(25000) - (toMinor(30000) - Math.round(toMinor(25000) * 30 / 31)));
 
     // Approval alone does not move money — payment is a separate action.
     const approvedJuly = await approvePayroll(july.id, user.id);
@@ -207,17 +207,19 @@ describe("Payroll advance / debt allocation", () => {
     const approved = await approvePayroll(june.id, user.id);
     expect(approved.status).toBe("APPROVED");
 
-    // Debt 35,000, gross 25,000 => 25,000 to allocate, largest advance first.
+    // Debt 35,000, June gross is 30/31 of monthly salary; allocate that
+    // prorated amount against the largest advances first.
     const allocs = await db.payrollAdvanceAllocation.findMany({
       where: { payrollId: june.id },
     });
     const byAdvance = Object.fromEntries(
       allocs.map((a) => [a.cashTransactionId, a.amountMinor])
     );
+    const juneGross = Math.round(toMinor(25000) * 30 / 31);
     expect(byAdvance[largest.id]).toBe(toMinor(20000));
-    expect(byAdvance[mid.id]).toBe(toMinor(5000));
+    expect(byAdvance[mid.id]).toBe(juneGross - toMinor(20000));
     expect(byAdvance[olderSmall.id]).toBeUndefined();
-    expect(allocs.reduce((s, a) => s + a.amountMinor, 0)).toBe(toMinor(25000));
+    expect(allocs.reduce((s, a) => s + a.amountMinor, 0)).toBe(juneGross);
 
     // July: remaining debt 10,000 drains the two advances that still have an
     // outstanding balance (mid 5,000 left + oldest 5,000); the fully consumed
@@ -228,7 +230,7 @@ describe("Payroll advance / debt allocation", () => {
       periodEnd: new Date("2026-07-31"),
       createdById: user.id,
     });
-    expect(july.lines[0].previousDebtMinor).toBe(toMinor(10000));
+    expect(july.lines[0].previousDebtMinor).toBe(toMinor(35000) - juneGross);
     await approvePayroll(july.id, user.id);
 
     const julyByAdvance = Object.fromEntries(
@@ -238,7 +240,7 @@ describe("Payroll advance / debt allocation", () => {
         })
       ).map((a) => [a.cashTransactionId, a.amountMinor])
     );
-    expect(julyByAdvance[mid.id]).toBe(toMinor(5000));
+    expect(julyByAdvance[mid.id]).toBe(toMinor(10000) - (juneGross - toMinor(20000)));
     expect(julyByAdvance[olderSmall.id]).toBe(toMinor(5000));
     expect(julyByAdvance[largest.id]).toBeUndefined();
   });
@@ -294,6 +296,19 @@ describe("Attendance schedule & overtime", () => {
   });
 
   it("uses paid daily hours (schedule) for payroll overtime rate", async () => {
+    for (let day = 1; day <= 30; day++) {
+      if (day === 15) continue;
+      await db.attendance.create({
+        data: {
+          employeeId: emp.id,
+          date: new Date(`2026-06-${String(day).padStart(2, "0")}`),
+          status: "PRESENT",
+          approvalStatus: "APPROVED",
+          createdBy: user.id,
+        },
+      });
+    }
+
     await db.attendance.create({
       data: {
         employeeId: emp.id,
@@ -315,10 +330,10 @@ describe("Attendance schedule & overtime", () => {
       createdById: user.id,
     });
     const line = payroll.lines[0];
-    // hourly = round(2,500,000 / 30 / 10) = 8333; ot pay = round(8333 * 1.25 * 2.5) = 26042
+    // hourly = round(2,500,000 / 31 / 10) = 8065; ot pay = round(8065 * 1.25 * 2.5) = 25203
     expect(line.overtimeHours).toBe(2.5);
-    expect(line.overtimePayMinor).toBe(26041);
-    expect(line.grossPayMinor).toBe(toMinor(25000) + 26041);
+    expect(line.overtimePayMinor).toBe(25203);
+    expect(line.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31) + 25203);
   });
 });
 
@@ -375,7 +390,7 @@ describe("Payroll correction (revert)", () => {
     });
     expect(reversals).toHaveLength(1);
     expect(reversals[0].reversalOfId).toBeTruthy();
-    expect(reversals[0].amountMinor).toBe(toMinor(25000));
+    expect(reversals[0].amountMinor).toBe(Math.round(toMinor(25000) * 30 / 31));
 
     const { payroll: regen } = await generatePayroll({
       employeeId: emp.id,

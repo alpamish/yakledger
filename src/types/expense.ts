@@ -48,6 +48,7 @@ export const MODULES = [
   "dashboard", "projectCost", "expenses", "employees", "contractors",
   "timesheets", "fuelUsage", "machinery", "assets", "inventory",
   "cashAdvance", "wallets", "reports", "settings", "users",
+  "accounting", "company", "procurement", "suppliers", "contracts", "projects", "content",
 ] as const;
 export type Module = (typeof MODULES)[number];
 
@@ -320,7 +321,8 @@ export interface ApiResponse<T> {
 
 export interface AuthResponse {
   user: User;
-  token: string;
+  /** Present only when the Rust identity has an explicit legacy-user mapping. */
+  token?: string;
 }
 
 export interface AuditLog {

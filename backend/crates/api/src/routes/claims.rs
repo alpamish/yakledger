@@ -16,7 +16,7 @@ use yl_core::{percent_of_minor, Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::contractors::{compliance_blockers, fetch_contractor};
 use crate::routes::journals::ReverseJournal;
 
@@ -138,6 +138,41 @@ pub struct ReleaseRetention {
     pub release_date: Option<NaiveDate>,
     pub amount_minor: i64,
     pub reason: Option<String>,
+    pub idempotency_key: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct AdvanceRow {
+    id: Uuid,
+    amount_minor: i64,
+    recovered_minor: i64,
+}
+
+/// Fetch only advances belonging to the claim's own project. Contractor
+/// advances are project dimensions, not a cross-project contractor balance.
+async fn open_advances_for_claim(
+    conn: &mut sqlx::PgConnection,
+    company_id: Uuid,
+    contractor_id: Uuid,
+    project_id: Uuid,
+) -> AppResult<Vec<AdvanceRow>> {
+    Ok(sqlx::query_as::<_, AdvanceRow>(
+        r#"
+        SELECT id, amount_minor, recovered_minor
+        FROM contractors.contractor_advance
+        WHERE company_id = $1
+          AND contractor_id = $2
+          AND project_id = $3
+          AND status IN ('OPEN','PARTIALLY_RECOVERED')
+        ORDER BY advance_date ASC, id ASC
+        FOR UPDATE
+        "#,
+    )
+    .bind(company_id)
+    .bind(contractor_id)
+    .bind(project_id)
+    .fetch_all(&mut *conn)
+    .await?)
 }
 
 async fn claim_by_id(
@@ -214,7 +249,7 @@ pub async fn create_claim(
     user: CurrentUser,
     Json(payload): Json<CreateClaim>,
 ) -> AppResult<(StatusCode, Json<Claim>)> {
-    require(&user.0, "contractors.claim.create")?;
+    require(&user.0, "contractors:claims:create")?;
 
     if payload.period_end < payload.period_start {
         return Err(AppError::Validation("period_end must be >= period_start".into()));
@@ -224,15 +259,23 @@ pub async fn create_claim(
     }
 
     let mut tx = state.pool.begin().await?;
+    require_project_dimensions(&mut tx, &user.0, Some(payload.project_id), payload.cost_center_id).await?;
+    for line in &payload.lines {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(payload.project_id), line.cost_center_id).await?;
+    }
+    for deduction in &payload.deductions {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, Some(payload.project_id), deduction.cost_center_id).await?;
+    }
 
     #[derive(sqlx::FromRow)]
     struct ContractRow {
         contractor_id: Uuid,
+        project_id: Uuid,
         retention_percent: rust_decimal::Decimal,
     }
 
     let contract = sqlx::query_as::<_, ContractRow>(
-        "SELECT contractor_id, retention_percent FROM contractors.contract WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT contractor_id, project_id, retention_percent FROM contractors.contract WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(user.0.company_id)
     .bind(payload.contract_id)
@@ -240,6 +283,9 @@ pub async fn create_claim(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("contract {}", payload.contract_id)))?;
 
+    if contract.project_id != payload.project_id {
+        return Err(AppError::Validation("claim project must match its contract project".into()));
+    }
     let contractor_id = contract.contractor_id;
     let _contractor = fetch_contractor(&mut tx, user.0.company_id, contractor_id).await?;
 
@@ -257,10 +303,21 @@ pub async fn create_claim(
         }
     };
 
+    let gross_minor = payload.gross_from_lines()?;
     let retention_percent = payload.retention_percent.unwrap_or(contract.retention_percent);
-    let retention_minor = payload
-        .retention_minor
-        .unwrap_or_else(|| percent_of_minor(payload.gross_from_lines(), retention_percent).unwrap_or(0));
+    if retention_percent < rust_decimal::Decimal::ZERO
+        || retention_percent > rust_decimal::Decimal::ONE_HUNDRED
+    {
+        return Err(AppError::Validation("retention_percent must be between 0 and 100".into()));
+    }
+    let retention_minor = match payload.retention_minor {
+        Some(value) => value,
+        None => percent_of_minor(gross_minor, retention_percent)
+            .map_err(|error| AppError::Validation(format!("retention calculation failed: {error}")))?,
+    };
+    if retention_minor < 0 || retention_minor > gross_minor {
+        return Err(AppError::Validation("retention_minor must be between zero and claim gross".into()));
+    }
 
     let claim = sqlx::query_as::<_, Claim>(
         r#"
@@ -281,7 +338,7 @@ pub async fn create_claim(
     .bind(payload.cost_center_id)
     .bind(payload.period_start)
     .bind(payload.period_end)
-    .bind(payload.gross_from_lines())
+    .bind(gross_minor)
     .bind(retention_percent)
     .bind(retention_minor)
     .bind(user.0.user_id)
@@ -339,17 +396,26 @@ pub async fn list_claims(
     user: CurrentUser,
     Query(query): Query<ClaimQuery>,
 ) -> AppResult<Json<Vec<Claim>>> {
-    require(&user.0, "contractors.claim.view")?;
+    require(&user.0, "contractors:claims:view")?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, Claim>(
         r#"
         SELECT * FROM contractors.claim
         WHERE company_id = $1
+          AND EXISTS (
+                SELECT 1 FROM projects.project p
+                WHERE p.company_id = contractors.claim.company_id AND p.id = contractors.claim.project_id
+          )
+          AND (cost_center_id IS NULL OR EXISTS (
+                SELECT 1 FROM projects.cost_center cc
+                WHERE cc.company_id = contractors.claim.company_id AND cc.id = contractors.claim.cost_center_id
+          ))
           AND ($2::text IS NULL OR status = $3)
           AND ($4::uuid IS NULL OR contractor_id = $5)
           AND ($6::uuid IS NULL OR project_id = $7)
           AND ($8::date IS NULL OR period_end >= $9)
           AND ($10::date IS NULL OR period_start <= $11)
+          AND ($13::boolean OR project_id = ANY($14))
         ORDER BY period_end DESC, claim_no DESC LIMIT $12
         "#,
     )
@@ -365,6 +431,8 @@ pub async fn list_claims(
     .bind(query.to)
     .bind(query.to)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -375,11 +443,18 @@ pub async fn get_claim(
     user: CurrentUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "contractors.claim.view")?;
+    require(&user.0, "contractors:claims:view")?;
     let mut conn = state.pool.acquire().await?;
     let claim = claim_by_id(&mut conn, user.0.company_id, id).await?;
+    require_project_dimensions(&mut conn, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let lines = claim_lines(&mut conn, id).await?;
     let deductions = claim_deductions(&mut conn, id).await?;
+    for line in &lines {
+        validate_project_dimensions_in_company(&mut conn, user.0.company_id, Some(claim.project_id), line.cost_center_id).await?;
+    }
+    for deduction in &deductions {
+        validate_project_dimensions_in_company(&mut conn, user.0.company_id, Some(claim.project_id), deduction.cost_center_id).await?;
+    }
     Ok(Json(serde_json::json!({
         "claim": claim,
         "lines": lines,
@@ -393,7 +468,7 @@ pub async fn submit_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ClaimAction>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.submit")?;
+    require(&user.0, "contractors:claims:approve")?;
     claim_action(&state, user, id, "SUBMITTED", payload.action_date, payload.reason).await
 }
 
@@ -403,7 +478,7 @@ pub async fn verify_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ClaimAction>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.verify")?;
+    require(&user.0, "contractors:claims:approve")?;
     claim_action(&state, user, id, "VERIFIED", payload.action_date, payload.reason).await
 }
 
@@ -413,7 +488,7 @@ pub async fn finance_review_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ClaimAction>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.finance_review")?;
+    require(&user.0, "contractors:claims:approve")?;
     claim_action(&state, user, id, "FINANCE_REVIEW", payload.action_date, payload.reason).await
 }
 
@@ -429,6 +504,7 @@ async fn claim_action(
     let mut tx = state.pool.begin().await?;
 
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let allowed = match claim.status.as_str() {
         "DRAFT" => target_status == "SUBMITTED",
         "SUBMITTED" => target_status == "VERIFIED",
@@ -474,7 +550,7 @@ pub async fn post_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ClaimAction>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.post")?;
+    require(&user.0, "contractors:claims:approve")?;
 
     let date = payload.action_date.unwrap_or_else(|| Utc::now().date_naive());
     let currency = Currency::AFN;
@@ -483,6 +559,7 @@ pub async fn post_claim(
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     if claim.status != "FINANCE_REVIEW" {
         return Err(AppError::Conflict(format!(
             "claim {} must be in FINANCE_REVIEW before posting (current {})",
@@ -505,63 +582,94 @@ pub async fn post_claim(
         )));
     }
 
+
+    // Load the persisted claim detail inside the posting transaction and
+    // revalidate every line dimension; never trust a prior read or payload.
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
-
-    let gross: i64 = lines.iter().map(|l| l.amount_minor).sum();
-    let deductions_total: i64 = deductions.iter().map(|d| d.amount_minor).sum();
-    let retention = claim.retention_minor;
-
-    // Advance recovery: FIFO against open advances for this contractor.
-    #[derive(sqlx::FromRow)]
-    struct AdvanceRow {
-        id: Uuid,
-        amount_minor: i64,
-        recovered_minor: i64,
+    for line in &lines {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            line.cost_center_id,
+        )
+        .await?;
+    }
+    for deduction in &deductions {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            deduction.cost_center_id,
+        )
+        .await?;
     }
 
+    let gross = checked_sum_minor(lines.iter().map(|line| line.amount_minor), "claim gross")?;
+    let deductions_total = checked_sum_minor(
+        deductions.iter().map(|line| line.amount_minor),
+        "claim deductions",
+    )?;
+    let retention = claim.retention_minor;
+    if retention < 0 || retention > gross {
+        return Err(AppError::Validation("claim retention is outside the gross amount".into()));
+    }
+
+    // Advance recovery: FIFO within this claim's project only. The query locks
+    // all eligible advance rows in FIFO order before calculating outstanding
+    // amounts, serializing different claims that share the same advances.
     #[derive(sqlx::FromRow)]
     struct ContractRow2 {
         advance_recovery_percent: rust_decimal::Decimal,
     }
 
     let contract2 = sqlx::query_as::<_, ContractRow2>(
-        "SELECT advance_recovery_percent FROM contractors.contract WHERE id = $1",
+        "SELECT advance_recovery_percent FROM contractors.contract WHERE company_id = $1 AND id = $2",
     )
+    .bind(user.0.company_id)
     .bind(claim.contract_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("contract {}", claim.contract_id)))?;
-    let recovery_limit = percent_of_minor(gross, contract2.advance_recovery_percent).unwrap_or(0);
+    if contract2.advance_recovery_percent < rust_decimal::Decimal::ZERO
+        || contract2.advance_recovery_percent > rust_decimal::Decimal::ONE_HUNDRED
+    {
+        return Err(AppError::Validation("advance_recovery_percent must be between 0 and 100".into()));
+    }
+    let recovery_limit = percent_of_minor(gross, contract2.advance_recovery_percent)
+        .map_err(|error| AppError::Validation(format!("advance recovery calculation failed: {error}")))?;
 
-    // Recompute from advances actually open.
-    let mut open_recovery: i64 = 0;
-    let advances = sqlx::query_as::<_, AdvanceRow>(
-        r#"
-        SELECT id, amount_minor, recovered_minor FROM contractors.contractor_advance
-        WHERE company_id = $1 AND contractor_id = $2 AND status IN ('OPEN','PARTIALLY_RECOVERED')
-        ORDER BY advance_date ASC
-        "#,
+    let advances = open_advances_for_claim(
+        &mut tx,
+        user.0.company_id,
+        claim.contractor_id,
+        claim.project_id,
     )
-    .bind(user.0.company_id)
-    .bind(claim.contractor_id)
-    .fetch_all(&mut *tx)
     .await?;
+    let mut open_recovery: i64 = 0;
     let mut recoveries: Vec<(Uuid, i64)> = Vec::new();
     let mut remaining = recovery_limit;
-    for adv in advances {
-        let outstanding = adv.amount_minor - adv.recovered_minor;
-        if outstanding <= 0 {
+    for advance in advances {
+        let outstanding = advance
+            .amount_minor
+            .checked_sub(advance.recovered_minor)
+            .ok_or_else(|| AppError::Validation("advance outstanding balance overflow".into()))?;
+        if outstanding <= 0 || remaining <= 0 {
             continue;
         }
         let take = remaining.min(outstanding);
         if take > 0 {
-            recoveries.push((adv.id, take));
-            remaining -= take;
-            open_recovery += take;
+            recoveries.push((advance.id, take));
+            remaining = remaining
+                .checked_sub(take)
+                .ok_or_else(|| AppError::Validation("advance recovery allocation overflow".into()))?;
+            open_recovery = open_recovery
+                .checked_add(take)
+                .ok_or_else(|| AppError::Validation("advance recovery total overflow".into()))?;
         }
     }
-    let net = gross - retention - open_recovery - deductions_total;
+    let net = checked_claim_net(gross, retention, open_recovery, deductions_total)?;
 
     // Claim journal per design doc 6.3.
     let mut journal_lines: Vec<yl_domain::JournalLineCommand> = Vec::new();
@@ -654,14 +762,14 @@ pub async fn post_claim(
 
     let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
 
-    // Record recoveries against advances.
+    // Record each recovery and apply it only if the locked advance still has
+    // enough outstanding balance. Any mismatch aborts the entire posting tx.
     for (advance_id, amount) in &recoveries {
         sqlx::query(
             r#"
             INSERT INTO contractors.claim_advance_recovery
                 (company_id, claim_id, advance_id, amount_minor)
             VALUES ($1, $2, $3, $4)
-            ON CONFLICT (claim_id, advance_id) DO NOTHING
             "#,
         )
         .bind(user.0.company_id)
@@ -670,21 +778,35 @@ pub async fn post_claim(
         .bind(amount)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
+
+        let updated = sqlx::query(
             r#"
             UPDATE contractors.contractor_advance
             SET recovered_minor = recovered_minor + $1,
                 status = CASE
-                    WHEN recovered_minor + $1 >= amount_minor THEN 'RECOVERED'
+                    WHEN recovered_minor + $1 = amount_minor THEN 'RECOVERED'
                     ELSE 'PARTIALLY_RECOVERED'
-                END
+                END,
+                version = version + 1
             WHERE id = $2
+              AND company_id = $3
+              AND project_id = $4
+              AND status IN ('OPEN','PARTIALLY_RECOVERED')
+              AND amount_minor >= $1
+              AND recovered_minor <= amount_minor - $1
             "#,
         )
         .bind(amount)
         .bind(advance_id)
+        .bind(user.0.company_id)
+        .bind(claim.project_id)
         .execute(&mut *tx)
         .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AppError::Conflict(
+                "contractor advance balance changed during claim recovery; retry posting".into(),
+            ));
+        }
     }
 
     let claim = sqlx::query_as::<_, Claim>(
@@ -720,34 +842,101 @@ pub async fn release_retention(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReleaseRetention>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.post")?;
+    require(&user.0, "contractors:claims:approve")?;
 
-    let date = payload.release_date.unwrap_or_else(|| Utc::now().date_naive());
-    let currency = Currency::AFN;
-    let amount = MoneyMinor(payload.amount_minor);
-
-    if amount.is_zero() || amount.0 < 0 {
+    let idempotency_key = payload.idempotency_key.trim();
+    if idempotency_key.is_empty() || idempotency_key.len() > 128 {
+        return Err(AppError::Validation(
+            "idempotency_key must contain between 1 and 128 characters".into(),
+        ));
+    }
+    if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
     }
 
+    let date = payload.release_date.unwrap_or_else(|| Utc::now().date_naive());
+    let amount = MoneyMinor(payload.amount_minor);
     let mut tx = state.pool.begin().await?;
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
+
+    #[derive(sqlx::FromRow)]
+    struct ExistingRelease {
+        amount_minor: i64,
+        release_date: NaiveDate,
+        reason: Option<String>,
+    }
+    if let Some(existing) = sqlx::query_as::<_, ExistingRelease>(
+        r#"
+        SELECT amount_minor, release_date, reason
+        FROM contractors.retention_release
+        WHERE company_id = $1 AND claim_id = $2 AND idempotency_key = $3
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .bind(idempotency_key)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        if existing.amount_minor != amount.0
+            || payload.release_date.is_some_and(|requested| requested != existing.release_date)
+            || payload.reason.as_ref().is_some_and(|reason| Some(reason.as_str()) != existing.reason.as_deref())
+        {
+            return Err(AppError::IdempotencyMismatch);
+        }
+        let current = claim_by_id(&mut tx, user.0.company_id, claim.id).await?;
+        tx.commit().await?;
+        return Ok(Json(current));
+    }
+
+    let lines = claim_lines(&mut tx, claim.id).await?;
+    let deductions = claim_deductions(&mut tx, claim.id).await?;
+    for line in &lines {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            line.cost_center_id,
+        )
+        .await?;
+    }
+    for deduction in &deductions {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            deduction.cost_center_id,
+        )
+        .await?;
+    }
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("claim must be posted before retention release".into()));
     }
-    let held = claim.retention_minor - claim.retention_released_minor;
+    let held = claim
+        .retention_minor
+        .checked_sub(claim.retention_released_minor)
+        .ok_or_else(|| AppError::Conflict("claim retention balance is inconsistent".into()))?;
+    if held < 0 {
+        return Err(AppError::Conflict("claim retention balance is negative".into()));
+    }
     if amount.0 > held {
         return Err(AppError::Validation("release amount exceeds retained amount".into()));
     }
 
     let contractor = fetch_contractor(&mut tx, user.0.company_id, claim.contractor_id).await?;
-
-    // Dr retention payable / Cr contractor payable (design doc 6.6 first form).
-    let ap_account = yl_accounting::accounts::resolve_role(&mut tx, user.0.company_id, AccountRole::AccountsPayableContractor).await?;
+    let ap_account = yl_accounting::accounts::resolve_role(
+        &mut tx,
+        user.0.company_id,
+        AccountRole::AccountsPayableContractor,
+    )
+    .await?;
     let dims = (Some(claim.project_id), claim.cost_center_id);
     let contractor_party = PartyRef::Contractor(contractor.id);
+    let release_id = Uuid::now_v7();
 
     let lines = vec![
         JournalLineCommand::credit(AccountRole::RetentionPayable, amount)
@@ -765,10 +954,11 @@ pub async fn release_retention(
         journal_type: JournalType::Retention,
         posting_date: date,
         source_type: "RETENTION_RELEASE".to_string(),
-        source_id: claim.id,
+        // Each partial release is a separate source document.
+        source_id: release_id,
         reversal_of_id: None,
         description: format!("Retention release for claim {}", claim.claim_no),
-        currency,
+        currency: Currency::AFN,
         lines,
     };
 
@@ -777,36 +967,43 @@ pub async fn release_retention(
     sqlx::query(
         r#"
         INSERT INTO contractors.retention_release
-            (company_id, claim_id, release_date, amount_minor, journal_id, created_by)
-        VALUES ($1, $2, $3, $4, $5, $6)
+            (id, company_id, claim_id, release_date, amount_minor, journal_id,
+             reason, idempotency_key, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
+    .bind(release_id)
     .bind(user.0.company_id)
     .bind(claim.id)
     .bind(date)
     .bind(amount.0)
     .bind(journal.entry.id)
+    .bind(&payload.reason)
+    .bind(idempotency_key)
     .bind(user.0.user_id)
     .execute(&mut *tx)
     .await?;
 
-    let claim = sqlx::query_as::<_, Claim>(
+    let updated = sqlx::query_as::<_, Claim>(
         r#"
         UPDATE contractors.claim
         SET retention_released_minor = retention_released_minor + $2,
             updated_at = now(), version = version + 1
         WHERE company_id = $1 AND id = $3
+          AND status = 'POSTED'
+          AND retention_released_minor <= retention_minor - $2
         RETURNING *
         "#,
     )
     .bind(user.0.company_id)
     .bind(amount.0)
     .bind(claim.id)
-    .fetch_one(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("claim retention balance changed during release".into()))?;
 
     tx.commit().await?;
-    Ok(Json(claim))
+    Ok(Json(updated))
 }
 
 pub async fn reverse_claim(
@@ -815,15 +1012,35 @@ pub async fn reverse_claim(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<Claim>> {
-    require(&user.0, "contractors.claim.reverse")?;
+    require(&user.0, "contractors:claims:reverse")?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
-
     let mut tx = state.pool.begin().await?;
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
+    let lines = claim_lines(&mut tx, claim.id).await?;
+    let deductions = claim_deductions(&mut tx, claim.id).await?;
+    for line in &lines {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            line.cost_center_id,
+        )
+        .await?;
+    }
+    for deduction in &deductions {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            Some(claim.project_id),
+            deduction.cost_center_id,
+        )
+        .await?;
+    }
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("only posted claims can be reversed".into()));
     }
@@ -831,10 +1048,72 @@ pub async fn reverse_claim(
         return Err(AppError::Conflict("claim has payments; reverse payments first".into()));
     }
 
+    // Reverse each retention release first. Reversing the original claim
+    // journal before its later release journals would leave retention payable
+    // and contractor payable out of sequence.
+    #[derive(sqlx::FromRow)]
+    struct RetentionReleaseToReverse {
+        id: Uuid,
+        amount_minor: i64,
+        journal_id: Option<Uuid>,
+    }
+    let releases = sqlx::query_as::<_, RetentionReleaseToReverse>(
+        r#"
+        SELECT id, amount_minor, journal_id
+        FROM contractors.retention_release
+        WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
+        ORDER BY release_date ASC, id ASC
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let released_total = checked_sum_minor(
+        releases.iter().map(|release| release.amount_minor),
+        "retention release total",
+    )?;
+    if released_total != claim.retention_released_minor {
+        return Err(AppError::Conflict(
+            "claim retention release records do not reconcile with the claim balance".into(),
+        ));
+    }
+    for release in releases {
+        let release_journal_id = release
+            .journal_id
+            .ok_or_else(|| AppError::Conflict("retention release has no journal".into()))?;
+        let reversal = yl_accounting::posting::reverse(
+            &mut tx,
+            user.0.company_id,
+            user.0.user_id,
+            release_journal_id,
+            reversal_date,
+            &reason,
+        )
+        .await?;
+        let updated = sqlx::query(
+            r#"
+            UPDATE contractors.retention_release
+            SET reversed_at = now(), reversal_journal_id = $1
+            WHERE company_id = $2 AND id = $3 AND reversed_at IS NULL
+            "#,
+        )
+        .bind(reversal.entry.id)
+        .bind(user.0.company_id)
+        .bind(release.id)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AppError::Conflict(
+                "retention release changed while the claim was being reversed".into(),
+            ));
+        }
+    }
+
     let journal_id = claim
         .journal_id
         .ok_or_else(|| AppError::Conflict("claim has no journal".into()))?;
-
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -845,43 +1124,74 @@ pub async fn reverse_claim(
     )
     .await?;
 
-    // Undo advance recoveries recorded against this claim.
+    // Restore advances and retain the recovery rows as an audit trail.
     #[derive(sqlx::FromRow)]
     struct RecoveryRow {
         advance_id: Uuid,
         amount_minor: i64,
     }
     let recoveries = sqlx::query_as::<_, RecoveryRow>(
-        "SELECT advance_id, amount_minor FROM contractors.claim_advance_recovery WHERE claim_id = $1",
+        r#"
+        SELECT advance_id, amount_minor
+        FROM contractors.claim_advance_recovery
+        WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
+        ORDER BY advance_id
+        FOR UPDATE
+        "#,
     )
+    .bind(user.0.company_id)
     .bind(claim.id)
     .fetch_all(&mut *tx)
     .await?;
-    for rec in recoveries {
-        let aid = rec.advance_id;
-        let amt = rec.amount_minor;
-        sqlx::query(
-            "UPDATE contractors.contractor_advance SET recovered_minor = GREATEST(0, recovered_minor - $1) WHERE id = $2",
+    for recovery in &recoveries {
+        let updated = sqlx::query(
+            r#"
+            UPDATE contractors.contractor_advance
+            SET recovered_minor = recovered_minor - $1,
+                status = CASE
+                    WHEN recovered_minor - $1 = 0 THEN 'OPEN'
+                    ELSE 'PARTIALLY_RECOVERED'
+                END,
+                version = version + 1
+            WHERE id = $2
+              AND company_id = $3
+              AND project_id = $4
+              AND recovered_minor >= $1
+            "#,
         )
-        .bind(amt)
-        .bind(aid)
+        .bind(recovery.amount_minor)
+        .bind(recovery.advance_id)
+        .bind(user.0.company_id)
+        .bind(claim.project_id)
         .execute(&mut *tx)
         .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AppError::Conflict(
+                "contractor advance recovery cannot be reconciled during claim reversal".into(),
+            ));
+        }
     }
     sqlx::query(
-        "DELETE FROM contractors.claim_advance_recovery WHERE claim_id = $1",
+        r#"
+        UPDATE contractors.claim_advance_recovery
+        SET reversed_at = now()
+        WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
+        "#,
     )
+    .bind(user.0.company_id)
     .bind(claim.id)
     .execute(&mut *tx)
     .await?;
 
-    let claim = sqlx::query_as::<_, Claim>(
+    let reversed_claim = sqlx::query_as::<_, Claim>(
         r#"
         UPDATE contractors.claim
-        SET status = 'REVERSED', gross_minor = 0, retention_minor = 0,
-            advance_recovery_minor = 0, deductions_minor = 0, net_minor = 0,
+        -- Preserve the original financial snapshot for audit/reporting. Only
+        -- the active released-retention balance returns to zero because its
+        -- release journals have just been reversed.
+        SET status = 'REVERSED', retention_released_minor = 0,
             updated_at = now(), version = version + 1
-        WHERE company_id = $1 AND id = $2
+        WHERE company_id = $1 AND id = $2 AND status = 'POSTED'
         RETURNING *
         "#,
     )
@@ -891,13 +1201,416 @@ pub async fn reverse_claim(
     .await?;
 
     tx.commit().await?;
-    Ok(Json(claim))
+    Ok(Json(reversed_claim))
 }
 
 impl CreateClaim {
-    fn gross_from_lines(&self) -> i64 {
-        self.lines.iter().map(|l| l.amount_minor).sum()
+    fn gross_from_lines(&self) -> AppResult<i64> {
+        checked_sum_minor(self.lines.iter().map(|line| line.amount_minor), "claim gross")
+    }
+}
+
+fn checked_sum_minor(
+    values: impl IntoIterator<Item = i64>,
+    label: &str,
+) -> AppResult<i64> {
+    values.into_iter().try_fold(0_i64, |total, value| {
+        total.checked_add(value).ok_or_else(|| {
+            AppError::Validation(format!("{label} exceeds the supported money range"))
+        })
+    })
+}
+
+fn checked_claim_net(
+    gross: i64,
+    retention: i64,
+    advance_recovery: i64,
+    deductions: i64,
+) -> AppResult<i64> {
+    let net = gross
+        .checked_sub(retention)
+        .and_then(|value| value.checked_sub(advance_recovery))
+        .and_then(|value| value.checked_sub(deductions))
+        .ok_or_else(|| AppError::Validation("claim net calculation overflow".into()))?;
+    if net < 0 {
+        return Err(AppError::Validation(
+            "retention, advance recovery, and deductions exceed claim gross".into(),
+        ));
+    }
+    Ok(net)
+}
+
+#[cfg(test)]
+mod project_scoped_advance_recovery_tests {
+    use super::open_advances_for_claim;
+    use chrono::NaiveDate;
+    use sqlx::postgres::PgPoolOptions;
+    use uuid::Uuid;
+
+    fn database_url() -> Option<String> {
+        std::env::var("YL_TEST_DATABASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| std::env::var("DATABASE_URL").ok().filter(|value| !value.trim().is_empty()))
+    }
+
+    #[tokio::test]
+    async fn claim_recovery_reads_only_open_advances_from_the_claim_project() {
+        let Some(url) = database_url() else {
+            if std::env::var("YL_TEST_DATABASE_REQUIRED")
+                .map(|value| value == "1")
+                .unwrap_or(false)
+            {
+                panic!("YL_TEST_DATABASE_REQUIRED is set but no test database URL is configured");
+            }
+            eprintln!("SKIP: no PostgreSQL test database configured");
+            return;
+        };
+
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&url)
+            .await
+            .expect("connect to isolated PostgreSQL test database");
+
+        let suffix = Uuid::now_v7().simple().to_string();
+        let company_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(format!("ADV-SCOPE-{suffix}"))
+        .bind("Claim advance project-scope test")
+        .fetch_one(&pool)
+        .await
+        .expect("insert test company");
+
+        let project_a: Uuid = sqlx::query_scalar(
+            "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Advance Project A', 'AFN') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-A-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert project A");
+
+        let project_b: Uuid = sqlx::query_scalar(
+            "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Advance Project B', 'AFN') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-B-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert project B");
+
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Advance Scope Contractor') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-CON-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test contractor");
+
+        let account_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO accounting.account
+                (company_id, code, name, root_type, account_type, normal_balance)
+            VALUES ($1, $2, 'Test Cash', 'ASSET', 'CASH', 'DEBIT')
+            RETURNING id
+            "#,
+        )
+        .bind(company_id)
+        .bind(format!("ADV-CASH-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test cash account");
+
+        async fn insert_advance(
+            pool: &sqlx::PgPool,
+            company_id: Uuid,
+            contractor_id: Uuid,
+            project_id: Uuid,
+            account_id: Uuid,
+            advance_no: &str,
+            advance_date: NaiveDate,
+            status: &str,
+        ) -> Uuid {
+            sqlx::query_scalar(
+                r#"
+                INSERT INTO contractors.contractor_advance
+                    (company_id, contractor_id, project_id, advance_no,
+                     advance_date, amount_minor, cash_account_id, status)
+                VALUES ($1, $2, $3, $4, $5, 1000, $6, $7)
+                RETURNING id
+                "#,
+            )
+            .bind(company_id)
+            .bind(contractor_id)
+            .bind(project_id)
+            .bind(advance_no)
+            .bind(advance_date)
+            .bind(account_id)
+            .bind(status)
+            .fetch_one(pool)
+            .await
+            .expect("insert test contractor advance")
+        }
+
+        let advance_a1 = insert_advance(
+            &pool, company_id, contractor_id, project_a, account_id,
+            &format!("ADV-A1-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), "OPEN",
+        ).await;
+        let advance_a2 = insert_advance(
+            &pool, company_id, contractor_id, project_a, account_id,
+            &format!("ADV-A2-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(), "PARTIALLY_RECOVERED",
+        ).await;
+        let _advance_b = insert_advance(
+            &pool, company_id, contractor_id, project_b, account_id,
+            &format!("ADV-B-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), "OPEN",
+        ).await;
+
+        let mut conn = pool.acquire().await.expect("acquire test connection");
+        let advances = open_advances_for_claim(
+            &mut conn,
+            company_id,
+            contractor_id,
+            project_a,
+        )
+        .await
+        .expect("load advances for project A");
+
+        assert_eq!(
+            advances.iter().map(|advance| advance.id).collect::<Vec<_>>(),
+            vec![advance_a1, advance_a2],
+            "FIFO recovery must not read an advance assigned to project B"
+        );
+        drop(conn);
+
+        sqlx::query("DELETE FROM contractors.contractor_advance WHERE company_id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test advances");
+        sqlx::query("DELETE FROM contractors.contractor WHERE id = $1")
+            .bind(contractor_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contractor");
+        sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test projects");
+        sqlx::query("DELETE FROM accounting.account WHERE id = $1")
+            .bind(account_id)
+            .execute(&pool)
+            .await
+            .expect("delete test account");
+        sqlx::query("DELETE FROM core.company WHERE id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test company");
+        pool.close().await;
     }
 }
 
 
+#[cfg(test)]
+mod claim_financial_arithmetic_tests {
+    use super::{checked_claim_net, checked_sum_minor};
+    use yl_core::errors::AppError;
+
+    #[test]
+    fn claim_amount_sums_are_checked() {
+        assert_eq!(checked_sum_minor([100, 200, 300], "claim gross").unwrap(), 600);
+        assert!(matches!(
+            checked_sum_minor([i64::MAX, 1], "claim gross"),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn claim_net_rejects_deductions_beyond_gross() {
+        assert_eq!(checked_claim_net(10_000, 1_000, 2_000, 3_000).unwrap(), 4_000);
+        assert!(matches!(
+            checked_claim_net(10_000, 2_000, 3_000, 6_000),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn claim_net_rejects_arithmetic_overflow() {
+        assert!(matches!(
+            checked_claim_net(i64::MAX, 0, 0, -1),
+            Err(AppError::Validation(_))
+        ));
+    }
+}
+
+
+#[cfg(test)]
+mod concurrent_advance_recovery_tests {
+    use super::open_advances_for_claim;
+    use chrono::NaiveDate;
+    use sqlx::postgres::PgPoolOptions;
+    use uuid::Uuid;
+
+    fn database_url() -> Option<String> {
+        std::env::var("YL_TEST_DATABASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    }
+
+    #[tokio::test]
+    async fn second_claim_reads_advance_balance_after_first_recovery_commits() {
+        let Some(url) = database_url() else {
+            if std::env::var("YL_TEST_DATABASE_REQUIRED").as_deref() == Ok("1") {
+                panic!("YL_TEST_DATABASE_REQUIRED is set but no test database URL is configured");
+            }
+            eprintln!("SKIP: no PostgreSQL test database configured");
+            return;
+        };
+        let pool = PgPoolOptions::new()
+            .max_connections(3)
+            .connect(&url)
+            .await
+            .expect("connect to isolated PostgreSQL test database");
+
+        let suffix = Uuid::now_v7().simple().to_string();
+        let company_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(format!("ADV-LOCK-{suffix}"))
+        .bind("Advance Lock Test Company")
+        .fetch_one(&pool)
+        .await
+        .expect("insert test company");
+        let project_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Advance Lock Project', 'AFN') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-LOCK-P-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test project");
+        let contractor_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Advance Lock Contractor') RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("ADV-LOCK-C-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test contractor");
+        let account_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO accounting.account
+                (company_id, code, name, root_type, account_type, normal_balance)
+            VALUES ($1, $2, 'Advance Lock Cash', 'ASSET', 'CASH', 'DEBIT')
+            RETURNING id
+            "#,
+        )
+        .bind(company_id)
+        .bind(format!("ADV-LOCK-A-{suffix}"))
+        .fetch_one(&pool)
+        .await
+        .expect("insert test cash account");
+        let advance_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO contractors.contractor_advance
+                (company_id, contractor_id, project_id, advance_no,
+                 advance_date, amount_minor, cash_account_id, status)
+            VALUES ($1, $2, $3, $4, $5, 1000, $6, 'OPEN')
+            RETURNING id
+            "#,
+        )
+        .bind(company_id)
+        .bind(contractor_id)
+        .bind(project_id)
+        .bind(format!("ADV-LOCK-N-{suffix}"))
+        .bind(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap())
+        .bind(account_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert test advance");
+
+        // The first posting transaction locks the advance row before it
+        // computes outstanding balance.
+        let mut first_tx = pool.begin().await.expect("begin first claim transaction");
+        let first_read = open_advances_for_claim(
+            &mut first_tx,
+            company_id,
+            contractor_id,
+            project_id,
+        )
+        .await
+        .expect("first claim locks the FIFO advance");
+        assert_eq!(first_read.len(), 1);
+        assert_eq!(first_read[0].recovered_minor, 0);
+
+        // A second claim blocks on the same row lock. After the first claim
+        // commits its recovery, PostgreSQL returns the updated row version.
+        let second_pool = pool.clone();
+        let second_task = tokio::spawn(async move {
+            let mut second_tx = second_pool.begin().await.expect("begin second claim transaction");
+            let rows = open_advances_for_claim(
+                &mut second_tx,
+                company_id,
+                contractor_id,
+                project_id,
+            )
+            .await
+            .expect("second claim reads the locked advance after commit");
+            second_tx.commit().await.expect("commit second claim read");
+            rows
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        sqlx::query(
+            r#"
+            UPDATE contractors.contractor_advance
+            SET recovered_minor = 600,
+                status = 'PARTIALLY_RECOVERED',
+                version = version + 1
+            WHERE id = $1 AND company_id = $2
+            "#,
+        )
+        .bind(advance_id)
+        .bind(company_id)
+        .execute(&mut *first_tx)
+        .await
+        .expect("first claim records recovery");
+        first_tx.commit().await.expect("commit first claim recovery");
+
+        let second_read = second_task.await.expect("second claim task completes");
+        assert_eq!(second_read.len(), 1);
+        assert_eq!(second_read[0].id, advance_id);
+        assert_eq!(second_read[0].amount_minor - second_read[0].recovered_minor, 400);
+
+        sqlx::query("DELETE FROM contractors.contractor_advance WHERE company_id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test advances");
+        sqlx::query("DELETE FROM contractors.contractor WHERE id = $1")
+            .bind(contractor_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contractor");
+        sqlx::query("DELETE FROM projects.project WHERE id = $1")
+            .bind(project_id)
+            .execute(&pool)
+            .await
+            .expect("delete test project");
+        sqlx::query("DELETE FROM accounting.account WHERE id = $1")
+            .bind(account_id)
+            .execute(&pool)
+            .await
+            .expect("delete test account");
+        sqlx::query("DELETE FROM core.company WHERE id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test company");
+        pool.close().await;
+    }
+}

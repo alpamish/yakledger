@@ -9,6 +9,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
+import { adjustContractorReceivable } from "@/lib/contractor-financials";
 
 type DbClient = Prisma.TransactionClient | typeof db;
 
@@ -122,13 +123,17 @@ export async function getStatement(
     }),
   ]);
 
+  const rawBalance = await recomputeBalance(contractorId);
+  const balance = adjustContractorReceivable(rawBalance);
   return {
     data: entries as StatementRow[],
     total,
     page,
     pageSize,
     totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    balance: await recomputeBalance(contractorId),
+    balance,
+    rawBalance,
+    receivableAdjustment: round2(rawBalance - balance),
   };
 }
 
@@ -181,9 +186,13 @@ export async function getOutstandingByContractor(contractorId: string) {
     status: c.status,
   }));
 
+  const rawTotalOutstanding = round2(rows.reduce((s, r) => s + r.outstanding, 0));
+  const totalOutstanding = adjustContractorReceivable(rawTotalOutstanding);
   return {
     claims: rows,
-    totalOutstanding: round2(rows.reduce((s, r) => s + r.outstanding, 0)),
+    totalOutstanding,
+    rawTotalOutstanding,
+    receivableAdjustment: round2(rawTotalOutstanding - totalOutstanding),
     totalRetention: round2(rows.reduce((s, r) => s + r.retentionAmount, 0)),
   };
 }
@@ -198,7 +207,7 @@ export interface AgingBucket {
 export async function getAging(
   contractorId: string,
   currentDate: Date = new Date()
-): Promise<{ buckets: AgingBucket[]; total: number }> {
+): Promise<{ buckets: AgingBucket[]; rawBuckets: AgingBucket[]; total: number; rawTotal: number; receivableAdjustment: number }> {
   const { claims } = await getOutstandingByContractor(contractorId);
 
   const buckets: Record<AgingBucket["bucket"], { amount: number; claimNumbers: string[] }> = {
@@ -210,7 +219,9 @@ export async function getAging(
   };
 
   for (const c of claims) {
-    if (c.outstanding <= 0) continue;
+    // Negative claims are credits and must reduce their age bucket; skipping them
+    // makes the aging buckets disagree with the contractor's net receivable.
+    if (c.outstanding === 0) continue;
     const ageDays = Math.floor(
       (currentDate.getTime() - c.periodEnd.getTime()) / (1000 * 60 * 60 * 24)
     );
@@ -220,10 +231,19 @@ export async function getAging(
     buckets[bucket].claimNumbers.push(c.claimNumber);
   }
 
+  const rawTotal = round2(claims.reduce((s, c) => s + c.outstanding, 0));
+  const total = adjustContractorReceivable(rawTotal);
+  const rawBuckets = (Object.entries(buckets) as [AgingBucket["bucket"], { amount: number; claimNumbers: string[] }][]).map(
+    ([bucket, v]) => ({ bucket, ...v })
+  );
+  const adjustedBuckets = total === 0
+    ? rawBuckets.map((bucket) => ({ ...bucket, amount: 0, claimNumbers: [] }))
+    : rawBuckets;
   return {
-    buckets: (Object.entries(buckets) as [AgingBucket["bucket"], { amount: number; claimNumbers: string[] }][]).map(
-      ([bucket, v]) => ({ bucket, ...v })
-    ),
-    total: round2(claims.reduce((s, c) => s + c.outstanding, 0)),
+    buckets: adjustedBuckets,
+    rawBuckets,
+    total,
+    rawTotal,
+    receivableAdjustment: round2(rawTotal - total),
   };
 }

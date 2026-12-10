@@ -1,14 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
-import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   createBackup,
+  getBackupSource,
   listBackups,
   restoreBackup,
   verifyDatabase,
   resolveDbPath,
+  retention,
 } from "@/lib/backup";
 
 let workDir: string;
@@ -32,6 +34,8 @@ beforeAll(() => {
     );
     INSERT INTO "User" (id, email, name) VALUES ('u1','a@b.c','Alice'),('u2','x@y.z','Bob');
     INSERT INTO "Expense" (id, "userId", amount) VALUES ('e1','u1',100),('e2','u1',250),('e3','u2',75);
+    CREATE TABLE "EmployeeLoan" (id TEXT PRIMARY KEY);
+    INSERT INTO "EmployeeLoan" (id) VALUES ('loan-1');
   `);
   conn.close();
 });
@@ -46,6 +50,33 @@ describe("backup engine (no data loss)", () => {
     expect(p).toContain("custom.db");
   });
 
+  it("refuses PostgreSQL URLs instead of routing them through SQLite", () => {
+    const previous = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = "postgresql://user:password@localhost:5432/yakledger";
+    try {
+      expect(() => getBackupSource(dbPath)).toThrow(/SQLite only.*db-backup\.sh/);
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  });
+
+  it("never configures retention to delete every recoverable backup", () => {
+    const previous = {
+      daily: process.env.BACKUP_RETENTION_DAILY,
+      weekly: process.env.BACKUP_RETENTION_WEEKLY,
+      monthly: process.env.BACKUP_RETENTION_MONTHLY,
+    };
+    process.env.BACKUP_RETENTION_DAILY = "0";
+    process.env.BACKUP_RETENTION_WEEKLY = "0";
+    process.env.BACKUP_RETENTION_MONTHLY = "0";
+    expect(retention()).toEqual({ daily: 1, weekly: 0, monthly: 0 });
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[`BACKUP_RETENTION_${key.toUpperCase()}`];
+      else process.env[`BACKUP_RETENTION_${key.toUpperCase()}`] = value;
+    }
+  });
+
   it("creates a verified, compressed, manifest-backed backup", async () => {
     const res = await createBackup({
       dir: workDir,
@@ -57,6 +88,7 @@ describe("backup engine (no data loss)", () => {
     expect(res.manifest.integrity).toBe("verified");
     expect(res.manifest.rowCounts["User"]).toBe(2);
     expect(res.manifest.rowCounts["Expense"]).toBe(3);
+    expect(res.manifest.rowCounts["EmployeeLoan"]).toBe(1);
     expect(res.manifest.compressedSize).toBeGreaterThan(0);
     expect(res.file.endsWith(".sqlite.gz")).toBe(true);
     expect(
@@ -68,6 +100,66 @@ describe("backup engine (no data loss)", () => {
     const backups = await listBackups(workDir);
     expect(backups.length).toBeGreaterThanOrEqual(1);
     expect(backups[0].name).toContain("yakledger-");
+  });
+
+  it("rejects tampered archives and paths outside the backup directory", async () => {
+    const original = await createBackup({ dir: workDir, liveDbPath: dbPath, reason: "tamper-test" });
+
+    const tampered = join(workDir, "tampered.sqlite.gz");
+    copyFileSync(original.file, tampered);
+    const manifest = {
+      ...original.manifest,
+      name: "tampered.sqlite.gz",
+      sha256: "0".repeat(64),
+    };
+    writeFileSync(join(workDir, "tampered.manifest.json"), JSON.stringify(manifest));
+    await expect(
+      restoreBackup(tampered, { dir: workDir, liveDbPath: dbPath })
+    ).rejects.toThrow(/checksum|size/i);
+
+    const outside = join(tmpdir(), `yakledger-outside-${Date.now()}.sqlite.gz`);
+    copyFileSync(original.file, outside);
+    try {
+      await expect(
+        restoreBackup(outside, { dir: workDir, liveDbPath: dbPath })
+      ).rejects.toThrow(/inside the configured backup directory/i);
+    } finally {
+      rmSync(outside, { force: true });
+    }
+  });
+
+  it("rolls back to the guard backup when reconnect fails after the swap", async () => {
+    const before = new Database(dbPath);
+    before.exec(`INSERT INTO "Expense" (id,"userId",amount) VALUES ('e-rollback','u2',321);`);
+    before.close();
+
+    const target = await createBackup({ dir: workDir, liveDbPath: dbPath, reason: "rollback-target" });
+    const live = new Database(dbPath);
+    live.exec(`INSERT INTO "Expense" (id,"userId",amount) VALUES ('e-after-target','u1',654);`);
+    live.close();
+
+    let reconnectCalls = 0;
+    await expect(
+      restoreBackup(target.file, {
+        dir: workDir,
+        liveDbPath: dbPath,
+        afterSwap: async () => {
+          reconnectCalls += 1;
+          if (reconnectCalls === 1) throw new Error("simulated reconnect failure");
+        },
+      })
+    ).rejects.toThrow(/Restore failed/);
+
+    expect(reconnectCalls).toBe(2);
+    const verified = await verifyDatabase(dbPath);
+    expect(verified.ok).toBe(true);
+    const restored = new Database(dbPath, { readonly: true });
+    const count = restored.prepare(`SELECT COUNT(*) AS n FROM "Expense"`).get() as { n: number };
+    restored.close();
+    expect(count.n).toBe(5);
+    const cleanup = new Database(dbPath);
+    cleanup.exec(`DELETE FROM "Expense" WHERE id IN ('e-rollback','e-after-target');`);
+    cleanup.close();
   });
 
   it("round-trips a restore with a guard snapshot and no data loss", async () => {
@@ -83,16 +175,18 @@ describe("backup engine (no data loss)", () => {
     ).toBe(4);
     live.close();
 
-    const beforeCount = (await listBackups(workDir)).length;
     const result = await restoreBackup(originalName, {
       dir: workDir,
       liveDbPath: dbPath,
     });
     expect(result.verified.ok).toBe(true);
 
-    // A guard backup must have been taken before the restore.
+    // A guard backup must have been taken before the restore. Rotation may
+    // remove older archives, so assert the guard artifact itself, not count.
     const after = await listBackups(workDir);
-    expect(after.length).toBeGreaterThan(beforeCount);
+    const guardName = basename(result.guardBackup);
+    expect(existsSync(result.guardBackup)).toBe(true);
+    expect(after.some((backup) => backup.name === guardName)).toBe(true);
 
     // Restored DB matches the backed-up state (3), not the mutated one (4).
     const restored = new Database(dbPath, { readonly: true });

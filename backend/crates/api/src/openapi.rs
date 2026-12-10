@@ -287,7 +287,7 @@ fn openapi_doc() -> Value {
                 "get": {
                     "tags": ["reports"],
                     "summary": "Subledger reconciliation",
-                    "description": "Returns full subledger reconciliation (supplier, contractor, retention, salary, advances, wallets). `?format=csv` returns CSV.",
+                    "description": "Returns full subledger reconciliation (supplier, contractor, retention, salary, employee loans, advances, wallets). `?format=csv` returns CSV.",
                     "operationId": "getReportsReconciliation",
                     "security": [{"CookieAuth": []}],
                     "parameters": [
@@ -300,6 +300,37 @@ fn openapi_doc() -> Value {
                             "content": {
                                 "application/json": { "schema": { "$ref": "#/components/schemas/Reconciliation" } },
                                 "text/csv": { "schema": { "type": "string", "format": "binary" } }
+                            }
+                        }
+                    }
+                }
+            },
+            "/reports/reconciliation/employee-loans": {
+                "get": {
+                    "tags": ["reports"],
+                    "summary": "Employee-loan reconciliation",
+                    "description": "Compares outstanding employee-loan receivables with the EmployeeLoan general-ledger account.",
+                    "operationId": "getReportsReconciliationEmployeeLoans",
+                    "security": [{"CookieAuth": []}],
+                    "responses": {
+                        "200": {
+                            "description": "Employee-loan subledger reconciliation line",
+                            "content": {
+                                "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "subledger": { "type": "string" },
+                                        "subledger_name": { "type": "string" },
+                                        "gl_account_code": { "type": "string" },
+                                        "gl_account_name": { "type": "string" },
+                                        "gl_balance_minor": { "type": "integer", "format": "int64" },
+                                        "subledger_balance_minor": { "type": "integer", "format": "int64" },
+                                        "difference_minor": { "type": "integer", "format": "int64" },
+                                        "reconciled": { "type": "boolean" }
+                                    }
+                                }
+                            }
                             }
                         }
                     }
@@ -429,6 +460,7 @@ fn openapi_doc() -> Value {
                         "contractor": { "type": "object" },
                         "retention": { "type": "object" },
                         "salary": { "type": "object" },
+                        "employee_loans": { "type": "object" },
                         "advances": { "type": "object" },
                         "wallets": { "type": "object" },
                         "balanced": { "type": "boolean" }

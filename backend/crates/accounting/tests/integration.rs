@@ -64,6 +64,12 @@ async fn maybe_connect() -> Option<PgConnection> {
     let url = match database_url() {
         Some(url) => url,
         None => {
+            let required = std::env::var("YL_TEST_DATABASE_REQUIRED")
+                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            if required {
+                panic!("YL_TEST_DATABASE_REQUIRED is set, but no YL_TEST_DATABASE_URL / DATABASE_URL is configured");
+            }
             eprintln!("SKIP: no DATABASE_URL / YL_TEST_DATABASE_URL configured");
             return None;
         }
@@ -71,6 +77,12 @@ async fn maybe_connect() -> Option<PgConnection> {
     match PgConnection::connect(&url).await {
         Ok(conn) => Some(conn),
         Err(err) => {
+            let required = std::env::var("YL_TEST_DATABASE_REQUIRED")
+                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            if required {
+                panic!("YL_TEST_DATABASE_REQUIRED is set, but PostgreSQL connection failed: {err}");
+            }
             eprintln!("SKIP: could not connect to database: {err}");
             None
         }
@@ -413,8 +425,8 @@ async fn budget_stop_blocks_over_budget_expense() {
     let budget_id: Uuid = sqlx::query_scalar(
         r#"
         INSERT INTO projects.project_budget
-            (company_id, project_id, version_no, status, period_start, period_end, approved_by, approved_at)
-        VALUES ($1, $2, 1, 'APPROVED', $3, $4, $5, now())
+            (company_id, project_id, version_no, status, period_start, period_end)
+        VALUES ($1, $2, 1, 'DRAFT', $3, $4)
         RETURNING id
         "#,
     )
@@ -422,10 +434,9 @@ async fn budget_stop_blocks_over_budget_expense() {
     .bind(fx.project_id)
     .bind(from_dmy(PERIOD_FROM))
     .bind(from_dmy(PERIOD_TO))
-    .bind(fx.user_id)
     .fetch_one(&mut *tx)
     .await
-    .expect("insert budget");
+    .expect("insert draft budget");
 
     sqlx::query(
         r#"
@@ -440,6 +451,15 @@ async fn budget_stop_blocks_over_budget_expense() {
     .execute(&mut *tx)
     .await
     .expect("insert budget line");
+
+    sqlx::query(
+        "UPDATE projects.project_budget SET status = 'APPROVED', approved_by = $2, approved_at = now() WHERE id = $1",
+    )
+    .bind(budget_id)
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("approve budget after inserting its draft lines");
 
     // Within budget: allowed.
     let ok_cmd = command(
@@ -485,6 +505,62 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     );
     posting::post(&mut *tx, fx.user_id, &cmd).await.expect("post");
 
+    // A posted employee loan must appear in the employee-loan subledger and
+    // reconcile to the debit balance in the dedicated receivable GL account.
+    let employee_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO payroll.employee
+            (company_id, code, full_name, project_id, cost_center_id, salary_minor)
+        VALUES ($1, $2, 'Loan Reconciliation Employee', $3, $4, 0)
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("LOAN-{}", Uuid::now_v7().simple()))
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert loan employee");
+    let cash_account = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await
+        .expect("resolve cash account");
+    let loan_journal = command(
+        &fx,
+        JournalType::Advance,
+        "EMPLOYEE_LOAN",
+        "Employee loan receivable",
+        vec![
+            JournalLineCommand::debit(AccountRole::EmployeeLoan, MoneyMinor::new(75_000))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+            JournalLineCommand::credit(AccountRole::Cash, MoneyMinor::new(75_000))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+        ],
+    );
+    let loan_posting = posting::post(&mut *tx, fx.user_id, &loan_journal)
+        .await
+        .expect("post employee loan journal");
+    sqlx::query(
+        r#"
+        INSERT INTO payroll.employee_loan
+            (company_id, employee_id, project_id, cost_center_id, loan_no,
+             issue_date, principal_minor, balance_minor, status,
+             cash_account_id, journal_id, created_by, approved_by, approved_at, posted_at)
+        VALUES ($1,$2,$3,$4,$5,DATE '2026-01-15',75000,75000,'ACTIVE',$6,$7,$8,$8,now(),now())
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(employee_id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .bind(format!("ELOAN-{}", Uuid::now_v7().simple()))
+    .bind(cash_account.id)
+    .bind(loan_posting.entry.id)
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert employee loan subledger row");
+
     let report = reconciliation::full_reconciliation(&mut *tx, fx.company_id, from_dmy(PERIOD_TO))
         .await
         .expect("reconciliation");
@@ -499,10 +575,217 @@ async fn reconciliation_is_consistent_and_exports_csv() {
         assert!(line.reconciled, "subledger {} not reconciled: {line:?}", line.subledger);
     }
     assert!(report.reconciled);
+    let employee_loans = report.lines.iter()
+        .find(|line| line.subledger == "employee_loans")
+        .expect("employee-loan reconciliation line");
+    assert_eq!(employee_loans.subledger_balance_minor, 75_000);
+    assert_eq!(employee_loans.gl_balance_minor, 75_000);
+    assert_eq!(employee_loans.difference_minor, 0);
+    assert!(employee_loans.reconciled);
 
     let csv = report.to_csv();
     assert!(csv.starts_with("subledger,subledger_name"), "unexpected CSV header: {csv}");
     assert_eq!(csv.lines().count(), report.lines.len() + 1, "one header + one row per subledger");
+
+    tx.rollback().await.expect("rollback");
+}
+
+
+#[tokio::test]
+async fn employee_loan_issue_repayment_and_reversals_reconcile_at_each_stage() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let employee_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO payroll.employee
+            (company_id, code, full_name, project_id, cost_center_id, salary_minor)
+        VALUES ($1, $2, 'Loan Lifecycle Employee', $3, $4, 0)
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("LOAN-LIFE-{}", Uuid::now_v7().simple()))
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert employee");
+
+    let cash = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await
+        .expect("resolve cash");
+    let loan_journal = command(
+        &fx,
+        JournalType::Advance,
+        "EMPLOYEE_LOAN",
+        "Issue employee loan",
+        vec![
+            JournalLineCommand::debit(AccountRole::EmployeeLoan, MoneyMinor::new(75_000))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+            JournalLineCommand::credit(AccountRole::Cash, MoneyMinor::new(75_000))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+        ],
+    );
+    let issued = posting::post(&mut *tx, fx.user_id, &loan_journal)
+        .await
+        .expect("post loan issue");
+    let loan_id = Uuid::now_v7();
+    sqlx::query(
+        r#"
+        INSERT INTO payroll.employee_loan
+            (id, company_id, employee_id, project_id, cost_center_id, loan_no,
+             issue_date, principal_minor, balance_minor, status, cash_account_id,
+             journal_id, created_by, approved_by, approved_at, posted_at)
+        VALUES ($1,$2,$3,$4,$5,$6,DATE '2026-01-15',75000,75000,'ACTIVE',$7,$8,$9,$9,now(),now())
+        "#,
+    )
+    .bind(loan_id)
+    .bind(fx.company_id)
+    .bind(employee_id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .bind(format!("ELOAN-LIFE-{}", Uuid::now_v7().simple()))
+    .bind(cash.id)
+    .bind(issued.entry.id)
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert loan subledger");
+
+    let initial = reconciliation::reconcile_employee_loans(&mut *tx, fx.company_id)
+        .await
+        .expect("reconcile issued loan");
+    assert_eq!(initial.subledger_balance_minor, 75_000);
+    assert_eq!(initial.gl_balance_minor, 75_000);
+    assert!(initial.reconciled);
+
+    let repayment_journal = command(
+        &fx,
+        JournalType::Payment,
+        "EMPLOYEE_LOAN_REPAYMENT",
+        "Partial loan repayment",
+        vec![
+            JournalLineCommand::debit(AccountRole::Cash, MoneyMinor::new(25_000))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+            JournalLineCommand::credit(AccountRole::EmployeeLoan, MoneyMinor::new(25_000))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+        ],
+    );
+    let repayment_posting = posting::post(&mut *tx, fx.user_id, &repayment_journal)
+        .await
+        .expect("post repayment");
+    let repayment_id = Uuid::now_v7();
+    sqlx::query(
+        r#"
+        INSERT INTO payroll.employee_loan_repayment
+            (id, company_id, employee_loan_id, employee_id, repayment_no,
+             repayment_date, amount_minor, cash_account_id, journal_id, status,
+             created_by, approved_by, approved_at, posted_at)
+        VALUES ($1,$2,$3,$4,$5,DATE '2026-01-20',25000,$6,$7,'POSTED',$8,$8,now(),now())
+        "#,
+    )
+    .bind(repayment_id)
+    .bind(fx.company_id)
+    .bind(loan_id)
+    .bind(employee_id)
+    .bind(format!("ELRP-LIFE-{}", Uuid::now_v7().simple()))
+    .bind(cash.id)
+    .bind(repayment_posting.entry.id)
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert posted repayment");
+    sqlx::query(
+        "UPDATE payroll.employee_loan SET balance_minor = 50000 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(loan_id)
+    .execute(&mut *tx)
+    .await
+    .expect("update loan after repayment");
+
+    let after_repayment = reconciliation::reconcile_employee_loans(&mut *tx, fx.company_id)
+        .await
+        .expect("reconcile partial repayment");
+    assert_eq!(after_repayment.subledger_balance_minor, 50_000);
+    assert_eq!(after_repayment.gl_balance_minor, 50_000);
+    assert!(after_repayment.reconciled);
+
+    let repayment_reversal = posting::reverse(
+        &mut *tx,
+        fx.company_id,
+        fx.user_id,
+        repayment_posting.entry.id,
+        from_dmy(PERIOD_TO),
+        "Test repayment reversal",
+    )
+    .await
+    .expect("reverse repayment journal");
+    sqlx::query(
+        "UPDATE payroll.employee_loan SET balance_minor = 75000 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(loan_id)
+    .execute(&mut *tx)
+    .await
+    .expect("restore loan balance");
+    sqlx::query(
+        r#"
+        UPDATE payroll.employee_loan_repayment
+        SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(),
+            reversal_reason = 'Test repayment reversal'
+        WHERE company_id = $1 AND id = $2
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(repayment_id)
+    .bind(repayment_reversal.entry.id)
+    .execute(&mut *tx)
+    .await
+    .expect("mark repayment reversed");
+
+    let after_repayment_reversal =
+        reconciliation::reconcile_employee_loans(&mut *tx, fx.company_id)
+            .await
+            .expect("reconcile reversed repayment");
+    assert_eq!(after_repayment_reversal.subledger_balance_minor, 75_000);
+    assert_eq!(after_repayment_reversal.gl_balance_minor, 75_000);
+    assert!(after_repayment_reversal.reconciled);
+
+    let loan_reversal = posting::reverse(
+        &mut *tx,
+        fx.company_id,
+        fx.user_id,
+        issued.entry.id,
+        from_dmy(PERIOD_TO),
+        "Test loan issuance reversal",
+    )
+    .await
+    .expect("reverse loan journal");
+    sqlx::query(
+        r#"
+        UPDATE payroll.employee_loan
+        SET status = 'CANCELLED', balance_minor = 0,
+            reversal_journal_id = $3, reversed_at = now(),
+            reversal_reason = 'Test loan issuance reversal'
+        WHERE company_id = $1 AND id = $2
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(loan_id)
+    .bind(loan_reversal.entry.id)
+    .execute(&mut *tx)
+    .await
+    .expect("mark loan cancelled");
+
+    let after_loan_reversal = reconciliation::reconcile_employee_loans(&mut *tx, fx.company_id)
+        .await
+        .expect("reconcile reversed loan");
+    assert_eq!(after_loan_reversal.subledger_balance_minor, 0);
+    assert_eq!(after_loan_reversal.gl_balance_minor, 0);
+    assert!(after_loan_reversal.reconciled);
 
     tx.rollback().await.expect("rollback");
 }

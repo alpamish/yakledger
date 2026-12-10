@@ -21,7 +21,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::inventory::round_minor;
 use crate::routes::journals::ReverseJournal;
 
@@ -194,6 +194,8 @@ pub async fn list_categories(
     Query(query): Query<CategoryQuery>,
 ) -> AppResult<Json<Vec<AssetCategory>>> {
     require(&user.0, "assets:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let rows = sqlx::query_as::<_, AssetCategory>(&format!(
         "SELECT {CATEGORY_COLUMNS} FROM assets.asset_category \
          WHERE company_id = $1 AND ($2::bool IS NULL OR is_active = $2) ORDER BY code"
@@ -210,7 +212,9 @@ pub async fn create_category(
     user: CurrentUser,
     Json(payload): Json<CreateCategory>,
 ) -> AppResult<(StatusCode, Json<AssetCategory>)> {
-    require(&user.0, "assets:manage")?;
+    require(&user.0, "assets:create")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.useful_life_months <= 0 {
         return Err(AppError::Validation(
             "useful_life_months must be positive".to_string(),
@@ -285,6 +289,8 @@ pub async fn list_assets(
     Query(query): Query<AssetQuery>,
 ) -> AppResult<Json<Vec<FixedAsset>>> {
     require(&user.0, "assets:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let rows = sqlx::query_as::<_, FixedAsset>(&format!(
         "SELECT {ASSET_COLUMNS} FROM assets.fixed_asset \
@@ -307,7 +313,9 @@ pub async fn create_asset(
     user: CurrentUser,
     Json(payload): Json<CreateAsset>,
 ) -> AppResult<(StatusCode, Json<FixedAsset>)> {
-    require(&user.0, "assets:manage")?;
+    require(&user.0, "assets:create")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.cost_minor <= 0 {
         return Err(AppError::Validation("cost_minor must be positive".to_string()));
     }
@@ -376,6 +384,7 @@ pub async fn create_asset(
         } else {
             (payload.project_id, payload.cost_center_id)
         };
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
 
     let asset_no = match payload.asset_no {
         Some(no) => no,
@@ -468,6 +477,8 @@ pub async fn get_asset(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<FixedAsset>> {
     require(&user.0, "assets:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(asset_by_id(&mut conn, user.0.company_id, id).await?))
 }
@@ -478,6 +489,8 @@ pub async fn asset_register(
     Query(query): Query<AssetQuery>,
 ) -> AppResult<Json<Vec<AssetRegisterRow>>> {
     require(&user.0, "assets:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let rows = sqlx::query_as::<_, AssetRegisterRow>(
         r#"
         SELECT a.id, a.asset_no, a.name, c.code AS category_code, c.name AS category_name,
@@ -522,6 +535,8 @@ pub async fn list_depreciation_runs(
     Query(query): Query<RunQuery>,
 ) -> AppResult<Json<Vec<DepreciationRun>>> {
     require(&user.0, "assets:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(60).clamp(1, 240);
     let rows = sqlx::query_as::<_, DepreciationRun>(&format!(
         "SELECT {RUN_COLUMNS} FROM assets.depreciation_run \
@@ -540,6 +555,8 @@ pub async fn get_depreciation_run(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "assets:view")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let run = sqlx::query_as::<_, DepreciationRun>(&format!(
         "SELECT {RUN_COLUMNS} FROM assets.depreciation_run WHERE company_id = $1 AND id = $2"
@@ -558,7 +575,9 @@ pub async fn create_depreciation_run(
     user: CurrentUser,
     Json(payload): Json<CreateDepreciationRun>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    require(&user.0, "assets.depreciate")?;
+    require(&user.0, "assets:depreciate")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.period_end < payload.period_start {
         return Err(AppError::Validation(
             "period_end must not be before period_start".to_string(),
@@ -615,6 +634,7 @@ pub async fn create_depreciation_run(
     let mut charges: Vec<(Uuid, String, i64, i64, Option<Uuid>, Option<Uuid>)> = Vec::new();
     let mut total = 0i64;
     for asset in &assets {
+        validate_project_dimensions_in_company(&mut tx, user.0.company_id, asset.project_id, asset.cost_center_id).await?;
         let depreciable = asset.cost_minor - asset.salvage_minor;
         let monthly = round_minor(
             Decimal::from(depreciable) / Decimal::from(asset.useful_life_months),
@@ -751,7 +771,9 @@ pub async fn reverse_depreciation_run(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "assets.depreciate")?;
+    require(&user.0, "assets:depreciate")?;
+
+    require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
 
@@ -858,7 +880,9 @@ pub async fn dispose_asset(
     Path(id): Path<Uuid>,
     Json(payload): Json<DisposeAsset>,
 ) -> AppResult<Json<FixedAsset>> {
-    require(&user.0, "assets.dispose")?;
+    require(&user.0, "assets:dispose")?;
+
+    require_company_wide_project_scope(&user.0)?;
     if payload.proceeds_minor < 0 {
         return Err(AppError::Validation(
             "proceeds_minor cannot be negative".to_string(),
@@ -876,6 +900,7 @@ pub async fn dispose_asset(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("fixed asset {id}")))?;
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, asset.project_id, asset.cost_center_id).await?;
     if asset.status != "ACTIVE" {
         return Err(AppError::Conflict(format!(
             "fixed asset {} is {} and cannot be disposed",
@@ -900,8 +925,10 @@ pub async fn dispose_asset(
             (asset.project_id, asset.cost_center_id)
         };
 
-    let net_book_value = asset.cost_minor - asset.accumulated_depreciation_minor;
-    let gain = payload.proceeds_minor - net_book_value;
+    let net_book_value = asset.cost_minor.checked_sub(asset.accumulated_depreciation_minor)
+        .ok_or_else(|| AppError::Validation("asset net book value exceeds supported money range".into()))?;
+    let gain = payload.proceeds_minor.checked_sub(net_book_value)
+        .ok_or_else(|| AppError::Validation("asset disposal gain/loss exceeds supported money range".into()))?;
     let description = format!(
         "Disposal {} — {}{}",
         asset.asset_no,

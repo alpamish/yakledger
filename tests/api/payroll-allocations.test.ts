@@ -17,7 +17,7 @@ import { db } from "@/lib/db";
 import { toMinor } from "@/lib/money";
 
 const PAYROLL_PARAMS = (id: string) => ({ params: Promise.resolve({ id }) });
-const GROSS = toMinor(25000); // full-month June salary
+const GROSS = Math.round(toMinor(25000) * 30 / 31); // June's 30 calendar days on a fixed 31-day divisor
 
 describe("Project salary allocation (Plan-payroll.pdf §2 action 11)", () => {
   let s: SeedResult;
@@ -86,8 +86,9 @@ describe("Project salary allocation (Plan-payroll.pdf §2 action 11)", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].percentage).toBeCloseTo(50, 6);
     expect(rows[1].percentage).toBeCloseTo(50, 6);
-    expect(rows[0].amountMinor).toBe(GROSS / 2);
-    expect(rows[1].amountMinor).toBe(GROSS / 2);
+    const firstHalf = Math.floor(GROSS / 2);
+    expect(rows[0].amountMinor).toBe(firstHalf);
+    expect(rows[1].amountMinor).toBe(GROSS - firstHalf);
     expect(rows[0].amountMinor + rows[1].amountMinor).toBe(GROSS);
     // The original entries are preserved for auditability.
     expect(rows[0].enteredValue).toBe(40);
@@ -101,11 +102,12 @@ describe("Project salary allocation (Plan-payroll.pdf §2 action 11)", () => {
     expect(status).toBe(200);
 
     const rows = body.data;
-    // 1500/25000 = 60% and 500/25000 = 20% of the gross → 75% / 25%.
+    // Fixed AFN inputs are normalized by their combined weights, independent of gross.
     expect(rows[0].percentage).toBeCloseTo(75, 6);
     expect(rows[1].percentage).toBeCloseTo(25, 6);
-    expect(rows[0].amountMinor).toBe(toMinor(18750));
-    expect(rows[1].amountMinor).toBe(toMinor(6250));
+    const firstAmount = Math.round(GROSS * 0.75);
+    expect(rows[0].amountMinor).toBe(firstAmount);
+    expect(rows[1].amountMinor).toBe(GROSS - firstAmount);
     expect(rows[0].amountMinor + rows[1].amountMinor).toBe(GROSS);
   });
 
@@ -117,9 +119,11 @@ describe("Project salary allocation (Plan-payroll.pdf §2 action 11)", () => {
     expect(status).toBe(200);
 
     const rows = body.data;
-    // Weights: 50% and (2500/25000) = 10% → 50/60 and 10/60 of the total.
-    expect(rows[0].percentage).toBeCloseTo((50 / 60) * 100, 6);
-    expect(rows[1].percentage).toBeCloseTo((10 / 60) * 100, 6);
+    // The AFN amount is weighted against the prorated June gross.
+    const amountWeight = (toMinor(2500) / GROSS) * 100;
+    const firstWeight = (50 / (50 + amountWeight)) * 100;
+    expect(rows[0].percentage).toBeCloseTo(firstWeight, 6);
+    expect(rows[1].percentage).toBeCloseTo(100 - firstWeight, 6);
     expect(rows[0].amountMinor + rows[1].amountMinor).toBe(GROSS);
   });
 

@@ -12,11 +12,14 @@ import {
   writeFileSync,
   copyFileSync,
   rmSync,
+  chmodSync,
+  mkdtempSync,
+  realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
-import { createHash } from "node:crypto";
-import { basename, join, resolve } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import Database from "better-sqlite3";
 
 /**
@@ -43,13 +46,6 @@ export interface BackupSource {
   snapshotTo(destPath: string): Promise<void>;
   close(): void;
 }
-
-const KNOWN_TABLES = [
-  "User", "Employee", "Contractor", "Expense", "Timesheet", "FuelUsage",
-  "Machinery", "MachineryRate", "CashTransaction", "Transfer", "Asset",
-  "AssetLog", "FuelTransaction", "MaintenanceRecord", "Attendance",
-  "RecordAccess", "Permission", "RolePermission", "UserPermission", "AuditLog",
-];
 
 export interface VerifyReport {
   ok: boolean;
@@ -108,11 +104,17 @@ export function retention(): {
   weekly: number;
   monthly: number;
 } {
-  return {
-    daily: Number(process.env.BACKUP_RETENTION_DAILY ?? 7),
-    weekly: Number(process.env.BACKUP_RETENTION_WEEKLY ?? 4),
-    monthly: Number(process.env.BACKUP_RETENTION_MONTHLY ?? 6),
+  const positiveInteger = (value: string | undefined, fallback: number) => {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
   };
+  const daily = positiveInteger(process.env.BACKUP_RETENTION_DAILY, 7);
+  const weekly = positiveInteger(process.env.BACKUP_RETENTION_WEEKLY, 4);
+  const monthly = positiveInteger(process.env.BACKUP_RETENTION_MONTHLY, 6);
+  // Never allow configuration to rotate away every recoverable snapshot.
+  return daily + weekly + monthly === 0
+    ? { daily: 1, weekly: 0, monthly: 0 }
+    : { daily, weekly, monthly };
 }
 
 /**
@@ -174,10 +176,9 @@ export class SqliteBackupSource implements BackupSource {
 }
 
 /**
- * Postgres backend is intentionally a stub. SQLite is the primary (operational)
- * database today; this interface exists so a Postgres source (e.g. pg_dump via
- * child_process) can be dropped in later without touching the rest of the
- * engine. The factory below routes by DATABASE_URL automatically.
+ * Compatibility stub only. The Next.js backup engine is SQLite-only; the Rust
+ * PostgreSQL database is backed up by backend/scripts/db-backup.sh and its
+ * scratch-only restore drill. The factory rejects PostgreSQL URLs explicitly.
  */
 export class PostgresBackupSource implements BackupSource {
   readonly kind = "postgres" as const;
@@ -194,9 +195,11 @@ export class PostgresBackupSource implements BackupSource {
 
 export function getBackupSource(dbPath = resolveDbPath()): BackupSource {
   const url = process.env.DATABASE_URL ?? "";
-  // SQLite is the primary/operational database. Only route to Postgres when an
-  // explicit Postgres URL is configured; otherwise default to SQLite.
-  if (url.startsWith("postgres")) return new PostgresBackupSource();
+  if (url.startsWith("postgres")) {
+    throw new Error(
+      "The Next.js backup engine supports SQLite only. Use backend/scripts/db-backup.sh for the Rust PostgreSQL database."
+    );
+  }
   return new SqliteBackupSource(dbPath);
 }
 
@@ -234,18 +237,19 @@ export async function verifyDatabase(dbPath: string): Promise<VerifyReport> {
     report.foreignKeyCheck = fk.length === 0 ? "ok" : "fail";
     report.foreignKeyErrors = fk;
 
-    for (const t of KNOWN_TABLES) {
-      const exists = conn
-        .prepare(
-          "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
-        )
-        .get(t);
-      if (exists) {
-        const c = conn.prepare(`SELECT COUNT(*) AS n FROM "${t}"`).get() as {
-          n: number;
-        };
-        report.rowCounts[t] = c.n;
-      }
+    // Discover every application table so newer Prisma models are included
+    // automatically instead of relying on a stale hardcoded allowlist.
+    const tables = conn
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+      )
+      .all() as { name: string }[];
+    for (const table of tables) {
+      const quoted = table.name.replace(/"/g, '""');
+      const row = conn.prepare(`SELECT COUNT(*) AS n FROM "${quoted}"`).get() as {
+        n: number;
+      };
+      report.rowCounts[table.name] = row.n;
     }
 
     report.ok =
@@ -268,7 +272,7 @@ export async function verifyDatabase(dbPath: string): Promise<VerifyReport> {
 // ---------------------------------------------------------------------------
 
 function timestamp(): string {
-  // Local, filesystem-safe timestamp used in filenames.
+  // UTC, filesystem-safe timestamp used in filenames.
   return new Date()
     .toISOString()
     .replace(/[:.]/g, "-")
@@ -276,19 +280,12 @@ function timestamp(): string {
     .replace("Z", "");
 }
 
-function gzipBuffer(buf: Buffer): Promise<Buffer> {
-  return new Promise((resolvePromise, reject) => {
-    const chunks: Buffer[] = [];
-    const gz = createGzip({ level: 9 });
-    gz.on("data", (c) => chunks.push(c as Buffer));
-    gz.on("end", () => resolvePromise(Buffer.concat(chunks)));
-    gz.on("error", reject);
-    gz.end(buf);
-  });
-}
-
-function sha256(buf: Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
+async function sha256File(filePath: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest("hex");
 }
 
 function manifestPathFor(gzPath: string): string {
@@ -338,21 +335,27 @@ export async function createBackup(
   options: CreateBackupOptions = {}
 ): Promise<BackupResult> {
   const dir = options.dir ?? backupDir();
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
 
-  const source = getBackupSource(options.liveDbPath ?? resolveDbPath());
-  const tmpDir = join(tmpdir(), "yakledger-backup");
-  mkdirSync(tmpDir, { recursive: true });
-
-  const ts = timestamp();
+  // Keep temporary files on the same filesystem as the destination so final
+  // renames are atomic, and use a private unique directory for concurrent runs.
+  const tmpDir = mkdtempSync(join(dir, ".yakledger-backup-"));
+  let source: BackupSource | undefined;
+  const ts = `${timestamp()}-${randomBytes(4).toString("hex")}`;
   const baseName = `yakledger-${ts}`;
   const partPath = join(tmpDir, `${baseName}.sqlite.part`);
+  const gzTmp = join(tmpDir, `${baseName}.sqlite.gz.part`);
   const gzPath = join(dir, `${baseName}.sqlite.gz`);
+  const manifestTmp = join(tmpDir, `${baseName}.manifest.json.part`);
   const latestGz = join(dir, "latest.sqlite.gz");
   const latestManifest = join(dir, "latest.manifest.json");
+  const latestGzTmp = join(tmpDir, "latest.sqlite.gz.part");
+  const latestManifestTmp = join(tmpDir, "latest.manifest.json.part");
 
   try {
-    // 1. Consistent, no-data-loss snapshot via online backup API.
+    source = getBackupSource(options.liveDbPath ?? resolveDbPath());
+    // 1. Consistent snapshot via SQLite's online backup API.
     await source.snapshotTo(partPath);
 
     // 2. Verify BEFORE we trust or publish the file.
@@ -364,55 +367,54 @@ export async function createBackup(
       );
     }
 
-    // 3. Compress + checksum.
-    const raw = readFileSync(partPath);
-    const compressed = await gzipBuffer(raw);
-    const digest = sha256(raw);
+    // 3. Stream compression and hashing so large databases do not need to be
+    // materialized in memory.
+    await pipeline(
+      createReadStream(partPath),
+      createGzip({ level: 9 }),
+      createWriteStream(gzTmp, { mode: 0o600 })
+    );
+    const digest = await sha256File(partPath);
+    const originalSize = statSync(partPath).size;
+    const compressedSize = statSync(gzTmp).size;
 
-    // 4. Atomic publish: write to temp, then rename into place.
-    const gzTmp = `${gzPath}.part`;
-    writeFileSync(gzTmp, compressed);
+    // 4. Publish the archive and manifest atomically.
     renameSync(gzTmp, gzPath);
-
     const manifest: BackupManifest = {
       name: basename(gzPath),
       createdAt: new Date().toISOString(),
       kind: source.kind,
-      originalSize: raw.length,
-      compressedSize: compressed.length,
+      originalSize,
+      compressedSize,
       sha256: digest,
       sqliteVersion: verification.sqliteVersion,
       rowCounts: verification.rowCounts,
       integrity: "verified",
       reason: options.reason,
     };
-    const manifestTmp = `${manifestPathFor(gzPath)}.part`;
-    writeFileSync(manifestTmp, JSON.stringify(manifest, null, 2));
+    writeFileSync(manifestTmp, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     renameSync(manifestTmp, manifestPathFor(gzPath));
 
-    // 5. Refresh "latest" pointer atomically.
-    copyFileSync(gzPath, `${latestGz}.part`);
-    renameSync(`${latestGz}.part`, latestGz);
-    copyFileSync(manifestPathFor(gzPath), `${latestManifest}.part`);
-    renameSync(`${latestManifest}.part`, latestManifest);
+    // 5. Refresh the latest pointers atomically.
+    copyFileSync(gzPath, latestGzTmp);
+    chmodSync(latestGzTmp, 0o600);
+    renameSync(latestGzTmp, latestGz);
+    copyFileSync(manifestPathFor(gzPath), latestManifestTmp);
+    chmodSync(latestManifestTmp, 0o600);
+    renameSync(latestManifestTmp, latestManifest);
 
-    // 6. Optional offsite push.
+    // 6. Optional offsite push. Local is the only implemented uploader today.
     const uploader = createUploader();
     if (uploader.upload) {
       await uploader.upload(gzPath, manifestPathFor(gzPath));
     }
 
-    // 7. Rotate old backups.
+    // 7. Rotate old backups only after a verified new backup is published.
     const rotated = await rotateBackups({ dir });
-
     return { file: gzPath, manifest, verification, rotated: rotated.removed };
   } finally {
-    source.close();
-    try {
-      if (existsSync(partPath)) rmSync(partPath);
-    } catch {
-      /* noop */
-    }
+    source?.close();
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
@@ -421,7 +423,7 @@ export async function createBackup(
 // ---------------------------------------------------------------------------
 
 function tierOf(name: string): "daily" | "weekly" | "monthly" | "other" {
-  const m = name.match(/yakledger-(\d{4})-(\d{2})-(\d{2})-/);
+  const m = name.match(/yakledger-(\d{4})-(\d{2})-(\d{2})[_-]/);
   if (!m) return "other";
   const [, y, mo, d] = m;
   if (d === "01") return "monthly";
@@ -490,30 +492,43 @@ export async function rotateBackups(options: {
   take("weekly", cfg.weekly);
   take("daily", cfg.daily);
   take("other", cfg.daily);
+  // Always preserve the newest full archive even when its tier is configured
+  // to zero; latest.sqlite.gz is only a convenience pointer, not the sole copy.
+  if (backups[0]) keep.add(backups[0].name);
 
   const removed: string[] = [];
   for (const b of backups) {
     if (keep.has(b.name)) continue;
     const gz = join(dir, b.name);
     const mp = manifestPathFor(gz);
-    const globals = [
-      join(dir, "global.sqlite.gz"),
-      join(dir, "global.manifest.json"),
-    ];
-    try {
-      if (existsSync(gz)) {
-        unlinkSync(gz);
-        removed.push(b.name);
-      }
-      if (existsSync(mp)) unlinkSync(mp);
-      globals.forEach((g) => existsSync(g) && unlinkSync(g));
-    } catch {
-      /* noop */
+    if (existsSync(gz)) {
+      unlinkSync(gz);
+      removed.push(b.name);
     }
+    if (existsSync(mp)) unlinkSync(mp);
   }
 
   const kept = backups.filter((b) => keep.has(b.name)).map((b) => b.name);
   return { kept, removed };
+}
+
+// ---------------------------------------------------------------------------
+// Restore (with pre-restore guard snapshot so we never lose data)
+// ---------------------------------------------------------------------------
+
+function installDatabaseFile(sourcePath: string, liveDbPath: string): void {
+  mkdirSync(dirname(liveDbPath), { recursive: true });
+  const targetTmp = `${liveDbPath}.restore-${randomBytes(4).toString("hex")}.part`;
+  try {
+    copyFileSync(sourcePath, targetTmp);
+    chmodSync(targetTmp, 0o600);
+    // Callers must release SQLite connections before this operation.
+    rmSync(`${liveDbPath}-wal`, { force: true });
+    rmSync(`${liveDbPath}-shm`, { force: true });
+    renameSync(targetTmp, liveDbPath);
+  } finally {
+    rmSync(targetTmp, { force: true });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -533,62 +548,150 @@ export async function restoreBackup(
 ): Promise<RestoreResult> {
   const dir = options.dir ?? backupDir();
   const liveDbPath = options.liveDbPath ?? resolveDbPath();
+  if (!existsSync(dir)) throw new Error(`Backup directory not found: ${dir}`);
 
-  // 1. Locate the requested backup (accept a bare name or full path).
-  const gzPath = existsSync(backupFile)
+  // Accept a backup name or an absolute path, but never follow a path outside
+  // the configured backup directory (including symlink escapes).
+  const backupRoot = realpathSync(dir);
+  const candidate = isAbsolute(backupFile)
     ? backupFile
-    : join(dir, backupFile);
-  if (!existsSync(gzPath)) {
-    throw new Error(`Backup file not found: ${gzPath}`);
+    : join(backupRoot, backupFile);
+  if (!existsSync(candidate)) throw new Error(`Backup file not found: ${candidate}`);
+  const gzPath = realpathSync(candidate);
+  const pathFromRoot = relative(backupRoot, gzPath);
+  if (!pathFromRoot || pathFromRoot.startsWith("..") || isAbsolute(pathFromRoot)) {
+    throw new Error("Restore input must be inside the configured backup directory.");
   }
 
-  // 2. Guard: snapshot the CURRENT database before we touch it.
-  const guard = await createBackup({
-    reason: "pre-restore guard",
-    dir,
-    liveDbPath: liveDbPath,
-  });
+  // Verify manifest metadata before creating the guard backup or touching live data.
+  const manifestPath = manifestPathFor(gzPath);
+  if (!existsSync(manifestPath)) throw new Error("Backup manifest is missing.");
+  const manifestRealPath = realpathSync(manifestPath);
+  const manifestRelativePath = relative(backupRoot, manifestRealPath);
+  if (!manifestRelativePath || manifestRelativePath.startsWith("..") || isAbsolute(manifestRelativePath)) {
+    throw new Error("Backup manifest must remain inside the configured backup directory.");
+  }
+  let manifest: BackupManifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as BackupManifest;
+  } catch {
+    throw new Error("Backup manifest is invalid JSON.");
+  }
+  const isLatestPointer = basename(gzPath) === "latest.sqlite.gz";
+  const restoredFrom = isLatestPointer ? manifest.name : gzPath;
+  if (
+    manifest.kind !== "sqlite" ||
+    manifest.integrity !== "verified" ||
+    (!isLatestPointer && manifest.name !== basename(gzPath)) ||
+    manifest.compressedSize !== statSync(gzPath).size ||
+    !/^[a-f0-9]{64}$/i.test(manifest.sha256)
+  ) {
+    throw new Error("Backup manifest metadata does not match the selected archive.");
+  }
 
-  // 3. Decompress to a temp file and verify it.
-  const tmpDir = join(tmpdir(), "yakledger-restore");
-  mkdirSync(tmpDir, { recursive: true });
-  const restoredPath = join(tmpDir, `restore-${timestamp()}.sqlite`);
-  await gunzipFile(gzPath, restoredPath);
-  const verified = await verifyDatabase(restoredPath);
-  if (!verified.ok) {
+  const tmpDir = mkdtempSync(join(tmpdir(), "yakledger-restore-"));
+  const restoredPath = join(tmpDir, "restored.sqlite");
+  let guard: BackupResult | undefined;
+  let swapStarted = false;
+  let swapped = false;
+  let beforeSwapAttempted = false;
+
+  try {
+    // Decompress and verify checksum, size, SQLite integrity, and foreign keys
+    // before taking a guard or releasing the live database connection.
+    await gunzipFile(gzPath, restoredPath);
+    const actualHash = await sha256File(restoredPath);
+    const actualSize = statSync(restoredPath).size;
+    if (actualHash !== manifest.sha256 || actualSize !== manifest.originalSize) {
+      throw new Error("Backup checksum or original size does not match its manifest.");
+    }
+    const verified = await verifyDatabase(restoredPath);
+    if (!verified.ok) {
+      throw new Error(
+        `Refusing to restore: integrity=${verified.integrityCheck}, fk=${verified.foreignKeyCheck}. ` +
+          `${verified.error ?? ""}`
+      );
+    }
+
+    // Guard snapshot is created only after the selected backup is proven valid.
+    guard = await createBackup({
+      reason: "pre-restore guard",
+      dir,
+      liveDbPath,
+    });
+
+    beforeSwapAttempted = true;
+    await options.beforeSwap?.();
+    swapStarted = true;
+    installDatabaseFile(restoredPath, liveDbPath);
+    swapped = true;
+
+    await options.afterSwap?.();
+    const liveVerified = await verifyDatabase(liveDbPath);
+    if (!liveVerified.ok) {
+      throw new Error(
+        `Restored live database failed verification: integrity=${liveVerified.integrityCheck}, ` +
+          `fk=${liveVerified.foreignKeyCheck}. ${liveVerified.error ?? ""}`
+      );
+    }
+
+    return {
+      restoredFrom,
+      guardBackup: guard.file,
+      verified,
+      liveVerified,
+    };
+  } catch (error) {
+    const originalMessage = error instanceof Error ? error.message : String(error);
+    let rollbackFailure: string | undefined;
+
+    if (swapStarted && guard) {
+      try {
+        // Re-establish a known disconnected state before restoring the guard.
+        await options.beforeSwap?.();
+        const guardPath = join(tmpDir, "guard.sqlite");
+        await gunzipFile(guard.file, guardPath);
+        const guardVerification = await verifyDatabase(guardPath);
+        if (!guardVerification.ok) {
+          throw new Error("Guard backup failed verification.");
+        }
+        installDatabaseFile(guardPath, liveDbPath);
+        const restoredGuardLive = await verifyDatabase(liveDbPath);
+        if (!restoredGuardLive.ok) {
+          throw new Error("Live database failed verification after guard rollback.");
+        }
+        swapped = false;
+        await options.afterSwap?.();
+      } catch (rollbackError) {
+        rollbackFailure =
+          rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+      }
+    } else if (beforeSwapAttempted) {
+      // A beforeSwap callback may have partially disconnected the app before
+      // failing; attempt to reconnect even though no file swap was started.
+      try {
+        await options.afterSwap?.();
+      } catch (reconnectError) {
+        rollbackFailure =
+          reconnectError instanceof Error ? reconnectError.message : String(reconnectError);
+      }
+    }
+
+    if (rollbackFailure) {
+      throw new Error(
+        `Restore failed: ${originalMessage}. Automatic guard rollback/reconnect also failed: ${rollbackFailure}. ` +
+          `Preserve and manually inspect guard backup: ${guard?.file ?? "not created"}`
+      );
+    }
     throw new Error(
-      `Refusing to restore: backup failed verification ` +
-        `(integrity=${verified.integrityCheck}, fk=${verified.foreignKeyCheck}). ` +
-        `Current DB is untouched and a guard backup was still created at ${guard.file}.`
+      `Restore failed: ${originalMessage}. ${swapped ? "Live database may need manual recovery. " : "Live database was not left on the requested backup. "}` +
+        `Guard backup: ${guard?.file ?? "not created"}`
     );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
-
-  // 4. Atomic swap of the live database file.
-  // Release any holder of the live file (e.g. the running app's Prisma
-  // connection) so the rename takes effect for them too.
-  await options.beforeSwap?.();
-
-  const liveWal = `${liveDbPath}-wal`;
-  const liveShm = `${liveDbPath}-shm`;
-  if (existsSync(liveWal)) rmSync(liveWal);
-  if (existsSync(liveShm)) rmSync(liveShm);
-  const targetTmp = `${liveDbPath}.restore.part`;
-  copyFileSync(restoredPath, targetTmp);
-  renameSync(targetTmp, liveDbPath);
-
-  await options.afterSwap?.();
-
-  // Defensive re-check of the live path after the swap.
-  const liveVerified = await verifyDatabase(liveDbPath);
-
-  return {
-    restoredFrom: gzPath,
-    guardBackup: guard.file,
-    verified,
-    liveVerified,
-  };
 }
 
 async function gunzipFile(src: string, dest: string): Promise<void> {
-  await pipeline(createReadStream(src), createGunzip(), createWriteStream(dest));
+  await pipeline(createReadStream(src), createGunzip(), createWriteStream(dest, { mode: 0o600 }));
 }

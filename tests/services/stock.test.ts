@@ -133,6 +133,39 @@ describe("stock ledger (Phase 2)", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  it("replays a transfer idempotently as the complete linked pair", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
+    const input = {
+      itemId,
+      fromWarehouseId: whMainId,
+      toWarehouseId: whKitchenId,
+      quantity: 3,
+      idempotencyKey: `transfer-retry-${Date.now()}`,
+    };
+    const first = await postTransfer(input, USER) as {
+      out: { id: string; transferGroupId: string | null };
+      back: { id: string; transferGroupId: string | null };
+    };
+    const replay = await postTransfer(input, USER) as {
+      out: { id: string; transferGroupId: string | null };
+      back: { id: string; transferGroupId: string | null };
+    };
+
+    expect(replay.out.id).toBe(first.out.id);
+    expect(replay.back.id).toBe(first.back.id);
+    expect(first.out.transferGroupId).toBe(first.back.transferGroupId);
+    expect(await db.stockTransaction.count({ where: { transferGroupId: first.out.transferGroupId } })).toBe(2);
+
+    const main = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    const kitchen = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whKitchenId } },
+    });
+    expect(main.quantity).toBe(7);
+    expect(kitchen.quantity).toBe(3);
+  });
+
   it("reverses a posted movement once and rebuilds the balance; double reversal → 409", async () => {
     const receipt = await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 5000 }, USER);
     const { original, reversal } = await reverseStockTransaction(receipt!.id, "wrong delivery", USER);

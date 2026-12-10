@@ -1,0 +1,110 @@
+name: Rust validation
+
+on:
+  push:
+    branches:
+      - "phase1a/**"
+      - "phase1b/**"
+      - "phase1c/**"
+      - "phase1d/**"
+    paths:
+      - "backend/**"
+      - ".github/workflows/rust-validation.yml"
+  pull_request:
+    branches:
+      - "main-branch"
+    paths:
+      - "backend/**"
+      - ".github/workflows/rust-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rust-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust workspace (native runner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Show toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Generate workspace lockfile
+        run: cargo generate-lockfile
+
+      - name: Validate workspace metadata
+        run: cargo metadata --format-version 1 --locked --no-deps
+
+      - name: Check workspace
+        run: cargo check --workspace --locked
+
+      - name: Install native PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql postgresql-client
+          sudo systemctl start postgresql
+
+      - name: Create isolated integration-test database
+        run: |
+          sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'postgres';"
+          sudo -u postgres createdb yakledger_test
+          psql "postgresql://postgres:postgres@localhost:5432/yakledger_test" -v ON_ERROR_STOP=1 -c "SELECT 1"
+
+      - name: Apply backend SQLx migrations
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
+        run: cargo run -p yl-db --bin migrate --locked
+
+      - name: Test workspace
+        env:
+          YL_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
+          YL_TEST_DATABASE_REQUIRED: "1"
+        run: cargo test --workspace --locked
+
+      - name: PostgreSQL backup and restore drill
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
+          BACKUP_DIR: /tmp/yakledger-pg-backups
+        run: |
+          for script in scripts/pg-connection-env.sh scripts/db-backup.sh scripts/db-restore.sh scripts/db-restore-drill.sh; do
+            bash -n "$script"
+          done
+          bash scripts/db-restore-drill.sh
+
+      - name: Commit generated Cargo.lock
+        if: github.event_name == 'push' && github.ref == 'refs/heads/phase1a/engineering-foundations'
+        working-directory: .
+        run: |
+          if [ -n "$(git status --porcelain -- backend/Cargo.lock)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add backend/Cargo.lock
+            git commit -m "build(rust): commit workspace lockfile"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin HEAD:${GITHUB_REF_NAME}
+          fi
+
+      - name: Upload generated Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: yakledger-cargo-lock
+          path: backend/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7

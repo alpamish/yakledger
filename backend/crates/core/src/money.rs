@@ -4,7 +4,7 @@
 //! `rust_decimal::Decimal` is used for rates, quantities, percentages, and FX.
 //! `f64` is forbidden in financial paths.
 
-use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
+use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -68,13 +68,16 @@ impl MoneyMinor {
         Self(minor)
     }
 
-    pub fn from_major(amount: f64, currency: Currency) -> Result<Self, MoneyError> {
-        let decimal = Decimal::from_f64(amount).ok_or(MoneyError::InvalidDecimal)?;
-        Self::from_decimal(decimal, currency)
+    /// Convert a major-unit Decimal to minor units. Financial input must not
+    /// pass through binary floating point.
+    pub fn from_major(amount: Decimal, currency: Currency) -> Result<Self, MoneyError> {
+        Self::from_decimal(amount, currency)
     }
 
     pub fn from_decimal(value: Decimal, currency: Currency) -> Result<Self, MoneyError> {
-        let scaled = value * Decimal::from(currency.minor_per_unit());
+        let scaled = value
+            .checked_mul(Decimal::from(currency.minor_per_unit()))
+            .ok_or(MoneyError::Overflow)?;
         let rounded = rounded_to_zero(scaled)?;
         let minor = rounded
             .to_i64()
@@ -112,8 +115,8 @@ impl MoneyMinor {
         self.0.checked_neg().map(Self).ok_or(MoneyError::Overflow)
     }
 
-    pub fn abs(self) -> Self {
-        Self(self.0.abs())
+    pub fn checked_abs(self) -> Result<Self, MoneyError> {
+        self.0.checked_abs().map(Self).ok_or(MoneyError::Overflow)
     }
 }
 
@@ -124,7 +127,10 @@ pub fn percent_of_minor(amount_minor: i64, percent: Decimal) -> Result<i64, Mone
     if percent < Decimal::ZERO {
         return Err(MoneyError::InvalidDecimal);
     }
-    let value = Decimal::from(amount_minor) * percent / Decimal::ONE_HUNDRED;
+    let value = Decimal::from(amount_minor)
+        .checked_mul(percent)
+        .and_then(|amount| amount.checked_div(Decimal::ONE_HUNDRED))
+        .ok_or(MoneyError::Overflow)?;
     value
         .round_dp_with_strategy(0, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
         .to_i64()
@@ -184,34 +190,58 @@ mod tests {
     #[test]
     fn from_major_rounds_half_up() {
         // 10.005 AFN -> 1001 minor (half up)
-        let m = MoneyMinor::from_major(10.005, Currency::AFN).unwrap();
+        let m = MoneyMinor::from_major(Decimal::new(10_005, 3), Currency::AFN).unwrap();
         assert_eq!(m, MoneyMinor(1001));
     }
 
     #[test]
     fn allocation_sums_exactly() {
         let total = MoneyMinor(1000);
-        let parts = allocate_minor(total.0, &[Decimal::ONE, Decimal::ONE, Decimal::ONE]);
-        let sum: i64 = parts.iter().sum();
+        let parts = allocate_minor(total.0, &[Decimal::ONE, Decimal::ONE, Decimal::ONE]).unwrap();
+        let sum = parts.iter().try_fold(0i64, |total, part| total.checked_add(*part)).unwrap();
         assert_eq!(sum, total.0);
     }
 
-    fn allocate_minor(total: i64, weights: &[Decimal]) -> Vec<i64> {
-        let sum: Decimal = weights.iter().sum();
+    fn allocate_minor(total: i64, weights: &[Decimal]) -> Result<Vec<i64>, MoneyError> {
+        let sum = weights.iter().try_fold(Decimal::ZERO, |total, weight| total.checked_add(*weight))
+            .ok_or(MoneyError::Overflow)?;
+        if sum <= Decimal::ZERO || weights.iter().any(|weight| *weight < Decimal::ZERO) {
+            return Err(MoneyError::InvalidDecimal);
+        }
         let mut out = Vec::with_capacity(weights.len());
-        let mut assigned: i64 = 0;
-        for (i, w) in weights.iter().enumerate() {
-            if i == weights.len() - 1 {
-                out.push(total - assigned);
+        let mut assigned = 0i64;
+        for (index, weight) in weights.iter().enumerate() {
+            if index == weights.len() - 1 {
+                out.push(total.checked_sub(assigned).ok_or(MoneyError::Overflow)?);
             } else {
-                let part = (Decimal::from(total) * w / sum)
-                    .round_dp_with_strategy(0, rust_decimal::RoundingStrategy::MidpointAwayFromZero);
-                let part = part.to_i64().unwrap_or(0);
-                assigned += part;
+                let part = Decimal::from(total)
+                    .checked_mul(*weight)
+                    .and_then(|value| value.checked_div(sum))
+                    .ok_or(MoneyError::Overflow)?
+                    .round_dp_with_strategy(0, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
+                    .to_i64()
+                    .ok_or(MoneyError::Overflow)?;
+                assigned = assigned.checked_add(part).ok_or(MoneyError::Overflow)?;
                 out.push(part);
             }
         }
-        out
+        Ok(out)
+    }
+
+    #[test]
+    fn money_conversions_and_absolute_value_reject_overflow() {
+        assert!(MoneyMinor::from_major(Decimal::MAX, Currency::AFN).is_err());
+        assert!(MoneyMinor(i64::MIN).checked_abs().is_err());
+        assert_eq!(MoneyMinor(-123).checked_abs().unwrap(), MoneyMinor(123));
+        assert!(MoneyMinor::from_decimal(Decimal::MAX, Currency::AFN).is_err());
+    }
+
+    #[test]
+    fn allocation_rejects_invalid_weights_and_overflow() {
+        assert!(allocate_minor(100, &[]).is_err());
+        assert!(allocate_minor(100, &[Decimal::ZERO, Decimal::ZERO]).is_err());
+        assert!(allocate_minor(100, &[Decimal::ONE, Decimal::new(-1, 0)]).is_err());
+        assert!(allocate_minor(i64::MAX, &[Decimal::ONE, Decimal::ONE]).is_ok());
     }
 
     #[test]

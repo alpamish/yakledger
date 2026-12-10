@@ -39,6 +39,7 @@ const loginSchema = z.object({
     .string()
     .min(1, 'Password is required')
     .min(6, 'Password must be at least 6 characters'),
+  company_code: z.string().trim().max(64).optional(),
 });
 
 const registerSchema = z
@@ -72,18 +73,7 @@ export function LoginPage() {
   const [showLoginPassword, setShowLoginPassword] = React.useState(false);
   const [showRegisterPassword, setShowRegisterPassword] = React.useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = React.useState(false);
-  const [allowSignup, setAllowSignup] = React.useState(true);
-
-  React.useEffect(() => {
-    fetch("/api/settings")
-      .then((res) => res.json())
-      .then((json) => {
-        if (json.success && json.data) {
-          setAllowSignup(json.data.allowSignup ?? false);
-        }
-      })
-      .catch(() => {});
-  }, []);
+  const allowSignup = false;
 
   // ─── Login Form ──────────────────────────────────────────────────────────
 
@@ -92,12 +82,13 @@ export function LoginPage() {
     defaultValues: {
       email: '',
       password: '',
+      company_code: '',
     },
   });
 
   const onLoginSubmit = async (values: LoginFormValues) => {
     try {
-      await login(values.email, values.password);
+      await login(values.email, values.password, values.company_code || undefined);
       toast.success('Welcome back!', {
         description: 'You have been signed in successfully.',
       });
@@ -206,6 +197,24 @@ export function LoginPage() {
                             type="email"
                             placeholder="you@example.com"
                             autoComplete="email"
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={loginForm.control}
+                    name="company_code"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Company Code (optional)</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Only needed when your email belongs to multiple companies"
+                            autoComplete="organization"
                             {...field}
                           />
                         </FormControl>

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily YakLedger SQLite backup schedule
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+Persistent=true
+RandomizedDelaySec=5m
+Unit=yakledger-sqlite-backup.service
+
+[Install]
+WantedBy=timers.target

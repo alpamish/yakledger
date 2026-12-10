@@ -1,0 +1,32 @@
+[Unit]
+Description=YakLedger Rust API
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=yakledger
+Group=yakledger
+WorkingDirectory=/opt/yakledger/backend
+EnvironmentFile=/etc/yakledger/backend.env
+ExecStart=/opt/yakledger/backend/target/release/yl-api
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGINT
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

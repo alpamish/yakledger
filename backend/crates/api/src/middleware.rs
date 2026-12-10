@@ -16,7 +16,7 @@ use yl_core::session;
 /// handlers can extract `Extension<AuthUser>` from request extensions.
 pub use yl_core::session::AuthUser;
 
-/// Layer that extracts the access token from the `yl_at` HttpOnly cookie,
+/// Layer that extracts the access token from the configured HttpOnly cookie,
 /// validates the session, and injects `AuthUser` into request extensions.
 /// Routes that don't need auth simply won't see an extension (handlers can
 /// use `Option<Extension<AuthUser>>`).
@@ -68,7 +68,7 @@ where
 
         Box::pin(async move {
             // Extract session token from cookie.
-            let token = extract_access_token(req.headers());
+            let token = extract_access_token(req.headers(), &state.config.session_cookie_name);
 
             let auth_user = if let Some(token) = token {
                 match session::validate_session(&state.pool, &token).await {
@@ -94,11 +94,11 @@ where
     }
 }
 
-fn extract_access_token(headers: &HeaderMap) -> Option<String> {
+fn extract_access_token(headers: &HeaderMap, cookie_name: &str) -> Option<String> {
     let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
     for part in cookie.split(';') {
         let part = part.trim();
-        if let Some(rest) = part.strip_prefix("yl_at=") {
+        if let Some(rest) = part.strip_prefix(&format!("{cookie_name}=")) {
             return Some(rest.to_string());
         }
     }
@@ -159,4 +159,47 @@ pub fn auth_user_from_extensions(
     extensions: &http::Extensions,
 ) -> Option<AuthUser> {
     extensions.get::<AuthUser>().cloned()
+}
+
+
+#[cfg(test)]
+mod access_cookie_tests {
+    use super::extract_access_token;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn extracts_the_configured_cookie_name() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_static("other=value; custom_session=opaque-token; tail=value"),
+        );
+
+        assert_eq!(
+            extract_access_token(&headers, "custom_session").as_deref(),
+            Some("opaque-token")
+        );
+    }
+
+    #[test]
+    fn does_not_fall_back_to_the_default_cookie_when_custom_name_is_configured() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_static("yl_at=legacy-token"),
+        );
+
+        assert_eq!(extract_access_token(&headers, "custom_session"), None);
+    }
+
+    #[test]
+    fn rejects_cookie_name_prefix_lookalikes() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_static("custom_session_extra=wrong"),
+        );
+
+        assert_eq!(extract_access_token(&headers, "custom_session"), None);
+    }
 }

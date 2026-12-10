@@ -14,6 +14,8 @@ import {
 import { db } from "@/lib/db";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function summary(token: string) {
   const res = await PAYROLL_SUMMARY(buildRequest("/api/payroll/summary", { token }));
   return { status: res.status, body: await res.json() };
@@ -63,7 +65,7 @@ describe("Outstanding unpaid salary liability (Plan-payroll.pdf §1 dashboard)",
     let res = await summary(s.adminToken);
     expect(res.status).toBe(200);
     expect(res.body.data.unpaidPayrolls).toBe(1);
-    expect(res.body.data.outstandingSalaryMinor).toBe(toMinor(25000));
+    expect(res.body.data.outstandingSalaryMinor).toBe(JUNE_GROSS);
 
     await recordPayrollPayment(payroll.id, TEST_ADMIN.id, {
       amountMinor: toMinor(10000),
@@ -72,7 +74,7 @@ describe("Outstanding unpaid salary liability (Plan-payroll.pdf §1 dashboard)",
 
     res = await summary(s.adminToken);
     expect(res.body.data.unpaidPayrolls).toBe(1);
-    expect(res.body.data.outstandingSalaryMinor).toBe(toMinor(15000));
+    expect(res.body.data.outstandingSalaryMinor).toBe(JUNE_GROSS - toMinor(10000));
   });
 
   it("excludes drafts, fully paid and cancelled payrolls", async () => {
@@ -91,7 +93,7 @@ describe("Outstanding unpaid salary liability (Plan-payroll.pdf §1 dashboard)",
 
     const paid = await db.payroll.findUnique({ where: { id: draft.id } });
     expect(paid!.status).toBe("PAID");
-    expect(paid!.totalPaidMinor).toBe(toMinor(25000));
+    expect(paid!.totalPaidMinor).toBe(JUNE_GROSS);
 
     // A draft payroll for another period is not a payable liability yet.
     await generatePayroll({

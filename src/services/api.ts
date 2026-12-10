@@ -102,6 +102,75 @@ function clearToken(): void {
   localStorage.removeItem("auth_token");
 }
 
+type RefreshResult = { ok: boolean; token: string | null; user_id?: string; company_id?: string };
+let refreshPromise: Promise<RefreshResult> | null = null;
+// Monotonic in-tab generation prevents late 401 responses from rotating a
+// refresh cookie that a newer login or refresh has already replaced.
+let sessionGeneration = 0;
+
+/** Rotate the HttpOnly Rust session and refresh the short-lived legacy JWT. */
+function refreshSession(): Promise<RefreshResult> {
+  if (refreshPromise) return refreshPromise;
+
+  const tokenAtStart = getToken();
+  const performRefresh = async (): Promise<RefreshResult> => {
+    try {
+      const response = await fetch(`${API_BASE}/bff/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        clearToken();
+        return { ok: false, token: null };
+      }
+
+      const body = await response.json().catch(() => ({}));
+      const token = typeof body.token === "string" && body.token.length > 0
+        ? body.token
+        : null;
+      if (token) setToken(token);
+      else clearToken();
+
+      sessionGeneration += 1;
+      return {
+        ok: true,
+        token,
+        ...(typeof body.user_id === "string" ? { user_id: body.user_id } : {}),
+        ...(typeof body.company_id === "string" ? { company_id: body.company_id } : {}),
+      };
+    } catch {
+      clearToken();
+      return { ok: false, token: null };
+    }
+  };
+
+  const coordinatedRefresh = async (): Promise<RefreshResult> => {
+    if (typeof navigator !== "undefined") {
+      type LockManagerLike = {
+        request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+      };
+      const lockManager = (navigator as Navigator & { locks?: LockManagerLike }).locks;
+      if (lockManager?.request) {
+        return lockManager.request("yakledger-session-refresh", async () => {
+          // Another tab may have completed rotation while this tab waited.
+          const currentToken = getToken();
+          if (currentToken && currentToken !== tokenAtStart) {
+            return { ok: true, token: currentToken };
+          }
+          return performRefresh();
+        });
+      }
+    }
+    return performRefresh();
+  };
+
+  refreshPromise = coordinatedRefresh().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
+}
+
 // API error class
 export class ApiError extends Error {
   status: number;
@@ -116,7 +185,8 @@ export class ApiError extends Error {
 // Base request helper
 async function request<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  authOptions: { skipRefresh?: boolean } = {},
 ): Promise<T> {
   const method = options.method || "GET";
 
@@ -124,6 +194,7 @@ async function request<T>(
   if (cached !== null) return cached;
 
   const token = getToken();
+  const requestSessionGeneration = sessionGeneration;
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -134,14 +205,56 @@ async function request<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}${endpoint}`, {
+  let response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers,
   });
 
+  const skipRefresh = [
+    "/auth/login",
+    "/auth/register",
+    "/bff/auth/refresh",
+    "/bff/auth/logout",
+  ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
+  const usesCanonicalCookieSession = endpoint === "/auth/me" || endpoint.startsWith("/bff/");
+  const hasLegacyBearerSession = token !== null;
+
+  let canonicalSessionRefreshed = false;
+  if (
+    response.status === 401 &&
+    !skipRefresh &&
+    !authOptions.skipRefresh &&
+    (hasLegacyBearerSession || usesCanonicalCookieSession)
+  ) {
+    const refreshed = sessionGeneration !== requestSessionGeneration
+      ? { ok: true, token: getToken() }
+      : await refreshSession();
+    canonicalSessionRefreshed = refreshed.ok;
+    if (refreshed.ok) {
+      const retryHeaders = { ...headers };
+      if (refreshed.token) {
+        retryHeaders.Authorization = `Bearer ${refreshed.token}`;
+      } else {
+        delete retryHeaders.Authorization;
+      }
+      response = await fetch(`${API_BASE}${endpoint}`, {
+        ...options,
+        headers: retryHeaders,
+      });
+    }
+  }
+
   if (response.status === 401) {
     clearToken();
-    if (typeof window !== "undefined") {
+    if (
+      typeof window !== "undefined" &&
+      !canonicalSessionRefreshed &&
+      (hasLegacyBearerSession || usesCanonicalCookieSession) &&
+      endpoint !== "/auth/login" &&
+      endpoint !== "/auth/me" &&
+      endpoint !== "/bff/auth/refresh" &&
+      endpoint !== "/bff/auth/logout"
+    ) {
       window.location.href = "/";
     }
     throw new ApiError("Unauthorized", 401);
@@ -184,6 +297,340 @@ async function mutate<T>(
   return result;
 }
 
+export interface CompanyUserListItem {
+  id: string;
+  email: string;
+  full_name: string;
+  role_code: string | null;
+  status: string;
+  is_super_admin: boolean;
+  legacy_user_id: string | null;
+  created_at: string;
+}
+
+export interface UserPermissionApiItem {
+  id?: string;
+  code?: string;
+  name?: string;
+  label: string;
+  description?: string | null;
+  module: string;
+  granted: boolean | null;
+  roleGranted?: boolean;
+  role_granted?: boolean;
+  override_effect?: string | null;
+}
+
+export const usersApi = {
+  getAll: async (): Promise<CompanyUserListItem[]> =>
+    request<CompanyUserListItem[]>("/bff/admin/users"),
+
+  create: async (data: {
+    email: string;
+    full_name: string;
+    password: string;
+    role_code: string;
+    project_ids?: string[];
+    project_role?: string;
+  }) => mutate<unknown>(
+    "/bff/admin/users",
+    { method: "POST", body: JSON.stringify(data) },
+    "/bff/admin/users",
+  ),
+
+  update: async (
+    userId: string,
+    data: { full_name?: string; role_code?: string; status?: "ACTIVE" | "DISABLED" },
+  ) => mutate<unknown>(
+    `/bff/admin/users/${userId}`,
+    { method: "PATCH", body: JSON.stringify(data) },
+    "/bff/admin/users",
+  ),
+
+
+  getLegacyCandidates: async (): Promise<{
+    legacy_users: Array<{ id: string; email: string; name: string; role: string }>;
+  }> => request("/bff/admin/identity-mappings"),
+
+  linkLegacyIdentity: async (data: { legacy_user_id: string; rust_user_id: string }) =>
+    mutate<unknown>(
+      "/bff/admin/identity-mappings",
+      { method: "POST", body: JSON.stringify(data) },
+      "/bff/admin/users",
+    ),
+
+  getPermissions: async (
+    userId: string,
+    legacyUserId?: string | null,
+  ): Promise<UserPermissionApiItem[]> => {
+    const endpoint = legacyUserId
+      ? `/users/${legacyUserId}/permissions`
+      : `/bff/admin/users/${userId}/permissions`;
+    const result = await request<unknown>(endpoint);
+    if (Array.isArray(result)) return result as UserPermissionApiItem[];
+    if (result && typeof result === "object" && "data" in result) {
+      const data = (result as { data?: unknown }).data;
+      if (Array.isArray(data)) return data as UserPermissionApiItem[];
+    }
+    return [];
+  },
+
+  setPermission: async (
+    userId: string,
+    permissionCode: string,
+    granted: boolean,
+    legacyUserId?: string | null,
+  ): Promise<void> => {
+    const endpoint = legacyUserId
+      ? `/users/${legacyUserId}/permissions`
+      : `/bff/admin/users/${userId}/permissions`;
+    const body = legacyUserId
+      ? { permissionName: permissionCode, granted }
+      : { permission_code: permissionCode, granted };
+    await mutate<unknown>(
+      endpoint,
+      { method: "PUT", body: JSON.stringify(body) },
+      endpoint,
+    );
+  },
+
+  clearPermission: async (
+    userId: string,
+    permissionCode: string,
+    legacyUserId?: string | null,
+  ): Promise<void> => {
+    const endpoint = legacyUserId
+      ? `/users/${legacyUserId}/permissions`
+      : `/bff/admin/users/${userId}/permissions`;
+    const body = legacyUserId
+      ? { permissionName: permissionCode }
+      : { permission_code: permissionCode };
+    await mutate<unknown>(
+      endpoint,
+      { method: "DELETE", body: JSON.stringify(body) },
+      endpoint,
+    );
+  },
+};
+
+export interface RustProjectOption {
+  id: string;
+  code: string;
+  name: string;
+  currency: string;
+  default_cost_center_id: string | null;
+}
+
+export interface RustAccountOption {
+  id: string;
+  code: string;
+  name: string;
+  root_type: string;
+  is_group: boolean;
+  is_active: boolean;
+}
+
+export interface RustCostCenterOption {
+  id: string;
+  code: string;
+  name: string;
+  is_group: boolean;
+  status: string;
+}
+
+export interface RustManagedCostCenter {
+  id: string;
+  company_id: string;
+  parent_id: string | null;
+  code: string;
+  name: string;
+  is_group: boolean;
+  status: "ACTIVE" | "INACTIVE" | "ARCHIVED" | string;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export const costCentersApi = {
+  list: async (): Promise<RustManagedCostCenter[]> =>
+    request<RustManagedCostCenter[]>("/bff/cost-centers"),
+  create: async (data: {
+    code?: string;
+    name: string;
+    parent_id?: string | null;
+    is_group: boolean;
+  }): Promise<RustManagedCostCenter> =>
+    mutate<RustManagedCostCenter>(
+      "/bff/cost-centers",
+      { method: "POST", body: JSON.stringify(data) },
+      "/bff/cost-centers",
+    ),
+  update: async (id: string, data: {
+    expected_version: number;
+    name: string;
+    parent_id: string | null;
+    is_group: boolean;
+    status: "ACTIVE" | "INACTIVE";
+  }): Promise<RustManagedCostCenter> =>
+    mutate<RustManagedCostCenter>(
+      `/bff/cost-centers/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(data) },
+      "/bff/cost-centers",
+    ),
+  archive: async (id: string, expectedVersion: number): Promise<void> =>
+    mutate<void>(
+      `/bff/cost-centers/${encodeURIComponent(id)}/archive`,
+      { method: "POST", body: JSON.stringify({ expected_version: expectedVersion }) },
+      "/bff/cost-centers",
+    ),
+};
+
+export interface RustBudgetWarning {
+  budget_id: string;
+  currency: string;
+  budget_version: number;
+  budget_amount_minor: number;
+  actual_before_minor: number;
+  expense_amount_minor: number;
+  projected_total_minor: number;
+  over_budget_minor: number;
+}
+
+export interface RustProjectExpense {
+  id: string;
+  expense_no: string;
+  expense_date: string;
+  expense_account_id: string;
+  amount_minor: number;
+  currency: string;
+  project_id: string | null;
+  cost_center_id: string | null;
+  description: string;
+  status: string;
+  budget_warnings?: RustBudgetWarning[];
+}
+
+export interface RustBudgetVarianceLine {
+  budget_id: string;
+  version_no: number;
+  period_start: string;
+  period_end: string;
+  currency: string;
+  account_id: string;
+  cost_center_id: string | null;
+  control_action: string;
+  budget_amount_minor: number;
+  actual_minor: number;
+  remaining_minor: number;
+  variance_minor: number;
+}
+
+export interface RustProject {
+  id: string;
+  company_id: string;
+  code: string;
+  name: string;
+  client_id: string | null;
+  status: "PLANNED" | "ACTIVE" | "SUSPENDED" | "COMPLETED" | "CLOSED" | "CANCELLED" | string;
+  start_date: string | null;
+  end_date: string | null;
+  manager_id: string | null;
+  contract_value_minor: number;
+  currency: string;
+  default_cost_center_id: string | null;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface RustProjectMember {
+  project_id: string;
+  user_id: string;
+  full_name: string;
+  email: string;
+  user_status: string;
+  role: "MANAGER" | "ENGINEER" | "FINANCE" | "VIEWER" | string;
+  created_at: string;
+}
+
+export const projectsApi = {
+  list: async (params?: { status?: string; search?: string }): Promise<RustProject[]> => {
+    const query = new URLSearchParams();
+    if (params?.status) query.set("status", params.status);
+    if (params?.search?.trim()) query.set("search", params.search.trim());
+    const suffix = query.toString();
+    return request<RustProject[]>(`/bff/projects${suffix ? `?${suffix}` : ""}`);
+  },
+  create: async (data: {
+    code?: string;
+    name: string;
+    status?: string;
+    start_date?: string | null;
+    end_date?: string | null;
+    manager_id?: string | null;
+    contract_value_minor?: number;
+    currency?: string;
+    default_cost_center_id?: string | null;
+    description?: string | null;
+  }): Promise<RustProject> => mutate<RustProject>(
+    "/bff/projects",
+    { method: "POST", body: JSON.stringify(data) },
+    "/bff/projects",
+  ),
+  update: async (id: string, data: {
+    name?: string;
+    status?: string;
+    start_date?: string | null;
+    end_date?: string | null;
+    manager_id?: string | null;
+    contract_value_minor?: number;
+    default_cost_center_id?: string | null;
+    description?: string | null;
+  }): Promise<RustProject> => mutate<RustProject>(
+    `/bff/projects/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify(data) },
+    "/bff/projects",
+  ),
+  listMembers: async (projectId: string): Promise<RustProjectMember[]> =>
+    request<RustProjectMember[]>(`/bff/projects/${encodeURIComponent(projectId)}/members`),
+  upsertMember: async (projectId: string, data: { user_id: string; role: RustProjectMember["role"] }): Promise<RustProjectMember> =>
+    mutate<RustProjectMember>(
+      `/bff/projects/${encodeURIComponent(projectId)}/members`,
+      { method: "PUT", body: JSON.stringify(data) },
+      `/bff/projects/${encodeURIComponent(projectId)}/members`,
+    ),
+  removeMember: async (projectId: string, userId: string): Promise<void> =>
+    mutate<void>(
+      `/bff/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+      `/bff/projects/${encodeURIComponent(projectId)}/members`,
+    ),
+};
+
+export const projectExpensesApi = {
+  listAccounts: async (): Promise<RustAccountOption[]> =>
+    request<RustAccountOption[]>("/bff/accounts"),
+  listCostCenters: async (): Promise<RustCostCenterOption[]> =>
+    request<RustCostCenterOption[]>("/bff/cost-centers"),
+  create: async (data: {
+    expense_date: string;
+    account_id: string;
+    amount_minor: number;
+    currency: string;
+    project_id: string;
+    cost_center_id?: string;
+    description: string;
+  }): Promise<RustProjectExpense> =>
+    mutate<RustProjectExpense>(
+      "/bff/expenses",
+      { method: "POST", body: JSON.stringify(data) },
+      "/bff/expenses",
+    ),
+  budgetVariance: async (projectId: string): Promise<RustBudgetVarianceLine[]> =>
+    request<RustBudgetVarianceLine[]>(`/bff/projects/${encodeURIComponent(projectId)}/budget-variance`),
+};
+
 // ─── Auth API ────────────────────────────────────────────────────────────────
 
 export const authApi = {
@@ -195,29 +642,53 @@ export const authApi = {
     if (result.data?.token) {
       setToken(result.data.token);
     }
+    sessionGeneration += 1;
     return result;
   },
 
-  login: async (data: { email: string; password: string }): Promise<ApiResponse<AuthResponse>> => {
+  login: async (data: { email: string; password: string; company_code?: string }): Promise<ApiResponse<AuthResponse>> => {
     const result = await request<ApiResponse<AuthResponse>>("/auth/login", {
       method: "POST",
       body: JSON.stringify(data),
     });
     if (result.data?.token) {
       setToken(result.data.token);
+    } else {
+      clearToken();
     }
+    sessionGeneration += 1;
     return result;
   },
 
-  me: async (): Promise<ApiResponse<{ user: User; permissions: Record<string, boolean> }>> => {
-    return request<ApiResponse<{ user: User; permissions: Record<string, boolean> }>>("/auth/me");
+  me: async (
+    options: { skipRefresh?: boolean } = {},
+  ): Promise<ApiResponse<{ user: User; permissions: Record<string, boolean> }>> => {
+    // Session restoration uses the same coordinated refresh path as other API calls.
+    return request<ApiResponse<{ user: User; permissions: Record<string, boolean> }>>(
+      "/auth/me",
+      {},
+      options,
+    );
+  },
+
+  refresh: async (): Promise<{ user_id: string; company_id: string }> => {
+    // Session restoration and ordinary API requests must share the same
+    // single-flight rotation. A direct route request can race an automatic
+    // 401 refresh and invalidate the newly rotated refresh cookie.
+    const result = await refreshSession();
+    if (!result.ok) throw new ApiError("Unauthorized", 401);
+    return {
+      user_id: result.user_id ?? "",
+      company_id: result.company_id ?? "",
+    };
   },
 
   logout: async (): Promise<void> => {
     try {
-      await request<void>("/auth/logout", { method: "POST" });
+      await request<void>("/bff/auth/logout", { method: "POST" });
     } finally {
       clearToken();
+      sessionGeneration += 1;
     }
   },
 };
@@ -315,11 +786,24 @@ export const expensesApi = {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_BASE}/expenses/upload`, {
+    let response = await fetch(`${API_BASE}/expenses/upload`, {
       method: "POST",
       headers,
       body: formData,
     });
+
+    if (response.status === 401) {
+      const refreshed = await refreshSession();
+      if (refreshed.ok) {
+        if (refreshed.token) headers.Authorization = `Bearer ${refreshed.token}`;
+        else delete headers.Authorization;
+        response = await fetch(`${API_BASE}/expenses/upload`, {
+          method: "POST",
+          headers,
+          body: formData,
+        });
+      }
+    }
 
     if (response.status === 401) {
       clearToken();

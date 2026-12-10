@@ -8,6 +8,8 @@ import { companyWalletService } from "@/services/company-wallet.service";
 import { db } from "@/lib/db";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function issueAdvance(
   token: string,
   body: Record<string, unknown>
@@ -135,7 +137,7 @@ describe("Editing cash advances (Plan-payroll.pdf §2 actions 3–4)", () => {
     });
     expect(paid!.status).toBe("PAID");
     expect(paid!.lines[0].paymentStatus).toBe("PAID");
-    expect(paid!.totalPaidMinor).toBe(toMinor(15000));
+    expect(paid!.totalPaidMinor).toBe(JUNE_GROSS - toMinor(10000));
 
     const { status, body } = await patchAdvance(s.adminToken, advance.id, {
       amount: 15000,
@@ -156,7 +158,7 @@ describe("Editing cash advances (Plan-payroll.pdf §2 actions 3–4)", () => {
     // recorded payment transaction is untouched.
     const after = await db.payroll.findUnique({ where: { id: june.id } });
     expect(after!.status).toBe("PAID");
-    expect(after!.totalPaidMinor).toBe(toMinor(15000));
+    expect(after!.totalPaidMinor).toBe(JUNE_GROSS - toMinor(10000));
 
     const salaryPayment = await db.cashTransaction.count({
       where: { payrollId: june.id, type: "SALARY_PAYMENT" },

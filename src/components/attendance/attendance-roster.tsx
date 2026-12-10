@@ -188,6 +188,8 @@ export function AttendanceRoster({
       half: 0,
       leave: 0,
       holiday: 0,
+      sick: 0,
+      offDay: 0,
       unmarked: 0,
       overtime: 0,
     };
@@ -210,6 +212,12 @@ export function AttendanceRoster({
           break;
         case 'HOLIDAY':
           result.holiday++;
+          break;
+        case 'SICK':
+          result.sick++;
+          break;
+        case 'OFF_DAY':
+          result.offDay++;
           break;
         default:
           result.unmarked++;
@@ -353,6 +361,8 @@ export function AttendanceRoster({
           <SummaryChip label="Absent" value={counts.absent} tone="red" />
           <SummaryChip label="Leave" value={counts.leave} tone="blue" />
           <SummaryChip label="Holiday" value={counts.holiday} tone="violet" />
+          <SummaryChip label="Sick" value={counts.sick} tone="orange" />
+          <SummaryChip label="Off day" value={counts.offDay} tone="cyan" />
           <SummaryChip label="Unmarked" value={counts.unmarked} tone="muted" />
           <SummaryChip label="OT hours" value={counts.overtime} tone="orange" />
         </div>

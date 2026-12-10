@@ -1,0 +1,81 @@
+name: Frontend validation
+
+on:
+  push:
+    branches:
+      - "phase1a/**"
+      - "phase1b/**"
+      - "phase1c/**"
+      - "phase1d/**"
+    paths:
+      - "src/**"
+      - "app/**"
+      - "pages/**"
+      - "components/**"
+      - "lib/**"
+      - "tests/**"
+      - "prisma/**"
+      - "package.json"
+      - "bun.lock"
+      - "tsconfig.json"
+      - "vitest.config.ts"
+      - ".github/workflows/frontend-validation.yml"
+  pull_request:
+    branches:
+      - "main-branch"
+    paths:
+      - "src/**"
+      - "app/**"
+      - "pages/**"
+      - "components/**"
+      - "lib/**"
+      - "tests/**"
+      - "prisma/**"
+      - "package.json"
+      - "bun.lock"
+      - "tsconfig.json"
+      - "vitest.config.ts"
+      - ".github/workflows/frontend-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Bun / TypeScript / Vitest (native runner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Show toolchain versions
+        run: |
+          bun --version
+          node --version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate Prisma clients
+        run: bun run db:generate
+
+      - name: Typecheck application
+        run: bun run typecheck
+
+      - name: Typecheck tests
+        run: bun run test:types
+
+      - name: Run test suite
+        run: bun run test

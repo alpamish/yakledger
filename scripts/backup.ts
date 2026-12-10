@@ -23,14 +23,49 @@ import {
 import { db } from "../src/lib/db";
 import { verifyPassword } from "../src/lib/auth";
 
-async function prompt(question: string, silent = false): Promise<string> {
+async function prompt(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    // Minimal silent input: readline has no built-in mask; we accept plain input.
     return (await rl.question(question)).trim();
   } finally {
     rl.close();
   }
+}
+
+async function promptSecret(question: string): Promise<string> {
+  const configured = process.env.BACKUP_ADMIN_PASSWORD;
+  if (configured) return configured;
+  const stdin = process.stdin;
+  if (!stdin.isTTY) {
+    throw new Error(
+      "Restore requires an interactive password prompt or BACKUP_ADMIN_PASSWORD in the protected process environment."
+    );
+  }
+
+  process.stdout.write(question);
+  return new Promise<string>((resolve, reject) => {
+    let value = "";
+    const wasRaw = stdin.isRaw;
+    const finish = (error?: Error) => {
+      stdin.off("data", onData);
+      stdin.setRawMode(wasRaw);
+      stdin.pause();
+      process.stdout.write("\n");
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const onData = (chunk: Buffer) => {
+      for (const char of chunk.toString("utf8")) {
+        if (char === "\u0003") return finish(new Error("Restore cancelled."));
+        if (char === "\r" || char === "\n") return finish();
+        if (char === "\u007f" || char === "\b") value = value.slice(0, -1);
+        else value += char;
+      }
+    };
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on("data", onData);
+  });
 }
 
 async function main() {
@@ -63,27 +98,31 @@ async function main() {
       }
     }
 
-    // --- Optional password re-authentication (admin) ---
-    let password = get("--password");
-    let email = get("--email");
-    if (!password) {
-      password = await prompt("Admin password (Enter to skip): ");
+    // Destructive restore always requires fresh administrator re-authentication.
+    if (args.includes("--password")) {
+      throw new Error("Do not pass passwords as command-line arguments; use the hidden prompt or BACKUP_ADMIN_PASSWORD.");
     }
-    if (password) {
-      if (!email) email = await prompt("Admin email: ");
-      const u = await db.user.findUnique({
-        where: { email },
-        select: { role: true, password: true },
-      });
-      if (!u || u.role !== "ADMIN" || !(await verifyPassword(password, u.password))) {
-        console.error("Password verification failed. Aborting.");
-        process.exit(1);
-      }
-      console.log("Password verified.");
+    const password = await promptSecret("Admin password: ");
+    const email = get("--email") ?? process.env.BACKUP_ADMIN_EMAIL ?? await prompt("Admin email: ");
+    const u = await db.user.findUnique({
+      where: { email },
+      select: { role: true, password: true },
+    });
+    if (!u || u.role !== "ADMIN" || !(await verifyPassword(password, u.password))) {
+      throw new Error("Administrator password verification failed. Restore aborted.");
     }
+    console.log("Administrator password verified.");
 
     console.log(`Restoring from ${restoreFile} ...`);
-    const res = await restoreBackup(restoreFile, dir ? { dir } : {});
+    const res = await restoreBackup(restoreFile, {
+      ...(dir ? { dir } : {}),
+      beforeSwap: async () => {
+        await db.$disconnect();
+      },
+      afterSwap: async () => {
+        await db.$connect();
+      },
+    });
     console.log("Restore complete.");
     console.log(`  restored from : ${res.restoredFrom}`);
     console.log(`  guard backup : ${res.guardBackup}`);

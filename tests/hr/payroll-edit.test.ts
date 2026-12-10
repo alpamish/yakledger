@@ -8,6 +8,8 @@ import {
 } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function makeUser(role: string, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
@@ -91,7 +93,7 @@ describe("Payroll editing until and through payment (Plan-payroll.pdf §1)", () 
       where: { payrollId, type: "PAYROLL_APPROVAL", reversalOfId: null },
     });
     expect(originalApproval).toBeTruthy();
-    expect(originalApproval!.amountMinor).toBe(-toMinor(25000));
+    expect(originalApproval!.amountMinor).toBe(-JUNE_GROSS);
 
     const updated = await updatePayrollLine(
       lineId,
@@ -102,21 +104,21 @@ describe("Payroll editing until and through payment (Plan-payroll.pdf §1)", () 
     // Payment has not begun: the payroll stays approved and editable.
     expect(updated!.status).toBe("APPROVED");
     const line = updated!.lines[0];
-    expect(line.grossPayMinor).toBe(toMinor(25500));
-    expect(line.netPayableMinor).toBe(toMinor(25500));
+    expect(line.grossPayMinor).toBe(JUNE_GROSS + toMinor(500));
+    expect(line.netPayableMinor).toBe(JUNE_GROSS + toMinor(500));
 
     // Accounting correction: the original entry survives untouched, a reversal
     // cancels it and a corrected accrual replaces it.
     const original = await db.accountingEntry.findUnique({
       where: { id: originalApproval!.id },
     });
-    expect(original!.amountMinor).toBe(-toMinor(25000));
+    expect(original!.amountMinor).toBe(-JUNE_GROSS);
 
     const reversal = await db.accountingEntry.findFirst({
       where: { payrollId, type: "PAYROLL_REVERSAL", reversalOfId: originalApproval!.id },
     });
     expect(reversal).toBeTruthy();
-    expect(reversal!.amountMinor).toBe(toMinor(25000));
+    expect(reversal!.amountMinor).toBe(JUNE_GROSS);
 
     // Both approval rows survive (history), but only the corrected one is
     // still active — the original has a reversal pointing at it.
@@ -135,7 +137,7 @@ describe("Payroll editing until and through payment (Plan-payroll.pdf §1)", () 
     const active = approvals.filter((a) => !reversedIds.has(a.id));
     expect(active).toHaveLength(1);
     expect(active[0].id).not.toBe(originalApproval!.id);
-    expect(active[0].amountMinor).toBe(-toMinor(25500));
+    expect(active[0].amountMinor).toBe(-(JUNE_GROSS + toMinor(500)));
 
     const audit = await db.payrollAuditLog.findFirst({
       where: { payrollId, action: "LINE_EDITED" },
@@ -175,10 +177,10 @@ describe("Payroll editing until and through payment (Plan-payroll.pdf §1)", () 
 
     expect(updated!.status).toBe("PARTIALLY_PAID");
     const line = updated!.lines[0];
-    expect(line.grossPayMinor).toBe(toMinor(25500));
+    expect(line.grossPayMinor).toBe(JUNE_GROSS + toMinor(500));
     expect(line.previousDebtMinor).toBe(toMinor(5000)); // frozen, not 12000
     expect(line.amountAlreadyReceivedMinor).toBe(toMinor(5000));
-    expect(line.netPayMinor).toBe(toMinor(20500));
+    expect(line.netPayMinor).toBe(JUNE_GROSS + toMinor(500) - toMinor(5000));
     expect(line.paymentStatus).toBe("PARTIALLY_PAID");
 
     // Financial history: payments and the paid total are untouched.
@@ -206,8 +208,8 @@ describe("Payroll editing until and through payment (Plan-payroll.pdf §1)", () 
 
     // The payroll and its figures are unchanged after the rejected edit.
     const line = (await db.payrollLine.findFirst({ where: { payrollId } }))!;
-    expect(line.grossPayMinor).toBe(toMinor(25000));
-    expect(line.netPayMinor).toBe(toMinor(25000));
+    expect(line.grossPayMinor).toBe(JUNE_GROSS);
+    expect(line.netPayMinor).toBe(JUNE_GROSS);
   });
 
   it("settles a partially paid payroll as PAID when the edit removes the remainder", async () => {
@@ -221,7 +223,7 @@ describe("Payroll editing until and through payment (Plan-payroll.pdf §1)", () 
     // Reduce the remaining payable to exactly what has been paid.
     const updated = await updatePayrollLine(
       lineId,
-      { deductionsMinor: toMinor(15000) },
+      { deductionsMinor: JUNE_GROSS - toMinor(10000) },
       user.id
     );
 

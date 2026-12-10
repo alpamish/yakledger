@@ -9,6 +9,8 @@ import { DELETE as deleteAdjustment } from "@/app/api/payroll/adjustments/[id]/r
 import { generatePayroll, approvePayroll } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function makeEmployee(userId: string) {
   return db.employee.create({
     data: {
@@ -112,7 +114,7 @@ describe("Payroll adjustment routes (Plan-payroll.pdf §1)", () => {
 
   it("creates an adjustment, refreshes the draft, and lists it", async () => {
     const june = await juneDraft();
-    expect((await draftLine(june.id)).grossPayMinor).toBe(toMinor(25000));
+    expect((await draftLine(june.id)).grossPayMinor).toBe(JUNE_GROSS);
 
     const res = await post(s.adminToken, {
       employeeId: emp.id,
@@ -130,7 +132,7 @@ describe("Payroll adjustment routes (Plan-payroll.pdf §1)", () => {
     expect(created.payrollId).toBeNull();
 
     // The existing draft followed immediately.
-    expect((await draftLine(june.id)).grossPayMinor).toBe(toMinor(24500));
+    expect((await draftLine(june.id)).grossPayMinor).toBe(JUNE_GROSS - toMinor(500));
 
     const list = await listAdjustments(
       buildRequest(`/api/payroll/adjustments?employeeId=${emp.id}`, {
@@ -155,7 +157,7 @@ describe("Payroll adjustment routes (Plan-payroll.pdf §1)", () => {
     expect((await res.json()).data.direction).toBe("EARNING");
 
     const june = await juneDraft();
-    expect((await draftLine(june.id)).grossPayMinor).toBe(toMinor(25250));
+    expect((await draftLine(june.id)).grossPayMinor).toBe(JUNE_GROSS + toMinor(250));
   });
 
   it("deletes an unposted adjustment but refuses a posted one", async () => {

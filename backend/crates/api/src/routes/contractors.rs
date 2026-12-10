@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, require_project_dimensions, require_project_in_company, CurrentUser};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Contractor {
@@ -254,7 +254,8 @@ pub async fn create_contractor(
     user: CurrentUser,
     Json(payload): Json<CreateContractor>,
 ) -> AppResult<(StatusCode, Json<Contractor>)> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contractors:create")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
     let code = match payload.code.as_deref() {
@@ -305,6 +306,7 @@ pub async fn list_contractors(
     Query(query): Query<ContractorQuery>,
 ) -> AppResult<Json<Vec<Contractor>>> {
     require(&user.0, "contractors:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, Contractor>(
         "SELECT * FROM contractors.contractor \
@@ -325,6 +327,7 @@ pub async fn get_contractor(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Contractor>> {
     require(&user.0, "contractors:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let contractor = fetch_contractor(&mut conn, user.0.company_id, id).await?;
     Ok(Json(contractor))
@@ -336,7 +339,8 @@ pub async fn update_contractor(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateContractor>,
 ) -> AppResult<Json<Contractor>> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contractors:edit")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
     let _ = fetch_contractor(&mut tx, user.0.company_id, id).await?;
@@ -383,7 +387,8 @@ pub async fn add_compliance_doc(
     Path(id): Path<Uuid>,
     Json(payload): Json<CreateComplianceDoc>,
 ) -> AppResult<(StatusCode, Json<ComplianceDoc>)> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contractors:authorize")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let mut tx = state.pool.begin().await?;
     let _ = fetch_contractor(&mut tx, user.0.company_id, id).await?;
@@ -419,6 +424,7 @@ pub async fn list_compliance_docs(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Vec<ComplianceDoc>>> {
     require(&user.0, "contractors:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let rows = sqlx::query_as::<_, ComplianceDoc>(
         "SELECT * FROM contractors.compliance_document \
          WHERE company_id = $1 AND contractor_id = $2 \
@@ -437,6 +443,7 @@ pub async fn compliance_status(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
     require(&user.0, "contractors:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let contractor = fetch_contractor(&mut conn, user.0.company_id, id).await?;
     let today = Utc::now().date_naive();
@@ -471,13 +478,14 @@ pub async fn create_contract(
     user: CurrentUser,
     Json(payload): Json<CreateContract>,
 ) -> AppResult<(StatusCode, Json<Contract>)> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contracts:create")?;
 
     if payload.base_value_minor < 0 {
         return Err(AppError::Validation("base_value_minor must be non-negative".into()));
     }
 
     let mut tx = state.pool.begin().await?;
+    require_project_in_company(&mut tx, &user.0, payload.project_id).await?;
     let _ = fetch_contractor(&mut tx, user.0.company_id, payload.contractor_id).await?;
 
     let contract_no = match payload.contract_no.as_deref() {
@@ -538,13 +546,17 @@ pub async fn list_contracts(
     require(&user.0, "contractors:view")?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, Contract>(
-        "SELECT * FROM contractors.contract \
-         WHERE company_id = $1 AND ($2::text IS NULL OR status = $2) \
+        "SELECT c.* FROM contractors.contract c \
+         WHERE c.company_id = $1 AND ($2::text IS NULL OR c.status = $2) \
+           AND EXISTS (SELECT 1 FROM projects.project p WHERE p.company_id = c.company_id AND p.id = c.project_id) \
+           AND ($4::boolean OR c.project_id = ANY($5)) \
          ORDER BY contract_no DESC LIMIT $3",
     )
     .bind(user.0.company_id)
     .bind(query.status)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -564,6 +576,8 @@ pub async fn get_contract(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("contract {id}")))?;
+    let mut conn = state.pool.acquire().await?;
+    require_project_in_company(&mut conn, &user.0, contract.project_id).await?;
     Ok(Json(contract))
 }
 
@@ -574,7 +588,7 @@ pub async fn create_advance(
     user: CurrentUser,
     Json(payload): Json<CreateAdvance>,
 ) -> AppResult<(StatusCode, Json<ContractorAdvance>)> {
-    require(&user.0, "contractors:manage")?;
+    require(&user.0, "contractors:advances:create")?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
@@ -593,6 +607,7 @@ pub async fn create_advance(
     let amount = MoneyMinor(payload.amount_minor);
 
     let mut tx = state.pool.begin().await?;
+    require_project_dimensions(&mut tx, &user.0, Some(payload.project_id), payload.cost_center_id).await?;
 
     // Idempotent replay.
     if let Some(key) = payload.idempotency_key.as_deref() {
@@ -605,8 +620,26 @@ pub async fn create_advance(
         .fetch_optional(&mut *tx)
         .await?
         {
+            if existing.project_id != payload.project_id {
+                return Err(AppError::Conflict("idempotency key was already used for another project".into()));
+            }
+            require_project_in_company(&mut tx, &user.0, existing.project_id).await?;
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(existing)));
+        }
+    }
+
+    if let Some(contract_id) = payload.contract_id {
+        let contract_project = sqlx::query_scalar::<_, Uuid>(
+            "SELECT project_id FROM contractors.contract WHERE company_id = $1 AND id = $2",
+        )
+        .bind(user.0.company_id)
+        .bind(contract_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("contract {contract_id}")))?;
+        if contract_project != payload.project_id {
+            return Err(AppError::Validation("advance project must match its contract project".into()));
         }
     }
 
@@ -757,13 +790,18 @@ pub async fn list_advances(
     require(&user.0, "contractors:view")?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let rows = sqlx::query_as::<_, ContractorAdvance>(
-        "SELECT * FROM contractors.contractor_advance \
-         WHERE company_id = $1 AND ($2::text IS NULL OR status = $2) \
+        "SELECT a.* FROM contractors.contractor_advance a \
+         WHERE a.company_id = $1 AND ($2::text IS NULL OR a.status = $2) \
+           AND EXISTS (SELECT 1 FROM projects.project p WHERE p.company_id = a.company_id AND p.id = a.project_id) \
+           AND (a.cost_center_id IS NULL OR EXISTS (SELECT 1 FROM projects.cost_center cc WHERE cc.company_id = a.company_id AND cc.id = a.cost_center_id)) \
+           AND ($4::boolean OR a.project_id = ANY($5)) \
          ORDER BY advance_date DESC, advance_no DESC LIMIT $3",
     )
     .bind(user.0.company_id)
     .bind(query.status)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -783,5 +821,7 @@ pub async fn get_advance(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("advance {id}")))?;
+    let mut conn = state.pool.acquire().await?;
+    require_project_dimensions(&mut conn, &user.0, Some(row.project_id), row.cost_center_id).await?;
     Ok(Json(row))
 }

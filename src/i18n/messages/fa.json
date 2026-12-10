@@ -9,6 +9,7 @@
     },
     "items": {
       "dashboard": "داشبورد",
+      "costCenters": "مراکز هزینه",
       "projectCost": "هزینه پروژه",
       "expenses": "مصارف",
       "employees": "کارمندان",
@@ -25,7 +26,8 @@
       "approvals": "تاییدیه ها",
       "reports": "گزارشات",
       "settings": "تنظیمات",
-      "users": "کاربران"
+      "users": "کاربران",
+      "projects": "پروژه‌ها"
     }
   },
   "header": {

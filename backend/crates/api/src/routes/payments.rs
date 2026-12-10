@@ -20,7 +20,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -219,7 +219,8 @@ pub async fn create_payment(
     user: CurrentUser,
     Json(payload): Json<CreatePayment>,
 ) -> AppResult<(StatusCode, Json<PaymentWithAllocations>)> {
-    require(&user.0, "payments:manage")?;
+    require(&user.0, "payments:create")?;
+    require_company_wide_project_scope(&user.0)?;
 
     if payload.total_minor <= 0 {
         return Err(AppError::Validation("total_minor must be positive".to_string()));
@@ -233,7 +234,9 @@ pub async fn create_payment(
         .iter()
         .try_fold(0i64, |acc, a| acc.checked_add(a.amount_minor))
         .ok_or_else(|| AppError::Validation("allocation total overflow".to_string()))?;
-    if allocation_total + unallocated != payload.total_minor {
+    let allocated_with_unallocated = allocation_total.checked_add(unallocated)
+        .ok_or_else(|| AppError::Validation("allocation total overflow".to_string()))?;
+    if allocated_with_unallocated != payload.total_minor {
         return Err(AppError::Validation(
             "allocations + unallocated_minor must equal total_minor".to_string(),
         ));
@@ -353,7 +356,8 @@ pub async fn create_payment(
                         allocation.target_id
                     )));
                 }
-                let outstanding = net_minor - paid_minor;
+                let outstanding = net_minor.checked_sub(paid_minor)
+                    .ok_or_else(|| AppError::Conflict("invalid claim outstanding balance".into()))?;
                 if allocation.amount_minor > outstanding {
                     return Err(AppError::Validation(format!(
                         "claim {} payment exceeds outstanding ({})",
@@ -409,7 +413,8 @@ pub async fn create_payment(
                         allocation.target_id
                     )));
                 }
-                let outstanding = total_minor - paid_minor;
+                let outstanding = total_minor.checked_sub(paid_minor)
+                    .ok_or_else(|| AppError::Conflict("invalid supplier invoice outstanding balance".into()))?;
                 if allocation.amount_minor > outstanding {
                     return Err(AppError::Validation(format!(
                         "supplier invoice {} payment exceeds outstanding ({})",
@@ -432,6 +437,7 @@ pub async fn create_payment(
             ),
         );
     }
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, dimensions.0, dimensions.1).await?;
 
     let payment_no =
         yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "payment", "PAY-", 6)
@@ -588,6 +594,7 @@ pub async fn list_payments(
     Query(query): Query<PaymentQuery>,
 ) -> AppResult<Json<Vec<Payment>>> {
     require(&user.0, "payments:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
 
     let rows = sqlx::query_as::<_, Payment>(&format!(
@@ -622,6 +629,7 @@ pub async fn get_payment(
     Path(payment_id): Path<Uuid>,
 ) -> AppResult<Json<PaymentWithAllocations>> {
     require(&user.0, "payments:view")?;
+    require_company_wide_project_scope(&user.0)?;
     let mut conn = state.pool.acquire().await?;
     let payment = payment_with_allocations(&mut conn, user.0.company_id, payment_id).await?;
     Ok(Json(payment))
@@ -633,7 +641,8 @@ pub async fn reverse_payment(
     Path(payment_id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<PaymentWithAllocations>> {
-    require(&user.0, "payments:manage")?;
+    require(&user.0, "payments:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();

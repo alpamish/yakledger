@@ -9,6 +9,7 @@
     },
     "items": {
       "dashboard": "Dashboard",
+      "costCenters": "Cost Centers",
       "projectCost": "Project Cost",
       "expenses": "Expenses",
       "employees": "Employees",
@@ -25,7 +26,8 @@
       "approvals": "Approvals",
       "reports": "Reports",
       "settings": "Settings",
-      "users": "Users"
+      "users": "Users",
+      "projects": "Projects"
     }
   },
   "header": {

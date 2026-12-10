@@ -1,0 +1,1105 @@
+{
+  "permissions": [
+    {
+      "name": "dashboard:view",
+      "label": "View Dashboard",
+      "module": "dashboard"
+    },
+    {
+      "name": "projectCost:view",
+      "label": "View Project Cost",
+      "module": "projectCost"
+    },
+    {
+      "name": "expenses:view",
+      "label": "View Expenses",
+      "module": "expenses"
+    },
+    {
+      "name": "expenses:create",
+      "label": "Create Expenses",
+      "module": "expenses"
+    },
+    {
+      "name": "expenses:edit",
+      "label": "Edit Expenses",
+      "module": "expenses"
+    },
+    {
+      "name": "expenses:delete",
+      "label": "Delete Expenses",
+      "module": "expenses"
+    },
+    {
+      "name": "expenses:approve",
+      "label": "Approve Expenses",
+      "module": "expenses"
+    },
+    {
+      "name": "employees:view",
+      "label": "View Employees",
+      "module": "employees"
+    },
+    {
+      "name": "employees:create",
+      "label": "Create Employees",
+      "module": "employees"
+    },
+    {
+      "name": "employees:edit",
+      "label": "Edit Employees",
+      "module": "employees"
+    },
+    {
+      "name": "employees:delete",
+      "label": "Delete Employees",
+      "module": "employees"
+    },
+    {
+      "name": "employees:approve",
+      "label": "Approve Attendance",
+      "module": "employees"
+    },
+    {
+      "name": "employees:salary:view",
+      "label": "View Employee Salaries",
+      "module": "employees"
+    },
+    {
+      "name": "employees:salary:manage",
+      "label": "Manage Employee Salaries",
+      "module": "employees"
+    },
+    {
+      "name": "employees:contract:view",
+      "label": "View Contracts",
+      "module": "employees"
+    },
+    {
+      "name": "employees:contract:manage",
+      "label": "Manage Contracts",
+      "module": "employees"
+    },
+    {
+      "name": "employees:documents:view",
+      "label": "View Documents",
+      "module": "employees"
+    },
+    {
+      "name": "employees:documents:manage",
+      "label": "Manage Documents",
+      "module": "employees"
+    },
+    {
+      "name": "employees:leave:view",
+      "label": "View Leave",
+      "module": "employees"
+    },
+    {
+      "name": "employees:leave:manage",
+      "label": "Manage Leave",
+      "module": "employees"
+    },
+    {
+      "name": "employees:payroll:view",
+      "label": "View Payroll",
+      "module": "employees"
+    },
+    {
+      "name": "employees:payroll:manage",
+      "label": "Manage Payroll",
+      "module": "employees"
+    },
+    {
+      "name": "employees:attendance:view",
+      "label": "View Attendance",
+      "module": "employees"
+    },
+    {
+      "name": "employees:attendance:manage",
+      "label": "Manage Attendance",
+      "module": "employees"
+    },
+    {
+      "name": "contractors:view",
+      "label": "View Contractors",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:create",
+      "label": "Create Contractors",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:edit",
+      "label": "Edit Contractors",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:delete",
+      "label": "Delete Contractors",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:archive",
+      "label": "Archive Contractors",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:suspend",
+      "label": "Suspend/Blacklist Contractors",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:authorize",
+      "label": "Manage Authorizations & Verify Documents",
+      "module": "contractors"
+    },
+    {
+      "name": "contracts:view",
+      "label": "View Contracts",
+      "module": "contracts"
+    },
+    {
+      "name": "contracts:create",
+      "label": "Create Contracts",
+      "module": "contracts"
+    },
+    {
+      "name": "contracts:edit",
+      "label": "Edit Contracts",
+      "module": "contracts"
+    },
+    {
+      "name": "contracts:delete",
+      "label": "Delete Contracts",
+      "module": "contracts"
+    },
+    {
+      "name": "contracts:approve",
+      "label": "Approve Contracts & Rates",
+      "module": "contracts"
+    },
+    {
+      "name": "contractors:claims:view",
+      "label": "View Contractor Claims",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:claims:create",
+      "label": "Create Contractor Claims",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:claims:edit",
+      "label": "Edit Contractor Claims",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:claims:approve",
+      "label": "Approve & Post Contractor Claims",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:payments:view",
+      "label": "View Contractor Payments",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:payments:create",
+      "label": "Record Contractor Payments",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:payments:reverse",
+      "label": "Reverse Contractor Payments",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:advances:view",
+      "label": "View Contractor Advances",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:advances:create",
+      "label": "Disburse Contractor Advances",
+      "module": "contractors"
+    },
+    {
+      "name": "contractors:advances:writeOff",
+      "label": "Write Off Contractor Advances",
+      "module": "contractors"
+    },
+    {
+      "name": "timesheets:view",
+      "label": "View Timesheets",
+      "module": "timesheets"
+    },
+    {
+      "name": "timesheets:create",
+      "label": "Create Timesheets",
+      "module": "timesheets"
+    },
+    {
+      "name": "timesheets:edit",
+      "label": "Edit Timesheets",
+      "module": "timesheets"
+    },
+    {
+      "name": "timesheets:delete",
+      "label": "Delete Timesheets",
+      "module": "timesheets"
+    },
+    {
+      "name": "timesheets:approve",
+      "label": "Approve Timesheets",
+      "module": "timesheets"
+    },
+    {
+      "name": "fuelUsage:view",
+      "label": "View Fuel Usage",
+      "module": "fuelUsage"
+    },
+    {
+      "name": "fuelUsage:create",
+      "label": "Create Fuel Usage",
+      "module": "fuelUsage"
+    },
+    {
+      "name": "fuelUsage:edit",
+      "label": "Edit Fuel Usage",
+      "module": "fuelUsage"
+    },
+    {
+      "name": "fuelUsage:delete",
+      "label": "Delete Fuel Usage",
+      "module": "fuelUsage"
+    },
+    {
+      "name": "fuelUsage:approve",
+      "label": "Approve Fuel Usage",
+      "module": "fuelUsage"
+    },
+    {
+      "name": "machinery:view",
+      "label": "View Machinery",
+      "module": "machinery"
+    },
+    {
+      "name": "machinery:create",
+      "label": "Create Machinery",
+      "module": "machinery"
+    },
+    {
+      "name": "machinery:edit",
+      "label": "Edit Machinery",
+      "module": "machinery"
+    },
+    {
+      "name": "machinery:delete",
+      "label": "Delete Machinery",
+      "module": "machinery"
+    },
+    {
+      "name": "assets:view",
+      "label": "View Assets",
+      "module": "assets"
+    },
+    {
+      "name": "assets:create",
+      "label": "Create Assets",
+      "module": "assets"
+    },
+    {
+      "name": "assets:edit",
+      "label": "Edit Assets",
+      "module": "assets"
+    },
+    {
+      "name": "assets:delete",
+      "label": "Delete Assets",
+      "module": "assets"
+    },
+    {
+      "name": "assets:approve",
+      "label": "Approve Asset Logs",
+      "module": "assets"
+    },
+    {
+      "name": "inventory:view",
+      "label": "View Inventory",
+      "module": "inventory"
+    },
+    {
+      "name": "inventory:create",
+      "label": "Create Inventory Master Data",
+      "module": "inventory"
+    },
+    {
+      "name": "inventory:edit",
+      "label": "Edit Inventory Master Data",
+      "module": "inventory"
+    },
+    {
+      "name": "inventory:receive",
+      "label": "Post Stock Receipts",
+      "module": "inventory"
+    },
+    {
+      "name": "inventory:issue",
+      "label": "Post Stock Issues",
+      "module": "inventory"
+    },
+    {
+      "name": "inventory:transfer",
+      "label": "Post Stock Transfers",
+      "module": "inventory"
+    },
+    {
+      "name": "inventory:adjust",
+      "label": "Request Stock Adjustments",
+      "module": "inventory"
+    },
+    {
+      "name": "inventory:approve",
+      "label": "Approve Stock Adjustments & Reversals",
+      "module": "inventory"
+    },
+    {
+      "name": "machinerySupplies:view",
+      "label": "View Machinery Supplies",
+      "module": "inventory"
+    },
+    {
+      "name": "machinerySupplies:create",
+      "label": "Issue Machinery Supplies",
+      "module": "inventory"
+    },
+    {
+      "name": "machinerySupplies:approve",
+      "label": "Approve Supply Settlements",
+      "module": "inventory"
+    },
+    {
+      "name": "machinerySupplies:settlement",
+      "label": "Apply Supply Deductions to Claims",
+      "module": "inventory"
+    },
+    {
+      "name": "cashAdvance:view",
+      "label": "View Cash & Advances",
+      "module": "cashAdvance"
+    },
+    {
+      "name": "cashAdvance:create",
+      "label": "Create Cash Transactions",
+      "module": "cashAdvance"
+    },
+    {
+      "name": "cashAdvance:edit",
+      "label": "Edit Cash Transactions",
+      "module": "cashAdvance"
+    },
+    {
+      "name": "cashAdvance:delete",
+      "label": "Delete Cash Transactions",
+      "module": "cashAdvance"
+    },
+    {
+      "name": "cashAdvance:approve",
+      "label": "Approve Cash Transactions",
+      "module": "cashAdvance"
+    },
+    {
+      "name": "wallets:view",
+      "label": "View Wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:manage",
+      "label": "Manage Wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "reports:view",
+      "label": "View Reports",
+      "module": "reports"
+    },
+    {
+      "name": "reports:generatePdf",
+      "label": "Generate Report PDFs",
+      "module": "reports"
+    },
+    {
+      "name": "settings:view",
+      "label": "View Settings",
+      "module": "settings"
+    },
+    {
+      "name": "settings:edit",
+      "label": "Edit Settings",
+      "module": "settings"
+    },
+    {
+      "name": "users:view",
+      "label": "View Users",
+      "module": "users"
+    },
+    {
+      "name": "users:create",
+      "label": "Create Users",
+      "module": "users"
+    },
+    {
+      "name": "users:edit",
+      "label": "Edit Users",
+      "module": "users"
+    },
+    {
+      "name": "users:delete",
+      "label": "Delete Users",
+      "module": "users"
+    },
+    {
+      "name": "users:managePermissions",
+      "label": "Manage User Permissions",
+      "module": "users"
+    },
+    {
+      "name": "content:machinery",
+      "label": "Use Machinery Reference List",
+      "module": "content"
+    },
+    {
+      "name": "content:employees",
+      "label": "Use Employees Reference List",
+      "module": "content"
+    },
+    {
+      "name": "content:contractors",
+      "label": "Use Contractors Reference List",
+      "module": "content"
+    },
+    {
+      "name": "content:machinery-rates",
+      "label": "Use Machinery Rates Reference",
+      "module": "content"
+    },
+    {
+      "name": "content:fuel-containers",
+      "label": "Use Fuel Containers Reference",
+      "module": "content"
+    },
+    {
+      "name": "accounting:view",
+      "label": "View accounting accounts and journals",
+      "module": "accounting"
+    },
+    {
+      "name": "accounting:accounts:create",
+      "label": "Create accounting accounts and fiscal years",
+      "module": "accounting"
+    },
+    {
+      "name": "accounting:periods:manage",
+      "label": "Manage accounting period status",
+      "module": "accounting"
+    },
+    {
+      "name": "accounting:post",
+      "label": "Post journals and accounting entries",
+      "module": "accounting"
+    },
+    {
+      "name": "accounting:reverse",
+      "label": "Reverse posted journals",
+      "module": "accounting"
+    },
+    {
+      "name": "assets:depreciate",
+      "label": "Post and reverse asset depreciation runs",
+      "module": "assets"
+    },
+    {
+      "name": "assets:dispose",
+      "label": "Dispose fixed assets",
+      "module": "assets"
+    },
+    {
+      "name": "company:view",
+      "label": "View company profile",
+      "module": "company"
+    },
+    {
+      "name": "company:edit",
+      "label": "Edit company profile",
+      "module": "company"
+    },
+    {
+      "name": "expenses:reverse",
+      "label": "Reverse posted expenses",
+      "module": "expenses"
+    },
+    {
+      "name": "contractors:claims:reverse",
+      "label": "Reverse posted contractor claims",
+      "module": "contractors"
+    },
+    {
+      "name": "payments:view",
+      "label": "View payments",
+      "module": "payments"
+    },
+    {
+      "name": "payments:create",
+      "label": "Create payments",
+      "module": "payments"
+    },
+    {
+      "name": "payments:reverse",
+      "label": "Reverse posted payments",
+      "module": "payments"
+    },
+    {
+      "name": "employees:payroll:approve",
+      "label": "Approve payroll runs",
+      "module": "employees"
+    },
+    {
+      "name": "employees:payroll:post",
+      "label": "Post payroll runs",
+      "module": "employees"
+    },
+    {
+      "name": "employees:payroll:reverse",
+      "label": "Reverse posted payroll runs",
+      "module": "employees"
+    },
+    {
+      "name": "employees:payroll:payment:create",
+      "label": "Create payroll payments",
+      "module": "employees"
+    },
+    {
+      "name": "procurement:view",
+      "label": "View purchase orders, goods receipts, and invoices",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:purchaseOrders:create",
+      "label": "Create purchase orders",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:goodsReceipts:create",
+      "label": "Create goods receipts",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:goodsReceipts:reverse",
+      "label": "Reverse goods receipts",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:invoices:create",
+      "label": "Create supplier invoices",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:invoices:post",
+      "label": "Post supplier invoices",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:invoices:reverse",
+      "label": "Reverse supplier invoices",
+      "module": "procurement"
+    },
+    {
+      "name": "procurement:approve",
+      "label": "Approve purchase orders",
+      "module": "procurement"
+    },
+    {
+      "name": "suppliers:view",
+      "label": "View suppliers",
+      "module": "suppliers"
+    },
+    {
+      "name": "suppliers:create",
+      "label": "Create suppliers",
+      "module": "suppliers"
+    },
+    {
+      "name": "suppliers:edit",
+      "label": "Edit suppliers",
+      "module": "suppliers"
+    },
+    {
+      "name": "projects:view",
+      "label": "View projects and cost centers",
+      "module": "projects"
+    },
+    {
+      "name": "projects:create",
+      "label": "Create projects",
+      "module": "projects"
+    },
+    {
+      "name": "projects:edit",
+      "label": "Edit projects",
+      "module": "projects"
+    },
+    {
+      "name": "projects:members:manage",
+      "label": "Manage project members",
+      "module": "projects"
+    },
+    {
+      "name": "projects:costCenters:create",
+      "label": "Create cost centers",
+      "module": "projects"
+    },
+    {
+      "name": "projects:budgets:create",
+      "label": "Create project budgets",
+      "module": "projects"
+    },
+    {
+      "name": "wallets:create",
+      "label": "Create wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:edit",
+      "label": "Edit and deactivate wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:fund",
+      "label": "Fund wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:reimburse",
+      "label": "Reimburse wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:reverse",
+      "label": "Reverse wallet transactions",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:adjust",
+      "label": "Adjust wallet balances",
+      "module": "wallets"
+    },
+    {
+      "name": "wallets:transfer",
+      "label": "Transfer between wallets",
+      "module": "wallets"
+    },
+    {
+      "name": "projects:approve",
+      "label": "Approve project budgets",
+      "module": "projects"
+    },
+    {
+      "name": "projects:costCenters:edit",
+      "label": "Edit cost centers",
+      "module": "projects"
+    },
+    {
+      "name": "projects:costCenters:archive",
+      "label": "Archive cost centers",
+      "module": "projects"
+    }
+  ],
+  "roles": [
+    "ADMIN",
+    "MANAGER",
+    "USER",
+    "WATCHER",
+    "TIMESHEET_USER",
+    "EXPENSE_USER",
+    "DATA_ENTRY"
+  ],
+  "role_labels": {
+    "ADMIN": "Administrator",
+    "MANAGER": "Manager",
+    "USER": "User",
+    "WATCHER": "Watcher",
+    "TIMESHEET_USER": "Timesheet User",
+    "EXPENSE_USER": "Expense User",
+    "DATA_ENTRY": "Data Entry"
+  },
+  "role_permissions": {
+    "ADMIN": [
+      "*",
+      "projects:costCenters:edit",
+      "projects:costCenters:archive"
+    ],
+    "MANAGER": [
+      "dashboard:view",
+      "projectCost:view",
+      "expenses:view",
+      "expenses:create",
+      "expenses:edit",
+      "expenses:approve",
+      "employees:view",
+      "employees:create",
+      "employees:edit",
+      "employees:approve",
+      "employees:salary:view",
+      "employees:salary:manage",
+      "employees:contract:view",
+      "employees:contract:manage",
+      "employees:documents:view",
+      "employees:documents:manage",
+      "employees:leave:view",
+      "employees:leave:manage",
+      "employees:payroll:view",
+      "employees:payroll:manage",
+      "employees:attendance:view",
+      "employees:attendance:manage",
+      "contractors:view",
+      "contractors:create",
+      "contractors:edit",
+      "contractors:archive",
+      "contractors:suspend",
+      "contractors:authorize",
+      "contractors:claims:view",
+      "contractors:claims:create",
+      "contractors:claims:edit",
+      "contractors:claims:approve",
+      "contractors:payments:view",
+      "contractors:payments:create",
+      "contractors:payments:reverse",
+      "contractors:advances:view",
+      "contractors:advances:create",
+      "contractors:advances:writeOff",
+      "contracts:view",
+      "contracts:create",
+      "contracts:edit",
+      "contracts:approve",
+      "timesheets:view",
+      "timesheets:create",
+      "timesheets:edit",
+      "timesheets:approve",
+      "fuelUsage:view",
+      "fuelUsage:create",
+      "fuelUsage:edit",
+      "fuelUsage:approve",
+      "machinery:view",
+      "machinery:create",
+      "machinery:edit",
+      "assets:view",
+      "assets:create",
+      "assets:edit",
+      "assets:approve",
+      "inventory:view",
+      "inventory:create",
+      "inventory:edit",
+      "inventory:receive",
+      "inventory:issue",
+      "inventory:transfer",
+      "inventory:adjust",
+      "inventory:approve",
+      "machinerySupplies:view",
+      "machinerySupplies:create",
+      "machinerySupplies:approve",
+      "machinerySupplies:settlement",
+      "cashAdvance:view",
+      "cashAdvance:create",
+      "cashAdvance:edit",
+      "cashAdvance:approve",
+      "wallets:view",
+      "wallets:manage",
+      "reports:view",
+      "reports:generatePdf",
+      "settings:view",
+      "users:view",
+      "users:create",
+      "users:edit",
+      "users:managePermissions",
+      "accounting:view",
+      "accounting:accounts:create",
+      "accounting:periods:manage",
+      "accounting:post",
+      "accounting:reverse",
+      "assets:depreciate",
+      "assets:dispose",
+      "company:view",
+      "expenses:reverse",
+      "contractors:claims:reverse",
+      "payments:view",
+      "payments:create",
+      "payments:reverse",
+      "employees:payroll:approve",
+      "employees:payroll:post",
+      "employees:payroll:reverse",
+      "employees:payroll:payment:create",
+      "procurement:view",
+      "procurement:purchaseOrders:create",
+      "procurement:goodsReceipts:create",
+      "procurement:goodsReceipts:reverse",
+      "procurement:invoices:create",
+      "procurement:invoices:post",
+      "procurement:invoices:reverse",
+      "procurement:approve",
+      "suppliers:view",
+      "suppliers:create",
+      "suppliers:edit",
+      "projects:view",
+      "projects:create",
+      "projects:edit",
+      "projects:members:manage",
+      "projects:costCenters:create",
+      "projects:budgets:create",
+      "wallets:create",
+      "wallets:edit",
+      "wallets:fund",
+      "wallets:reimburse",
+      "wallets:reverse",
+      "wallets:adjust",
+      "wallets:transfer",
+      "projects:approve",
+      "projects:costCenters:edit",
+      "projects:costCenters:archive"
+    ],
+    "USER": [
+      "dashboard:view",
+      "projectCost:view",
+      "expenses:view",
+      "expenses:create",
+      "expenses:edit",
+      "employees:view",
+      "employees:create",
+      "employees:edit",
+      "employees:contract:view",
+      "employees:documents:view",
+      "employees:leave:view",
+      "employees:leave:manage",
+      "employees:attendance:view",
+      "employees:attendance:manage",
+      "contractors:view",
+      "contractors:create",
+      "contractors:edit",
+      "contractors:claims:view",
+      "contractors:payments:view",
+      "contractors:advances:view",
+      "contracts:view",
+      "contracts:create",
+      "contracts:edit",
+      "timesheets:view",
+      "timesheets:create",
+      "timesheets:edit",
+      "fuelUsage:view",
+      "fuelUsage:create",
+      "fuelUsage:edit",
+      "machinery:view",
+      "machinery:create",
+      "machinery:edit",
+      "assets:view",
+      "assets:create",
+      "assets:edit",
+      "inventory:view",
+      "inventory:create",
+      "inventory:edit",
+      "inventory:receive",
+      "inventory:issue",
+      "machinerySupplies:view",
+      "cashAdvance:view",
+      "cashAdvance:create",
+      "reports:view",
+      "settings:view"
+    ],
+    "WATCHER": [
+      "dashboard:view",
+      "projectCost:view",
+      "expenses:view",
+      "employees:view",
+      "employees:attendance:view",
+      "employees:leave:view",
+      "contractors:view",
+      "contractors:claims:view",
+      "contractors:payments:view",
+      "contractors:advances:view",
+      "contracts:view",
+      "timesheets:view",
+      "fuelUsage:view",
+      "machinery:view",
+      "assets:view",
+      "inventory:view",
+      "machinerySupplies:view",
+      "cashAdvance:view",
+      "reports:view",
+      "settings:view"
+    ],
+    "TIMESHEET_USER": [
+      "dashboard:view",
+      "projectCost:view",
+      "timesheets:view",
+      "timesheets:create",
+      "timesheets:edit",
+      "contractors:view",
+      "contracts:view",
+      "machinery:view",
+      "employees:view",
+      "employees:attendance:view",
+      "reports:view"
+    ],
+    "EXPENSE_USER": [
+      "dashboard:view",
+      "projectCost:view",
+      "expenses:view",
+      "expenses:create",
+      "expenses:edit",
+      "employees:view",
+      "contractors:view",
+      "contracts:view",
+      "cashAdvance:view",
+      "wallets:view",
+      "reports:view"
+    ],
+    "DATA_ENTRY": [
+      "dashboard:view",
+      "projectCost:view",
+      "expenses:view",
+      "expenses:create",
+      "expenses:edit",
+      "timesheets:view",
+      "timesheets:create",
+      "timesheets:edit",
+      "fuelUsage:view",
+      "fuelUsage:create",
+      "fuelUsage:edit",
+      "employees:view",
+      "employees:attendance:view",
+      "employees:attendance:manage",
+      "contractors:view",
+      "contracts:view",
+      "machinery:view",
+      "assets:view",
+      "inventory:view",
+      "inventory:create",
+      "inventory:edit",
+      "inventory:receive",
+      "inventory:issue",
+      "inventory:transfer",
+      "inventory:adjust",
+      "machinerySupplies:view",
+      "machinerySupplies:create",
+      "cashAdvance:view",
+      "cashAdvance:create",
+      "wallets:view",
+      "reports:view"
+    ]
+  },
+  "dependencies": {
+    "expenses:create": [
+      "content:contractors",
+      "wallets:view",
+      "cashAdvance:view"
+    ],
+    "expenses:edit": [
+      "content:contractors",
+      "wallets:view",
+      "cashAdvance:view"
+    ],
+    "timesheets:create": [
+      "content:machinery",
+      "content:machinery-rates"
+    ],
+    "timesheets:edit": [
+      "content:machinery",
+      "content:machinery-rates"
+    ],
+    "fuelUsage:create": [
+      "content:machinery",
+      "content:fuel-containers"
+    ],
+    "fuelUsage:edit": [
+      "content:machinery",
+      "content:fuel-containers"
+    ],
+    "cashAdvance:create": [
+      "wallets:view"
+    ],
+    "assets:create": [
+      "assets:view"
+    ],
+    "assets:edit": [
+      "assets:view"
+    ],
+    "inventory:create": [
+      "inventory:view"
+    ],
+    "inventory:edit": [
+      "inventory:view"
+    ],
+    "inventory:receive": [
+      "inventory:view"
+    ],
+    "inventory:issue": [
+      "inventory:view"
+    ],
+    "inventory:transfer": [
+      "inventory:view",
+      "inventory:issue"
+    ],
+    "inventory:adjust": [
+      "inventory:view"
+    ],
+    "inventory:approve": [
+      "inventory:view"
+    ],
+    "machinerySupplies:view": [
+      "machinery:view"
+    ],
+    "machinerySupplies:create": [
+      "machinerySupplies:view",
+      "inventory:issue"
+    ],
+    "machinerySupplies:approve": [
+      "machinerySupplies:view"
+    ],
+    "machinerySupplies:settlement": [
+      "machinerySupplies:view"
+    ],
+    "contractors:claims:create": [
+      "contracts:view",
+      "content:contractors"
+    ],
+    "contractors:claims:edit": [
+      "contracts:view",
+      "content:contractors"
+    ],
+    "contractors:payments:create": [
+      "contractors:view",
+      "content:contractors",
+      "wallets:view"
+    ],
+    "contractors:advances:create": [
+      "contractors:view",
+      "content:contractors",
+      "wallets:view"
+    ],
+    "contractors:authorize": [
+      "contractors:view"
+    ],
+    "contractors:suspend": [
+      "contractors:view"
+    ],
+    "wallets:manage": [
+      "wallets:create",
+      "wallets:edit",
+      "wallets:fund",
+      "wallets:reimburse",
+      "wallets:reverse",
+      "wallets:adjust",
+      "wallets:transfer"
+    ]
+  }
+}

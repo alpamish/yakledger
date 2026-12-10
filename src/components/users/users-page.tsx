@@ -10,12 +10,13 @@ import {
   ShieldCheck,
   ShieldOff,
   MoreHorizontal,
-  Pencil,
-  Trash2,
   ChevronDown,
   ChevronRight,
   X,
   Check,
+  Pencil,
+  UserCheck,
+  UserX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,10 +61,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { usePermissions } from "@/hooks/use-permissions";
-import { getToken } from "@/services/api";
+import { useExpenseStore } from "@/hooks/use-expense-store";
+import { usersApi, projectsApi } from "@/services/api";
 import type { Role } from "@/types/expense";
 import { ROLES, ROLE_LABELS } from "@/types/expense";
 
@@ -77,6 +80,19 @@ interface PermissionItem {
   roleGranted: boolean;
 }
 
+interface ProjectOption {
+  id: string;
+  code: string;
+  name: string;
+}
+
+interface LegacyUserCandidate {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+}
+
 interface UserItem {
   id: string;
   email: string;
@@ -85,6 +101,9 @@ interface UserItem {
   avatar: string | null;
   createdAt: string;
   updatedAt: string;
+  legacyUserId: string | null;
+  isSuperAdmin: boolean;
+  status: "ACTIVE" | "DISABLED" | "LOCKED";
   userPermissions?: { id: string; permission: { name: string }; granted: boolean }[];
 }
 
@@ -104,6 +123,12 @@ const MODULE_LABELS: Record<string, string> = {
   settings: "Settings",
   users: "Users",
   content: "Reference Lists",
+  accounting: "Accounting",
+  company: "Company",
+  procurement: "Procurement",
+  suppliers: "Suppliers",
+  projects: "Projects",
+  contracts: "Contracts",
 };
 
 function getRoleColor(role: string): string {
@@ -119,14 +144,23 @@ function getRoleColor(role: string): string {
 }
 
 export function UsersPage() {
-  const { canView, canCreate, canEdit, canDelete, canManagePermissions } = usePermissions();
-
-  if (!canView('users')) return null;
+  const { canView, canCreate, canEdit, canManagePermissions } = usePermissions();
+  const currentUser = useExpenseStore((state) => state.user);
+  const isSuperAdmin = currentUser?.role === "ADMIN";
   const [users, setUsers] = useState<UserItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
-  const [editUser, setEditUser] = useState<UserItem | null>(null);
+  const [mappingOpen, setMappingOpen] = useState(false);
+  const [legacyCandidates, setLegacyCandidates] = useState<LegacyUserCandidate[]>([]);
+  const [selectedLegacyId, setSelectedLegacyId] = useState("");
+  const [selectedRustId, setSelectedRustId] = useState("");
+  const [loadingLegacyCandidates, setLoadingLegacyCandidates] = useState(false);
+  const [mappingBusy, setMappingBusy] = useState(false);
   const [permUser, setPermUser] = useState<UserItem | null>(null);
+  const [editingUser, setEditingUser] = useState<UserItem | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editRole, setEditRole] = useState<Role>("USER");
+  const [savingUser, setSavingUser] = useState(false);
   const [permissions, setPermissions] = useState<PermissionItem[]>([]);
   const [loadingPerms, setLoadingPerms] = useState(false);
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
@@ -136,41 +170,127 @@ export function UsersPage() {
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState<Role>("USER");
+  const [projectOptions, setProjectOptions] = useState<ProjectOption[]>([]);
+  const [newProjectIds, setNewProjectIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
-
-  // Edit form
-  const [editName, setEditName] = useState("");
-  const [editEmail, setEditEmail] = useState("");
-  const [editRole, setEditRole] = useState<Role>("USER");
-  const [editPassword, setEditPassword] = useState("");
-  const [saving, setSaving] = useState(false);
 
   const fetchUsers = useCallback(async () => {
     try {
-      const token = getToken();
-      const res = await fetch("/api/users", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const body = await res.json();
-        setUsers(body.data ?? []);
-      }
-    } catch {
-      toast.error("Failed to load users");
+      const items = await usersApi.getAll();
+      setUsers(items.map((item) => ({
+        id: item.id,
+        email: item.email,
+        name: item.full_name,
+        role: (item.is_super_admin ? "ADMIN" : item.role_code ?? "USER") as Role,
+        avatar: null,
+        createdAt: item.created_at,
+        updatedAt: item.created_at,
+        legacyUserId: item.legacy_user_id,
+        isSuperAdmin: item.is_super_admin,
+        status: item.status as UserItem["status"],
+      })));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load users");
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, []);;
+
+  const fetchProjects = useCallback(async () => {
+    try {
+      const items = await projectsApi.list();
+      setProjectOptions(items);
+    } catch {
+      // Project selection is optional; the backend still enforces company scope.
+    }
+  }, []);;
+
+  const fetchLegacyCandidates = useCallback(async () => {
+    setLoadingLegacyCandidates(true);
+    try {
+      const body = await usersApi.getLegacyCandidates();
+      setLegacyCandidates(body.legacy_users ?? []);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load legacy accounts");
+    } finally {
+      setLoadingLegacyCandidates(false);
+    }
+  }, []);;
+
+  const handleLinkLegacyIdentity = async () => {
+    if (!selectedLegacyId || !selectedRustId) {
+      toast.error("Select both a legacy account and a canonical Rust user");
+      return;
+    }
+    setMappingBusy(true);
+    try {
+      await usersApi.linkLegacyIdentity({
+        legacy_user_id: selectedLegacyId,
+        rust_user_id: selectedRustId,
+      });
+      toast.success("Legacy identity linked; permission overrides were migrated");
+      setMappingOpen(false);
+      setSelectedLegacyId("");
+      setSelectedRustId("");
+      await Promise.all([fetchUsers(), fetchLegacyCandidates()]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to link identity");
+    } finally {
+      setMappingBusy(false);
+    }
+  };
+
 
   useEffect(() => {
     fetchUsers();
-  }, [fetchUsers]);
+    fetchProjects();
+  }, [fetchUsers, fetchProjects]);
+
+  useEffect(() => {
+    if (isSuperAdmin) fetchLegacyCandidates();
+  }, [isSuperAdmin, fetchLegacyCandidates]);
 
   const resetCreateForm = () => {
     setNewName("");
     setNewEmail("");
     setNewPassword("");
     setNewRole("USER");
+    setNewProjectIds([]);
+  };
+
+  const openEditUser = (user: UserItem) => {
+    setEditingUser(user);
+    setEditName(user.name);
+    setEditRole(user.role === "ADMIN" ? "USER" : user.role);
+  };
+
+  const handleUpdateUser = async () => {
+    if (!editingUser) return;
+    setSavingUser(true);
+    try {
+      await usersApi.update(editingUser.id, {
+        full_name: editName,
+        role_code: editRole,
+      });
+      toast.success("User updated");
+      setEditingUser(null);
+      await fetchUsers();
+    } catch {
+      toast.error("Failed to update user");
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleToggleUserStatus = async (user: UserItem) => {
+    const nextStatus = user.status === "ACTIVE" ? "DISABLED" : "ACTIVE";
+    try {
+      await usersApi.update(user.id, { status: nextStatus });
+      toast.success(nextStatus === "DISABLED" ? "User disabled and sessions revoked" : "User reactivated");
+      await fetchUsers();
+    } catch {
+      toast.error("Failed to update account status");
+    }
   };
 
   const handleCreate = async () => {
@@ -178,121 +298,68 @@ export function UsersPage() {
       toast.error("Please fill all fields");
       return;
     }
+    if (newPassword.length < 12) {
+      toast.error("Password must contain at least 12 characters");
+      return;
+    }
     setCreating(true);
     try {
-      const token = getToken();
-      const res = await fetch("/api/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name: newName, email: newEmail, password: newPassword, role: newRole }),
+      await usersApi.create({
+        full_name: newName,
+        email: newEmail,
+        password: newPassword,
+        role_code: newRole,
+        project_ids: newProjectIds,
+        project_role: "VIEWER",
       });
-      const body = await res.json();
-      if (res.ok) {
-        toast.success(body.message ?? "User created");
-        setCreateOpen(false);
-        resetCreateForm();
-        fetchUsers();
-      } else {
-        toast.error(body.error ?? "Failed to create user");
-      }
-    } catch {
-      toast.error("Failed to create user");
+      toast.success("User created in the canonical Rust account store");
+      setCreateOpen(false);
+      resetCreateForm();
+      fetchUsers();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to create user");
     } finally {
       setCreating(false);
     }
   };
 
-  const openEdit = (user: UserItem) => {
-    setEditUser(user);
-    setEditName(user.name);
-    setEditEmail(user.email);
-    setEditRole(user.role);
-    setEditPassword("");
-  };
-
-  const handleEdit = async () => {
-    if (!editUser) return;
-    setSaving(true);
-    try {
-      const data: Record<string, unknown> = { name: editName, email: editEmail, role: editRole };
-      if (editPassword) data.password = editPassword;
-
-      const token = getToken();
-      const res = await fetch(`/api/users/${editUser.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(data),
-      });
-      const body = await res.json();
-      if (res.ok) {
-        toast.success(body.message ?? "User updated");
-        setEditUser(null);
-        fetchUsers();
-      } else {
-        toast.error(body.error ?? "Failed to update user");
-      }
-    } catch {
-      toast.error("Failed to update user");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async (user: UserItem) => {
-    if (!confirm(`Are you sure you want to delete ${user.name}?`)) return;
-    try {
-      const token = getToken();
-      const res = await fetch(`/api/users/${user.id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const body = await res.json();
-      if (res.ok) {
-        toast.success(body.message ?? "User deleted");
-        fetchUsers();
-      } else {
-        toast.error(body.error ?? "Failed to delete user");
-      }
-    } catch {
-      toast.error("Failed to delete user");
-    }
-  };
-
   const openPermissions = async (user: UserItem) => {
+    if (user.isSuperAdmin) {
+      toast.info("Super administrators have all permissions.");
+      return;
+    }
     setPermUser(user);
     setLoadingPerms(true);
     try {
-      const token = getToken();
-      const res = await fetch(`/api/users/${user.id}/permissions`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const body = await res.json();
-        setPermissions(body.data ?? []);
-      }
-    } catch {
-      toast.error("Failed to load permissions");
+      const items = await usersApi.getPermissions(user.id, user.legacyUserId);
+      setPermissions(items.map((item) => ({
+        id: item.id ?? item.code ?? item.name ?? "",
+        name: item.name ?? item.code ?? "",
+        label: item.label,
+        description: item.description ?? null,
+        module: item.module,
+        granted: item.granted,
+        roleGranted: item.roleGranted ?? item.role_granted ?? false,
+      })));
+    } catch (error) {
+      setPermUser(null);
+      toast.error(error instanceof Error ? error.message : "Failed to load permissions");
     } finally {
       setLoadingPerms(false);
     }
   };
 
+
   const togglePermission = async (perm: PermissionItem) => {
     if (!permUser) return;
-    let newGranted: boolean | null = null;
-    let method = "PUT";
-    let body: Record<string, unknown>;
 
-    if (perm.granted === null && !perm.roleGranted) {
-      newGranted = true;
-      body = { permissionName: perm.name, granted: true };
+    let newGranted: boolean | null;
+    if (perm.granted === null) {
+      newGranted = !perm.roleGranted;
     } else if (perm.granted === true) {
       newGranted = false;
-      body = { permissionName: perm.name, granted: false };
     } else {
       newGranted = null;
-      method = "DELETE";
-      body = { permissionName: perm.name };
     }
 
     setPermissions((prev) =>
@@ -300,26 +367,28 @@ export function UsersPage() {
     );
 
     try {
-      const token = getToken();
-      const res = await fetch(`/api/users/${permUser.id}/permissions`, {
-        method,
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        setPermissions((prev) =>
-          prev.map((p) => (p.id === perm.id ? { ...p, granted: perm.granted } : p))
+      if (newGranted === null) {
+        await usersApi.clearPermission(
+          permUser.id,
+          perm.name,
+          permUser.legacyUserId,
         );
-        const err = await res.json();
-        toast.error(err.error ?? "Failed to update permission");
+      } else {
+        await usersApi.setPermission(
+          permUser.id,
+          perm.name,
+          newGranted,
+          permUser.legacyUserId,
+        );
       }
-    } catch {
+    } catch (error) {
       setPermissions((prev) =>
         prev.map((p) => (p.id === perm.id ? { ...p, granted: perm.granted } : p))
       );
-      toast.error("Failed to update permission");
+      toast.error(error instanceof Error ? error.message : "Failed to update permission");
     }
   };
+
 
   const toggleModule = (module: string) => {
     setExpandedModules((prev) => {
@@ -332,6 +401,7 @@ export function UsersPage() {
 
   const modules = [...new Set(permissions.map((p) => p.module))];
 
+  if (!canView("users")) return null;
   if (isLoading) return <LoadingSpinner />;
 
   return (
@@ -343,59 +413,147 @@ export function UsersPage() {
             User Management
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Manage users, roles, and permissions
+            Create and manage canonical company users, roles, project memberships, and permissions. Accounts are disabled rather than hard-deleted.
           </p>
         </div>
-        {canCreate("users") && (
-          <Dialog open={createOpen} onOpenChange={(open) => { setCreateOpen(open); if (!open) resetCreateForm(); }}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="mr-2 h-4 w-4" />
-                Add User
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create User</DialogTitle>
-                <DialogDescription>Add a new user to the system</DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4 py-4">
-                <div className="space-y-2">
-                  <Label>Name</Label>
-                  <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Full name" />
+        <div className="flex items-center gap-2">
+          {isSuperAdmin && (
+            <Dialog open={mappingOpen} onOpenChange={(open) => {
+              setMappingOpen(open);
+              if (open) fetchLegacyCandidates();
+              if (!open) {
+                setSelectedLegacyId("");
+                setSelectedRustId("");
+              }
+            }}>
+              <DialogTrigger asChild>
+                <Button variant="outline">Link legacy account</Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Link existing legacy identity</DialogTitle>
+                  <DialogDescription>
+                    Choose the existing legacy account and its matching Rust user. Email addresses are not used to auto-link accounts. Roles must match exactly.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div className="space-y-2">
+                    <Label>Legacy account</Label>
+                    <Select value={selectedLegacyId} onValueChange={(value) => {
+                      setSelectedLegacyId(value);
+                      setSelectedRustId("");
+                    }}>
+                      <SelectTrigger><SelectValue placeholder="Select legacy account" /></SelectTrigger>
+                      <SelectContent>
+                        {legacyCandidates.map((candidate) => (
+                          <SelectItem key={candidate.id} value={candidate.id}>
+                            {candidate.email} — {candidate.name} ({candidate.role})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {loadingLegacyCandidates && <p className="text-xs text-muted-foreground">Loading legacy accounts…</p>}
+                    {!loadingLegacyCandidates && legacyCandidates.length === 0 && (
+                      <p className="text-xs text-muted-foreground">No unmapped legacy accounts were found.</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Canonical Rust user</Label>
+                    <Select value={selectedRustId} onValueChange={setSelectedRustId} disabled={!selectedLegacyId}>
+                      <SelectTrigger><SelectValue placeholder="Select matching Rust user" /></SelectTrigger>
+                      <SelectContent>
+                        {users.filter((candidate) =>
+                          !candidate.legacyUserId &&
+                          candidate.role === legacyCandidates.find((legacy) => legacy.id === selectedLegacyId)?.role
+                        ).map((candidate) => (
+                          <SelectItem key={candidate.id} value={candidate.id}>
+                            {candidate.email} — {candidate.name} ({candidate.role})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <Label>Email</Label>
-                  <Input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="email@example.com" type="email" />
-                </div>
-                <div className="space-y-2">
-                  <Label>Password</Label>
-                  <Input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Min 6 characters" type="password" />
-                </div>
-                <div className="space-y-2">
-                  <Label>Role</Label>
-                  <Select value={newRole} onValueChange={(v) => setNewRole(v as Role)}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {ROLES.map((r) => (
-                        <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-                <Button onClick={handleCreate} disabled={creating}>
-                  {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Create
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setMappingOpen(false)}>Cancel</Button>
+                  <Button onClick={handleLinkLegacyIdentity} disabled={mappingBusy || !selectedLegacyId || !selectedRustId}>
+                    {mappingBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    Link identity
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+          {canCreate("users") && (
+            <Dialog open={createOpen} onOpenChange={(open) => { setCreateOpen(open); if (!open) resetCreateForm(); }}>
+              <DialogTrigger asChild>
+                <Button>
+                  <Plus className="mr-2 h-4 w-4" />
+                  Add User
                 </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        )}
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Create User</DialogTitle>
+                  <DialogDescription>Add a new user to the system</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div className="space-y-2">
+                    <Label>Name</Label>
+                    <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Full name" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Email</Label>
+                    <Input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="email@example.com" type="email" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Password</Label>
+                    <Input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 12 characters" type="password" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Role</Label>
+                    <Select value={newRole} onValueChange={(v) => setNewRole(v as Role)}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {ROLES.filter((r) => r !== "ADMIN").map((r) => (
+                          <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Project access</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Select the projects this user may access. Leave empty for no project membership.
+                    </p>
+                    <div className="max-h-36 space-y-2 overflow-y-auto rounded-md border p-3">
+                      {projectOptions.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">No accessible projects were returned.</p>
+                      ) : projectOptions.map((project) => (
+                        <label key={project.id} className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={newProjectIds.includes(project.id)}
+                            onCheckedChange={(checked) => setNewProjectIds((current) =>
+                              checked ? [...current, project.id] : current.filter((id) => id !== project.id)
+                            )}
+                          />
+                          <span>{project.code} — {project.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+                  <Button onClick={handleCreate} disabled={creating}>
+                    {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    Create
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+        </div>
       </div>
 
       <Card>
@@ -410,6 +568,8 @@ export function UsersPage() {
                 <TableHead>Name</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Auth</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead className="w-[100px]">Actions</TableHead>
               </TableRow>
@@ -417,7 +577,7 @@ export function UsersPage() {
             <TableBody>
               {users.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
                     No users found
                   </TableCell>
                 </TableRow>
@@ -430,6 +590,14 @@ export function UsersPage() {
                     <Badge className={getRoleColor(user.role)} variant="secondary">
                       {ROLE_LABELS[user.role] ?? user.role}
                     </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="secondary" className={user.status === "ACTIVE" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400" : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"}>
+                      {user.status}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="secondary">{user.legacyUserId ? "Legacy linked" : "Rust only"}</Badge>
                   </TableCell>
                   <TableCell className="text-muted-foreground text-sm">
                     {new Date(user.createdAt).toLocaleDateString()}
@@ -444,29 +612,32 @@ export function UsersPage() {
                       <DropdownMenuContent align="end">
                         <DropdownMenuLabel>Actions</DropdownMenuLabel>
                         <DropdownMenuSeparator />
-                        {canEdit("users") && (
-                          <DropdownMenuItem onClick={() => openEdit(user)}>
+                        {canEdit("users") && !user.isSuperAdmin && (
+                          <DropdownMenuItem onClick={() => openEditUser(user)}>
                             <Pencil className="mr-2 h-4 w-4" />
-                            Edit
+                            Edit user
                           </DropdownMenuItem>
                         )}
-                        {canManagePermissions("users") && (
+                        {canEdit("users") && !user.isSuperAdmin && user.id !== currentUser?.id && (
+                          <DropdownMenuItem onClick={() => handleToggleUserStatus(user)}>
+                            {user.status === "ACTIVE" ? (
+                              <UserX className="mr-2 h-4 w-4" />
+                            ) : (
+                              <UserCheck className="mr-2 h-4 w-4" />
+                            )}
+                            {user.status === "ACTIVE" ? "Disable account" : "Reactivate account"}
+                          </DropdownMenuItem>
+                        )}
+                        {canManagePermissions("users") && !user.isSuperAdmin && (
                           <DropdownMenuItem onClick={() => openPermissions(user)}>
                             <Shield className="mr-2 h-4 w-4" />
                             Permissions
                           </DropdownMenuItem>
                         )}
-                        {canDelete("users") && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              className="text-red-600"
-                              onClick={() => handleDelete(user)}
-                            >
-                              <Trash2 className="mr-2 h-4 w-4" />
-                              Delete
-                            </DropdownMenuItem>
-                          </>
+                        {user.isSuperAdmin && (
+                          <DropdownMenuItem disabled>
+                            Super administrator — protected account
+                          </DropdownMenuItem>
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -479,46 +650,34 @@ export function UsersPage() {
       </Card>
 
       {/* Edit User Dialog */}
-      <Dialog open={!!editUser} onOpenChange={(open) => { if (!open) setEditUser(null); }}>
+      <Dialog open={!!editingUser} onOpenChange={(open) => { if (!open) setEditingUser(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Edit User</DialogTitle>
-            <DialogDescription>Update user details and role</DialogDescription>
+            <DialogTitle>Edit user</DialogTitle>
+            <DialogDescription>Update the canonical user's profile and company role.</DialogDescription>
           </DialogHeader>
-          {editUser && (
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label>Name</Label>
-                <Input value={editName} onChange={(e) => setEditName(e.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <Label>Email</Label>
-                <Input value={editEmail} onChange={(e) => setEditEmail(e.target.value)} type="email" />
-              </div>
-              <div className="space-y-2">
-                <Label>New Password (leave blank to keep current)</Label>
-                <Input value={editPassword} onChange={(e) => setEditPassword(e.target.value)} type="password" placeholder="Leave blank to keep" />
-              </div>
-              <div className="space-y-2">
-                <Label>Role</Label>
-                <Select value={editRole} onValueChange={(v) => setEditRole(v as Role)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ROLES.map((r) => (
-                      <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label>Full name</Label>
+              <Input value={editName} onChange={(event) => setEditName(event.target.value)} />
             </div>
-          )}
+            <div className="space-y-2">
+              <Label>Role</Label>
+              <Select value={editRole} onValueChange={(value) => setEditRole(value as Role)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ROLES.filter((role) => role !== "ADMIN").map((role) => (
+                    <SelectItem key={role} value={role}>{ROLE_LABELS[role]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditUser(null)}>Cancel</Button>
-            <Button onClick={handleEdit} disabled={saving}>
-              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Save
+            <Button variant="outline" onClick={() => setEditingUser(null)}>Cancel</Button>
+            <Button onClick={handleUpdateUser} disabled={savingUser || editName.trim().length < 2}>
+              {savingUser && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Save changes
             </Button>
           </DialogFooter>
         </DialogContent>

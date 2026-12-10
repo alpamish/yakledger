@@ -13,7 +13,7 @@ import {
 } from "@/services/hr.service";
 import { formatDateOnly, toAttendanceInstant } from "@/lib/attendance-date";
 
-const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY"] as const;
+const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 const VALID_STATUSES = new Set(ATTENDANCE_STATUSES);
 
 const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:edit"];

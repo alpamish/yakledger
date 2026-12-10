@@ -1,0 +1,41 @@
+name: Migration tooling validation
+
+on:
+  push:
+    branches:
+      - "phase1a/**"
+      - "phase1b/**"
+      - "phase1c/**"
+      - "phase1d/**"
+    paths:
+      - "scripts/migration/**"
+      - ".github/workflows/migration-tools.yml"
+  pull_request:
+    branches:
+      - "main-branch"
+    paths:
+      - "scripts/migration/**"
+      - ".github/workflows/migration-tools.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-tools:
+    name: Read-only migration tooling tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile migration tools
+        run: python -m py_compile scripts/migration/*.py
+      - name: Run reconciliation tests
+        run: python -m unittest discover -s scripts/migration -p 'test_*.py' -v
+      - name: Check CLI help
+        run: python scripts/migration/reconcile-legacy-project-strings.py --help

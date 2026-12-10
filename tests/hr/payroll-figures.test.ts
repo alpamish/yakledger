@@ -242,11 +242,11 @@ describe("Payroll with allowances, bonuses, deductions", () => {
 
     const line = payroll.lines[0];
     // gross = baseSalary + overtime + allowances + bonuses - deductions
-    // = 25000 + 0 + 2000 + 1000 - 500 = 27500
+    // June has 30 paid calendar days over the fixed 31-day salary divisor.
     expect(line.allowancesMinor).toBe(toMinor(2000));
     expect(line.bonusesMinor).toBe(toMinor(1000));
     expect(line.deductionsMinor).toBe(toMinor(500));
-    expect(line.grossPayMinor).toBe(toMinor(27500));
+    expect(line.grossPayMinor).toBe(Math.round(toMinor(25000) * 30 / 31) + toMinor(2500));
   });
 
   it("generates payroll for multiple employees in batch", async () => {
@@ -343,7 +343,7 @@ describe("computePaidDailyHours edge cases", () => {
 
     const line = payroll.lines[0];
     // 22:00 → 06:00 = 8 hours (crosses midnight, adds 1440 min)
-    // hourly = round(2500000 / 30 / 8) = 10417
+    // hourly = round(2500000 / 31 / 8) = 10081
     // No overtime in this case (just 8 hours worked = paid daily hours)
     expect(line.overtimePayMinor).toBe(0);
   });
@@ -383,9 +383,9 @@ describe("computePaidDailyHours edge cases", () => {
     // 08:00 → 17:00 = 9 hours, no break = 9 paid hours
     // Overtime = 2 hours (explicit)
     expect(line.overtimeHours).toBe(2);
-    // hourly = round(2500000 / 30 / 9) = 9259
-    // ot pay = round(9259 * 1.25 * 2) = 23148
-    expect(line.overtimePayMinor).toBe(23148);
+    // hourly = round(2500000 / 31 / 9) = 8961
+    // ot pay = round(8961 * 1.25 * 2) = 22403
+    expect(line.overtimePayMinor).toBe(22403);
   });
 });
 

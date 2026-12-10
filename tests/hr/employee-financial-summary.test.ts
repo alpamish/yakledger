@@ -8,6 +8,8 @@ import {
 } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function makeUser(role: string, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
@@ -100,15 +102,15 @@ describe("Employee financial summary", () => {
     const s = await getEmployeeFinancialSummary(emp.id);
 
     expect(s.daysWorked).toBe(3.5);
-    // (25,000 / 30) * 3.5
-    expect(s.earnedSalary).toBeCloseTo(2916.67, 1);
+    // (25,000 / 31) * 3.5
+    expect(s.earnedSalary).toBeCloseTo(2822.58, 1);
     expect(s.salaryPaid).toBe(2500);
     expect(s.advancesReceived).toBe(500);
     expect(s.expensesPaidTo).toBe(0);
     expect(s.totalReceived).toBe(3000);
     expect(s.totalPaid).toBe(2500);
-    // 2916.67 + 0 - 3000 = -83.33 => employee owes the company.
-    expect(s.outstanding).toBeCloseTo(-83.33, 1);
+    // 2822.58 + 0 - 3000 = -177.42 => employee owes the company.
+    expect(s.outstanding).toBeCloseTo(-177.42, 1);
   });
 
   it("includes approved expenses paid to the employee and ignores payroll-generated ones", async () => {
@@ -181,8 +183,8 @@ describe("Employee financial summary", () => {
     const s = await getEmployeeFinancialSummary(emp.id);
 
     expect(s.totalOvertimeHours).toBe(2);
-    // hourly = (25000/30)/9 = 92.59; pay = 2 * 92.59 * 1.25 = 231.48
-    expect(s.overtimePay).toBeCloseTo(231.48, 1);
+    // Overtime hourly pay uses the fixed 31-day salary divisor.
+    expect(s.overtimePay).toBeCloseTo(Math.round((toMinor(25000) / 31 / 9) * 1.25 * 2) / 100, 1);
   });
 
   it("reports payroll aggregates: approved, paid, outstanding and draft", async () => {
@@ -197,7 +199,7 @@ describe("Employee financial summary", () => {
       createdById: user.id,
     });
     const approved = await approvePayroll(june.payroll.id, user.id);
-    expect(approved.lines[0].netPayMinor).toBe(toMinor(25000));
+    expect(approved.lines[0].netPayMinor).toBe(JUNE_GROSS);
     await recordPayrollPayment(approved.id, user.id, {
       paymentMethod: "CASH",
       amountMinor: toMinor(10000),
@@ -214,9 +216,9 @@ describe("Employee financial summary", () => {
     const s = await getEmployeeFinancialSummary(emp.id);
 
     // Formal payroll record, distinct from the attendance estimate above:
-    expect(s.payrollEarned).toBe(25000); // approved gross (June only)
+    expect(s.payrollEarned).toBe(JUNE_GROSS / 100); // approved gross (June only)
     expect(s.payrollPaid).toBe(10000); // cash settled through payroll
-    expect(s.payrollOutstanding).toBe(15000); // approved net - paid
+    expect(s.payrollOutstanding).toBe(JUNE_GROSS / 100 - 10000); // approved net - paid
     expect(s.draftPayroll).toBe(25000); // July pending, never in totals
     // payrollEarned = 25,000 (June only) proves the July draft is not counted
     // as approved earnings.

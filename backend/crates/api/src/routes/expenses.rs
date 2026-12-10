@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use yl_core::account_role::AccountRole;
@@ -15,8 +15,20 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, CurrentUser};
 use crate::routes::journals::ReverseJournal;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BudgetControlWarning {
+    pub budget_id: Uuid,
+    pub currency: String,
+    pub budget_version: i32,
+    pub budget_amount_minor: i64,
+    pub actual_before_minor: i64,
+    pub expense_amount_minor: i64,
+    pub projected_total_minor: i64,
+    pub over_budget_minor: i64,
+}
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Expense {
@@ -38,6 +50,9 @@ pub struct Expense {
     pub created_at: DateTime<Utc>,
     pub posted_at: Option<DateTime<Utc>>,
     pub version: i32,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub budget_warnings: Vec<BudgetControlWarning>,
 }
 
 const EXPENSE_COLUMNS: &str = "id, company_id, expense_no, expense_date, expense_account_id, \
@@ -86,12 +101,158 @@ fn parse_party(party_type: Option<String>, party_id: Option<Uuid>) -> AppResult<
     }))
 }
 
+#[derive(Debug, FromRow)]
+struct BudgetControlRow {
+    budget_id: Uuid,
+    version_no: i32,
+    budget_amount_minor: i64,
+    control_action: String,
+    actual_before_minor: i64,
+}
+
+/// Apply the approved budget controls for the expense's exact project,
+/// accounting date, account, and nullable cost-center dimension.
+///
+/// Matching is deliberately exact: a NULL cost center budget line controls
+/// only expenses with no cost center; it is not a wildcard. Actuals include
+/// POSTED expenses only, so reversed expenses no longer consume budget.
+///
+/// Lock matching approved budget rows before reading actuals. This serializes
+/// competing expense posts against the same budget and prevents two concurrent
+/// STOP-controlled expenses from both spending the same remaining balance.
+async fn check_project_budget_controls(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    project_id: Option<Uuid>,
+    expense_date: NaiveDate,
+    account_id: Uuid,
+    cost_center_id: Option<Uuid>,
+    expense_currency: &str,
+    expense_amount_minor: i64,
+) -> AppResult<Vec<BudgetControlWarning>> {
+    let Some(project_id) = project_id else {
+        return Ok(Vec::new());
+    };
+
+    // Match the lock order used by budget creation/approval: project first,
+    // then budget rows. FOR SHARE is compatible across expense posts but
+    // blocks concurrent budget approval/version changes until this post ends.
+    sqlx::query(
+        "SELECT id FROM projects.project WHERE company_id = $1 AND id = $2 FOR SHARE",
+    )
+    .bind(company_id)
+    .bind(project_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let locked_budgets = sqlx::query_as::<_, (Uuid, String)>(
+        r#"
+        SELECT b.id, p.currency
+        FROM projects.project_budget b
+        JOIN projects.budget_line bl ON bl.budget_id = b.id
+        JOIN projects.project p ON p.company_id = b.company_id AND p.id = b.project_id
+        WHERE b.company_id = $1
+          AND b.project_id = $2
+          AND b.status = 'APPROVED'
+          AND $3::date BETWEEN b.period_start AND b.period_end
+          AND bl.account_id = $4
+          AND bl.cost_center_id IS NOT DISTINCT FROM $5
+        ORDER BY b.id
+        FOR UPDATE OF b
+        "#,
+    )
+    .bind(company_id)
+    .bind(project_id)
+    .bind(expense_date)
+    .bind(account_id)
+    .bind(cost_center_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    if locked_budgets.iter().any(|(_, budget_currency)| budget_currency != expense_currency) {
+        return Err(AppError::Validation(
+            "expense currency must match the project currency when a project budget controls the expense".to_string(),
+        ));
+    }
+
+    let controls = sqlx::query_as::<_, BudgetControlRow>(
+        r#"
+        SELECT b.id AS budget_id,
+               b.version_no,
+               bl.amount_minor AS budget_amount_minor,
+               bl.control_action,
+               COALESCE((
+                   SELECT SUM(e.amount_minor)::bigint
+                   FROM expenses.expense e
+                   WHERE e.company_id = b.company_id
+                     AND e.project_id = b.project_id
+                     AND e.expense_account_id = bl.account_id
+                     AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
+                     AND e.expense_date BETWEEN b.period_start AND b.period_end
+                     AND e.status = 'POSTED'
+               ), 0)::bigint AS actual_before_minor
+        FROM projects.project_budget b
+        JOIN projects.budget_line bl ON bl.budget_id = b.id
+        WHERE b.company_id = $1
+          AND b.project_id = $2
+          AND b.status = 'APPROVED'
+          AND $3::date BETWEEN b.period_start AND b.period_end
+          AND bl.account_id = $4
+          AND bl.cost_center_id IS NOT DISTINCT FROM $5
+        ORDER BY b.period_start, b.period_end, b.version_no DESC
+        "#,
+    )
+    .bind(company_id)
+    .bind(project_id)
+    .bind(expense_date)
+    .bind(account_id)
+    .bind(cost_center_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut warnings = Vec::new();
+    for control in controls {
+        let projected = control.actual_before_minor
+            .checked_add(expense_amount_minor)
+            .ok_or_else(|| AppError::Validation("projected budget spend exceeds supported range".to_string()))?;
+        if projected <= control.budget_amount_minor {
+            continue;
+        }
+        let over_budget = projected - control.budget_amount_minor;
+        match control.control_action.as_str() {
+            "STOP" => {
+                return Err(AppError::Conflict(format!(
+                    "budget STOP: project {project_id}, budget version {}, account {account_id} would exceed its {expense_currency} limit by {} minor units",
+                    control.version_no, over_budget
+                )));
+            }
+            "WARN" => warnings.push(BudgetControlWarning {
+                budget_id: control.budget_id,
+                currency: expense_currency.to_string(),
+                budget_version: control.version_no,
+                budget_amount_minor: control.budget_amount_minor,
+                actual_before_minor: control.actual_before_minor,
+                expense_amount_minor,
+                projected_total_minor: projected,
+                over_budget_minor: over_budget,
+            }),
+            "IGNORE" => {}
+            other => {
+                return Err(AppError::Conflict(format!(
+                    "unsupported persisted budget control action {other}"
+                )));
+            }
+        }
+    }
+    Ok(warnings)
+}
+
 pub async fn create_expense(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(payload): Json<CreateExpense>,
 ) -> AppResult<(StatusCode, Json<Expense>)> {
-    require(&user.0, "expenses:manage")?;
+    require(&user.0, "expenses:create")?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".to_string()));
@@ -99,7 +260,6 @@ pub async fn create_expense(
     if payload.project_id.is_none() && payload.cost_center_id.is_none() {
         return Err(AppError::MissingDimension);
     }
-
     let party = parse_party(payload.payee_type.clone(), payload.payee_id)?;
     let currency = payload
         .currency
@@ -109,6 +269,7 @@ pub async fn create_expense(
     let expense_date = payload.expense_date.unwrap_or_else(|| Utc::now().date_naive());
 
     let mut tx = state.pool.begin().await?;
+    require_project_dimensions(&mut tx, &user.0, payload.project_id, payload.cost_center_id).await?;
 
     let account = match (payload.account_code.as_deref(), payload.account_id) {
         (Some(code), None) => {
@@ -122,6 +283,18 @@ pub async fn create_expense(
         }
     };
     yl_accounting::accounts::validate_account(&account, user.0.company_id)?;
+
+    let budget_warnings = check_project_budget_controls(
+        &mut tx,
+        user.0.company_id,
+        payload.project_id,
+        expense_date,
+        account.id,
+        payload.cost_center_id,
+        currency.code(),
+        payload.amount_minor,
+    )
+    .await?;
 
     let expense_no =
         yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "expense", "EXP-", 6)
@@ -188,6 +361,8 @@ pub async fn create_expense(
     .bind(journal.entry.id)
     .fetch_one(&mut *tx)
     .await?;
+    let mut expense = expense;
+    expense.budget_warnings = budget_warnings;
 
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(expense)))
@@ -204,10 +379,13 @@ pub async fn list_expenses(
     let rows = sqlx::query_as::<_, Expense>(&format!(
         "SELECT {EXPENSE_COLUMNS} FROM expenses.expense \
          WHERE company_id = $1 \
+           AND (project_id IS NULL OR EXISTS (SELECT 1 FROM projects.project p WHERE p.company_id = expenses.expense.company_id AND p.id = expenses.expense.project_id)) \
+           AND (cost_center_id IS NULL OR EXISTS (SELECT 1 FROM projects.cost_center cc WHERE cc.company_id = expenses.expense.company_id AND cc.id = expenses.expense.cost_center_id)) \
            AND ($2::date IS NULL OR expense_date >= $2) \
            AND ($3::date IS NULL OR expense_date <= $3) \
            AND ($4::uuid IS NULL OR project_id = $4) \
            AND ($5::text IS NULL OR status = $5) \
+           AND ($7::boolean OR project_id = ANY($8)) \
          ORDER BY expense_date DESC, expense_no DESC \
          LIMIT $6"
     ))
@@ -217,6 +395,8 @@ pub async fn list_expenses(
     .bind(query.project_id)
     .bind(query.status)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
 
@@ -237,6 +417,8 @@ pub async fn get_expense(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("expense {expense_id}")))?;
+    let mut conn = state.pool.acquire().await?;
+    require_project_dimensions(&mut conn, &user.0, expense.project_id, expense.cost_center_id).await?;
     Ok(Json(expense))
 }
 
@@ -246,7 +428,7 @@ pub async fn reverse_expense(
     Path(expense_id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<Expense>> {
-    require(&user.0, "expenses:manage")?;
+    require(&user.0, "expenses:reverse")?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
@@ -262,6 +444,7 @@ pub async fn reverse_expense(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("expense {expense_id}")))?;
+    require_project_dimensions(&mut tx, &user.0, expense.project_id, expense.cost_center_id).await?;
 
     if expense.status != "POSTED" {
         return Err(AppError::Conflict(format!(

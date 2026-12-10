@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "plugins": []
+  },
+  "include": ["*.ts"],
+  "exclude": ["node_modules", "test-results", "playwright-report"]
+}

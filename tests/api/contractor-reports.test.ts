@@ -616,3 +616,169 @@ describe("Unapproved work never becomes payable", () => {
     expect(entries).toBe(0);
   });
 });
+
+describe("AFN 1,000 receivable threshold across aging and finance reports", () => {
+  it("nets negative claims into aging buckets and applies the threshold per contractor", async () => {
+    const suffix = `threshold-${Date.now()}`;
+
+    const createContractorAndContract = async (name: string, phone: string) => {
+      const contractorResponse = await POST_CONTRACTOR(
+        buildRequest("/api/contractors", {
+          token: tokens.adminToken,
+          method: "POST",
+          body: {
+            contractorName: name,
+            fatherName: "Threshold Test",
+            phoneNumber: phone,
+            contractorType: "OTHER",
+          },
+        })
+      );
+      expect(contractorResponse.status).toBe(201);
+      const contractor = (await contractorResponse.json()).data as { id: string };
+
+      const contractResponse = await POST_CONTRACT(
+        buildRequest("/api/contracts", {
+          token: tokens.adminToken,
+          method: "POST",
+          body: {
+            contractorId: contractor.id,
+            title: `${name} contract`,
+            projectName: "Threshold Regression",
+            contractType: "MACHINERY_HIRE",
+            value: 10000,
+            startDate: "2026-01-01",
+            endDate: "2026-12-31",
+            retentionPercent: 0,
+            workHoursPerDay: 8,
+          },
+        })
+      );
+      expect(contractResponse.status).toBe(201);
+      const contract = (await contractResponse.json()).data as { id: string };
+      return { contractorId: contractor.id, contractId: contract.id };
+    };
+
+    const createPostedClaim = async (
+      contractorId: string,
+      contractId: string,
+      claimNumber: string,
+      amount: number,
+      periodEnd: string
+    ) => {
+      await db.contractorClaim.create({
+        data: {
+          claimNumber,
+          contractorId,
+          contractId,
+          title: claimNumber,
+          periodStart: new Date(periodEnd),
+          periodEnd: new Date(periodEnd),
+          grossAmount: amount,
+          retentionPercent: 0,
+          retentionAmount: 0,
+          deductionsTotal: 0,
+          advanceRecoveryTotal: 0,
+          netAmount: amount,
+          paidAmount: 0,
+          status: "POSTED",
+          approvalStatus: "APPROVED",
+          approvedById: tokens.admin.id,
+          approvedAt: new Date(periodEnd),
+          postedAt: new Date(periodEnd),
+          createdBy: tokens.admin.id,
+        },
+      });
+    };
+
+    const exact = await createContractorAndContract(
+      `Threshold Exact ${suffix}`,
+      `07${String(Date.now()).slice(-8)}`
+    );
+    const exactSecondContractResponse = await POST_CONTRACT(
+      buildRequest("/api/contracts", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId: exact.contractorId,
+          title: `Second contract ${suffix}`,
+          projectName: "Threshold Regression",
+          contractType: "MACHINERY_HIRE",
+          value: 10000,
+          startDate: "2026-01-01",
+          endDate: "2026-12-31",
+          retentionPercent: 0,
+          workHoursPerDay: 8,
+        },
+      })
+    );
+    expect(exactSecondContractResponse.status).toBe(201);
+    const exactSecondContract = (await exactSecondContractResponse.json()).data as { id: string };
+
+    // Three claims across two contracts: 700 + 400 - 100 = AFN 1,000.
+    // The credit claim must reduce its own 61-90 day bucket.
+    await createPostedClaim(exact.contractorId, exact.contractId, `THR-E-1-${suffix}`, 700, "2026-01-01");
+    await createPostedClaim(exact.contractorId, exactSecondContract.id, `THR-E-2-${suffix}`, 400, "2026-03-20");
+    await createPostedClaim(exact.contractorId, exact.contractId, `THR-E-3-${suffix}`, -100, "2026-01-15");
+
+    const below = await createContractorAndContract(
+      `Threshold Below ${suffix}`,
+      `08${String(Date.now()).slice(-8)}`
+    );
+    await createPostedClaim(below.contractorId, below.contractId, `THR-B-1-${suffix}`, 999.99, "2026-03-20");
+
+    const agingResponse = await GET_AGING(
+      buildRequest("/api/contractors/reports/payable-aging?asOf=2026-04-01", { token: tokens.adminToken })
+    );
+    expect(agingResponse.status).toBe(200);
+    const aging = (await agingResponse.json()).data;
+    const exactAging = aging.rows.find((row: { contractorId: string }) => row.contractorId === exact.contractorId);
+    const belowAging = aging.rows.find((row: { contractorId: string }) => row.contractorId === below.contractorId);
+    expect(exactAging.rawTotal).toBe(1000);
+    expect(exactAging.total).toBe(1000);
+    expect(exactAging.buckets["61-90"]).toBe(600);
+    expect(exactAging.buckets["0-30"]).toBe(400);
+    expect((Object.values(exactAging.buckets) as number[]).reduce((sum, amount) => sum + amount, 0)).toBe(exactAging.total);
+    expect(belowAging.rawTotal).toBe(999.99);
+    expect(belowAging.total).toBe(0);
+    expect((Object.values(belowAging.buckets) as number[]).reduce((sum, amount) => sum + amount, 0)).toBe(0);
+
+    const exactOutstandingResponse = await GET_OUTSTANDING(
+      buildRequest(`/api/contractors/${exact.contractorId}/outstanding?asOf=2026-04-01`, { token: tokens.adminToken }),
+      { params: Promise.resolve({ id: exact.contractorId }) }
+    );
+    expect(exactOutstandingResponse.status).toBe(200);
+    const exactOutstanding = (await exactOutstandingResponse.json()).data;
+    expect(exactOutstanding.totalOutstanding).toBe(1000);
+    expect(exactOutstanding.aging.total).toBe(1000);
+    expect(exactOutstanding.aging.buckets.reduce((sum: number, bucket: { amount: number }) => sum + bucket.amount, 0)).toBe(1000);
+    expect(exactOutstanding.aging.buckets.find((bucket: { bucket: string }) => bucket.bucket === "61-90")?.amount).toBe(600);
+
+    const belowOutstandingResponse = await GET_OUTSTANDING(
+      buildRequest(`/api/contractors/${below.contractorId}/outstanding?asOf=2026-04-01`, { token: tokens.adminToken }),
+      { params: Promise.resolve({ id: below.contractorId }) }
+    );
+    expect(belowOutstandingResponse.status).toBe(200);
+    const belowOutstanding = (await belowOutstandingResponse.json()).data;
+    expect(belowOutstanding.totalOutstanding).toBe(0);
+    expect(belowOutstanding.aging.total).toBe(0);
+    expect(belowOutstanding.aging.rawTotal).toBe(999.99);
+
+    const claimsPaymentsResponse = await GET_CLAIMS_PAYMENTS(
+      buildRequest("/api/contractors/reports/claims-payments", { token: tokens.adminToken })
+    );
+    expect(claimsPaymentsResponse.status).toBe(200);
+    const claimsPayments = (await claimsPaymentsResponse.json()).data;
+    expect(claimsPayments.rows.find((row: { contractorId: string }) => row.contractorId === exact.contractorId).outstanding).toBe(1000);
+    expect(claimsPayments.rows.find((row: { contractorId: string }) => row.contractorId === below.contractorId).outstanding).toBe(0);
+
+    const contractSummaryResponse = await GET_CONTRACT_SUMMARY(
+      buildRequest("/api/contractors/reports/contract-summary", { token: tokens.adminToken })
+    );
+    expect(contractSummaryResponse.status).toBe(200);
+    const contractSummary = (await contractSummaryResponse.json()).data;
+    expect(contractSummary.receivableAdjustments.find((row: { contractorId: string }) => row.contractorId === exact.contractorId).outstanding).toBe(1000);
+    expect(contractSummary.receivableAdjustments.find((row: { contractorId: string }) => row.contractorId === below.contractorId).outstanding).toBe(0);
+  });
+});
+

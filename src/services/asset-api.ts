@@ -31,7 +31,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   const response = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
 
   if (response.status === 401) {
-    if (typeof window !== "undefined") window.location.href = "/";
+    if (token && typeof window !== "undefined") window.location.href = "/";
     throw new ApiError("Unauthorized", 401);
   }
 
@@ -89,7 +89,7 @@ export const assetsApi = {
     });
 
     if (response.status === 401) {
-      if (typeof window !== "undefined") window.location.href = "/";
+      if (token && typeof window !== "undefined") window.location.href = "/";
       throw new ApiError("Unauthorized", 401);
     }
 

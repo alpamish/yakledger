@@ -148,7 +148,7 @@ describe("HR Payroll Immutability", () => {
       createdById: user.id,
     });
     const line = payroll.lines[0];
-    expect(line.baseSalaryMinor).toBe(toMinor(30000));
+    expect(line.baseSalaryMinor).toBe(Math.round(toMinor(30000) / 31));
 
     // Later salary change to 40,000 — must NOT affect August payroll
     await createSalaryChange({
@@ -162,7 +162,7 @@ describe("HR Payroll Immutability", () => {
       where: { id: payroll.id },
       include: { lines: true },
     });
-    expect(reFetched?.lines[0].baseSalaryMinor).toBe(toMinor(30000));
+    expect(reFetched?.lines[0].baseSalaryMinor).toBe(Math.round(toMinor(30000) / 31));
   });
 
   it("makes payroll immutable once approved", async () => {

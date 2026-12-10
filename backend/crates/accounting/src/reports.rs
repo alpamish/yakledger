@@ -5,12 +5,32 @@ use chrono::NaiveDate;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use yl_core::errors::AppResult;
+use yl_core::errors::{AppError, AppResult};
 
 use crate::model::{
     BalanceSheet, DashboardKpi, GeneralLedgerRow, IncomeStatement, ProjectPnl, ProjectPnlRow,
     StatementRow, TrialBalance, TrialBalanceRow,
 };
+
+fn checked_total(values: impl IntoIterator<Item = i64>, label: &str) -> AppResult<i64> {
+    values.into_iter().try_fold(0i64, |total, value| {
+        total.checked_add(value).ok_or_else(|| {
+            AppError::Validation(format!("{label} total exceeds supported money range"))
+        })
+    })
+}
+
+fn checked_difference(left: i64, right: i64, label: &str) -> AppResult<i64> {
+    left.checked_sub(right).ok_or_else(|| {
+        AppError::Validation(format!("{label} exceeds supported money range"))
+    })
+}
+
+fn checked_add(left: i64, right: i64, label: &str) -> AppResult<i64> {
+    left.checked_add(right).ok_or_else(|| {
+        AppError::Validation(format!("{label} exceeds supported money range"))
+    })
+}
 
 pub async fn trial_balance(
     conn: &mut PgConnection,
@@ -48,8 +68,8 @@ pub async fn trial_balance(
     .fetch_all(&mut *conn)
     .await?;
 
-    let total_debit_minor = rows.iter().map(|r| r.debit_minor).sum::<i64>();
-    let total_credit_minor = rows.iter().map(|r| r.credit_minor).sum::<i64>();
+    let total_debit_minor = checked_total(rows.iter().map(|r| r.debit_minor), "trial balance debit")?;
+    let total_credit_minor = checked_total(rows.iter().map(|r| r.credit_minor), "trial balance credit")?;
 
     Ok(TrialBalance {
         from,
@@ -110,8 +130,8 @@ pub async fn income_statement(
     let expenses: Vec<StatementRow> =
         all.iter().filter(|r| r.root_type == "EXPENSE").cloned().collect();
 
-    let total_income_minor = income.iter().map(|r| r.amount_minor).sum::<i64>();
-    let total_expense_minor = expenses.iter().map(|r| r.amount_minor).sum::<i64>();
+    let total_income_minor = checked_total(income.iter().map(|r| r.amount_minor), "income statement income")?;
+    let total_expense_minor = checked_total(expenses.iter().map(|r| r.amount_minor), "income statement expense")?;
 
     Ok(IncomeStatement {
         from,
@@ -120,7 +140,7 @@ pub async fn income_statement(
         expenses,
         total_income_minor,
         total_expense_minor,
-        net_income_minor: total_income_minor - total_expense_minor,
+        net_income_minor: checked_difference(total_income_minor, total_expense_minor, "net income")?,
     })
 }
 
@@ -179,10 +199,10 @@ pub async fn balance_sheet(
     .fetch_one(&mut *conn)
     .await?;
 
-    let total_assets_minor = assets.iter().map(|r| r.amount_minor).sum::<i64>();
-    let total_liabilities_minor = liabilities.iter().map(|r| r.amount_minor).sum::<i64>();
-    let total_equity_minor = equity.iter().map(|r| r.amount_minor).sum::<i64>();
-    let total_equity_and_earnings_minor = total_equity_minor + current_earnings_minor;
+    let total_assets_minor = checked_total(assets.iter().map(|r| r.amount_minor), "balance sheet assets")?;
+    let total_liabilities_minor = checked_total(liabilities.iter().map(|r| r.amount_minor), "balance sheet liabilities")?;
+    let total_equity_minor = checked_total(equity.iter().map(|r| r.amount_minor), "balance sheet equity")?;
+    let total_equity_and_earnings_minor = checked_add(total_equity_minor, current_earnings_minor, "equity and earnings")?;
 
     Ok(BalanceSheet {
         as_of,
@@ -194,7 +214,7 @@ pub async fn balance_sheet(
         total_liabilities_minor,
         total_equity_minor,
         total_equity_and_earnings_minor,
-        balanced: total_assets_minor == total_liabilities_minor + total_equity_and_earnings_minor,
+        balanced: total_assets_minor == checked_add(total_liabilities_minor, total_equity_and_earnings_minor, "liabilities and equity")?,
     })
 }
 
@@ -392,10 +412,25 @@ pub async fn dashboard_kpis(
         to,
         total_income_minor,
         total_expense_minor,
-        net_income_minor: total_income_minor - total_expense_minor,
+        net_income_minor: checked_difference(total_income_minor, total_expense_minor, "dashboard net income")?,
         total_assets_minor,
         total_liabilities_minor,
         total_equity_minor,
         cash_balance_minor,
     })
 }
+
+#[cfg(test)]
+mod checked_total_tests {
+    use super::{checked_add, checked_difference, checked_total};
+
+    #[test]
+    fn report_totals_reject_i64_overflow_and_underflow() {
+        assert_eq!(checked_total([10, -3, 4], "test").unwrap(), 11);
+        assert!(checked_total([i64::MAX, 1], "test").is_err());
+        assert!(checked_total([i64::MIN, -1], "test").is_err());
+        assert!(checked_difference(i64::MIN, 1, "test").is_err());
+        assert!(checked_add(i64::MAX, 1, "test").is_err());
+    }
+}
+

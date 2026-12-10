@@ -5,7 +5,7 @@
 //! - Password hashing uses Argon2id.
 //! - Sessions are server-side rows; the browser only holds an HttpOnly cookie.
 
-use crate::errors::AppResult;
+use crate::errors::{AppError, AppResult};
 use argon2::{
     self, Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString,
 };
@@ -89,7 +89,7 @@ pub fn generate_session_token() -> [u8; 32] {
     token
 }
 
-/// Create a session row and return the raw token (to be set as an HttpOnly cookie).
+/// Create a session row and return independent access and refresh tokens.
 ///
 /// When `family_id` is `None` (login) a new refresh family is created. When
 /// `Some` (refresh rotation) the new session joins the existing family so the
@@ -98,33 +98,39 @@ pub async fn create_session(
     pool: &PgPool,
     user_id: Uuid,
     company_id: Uuid,
-    ttl: Duration,
+    access_ttl: Duration,
+    refresh_ttl: Duration,
     family_id: Option<Uuid>,
     ip_address: Option<std::net::IpAddr>,
     user_agent: Option<String>,
-) -> AppResult<(Uuid, String)> {
+) -> AppResult<(Uuid, String, String)> {
     let session_id = Uuid::now_v7();
-    let token_bytes = generate_session_token();
-    let token_hex = hex::encode(token_bytes);
-    // Store the raw BLAKE3 digest (32 bytes) in the BYTEA column. Validation
-    // hashes the decoded token bytes, so the two sides always agree.
-    let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+    let access_token_bytes = generate_session_token();
+    let refresh_token_bytes = generate_session_token();
+    let access_token_hex = hex::encode(access_token_bytes);
+    let refresh_token_hex = hex::encode(refresh_token_bytes);
+    // Store independent raw BLAKE3 digests for access and refresh credentials.
+    let access_token_hash = blake3::hash(&access_token_bytes).as_bytes().to_vec();
+    let token_hash = blake3::hash(&refresh_token_bytes).as_bytes().to_vec();
     let family_id = family_id.unwrap_or_else(Uuid::now_v7);
     let now = Utc::now();
-    let expires_at = now + ttl;
+    let access_expires_at = now + access_ttl;
+    let expires_at = now + refresh_ttl;
 
     sqlx::query(
         r#"
-        INSERT INTO core.session (id, user_id, company_id, token_hash, family_id, created_at, expires_at, ip_address, user_agent)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        INSERT INTO core.session (id, user_id, company_id, token_hash, access_token_hash, family_id, created_at, access_expires_at, expires_at, ip_address, user_agent)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(session_id)
     .bind(user_id)
     .bind(company_id)
     .bind(token_hash)
+    .bind(access_token_hash)
     .bind(family_id)
     .bind(now)
+    .bind(access_expires_at)
     .bind(expires_at)
     .bind(ip_address.map(|ip| ip.to_string()))
     .bind(user_agent)
@@ -132,7 +138,147 @@ pub async fn create_session(
     .await?;
 
     debug!(session_id = %session_id, user_id = %user_id, "session created");
-    Ok((session_id, token_hex))
+    Ok((session_id, access_token_hex, refresh_token_hex))
+}
+
+/// Result of rotating a refresh credential.
+#[derive(Debug)]
+pub struct RotatedSession {
+    pub user_id: Uuid,
+    pub company_id: Uuid,
+    pub access_token: String,
+    pub refresh_token: String,
+}
+
+/// Atomically rotate a refresh token and issue independent access/refresh
+/// credentials. A replay revokes every still-active session in the family.
+pub async fn rotate_refresh_session(
+    pool: &PgPool,
+    refresh_token: &str,
+    access_ttl: std::time::Duration,
+    refresh_ttl: std::time::Duration,
+) -> AppResult<RotatedSession> {
+    let token_bytes = hex::decode(refresh_token).map_err(|_| AppError::Unauthorized)?;
+    let token_hash = blake3::hash(&token_bytes).as_bytes().to_vec();
+
+    let mut tx = pool.begin().await?;
+    let family_id: Uuid = sqlx::query_scalar(
+        "SELECT family_id FROM core.session WHERE token_hash = $1",
+    )
+    .bind(&token_hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
+
+    // Serialize all refresh operations in this family. This prevents a
+    // concurrent replay from racing between old-token revocation and insert.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(family_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+
+    let row = sqlx::query(
+        r#"
+        SELECT s.id, s.user_id, s.company_id, s.family_id, s.expires_at, s.revoked_at,
+               u.status
+        FROM core.session s
+        JOIN core.app_user u ON u.id = s.user_id
+        WHERE s.token_hash = $1
+        FOR UPDATE OF s
+        "#,
+    )
+    .bind(&token_hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
+
+    let row_family_id: Uuid = row.try_get("family_id")?;
+    if row_family_id != family_id {
+        return Err(AppError::Unauthorized);
+    }
+
+    let revoked_at: Option<chrono::DateTime<Utc>> = row.try_get("revoked_at")?;
+    if revoked_at.is_some() {
+        sqlx::query(
+            "UPDATE core.session SET revoked_at = $1 WHERE family_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(Utc::now())
+        .bind(family_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Err(AppError::Unauthorized);
+    }
+
+    let expires_at: chrono::DateTime<Utc> = row.try_get("expires_at")?;
+    if expires_at <= Utc::now() {
+        return Err(AppError::Unauthorized);
+    }
+    let status: String = row.try_get("status").unwrap_or_default();
+    if status != "ACTIVE" {
+        return Err(AppError::Unauthorized);
+    }
+
+    let user_id: Uuid = row.try_get("user_id")?;
+    let company_id: Uuid = row.try_get("company_id")?;
+    let old_session_id: Uuid = row.try_get("id")?;
+
+    let revoked = sqlx::query(
+        "UPDATE core.session SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL",
+    )
+    .bind(Utc::now())
+    .bind(old_session_id)
+    .execute(&mut *tx)
+    .await?;
+    if revoked.rows_affected() != 1 {
+        return Err(AppError::Unauthorized);
+    }
+
+    // Convert lifetimes after revocation but before insert. Any conversion or
+    // insert error drops the transaction and rolls the old-session revocation
+    // back, preserving the last usable refresh credential.
+    let access_ttl = Duration::from_std(access_ttl)
+        .map_err(|e| AppError::Internal(e.into()))?;
+    let refresh_ttl = Duration::from_std(refresh_ttl)
+        .map_err(|e| AppError::Internal(e.into()))?;
+
+    let access_token_bytes = generate_session_token();
+    let refresh_token_bytes = generate_session_token();
+    let access_token = hex::encode(access_token_bytes);
+    let refresh_token = hex::encode(refresh_token_bytes);
+    let access_token_hash = blake3::hash(&access_token_bytes).as_bytes().to_vec();
+    let refresh_token_hash = blake3::hash(&refresh_token_bytes).as_bytes().to_vec();
+    let new_session_id = Uuid::now_v7();
+    let now = Utc::now();
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.session
+            (id, user_id, company_id, token_hash, access_token_hash, family_id,
+             created_at, access_expires_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        "#,
+    )
+    .bind(new_session_id)
+    .bind(user_id)
+    .bind(company_id)
+    .bind(refresh_token_hash)
+    .bind(access_token_hash)
+    .bind(family_id)
+    .bind(now)
+    .bind(now + access_ttl)
+    .bind(now + refresh_ttl)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(RotatedSession {
+        user_id,
+        company_id,
+        access_token,
+        refresh_token,
+    })
 }
 
 /// Validate a session token hash and return the AuthUser if active and not expired.
@@ -145,13 +291,14 @@ pub async fn validate_session(
 
     let row = sqlx::query(
         r#"
-        SELECT s.id, s.user_id, s.company_id, s.expires_at, s.revoked_at,
+        SELECT s.id, s.user_id, s.company_id, s.access_expires_at, s.revoked_at,
                u.email, u.is_super_admin
         FROM core.session s
         JOIN core.app_user u ON u.id = s.user_id
-        WHERE s.token_hash = $1
+        WHERE s.access_token_hash = $1
           AND s.revoked_at IS NULL
-          AND s.expires_at > $2
+          AND s.access_expires_at > $2
+          AND u.status = 'ACTIVE'
         "#,
     )
     .bind(token_hash)
@@ -163,8 +310,8 @@ pub async fn validate_session(
         return Ok(None);
     };
 
-    let expires_at: chrono::DateTime<Utc> = row.try_get("expires_at")?;
-    if expires_at <= Utc::now() {
+    let access_expires_at: chrono::DateTime<Utc> = row.try_get("access_expires_at")?;
+    if access_expires_at <= Utc::now() {
         return Ok(None);
     }
 
@@ -196,22 +343,34 @@ pub async fn validate_session(
 
     // Project scope: super admins and holders of a global view permission see
     // every project; everyone else sees only projects they are a member of.
+    let company_id: Uuid = row.try_get("company_id")?;
+
     let project_scope = if is_super_admin || permissions.contains("*") {
         ProjectScope { all: true, ids: Vec::new() }
     } else {
+        // Membership lookup is part of authentication's authorization context.
+        // A database error must fail session validation, never silently create
+        // an empty (and potentially misleading) permission snapshot.
         let ids = sqlx::query_scalar::<_, Uuid>(
-            "SELECT project_id FROM projects.project_member WHERE user_id = $1",
+            r#"
+            SELECT pm.project_id
+              FROM projects.project_member pm
+              JOIN projects.project p
+                ON p.id = pm.project_id
+               AND p.company_id = $2
+             WHERE pm.user_id = $1
+            "#,
         )
         .bind(user_id)
+        .bind(company_id)
         .fetch_all(pool)
-        .await
-        .unwrap_or_default();
+        .await?;
         ProjectScope { all: false, ids }
     };
 
     let auth_user = AuthUser {
         user_id,
-        company_id: row.try_get("company_id")?,
+        company_id,
         email: row.try_get("email")?,
         session_id: row.try_get("id")?,
         is_super_admin,
@@ -252,4 +411,29 @@ pub async fn revoke_family(pool: &PgPool, family_id: Uuid) -> AppResult<()> {
     .execute(pool)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod project_scope_tests {
+    use super::ProjectScope;
+    use uuid::Uuid;
+
+    #[test]
+    fn project_scope_allows_only_member_projects_unless_global() {
+        let allowed = Uuid::new_v4();
+        let denied = Uuid::new_v4();
+        let scoped = ProjectScope { all: false, ids: vec![allowed] };
+        assert!(scoped.allows(allowed));
+        assert!(!scoped.allows(denied));
+
+        let global = ProjectScope { all: true, ids: Vec::new() };
+        assert!(global.allows(allowed));
+        assert!(global.allows(denied));
+    }
+
+    #[test]
+    fn empty_project_scope_denies_every_project() {
+        let scope = ProjectScope { all: false, ids: Vec::new() };
+        assert!(!scope.allows(Uuid::new_v4()));
+    }
 }

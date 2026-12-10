@@ -288,10 +288,12 @@ export interface EmployeeFinancialSummaryResponse {
 // Attendance types
 export const ATTENDANCE_STATUSES = [
   "PRESENT",
-  "ABSENT",
   "HALF_DAY",
-  "LEAVE",
+  "SICK",
   "HOLIDAY",
+  "OFF_DAY",
+  "ABSENT",
+  "LEAVE",
 ] as const;
 
 export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
@@ -302,6 +304,8 @@ export const ATTENDANCE_STATUS_LABELS: Record<AttendanceStatus, string> = {
   HALF_DAY: "Half Day",
   LEAVE: "Leave",
   HOLIDAY: "Holiday",
+  SICK: "Sick",
+  OFF_DAY: "Off Day",
 };
 
 export const ATTENDANCE_STATUS_COLORS: Record<AttendanceStatus, string> = {
@@ -310,6 +314,8 @@ export const ATTENDANCE_STATUS_COLORS: Record<AttendanceStatus, string> = {
   HALF_DAY: "#f59e0b",
   LEAVE: "#3b82f6",
   HOLIDAY: "#8b5cf6",
+  SICK: "#f97316",
+  OFF_DAY: "#06b6d4",
 };
 
 export interface AttendanceRecord {
@@ -356,6 +362,8 @@ export interface AttendanceDaySummary {
   halfDay: number;
   leave: number;
   holiday: number;
+  sick: number;
+  offDay: number;
   totalOvertimeHours: number;
 }
 

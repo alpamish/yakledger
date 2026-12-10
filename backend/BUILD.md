@@ -26,11 +26,9 @@ CREATE ROLE yl LOGIN PASSWORD '<password>';
 CREATE DATABASE yl OWNER yl;
 ```
 
-Then set `backend/.env`:
-
-```
-DATABASE_URL="postgresql://yl:<password>@localhost:5432/yl"
-```
+Then copy `backend/.env.example` to `backend/.env` and set a real
+`DATABASE_URL`. `YL_ENV` and `DATABASE_URL` are required; startup no longer
+silently selects a fallback database. Development binds to loopback by default.
 
 ### Fallback — private cluster (no sudo)
 
@@ -57,6 +55,50 @@ sqlx migrate run --source migrations   # if sqlx-cli is installed
 
 The `core` schema is created by `0001_core.sql`; the other module schemas are
 created by their own migrations.
+
+## Backup and restore verification
+
+The Rust backend uses PostgreSQL. Do not use the Next.js SQLite backup CLI for
+this database.
+
+Create a PostgreSQL custom-format backup and checksum manifest:
+
+```bash
+cd backend
+set -a
+source .env   # protected, shell-compatible file; never put credentials in shell history
+set +a
+scripts/db-backup.sh
+```
+
+The default destination is `backend/var/backups/postgres/` (mode 0700; dump
+and manifest files mode 0600). Override it with `BACKUP_DIR`; set
+`BACKUP_RETENTION_DAYS` (default 30) to bound local retention. The script
+validates the custom archive and writes a SHA-256 manifest. Backup artifacts
+are gitignored.
+
+Restore verification is intentionally scratch-only. It requires permission to
+create a temporary database and never restores over the configured source:
+
+```bash
+cd backend
+set -a
+source .env
+set +a
+scripts/db-restore-drill.sh
+```
+
+The drill creates a backup, restores it into a unique scratch database,
+compares all base-table row counts, schema/constraint/index inventories, checks key financial
+invariants and SQLx migration history, then drops the scratch database. The
+backup archive is retained. If scratch database creation or any verification
+step fails, the drill fails closed; there is no schema-remapping fallback.
+
+For a manual restore inspection, run `scripts/db-restore.sh <backup-name-or-path>`.
+It prints `DB:<scratch-name>` on success and deliberately leaves that scratch
+database available for inspection. Drop it with `dropdb <scratch-name>` when
+finished. Never pass a production target to this helper: it has no live-restore
+mode. Production recovery remains a separately approved operator procedure.
 
 ## Run
 
@@ -128,9 +170,10 @@ database level; corrections are reversals.
 
 ## CORS
 
-Credentials cannot be combined with `*`. Default allowed origins are
-`http://localhost:3000` and `http://127.0.0.1:3000`. Override with
-`YL_CORS_ORIGINS` (comma-separated).
+Credentials cannot be combined with `*`. Development defaults allow
+`http://localhost:3000` and `http://127.0.0.1:3000`. Production requires an
+explicit comma-separated `YL_CORS_ORIGINS` list containing HTTPS origins only;
+wildcards, paths, and missing production origins fail startup.
 
 ## Next.js BFF
 

@@ -1,7 +1,7 @@
 // Contract summary PDF (Phase 6): per-contract budget vs approved work vs
 // approved variations vs paid. Budget figures are point-in-time (base +
-// variations = revised, always); work/retention/paid/outstanding are windowed
-// server-side — this document only renders the aggregated rows.
+// variations = revised, always); contract rows retain raw outstanding while
+// the AFN 1,000 settlement rule is applied once per contractor in the second table.
 import { Document, Page, Text, View } from "@react-pdf/renderer";
 import type { ContractSummaryReport } from "@/types/contractor";
 import {
@@ -66,7 +66,7 @@ export default function ContractSummaryPdfDocument({
             { label: "Budget (revised)", value: formatMoney(t.revisedValue) },
             { label: "Approved work (net)", value: formatMoney(t.approvedNet) },
             { label: "Paid", value: formatMoney(t.paidAmount) },
-            { label: "Outstanding", value: formatMoney(t.outstanding), danger: t.outstanding > 0 },
+            { label: "Adjusted receivable", value: formatMoney(t.outstanding), danger: t.outstanding > 0 },
           ]}
         />
 
@@ -82,7 +82,7 @@ export default function ContractSummaryPdfDocument({
             { label: "Approved", width: COL.approved, align: "right" },
             { label: "Retention", width: COL.retention, align: "right" },
             { label: "Paid", width: COL.paid, align: "right" },
-            { label: "Outstanding", width: COL.outstanding, align: "right" },
+            { label: "Raw outstanding", width: COL.outstanding, align: "right" },
             { label: "Scheduled", width: COL.scheduled, align: "right" },
             { label: "Next due", width: COL.nextDue, align: "right" },
           ]}
@@ -95,7 +95,7 @@ export default function ContractSummaryPdfDocument({
             formatMoney(t.approvedNet),
             formatMoney(t.retentionBalance),
             formatMoney(t.paidAmount),
-            formatMoney(t.outstanding),
+            formatMoney(t.rawOutstanding),
             t.scheduledTotal > 0
               ? `${formatMoney(t.scheduledBilled)} / ${formatMoney(t.scheduledTotal)}`
               : "—",
@@ -110,6 +110,29 @@ export default function ContractSummaryPdfDocument({
               `deductions ${formatMoney(t.deductionsTotal)} · advance recovered ${formatMoney(t.advanceRecovered)}`}
           </Text>
         </View>
+
+
+        <Text style={reportStyles.sectionTitle}>Contractor-level receivable settlement (AFN 1,000 threshold)</Text>
+        <ReportTable
+          columns={[
+            { label: "Contractor", width: "40%" },
+            { label: "Raw receivable", width: "20%", align: "right" },
+            { label: "Adjustment", width: "20%", align: "right" },
+            { label: "Adjusted receivable", width: "20%", align: "right" },
+          ]}
+          rows={report.receivableAdjustments.map((r) => [
+            r.contractorName,
+            formatMoney(r.rawOutstanding),
+            formatMoney(r.receivableAdjustment),
+            formatMoney(r.outstanding),
+          ])}
+          totals={[
+            "Total",
+            formatMoney(t.rawOutstanding),
+            formatMoney(t.receivableAdjustment),
+            formatMoney(t.outstanding),
+          ]}
+        />
 
         <ReportFooter companyName={companyName} />
       </Page>

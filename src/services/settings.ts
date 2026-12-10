@@ -9,6 +9,7 @@ export interface AppSettings {
   taxId: string | null;
   allowSignup: boolean;
   updatedAt: string;
+  lastSyncTimestamp?: string | null;
 }
 
 export interface ApiResponse<T> {

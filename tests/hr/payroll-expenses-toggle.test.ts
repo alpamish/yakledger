@@ -8,6 +8,8 @@ import {
 } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
+const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
+
 async function makeUser(role: string, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
@@ -116,7 +118,7 @@ describe("Including employee-paid expenses in payroll (deductExpenses)", () => {
     expect(line.deductExpenses).toBe(true);
     expect(line.expensesPaidMinor).toBe(toMinor(3000));
     expect(line.previousDebtMinor).toBe(toMinor(10000));
-    expect(line.netPayableMinor).toBe(toMinor(18000));
+    expect(line.netPayableMinor).toBe(JUNE_GROSS - toMinor(7000));
     expect(line.amountAlreadyReceivedMinor).toBe(toMinor(7000));
     expect(line.remainingEmployeeDebtMinor).toBe(0);
   });
@@ -136,7 +138,7 @@ describe("Including employee-paid expenses in payroll (deductExpenses)", () => {
     expect(line.deductExpenses).toBe(false);
     expect(line.expensesPaidMinor).toBe(toMinor(3000));
     // Net = 25,000 - 10,000, no expense offset.
-    expect(line.netPayableMinor).toBe(toMinor(15000));
+    expect(line.netPayableMinor).toBe(JUNE_GROSS - toMinor(10000));
     expect(line.amountAlreadyReceivedMinor).toBe(toMinor(10000));
   });
 
@@ -155,8 +157,8 @@ describe("Including employee-paid expenses in payroll (deductExpenses)", () => {
     });
     const line = payroll.lines[0];
 
-    expect(line.grossPayMinor).toBe(toMinor(25000));
-    expect(line.netPayableMinor).toBe(toMinor(25000)); // debt fully offset
+    expect(line.grossPayMinor).toBe(JUNE_GROSS);
+    expect(line.netPayableMinor).toBe(JUNE_GROSS); // debt fully offset
     expect(line.expensesPaidMinor).toBe(toMinor(15000)); // uncapped, informational
     expect(line.amountAlreadyReceivedMinor).toBe(0);
     expect(line.remainingEmployeeDebtMinor).toBe(0);
@@ -182,7 +184,7 @@ describe("Including employee-paid expenses in payroll (deductExpenses)", () => {
 
     // Only the 2,000 approved and unreimbursed expense counts.
     expect(line.expensesPaidMinor).toBe(toMinor(2000));
-    expect(line.netPayableMinor).toBe(toMinor(17000)); // 25,000 - (10,000 - 2,000)
+    expect(line.netPayableMinor).toBe(JUNE_GROSS - toMinor(8000)); // prorated gross - (10,000 - 2,000)
 
     const { totalMinor, count } = await getPeriodExpensesMinor(
       emp.id,
@@ -207,7 +209,7 @@ describe("Including employee-paid expenses in payroll (deductExpenses)", () => {
     const line = approved.lines[0];
 
     expect(approved.status).toBe("APPROVED");
-    expect(line.netPayableMinor).toBe(toMinor(18000));
+    expect(line.netPayableMinor).toBe(JUNE_GROSS - toMinor(7000));
     // Advances allocated only up to the adjusted debt (10,000 - 3,000).
     expect(line.amountAlreadyReceivedMinor).toBe(toMinor(7000));
     expect(line.advancesDeductedMinor).toBe(toMinor(7000));
@@ -224,7 +226,7 @@ describe("Including employee-paid expenses in payroll (deductExpenses)", () => {
       createdById: user.id,
       deductExpenses: false,
     });
-    expect(payroll.lines[0].netPayableMinor).toBe(toMinor(15000));
+    expect(payroll.lines[0].netPayableMinor).toBe(JUNE_GROSS - toMinor(10000));
 
     const updated = await updatePayrollLine(
       payroll.lines[0].id,
@@ -232,6 +234,6 @@ describe("Including employee-paid expenses in payroll (deductExpenses)", () => {
       user.id
     );
     expect(updated!.lines[0].deductExpenses).toBe(true);
-    expect(updated!.lines[0].netPayableMinor).toBe(toMinor(18000));
+    expect(updated!.lines[0].netPayableMinor).toBe(JUNE_GROSS - toMinor(7000));
   });
 });

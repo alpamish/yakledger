@@ -174,6 +174,7 @@ impl AccountRole {
             | AccountRole::EmployeeAdvance
             | AccountRole::SupplierAdvance
             | AccountRole::ContractorReceivable
+            | AccountRole::EmployeeLoan
             | AccountRole::InventoryMaterials
             | AccountRole::InventoryFuel
             | AccountRole::FixedAsset
@@ -182,8 +183,7 @@ impl AccountRole {
             | AccountRole::AccountsPayableSupplier
             | AccountRole::ExpensePayable
             | AccountRole::RetentionPayable
-            | AccountRole::SalaryPayable
-            | AccountRole::EmployeeLoan => RootType::Liability,
+            | AccountRole::SalaryPayable => RootType::Liability,
             AccountRole::OpeningBalanceEquity
             | AccountRole::RetainedEarnings => RootType::Equity,
             AccountRole::ContractRevenue
@@ -230,5 +230,16 @@ pub enum NormalBalance {
 impl Default for AccountRole {
     fn default() -> Self {
         AccountRole::Cash
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AccountRole, NormalBalance, RootType};
+
+    #[test]
+    fn employee_loan_is_an_asset_receivable_with_debit_normal_balance() {
+        assert_eq!(AccountRole::EmployeeLoan.root_type(), RootType::Asset);
+        assert_eq!(AccountRole::EmployeeLoan.normal_balance(), NormalBalance::Debit);
     }
 }

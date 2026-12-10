@@ -3,6 +3,8 @@
 
 use sqlx::PgPool;
 use uuid::Uuid;
+use serde::Deserialize;
+use std::collections::HashSet;
 
 use chrono::Datelike;
 use yl_core::session::hash_password;
@@ -15,53 +17,44 @@ pub struct SeedOutcome {
     pub cost_center_id: Uuid,
 }
 
-/// Permission catalog seeded for every installation.
-pub const PERMISSIONS: &[(&str, &str, &str)] = &[
-    ("company:view", "company", "View company profile"),
-    ("company:manage", "company", "Edit company profile"),
-    ("projects:view", "projects", "View projects and cost centers"),
-    ("projects:manage", "projects", "Create and edit projects, cost centers, budgets"),
-    ("projects:approve", "projects", "Approve project budgets"),
-    ("accounting:view", "accounting", "View chart of accounts and journals"),
-    ("accounting:manage", "accounting", "Manage accounts and periods"),
-    ("accounting:post", "accounting", "Post journals and operational documents"),
-    ("accounting:reverse", "accounting", "Reverse posted journals"),
-    ("expenses:view", "expenses", "View expenses"),
-    ("expenses:manage", "expenses", "Create and reverse expenses"),
-    ("payments:view", "payments", "View payments"),
-    ("payments:manage", "payments", "Create and reverse payments"),
-    ("reports:view", "reports", "View financial statements"),
-    ("wallets:view", "wallets", "View company wallets and wallet transactions"),
-    ("wallets:manage", "wallets", "Create wallets, fund, reimburse, and reverse wallets"),
-    ("contractors:view", "contractors", "View contractors and contracts"),
-    ("contractors:manage", "contractors", "Manage contractors, contracts, and compliance"),
-    ("contractors.claim.view", "contractors", "View contractor claims"),
-    ("contractors.claim.create", "contractors", "Create contractor claims"),
-    ("contractors.claim.submit", "contractors", "Submit contractor claims"),
-    ("contractors.claim.verify", "contractors", "Verify contractor claims"),
-    ("contractors.claim.finance_review", "contractors", "Finance-review contractor claims"),
-    ("contractors.claim.post", "contractors", "Post contractor claims and retention releases"),
-    ("contractors.claim.reverse", "contractors", "Reverse posted contractor claims"),
-    ("payroll:view", "payroll", "View employees, payroll runs, and payments"),
-    ("payroll:manage", "payroll", "Manage employees and payroll runs"),
-    ("payroll.run.approve", "payroll", "Approve payroll runs"),
-    ("payroll.payment.post", "payroll", "Post payroll accruals and payments"),
-    ("suppliers:view", "procurement", "View suppliers"),
-    ("suppliers:manage", "procurement", "Create and edit suppliers"),
-    ("procurement:view", "procurement", "View purchase orders, receipts, and invoices"),
-    ("procurement:manage", "procurement", "Create purchase orders, receipts, and invoices"),
-    ("procurement.approve", "procurement", "Approve purchase orders"),
-    ("inventory:view", "inventory", "View stock items, warehouses, and stock on hand"),
-    ("inventory:manage", "inventory", "Manage items and post stock issues/adjustments"),
-    ("assets:view", "assets", "View fixed assets and depreciation runs"),
-    ("assets:manage", "assets", "Create fixed assets and categories"),
-    ("assets.depreciate", "assets", "Post depreciation runs"),
-    ("assets.dispose", "assets", "Dispose fixed assets"),
-    ("users:view", "users", "View users and roles"),
-    ("users:manage", "users", "Manage users and roles"),
-    ("audit:view", "audit", "View audit trail"),
-    ("settings:manage", "settings", "Manage company settings"),
-];
+#[derive(Debug, Deserialize)]
+struct SharedPermission {
+    name: String,
+    label: String,
+    module: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SharedPermissionCatalog {
+    permissions: Vec<SharedPermission>,
+    roles: Vec<String>,
+    role_labels: std::collections::HashMap<String, String>,
+    role_permissions: std::collections::HashMap<String, Vec<String>>,
+    dependencies: std::collections::HashMap<String, Vec<String>>,
+}
+
+fn load_permission_catalog() -> anyhow::Result<SharedPermissionCatalog> {
+    Ok(serde_json::from_str(include_str!("../../../../shared/permission-catalog.json"))?)
+}
+
+fn resolved_role_permissions(catalog: &SharedPermissionCatalog, role: &str) -> Vec<String> {
+    let base = catalog.role_permissions.get(role).cloned().unwrap_or_default();
+    if base.iter().any(|permission| permission == "*") {
+        return catalog.permissions.iter().map(|permission| permission.name.clone()).collect();
+    }
+
+    let mut resolved = HashSet::new();
+    let mut pending = base;
+    while let Some(permission) = pending.pop() {
+        if !resolved.insert(permission.clone()) {
+            continue;
+        }
+        if let Some(dependencies) = catalog.dependencies.get(&permission) {
+            pending.extend(dependencies.iter().cloned());
+        }
+    }
+    resolved.into_iter().collect()
+}
 
 pub async fn seed(
     pool: &PgPool,
@@ -93,48 +86,67 @@ pub async fn seed(
     .execute(&mut *tx)
     .await?;
 
-    // ── Permission catalog ──────────────────────────────────────────────
-    for (code, module, description) in PERMISSIONS {
+    // ── Shared canonical permission catalog ──────────────────────────────
+    let permission_catalog = load_permission_catalog()?;
+    for permission in &permission_catalog.permissions {
         sqlx::query(
             r#"
             INSERT INTO core.permission (code, module, description)
             VALUES ($1, $2, $3)
-            ON CONFLICT (code) DO UPDATE SET description = EXCLUDED.description
+            ON CONFLICT (code) DO UPDATE
+                SET module = EXCLUDED.module, description = EXCLUDED.description
             "#,
         )
-        .bind(code)
-        .bind(module)
-        .bind(description)
+        .bind(&permission.name)
+        .bind(&permission.module)
+        .bind(&permission.label)
         .execute(&mut *tx)
         .await?;
     }
 
-    // ── Admin role ──────────────────────────────────────────────────────
-    let role_id: Uuid = sqlx::query_scalar(
-        r#"
-        INSERT INTO core.role (company_id, code, name, is_system)
-        VALUES ($1, 'ADMIN', 'Administrator', true)
-        ON CONFLICT (company_id, code) DO UPDATE SET name = EXCLUDED.name
-        RETURNING id
-        "#,
-    )
-    .bind(company_id)
-    .fetch_one(&mut *tx)
-    .await?;
-
-    for (code, _, _) in PERMISSIONS {
-        sqlx::query(
+    // Create company-scoped system roles and add their canonical grants.
+    // Existing custom grants are preserved; this seed only adds missing defaults.
+    let mut admin_role_id = None;
+    for role_code in &permission_catalog.roles {
+        let role_name = permission_catalog.role_labels
+            .get(role_code)
+            .cloned()
+            .unwrap_or_else(|| role_code.clone());
+        let role_id: Uuid = sqlx::query_scalar(
             r#"
-            INSERT INTO core.role_permission (role_id, permission_code)
-            VALUES ($1, $2)
-            ON CONFLICT (role_id, permission_code) DO NOTHING
+            INSERT INTO core.role (company_id, code, name, is_system)
+            VALUES ($1, $2, $3, true)
+            ON CONFLICT (company_id, code) DO UPDATE SET name = EXCLUDED.name
+            RETURNING id
             "#,
         )
-        .bind(role_id)
-        .bind(code)
-        .execute(&mut *tx)
+        .bind(company_id)
+        .bind(role_code)
+        .bind(role_name)
+        .fetch_one(&mut *tx)
         .await?;
+
+        for permission_code in resolved_role_permissions(&permission_catalog, role_code) {
+            sqlx::query(
+                r#"
+                INSERT INTO core.role_permission (role_id, permission_code)
+                VALUES ($1, $2)
+                ON CONFLICT (role_id, permission_code) DO NOTHING
+                "#,
+            )
+            .bind(role_id)
+            .bind(permission_code)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        if role_code == "ADMIN" {
+            admin_role_id = Some(role_id);
+        }
     }
+    let role_id = admin_role_id.ok_or_else(|| anyhow::anyhow!(
+        "shared permission catalog must define the ADMIN role"
+    ))?;
 
     // ── Admin user ──────────────────────────────────────────────────────
     let password_hash = hash_password(admin_password)?;
@@ -237,4 +249,70 @@ pub async fn seed(
         project_id,
         cost_center_id,
     })
+}
+
+
+#[cfg(test)]
+mod permission_catalog_tests {
+    use super::{load_permission_catalog, resolved_role_permissions};
+
+    const RUST_ROUTE_PERMISSIONS: &[&str] = &[
+        "accounting:view", "accounting:accounts:create", "accounting:periods:manage",
+        "accounting:post", "accounting:reverse", "assets:view", "assets:create",
+        "assets:depreciate", "assets:dispose", "company:view",
+        "contractors:claims:create", "contractors:claims:view", "contractors:claims:approve",
+        "contractors:claims:reverse", "contractors:create", "contractors:edit",
+        "contractors:authorize", "contracts:create", "contractors:advances:create",
+        "expenses:view", "expenses:create", "expenses:reverse",
+        "inventory:view", "inventory:create", "inventory:edit", "inventory:issue",
+        "inventory:adjust", "payments:view", "payments:create", "payments:reverse",
+        "employees:view", "employees:create", "employees:payroll:view",
+        "employees:payroll:manage", "employees:payroll:approve", "employees:payroll:post",
+        "employees:payroll:reverse", "employees:payroll:payment:create",
+        "procurement:view", "procurement:purchaseOrders:create", "procurement:approve",
+        "procurement:goodsReceipts:create", "procurement:goodsReceipts:reverse",
+        "procurement:invoices:create", "procurement:invoices:post",
+        "procurement:invoices:reverse", "suppliers:view", "suppliers:create",
+        "suppliers:edit", "projects:view", "projects:create", "projects:edit", "projects:members:manage",
+        "projects:costCenters:create", "projects:budgets:create", "projects:approve",
+        "reports:view", "wallets:view", "wallets:create", "wallets:edit",
+        "wallets:fund", "wallets:reimburse", "wallets:reverse", "wallets:adjust",
+        "wallets:transfer",
+    ];
+
+    #[test]
+    fn every_rust_route_permission_exists_in_the_shared_catalogue() {
+        let catalog = load_permission_catalog().expect("shared permission catalogue parses");
+        let names: std::collections::HashSet<_> =
+            catalog.permissions.iter().map(|permission| permission.name.as_str()).collect();
+
+        for permission in RUST_ROUTE_PERMISSIONS {
+            assert!(names.contains(permission), "missing canonical permission: {permission}");
+        }
+    }
+
+    #[test]
+    fn default_roles_keep_read_write_and_approval_privileges_separate() {
+        let catalog = load_permission_catalog().expect("shared permission catalogue parses");
+        let user = resolved_role_permissions(&catalog, "USER");
+        let manager = resolved_role_permissions(&catalog, "MANAGER");
+        let watcher = resolved_role_permissions(&catalog, "WATCHER");
+
+        assert!(user.contains(&"expenses:create".to_string()));
+        assert!(!user.contains(&"expenses:reverse".to_string()));
+        assert!(user.contains(&"contractors:claims:view".to_string()));
+        assert!(!user.contains(&"contractors:claims:create".to_string()));
+        assert!(!user.contains(&"contractors:claims:approve".to_string()));
+        assert!(!user.contains(&"contractors:claims:reverse".to_string()));
+        assert!(!user.contains(&"wallets:reverse".to_string()));
+
+        assert!(manager.contains(&"expenses:reverse".to_string()));
+        assert!(manager.contains(&"contractors:claims:approve".to_string()));
+        assert!(manager.contains(&"contractors:claims:reverse".to_string()));
+        assert!(manager.contains(&"wallets:reverse".to_string()));
+
+        assert!(watcher.contains(&"expenses:view".to_string()));
+        assert!(!watcher.contains(&"expenses:create".to_string()));
+        assert!(!watcher.contains(&"expenses:reverse".to_string()));
+    }
 }

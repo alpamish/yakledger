@@ -16,7 +16,7 @@ use yl_domain::{
 };
 
 use crate::app::AppState;
-use crate::auth_ext::{require, CurrentUser};
+use crate::auth_ext::{require, require_project_dimensions, CurrentUser};
 
 #[derive(Debug, Deserialize)]
 pub struct JournalLineRequest {
@@ -144,8 +144,10 @@ pub async fn create_journal(
         .unwrap_or(Currency::AFN);
     let posting_date = payload.posting_date.unwrap_or_else(|| Utc::now().date_naive());
 
+    let mut tx = state.pool.begin().await?;
     let mut lines = Vec::with_capacity(payload.lines.len());
     for line in payload.lines {
+        require_project_dimensions(&mut tx, &user.0, line.project_id, line.cost_center_id).await?;
         lines.push(line_command(line)?);
     }
 
@@ -161,7 +163,6 @@ pub async fn create_journal(
         lines,
     };
 
-    let mut tx = state.pool.begin().await?;
     let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
     tx.commit().await?;
 
@@ -188,9 +189,27 @@ pub async fn list_journals(
           AND ($3::date IS NULL OR je.posting_date <= $3)
           AND ($4::text IS NULL OR je.journal_type = $4)
           AND ($5::text IS NULL OR je.status = $5)
+          AND NOT EXISTS (
+                SELECT 1 FROM accounting.journal_line jl
+                WHERE jl.journal_id = je.id
+                  AND (
+                    (jl.project_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM projects.project p WHERE p.company_id = je.company_id AND p.id = jl.project_id
+                    ))
+                    OR
+                    (jl.cost_center_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM projects.cost_center cc WHERE cc.company_id = je.company_id AND cc.id = jl.cost_center_id
+                    ))
+                  )
+              )
           AND ($6::uuid IS NULL OR EXISTS (
                 SELECT 1 FROM accounting.journal_line jl
                 WHERE jl.journal_id = je.id AND jl.project_id = $6
+              ))
+          AND ($8::boolean OR NOT EXISTS (
+                SELECT 1 FROM accounting.journal_line jl
+                WHERE jl.journal_id = je.id
+                  AND (jl.project_id IS NULL OR NOT (jl.project_id = ANY($9)))
               ))
         ORDER BY je.posting_date DESC, je.journal_no DESC
         LIMIT $7
@@ -203,6 +222,8 @@ pub async fn list_journals(
     .bind(query.status)
     .bind(query.project_id)
     .bind(limit)
+    .bind(user.0.project_scope.all)
+    .bind(&user.0.project_scope.ids)
     .fetch_all(&state.pool)
     .await?;
 
@@ -217,6 +238,9 @@ pub async fn get_journal(
     require(&user.0, "accounting:view")?;
     let mut conn = state.pool.acquire().await?;
     let journal = yl_accounting::posting::load(&mut conn, user.0.company_id, journal_id).await?;
+    for line in &journal.lines {
+        require_project_dimensions(&mut conn, &user.0, line.project_id, line.cost_center_id).await?;
+    }
     Ok(Json(journal))
 }
 
@@ -232,6 +256,10 @@ pub async fn reverse_journal(
     let reason = payload.reason.unwrap_or_default();
 
     let mut tx = state.pool.begin().await?;
+    let original = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
+    for line in &original.lines {
+        require_project_dimensions(&mut tx, &user.0, line.project_id, line.cost_center_id).await?;
+    }
     let journal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
