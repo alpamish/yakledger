@@ -404,7 +404,7 @@ async fn project_and_financial_routes_hide_other_projects_unassigned_rows_and_ot
         company_a,
         user_id,
         project_a,
-        &["projects:view", "projects:manage", "expenses:view", "accounting:view"],
+        &["projects:view", "projects:create", "projects:costCenters:create", "expenses:view", "accounting:view"],
     );
 
     assert!(matches!(
