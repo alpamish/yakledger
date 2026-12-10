@@ -2571,3 +2571,58 @@ A5 now has:
 - initial Rust API contrast and project-scope baseline in this section.
 
 A5 is still **not closed**. The final review must reconcile the remaining 17 Rust route modules and their SQL, verify schema constraints, classify company-wide vs project-scoped policy, and run the complete isolated authorization regression matrix. No implementation code, schema or test files were changed/run.
+
+
+## 75. Rust SQL and migration tenant-integrity spot audit — A5 (source-verified)
+
+### 75.1 Application-level company predicates are present, but composite tenant FKs are sparse
+
+The initial schema migrations generally give tenant-owned tables a `company_id` and single-column foreign keys to parent IDs. However, the inspected DDL commonly uses patterns such as:
+
+- `contractor.contractor_id REFERENCES contractors.contractor(id)` alongside a separate `company_id REFERENCES core.company(id)`;
+- `contract.project_id REFERENCES projects.project(id)` and `contractor_id REFERENCES contractors.contractor(id)` independently of the contract's company_id;
+- `payroll.employee_advance.employee_id REFERENCES payroll.employee(id)` and `wallet_id REFERENCES wallets.wallet(id)` independently of company_id;
+- `inventory.stock_move.item_id REFERENCES inventory.item(id)` and `warehouse_id REFERENCES inventory.warehouse(id)` independently of company_id;
+- procurement PO/GRN/invoice lines referencing parent documents, items, warehouses, suppliers and accounts through independent ID FKs;
+- fixed assets referencing categories, suppliers and accounting records through independent ID FKs;
+- project membership linking project_id and user_id through independent FKs, without a database-enforced same-company relationship.
+
+The route handlers often validate these relationships with company predicates before writes, which is valuable. But PostgreSQL does not independently guarantee that a child row's company_id matches the company of each referenced parent. A future service, importer, bulk operation or maintenance script could create cross-company relationships while satisfying all current single-column FKs.
+
+### 75.2 Composite FK hardening candidates
+
+For each tenant-owned parent, add a unique key on `(company_id, id)` (or a suitable alternate composite key), then use composite child FKs:
+- `(company_id, contractor_id) -> contractors.contractor(company_id, id)`;
+- `(company_id, project_id) -> projects.project(company_id, id)`;
+- `(company_id, cost_center_id) -> projects.cost_center(company_id, id)`;
+- `(company_id, employee_id) -> payroll.employee(company_id, id)`;
+- `(company_id, wallet_id) -> wallets.wallet(company_id, id)`;
+- `(company_id, item_id) -> inventory.item(company_id, id)`;
+- `(company_id, warehouse_id) -> inventory.warehouse(company_id, id)`;
+- equivalent pairs for suppliers, contracts, purchase orders, receipts, invoices, asset categories, fixed assets, accounts, journal entries and other tenant-owned references.
+
+For child tables without their own company_id (e.g. payroll lines, project members, PO lines, claim lines), either add company_id with a backfill/constraint plan or use composite parent references that guarantee the referenced parent itself belongs to the intended tenant and validate the other linked parent via a composite FK. Do not add constraints blindly: inventory existing cross-company references first and provide a deterministic remediation/reconciliation report.
+
+### 75.3 Rust query scan: positive controls and candidates
+
+A static scan of all 17 Rust route modules found that the primary record fetch helpers and route queries generally include `company_id` predicates. The obvious unqualified ID-only matches were inspected:
+- Company profile and settings use the authenticated `user.company_id` as the ID or company predicate; these are not arbitrary caller-controlled IDs.
+- Payroll line update first locks the payroll run by `company_id + run_id`, then selects a line by `line_id + run_id`; the parent-child binding is present. The line's employee join relies on its stored FK and should be hardened by a same-company relational constraint.
+- Payroll allocation/payment updates sometimes update child rows by their globally unique IDs after loading them through company/run/parent-constrained queries in the same transaction. Keep the locked parent relationship and consider adding company_id predicates or composite FKs to the final UPDATE as defense in depth.
+- Wallet reversal loads the wallet by `company_id + wallet_id` and then selects its transaction by `transaction_id + wallet_id`; parent-child binding is present.
+- Claim advance recovery/reversal updates include project/company predicates in the critical state changes; child rows still rely on FK relationships for claim/advance ownership.
+
+This scan is static and pattern-based, not a proof that every SQL statement is safe. Dynamic SQL, joins, helper queries and query builders still need complete review and database tests.
+
+### 75.4 Required schema-integrity tests
+
+1. Attempt to insert a contract whose contractor or project belongs to another company; database must reject.
+2. Attempt project membership linking Company A project to Company B user; database must reject.
+3. Attempt employee advance/loan or payroll payment using another company's employee or wallet; database must reject.
+4. Attempt stock movement using another company's item or warehouse; database must reject.
+5. Attempt procurement line/receipt/invoice mixing supplier, PO, item or warehouse across companies; database must reject.
+6. Attempt fixed asset linking another company's category, supplier or account; database must reject.
+7. Verify migration preflight identifies existing violations before adding composite constraints.
+8. Verify delete/update behavior preserves posted financial history and does not cascade-delete accounting evidence.
+
+**A5 status:** the Rust route review found strong application-level company/project checks in core handlers, but the migration spot audit identified a broader defense-in-depth gap: separate company and parent FKs do not enforce same-company relationships. The eventual ERP schema should address this with composite tenant-safe keys and migration preflight. A5 remains open pending exhaustive SQL/schema verification and tests.
