@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Check, ChevronRight, Loader2, RefreshCw, Settings2 } from "lucide-react";
+import { Check, ChevronRight, Loader2, RefreshCw, Search, Settings2, RotateCcw } from "lucide-react";
 import { usePermissions } from "@/hooks/use-permissions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -141,6 +141,12 @@ export function SettingsCenter() {
   const [activeDomain, setActiveDomain] = useState<Domain | null>(null);
   const [record, setRecord] = useState<DomainRecord | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [savedValues, setSavedValues] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [conflict, setConflict] = useState(false);
+  const dirty = useMemo(() => JSON.stringify(values) !== JSON.stringify(savedValues), [values, savedValues]);
+  const filteredDomains = useMemo(() => visibleDomains.filter((domain) => `${domain.title} ${domain.description}`.toLowerCase().includes(search.toLowerCase().trim())), [visibleDomains, search]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const canEdit = activeDomain ? hasPermission(`settings:${activeDomain}:edit`) : false;
@@ -163,6 +169,9 @@ export function SettingsCenter() {
         next[field.key] = value == null ? "" : String(value);
       }
       setValues(next);
+      setSavedValues(next);
+      setFieldErrors({});
+      setConflict(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to load settings");
     } finally {
@@ -184,6 +193,7 @@ export function SettingsCenter() {
     if (!activeDomain || !canEdit) return;
     const definition = DOMAINS.find((item) => item.id === activeDomain);
     const settings: Record<string, unknown> = {};
+    const errors: Record<string, string> = {};
     for (const field of definition?.fields ?? []) {
       const value = values[field.key] ?? "";
       if (value === "") continue;
@@ -200,7 +210,7 @@ export function SettingsCenter() {
         settings[field.key] = value.trim();
       }
     }
-    if (Object.keys(settings).length === 0) {
+    if (Object.keys(errors).length > 0) {\n      setFieldErrors(errors);\n      toast.error("Correct the highlighted fields before saving");\n      return;\n    }\n    setFieldErrors({});\n    if (Object.keys(settings).length === 0) {
       toast.error("Enter at least one setting before saving");
       return;
     }
@@ -282,7 +292,7 @@ export function SettingsCenter() {
               <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading domain settings…</div>
             ) : (
               <>
-                <div className="grid gap-4 sm:grid-cols-2">
+                {conflict && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">Settings were changed by another user. Reload this section before making further changes.</div>}\n                <div className="grid gap-4 sm:grid-cols-2">
                   {(DOMAINS.find((item) => item.id === activeDomain)?.fields ?? []).map((field) => (
                     <div key={field.key} className="space-y-2">
                       <Label htmlFor={`setting-${field.key}`}>{field.label}</Label>
