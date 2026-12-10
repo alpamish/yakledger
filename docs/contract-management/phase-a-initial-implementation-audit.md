@@ -2694,3 +2694,73 @@ This is a bounded source scan of the ten API integration-test files, not an exha
 - claims route unit-test module `project_scoped_advance_recovery_tests`: runtime `DATABASE_URL` fallback.
 
 The API test files' use of `YL_TEST_DATABASE_URL` is a positive control only. Their missing-URL behavior and the CI workflow's explicit required-mode configuration still need to be checked uniformly. No tests were run during this scan.
+
+
+## 78. Rust route-to-test coverage matrix and A2 source-scan closure (Phase A)
+
+### 78.1 Test database isolation remediation
+
+The following changes have been applied on this audit branch:
+
+| File | Change |
+|---|---|
+| `backend/crates/accounting/tests/integration.rs` | Removed process `DATABASE_URL` and `backend/.env` fallback. The helper now reads only `YL_TEST_DATABASE_URL`; missing URL skips locally or panics in required mode. A configured but unreachable URL now fails regardless of required mode. Documentation now explicitly prohibits using a shared/runtime database. |
+| `backend/crates/api/src/routes/claims.rs` | The project-scoped advance-recovery test helper now reads only `YL_TEST_DATABASE_URL`; missing URL skips locally or fails when required mode is `1`/ `true`. A configured but unreachable URL already fails. |
+| `backend/crates/api/src/routes/payroll.rs` | Added one test-only pool helper with the same explicit test-URL policy and replaced seven direct `expect(YL_TEST_DATABASE_URL)` setup blocks. Those seven DB-backed tests now skip locally when the test URL is absent and fail when required mode is enabled; a configured but unreachable URL fails. |
+| `.github/workflows/rust-validation.yml` | Added the `phase2a/**` push branch filter so this active branch actually runs the Rust validation workflow. The workflow creates a dedicated `yakledger_test` PostgreSQL database, applies migrations using runtime `DATABASE_URL`, and runs tests with `YL_TEST_DATABASE_URL` plus `YL_TEST_DATABASE_REQUIRED=1`. |
+
+### 78.2 Complete Rust source inventory scan
+
+The repository Git tree for the active branch was enumerated and all 61 Rust source files were fetched and scanned for `DATABASE_URL`, `YL_TEST_DATABASE_URL`, dotenv and backend `.env` references.
+
+Findings after remediation:
+- No test helper in the scanned Rust sources reads runtime `DATABASE_URL` as a fallback.
+- No test helper reads `backend/.env`.
+- The only remaining runtime `DATABASE_URL` reads in Rust are expected runtime paths: application configuration, the SQLx migration binary, and the explicitly gated E2E seed binary.
+- The ten API integration-test files continue to use only `YL_TEST_DATABASE_URL`.
+- Payroll now has seven DB-backed unit tests using the shared test-only helper.
+- Accounting and claims route test helpers now use explicit test-only URL selection.
+
+This is a source-level inventory scan, not a substitute for executing the tests. The E2E seed binary is not a test-helper fallback: it requires the explicit `YL_E2E_SEED=1` guard and rejects database names other than `yakledger_e2e`.
+
+### 78.3 Test behavior contract
+
+The resulting intended behavior is:
+
+| Environment | Expected behavior |
+|---|---|
+| No `YL_TEST_DATABASE_URL`, required mode unset/false | DB-backed tests skip with a clear notice |
+| No `YL_TEST_DATABASE_URL`, `YL_TEST_DATABASE_REQUIRED=1` or `true` | DB-backed tests fail immediately |
+| Valid disposable `YL_TEST_DATABASE_URL` | DB-backed tests connect and execute |
+| Configured but unreachable `YL_TEST_DATABASE_URL` | DB-backed tests fail; they do not silently skip |
+| Only runtime `DATABASE_URL` is set | Test helpers ignore it and skip/fail according to required mode |
+
+### 78.4 Rust route-to-test coverage matrix
+
+This matrix distinguishes direct API-handler/route coverage from lower-level accounting tests and read-only project-scope checks. A test that exercises a domain function is not counted as proof that the corresponding HTTP route, authentication middleware, serialization or response contract works.
+
+| Route family | Existing evidence | Coverage classification | Remaining gap |
+|---|---|---|---|
+| Authentication, sessions and user administration | `session_expiry.rs`, `user_lifecycle.rs`, `user_permissions.rs`, `user_provisioning.rs`, `legacy_identity_mapping.rs` | DB-backed identity, session, permission and lifecycle tests; direct service/handler-level tests | Full HTTP cookie/login/refresh/logout and cross-company negative matrix |
+| Company profile/settings | `company_settings.rs`, `company_settings_http.rs` | Direct handler tests and HTTP cookie/permission/tenant tests | Broader settings-domain regression and RTL/UI acceptance |
+| AI assistant | `ai_chat.rs` | DB-backed permission, company/user scoping and data-tool tests | Full HTTP route/provider error, conversation lifecycle and adversarial prompt/data-access acceptance |
+| Projects, memberships, cost centers and budgets | `project_scope.rs` | Broad direct-handler DB tests: CRUD, membership, company/project scope, budget lifecycle, versioning, immutability and budget controls | Full HTTP middleware/serialization and broader concurrency/tenant matrix |
+| Accounts, fiscal years and periods | `accounting/tests/integration.rs` | Accounting-domain chart/period/posting tests | API endpoint-level permissions, pagination, validation and close/reopen HTTP tests |
+| Journals | `project_scope.rs`, accounting integration tests | Project-scope list/detail plus lower-level posting/reversal | Journal create/reverse API permission and HTTP lifecycle matrix |
+| Expenses | `project_scope.rs`, accounting integration tests | Direct-handler create/list/detail/reverse and budget-control scenarios; lower-level posting | Full HTTP error/idempotency and concurrency acceptance |
+| Contractors and contracts | `project_scope.rs` | Project-scoped list/detail and cross-project denial | Create/update/compliance/advance HTTP lifecycle and tenant-safe relationship matrix |
+| Claims and retention | `project_scope.rs`, `claim_retention_integrity.rs`, claims unit tests | Claim list/detail/transitions, project scope, retention idempotency/reversal metadata, advance recovery scope | Full claim HTTP workflow, duties separation, posting/reversal and supply-deduction reconciliation |
+| Payroll and attendance | `project_scope.rs`, payroll unit tests in `routes/payroll.rs` | Employee list scope plus DB-backed payroll accrual, FIFO recovery, concurrency, reversals, schema/policy invariants | HTTP-level attendance approval/rejection, employee/advance/loan/run/payment lifecycle and cross-project authorization |
+| Assets | `project_scope.rs` | Asset list project-scope and cross-company visibility checks | Create/update/dispose/depreciation, assignment and asset-log lifecycle |
+| Inventory | `project_scope.rs` | Item/warehouse list scope and cross-project/company visibility checks | Receipt/issue/transfer/adjustment/reversal, negative-stock and inventory-to-GL reconciliation |
+| Procurement and suppliers | `project_scope.rs` | Supplier catalogue visibility/scope | Supplier CRUD, PO approval, goods receipt, invoice posting/payment/reversal and GR/IR reconciliation |
+| Payments | `project_scope.rs` | Payment list scope and cross-company/project visibility checks | Payment create/allocation/reverse lifecycle and subledger/GL reconciliation |
+| Wallets | Accounting and payroll domain tests provide adjacent financial evidence; no dedicated wallet API integration file was found in the enumerated API test suite | Partial/domain-adjacent only | Wallet create/fund/transfer/adjust/reimburse/transaction reversal, authorization and concurrency |
+| Reports | Accounting integration tests exercise trial balance, statements, ledger, dashboard and reconciliation; project budget variance is exercised in `project_scope.rs` | Domain report coverage plus one project report family | API report route filters, company/project scope, export and enrichment leakage matrix |
+| Health/readiness | Workflow smoke script calls health endpoints | Operational smoke only | Dedicated live/ready/health API tests and dependency-failure semantics |
+
+### 78.5 A2 verification status
+
+The unsafe fallbacks have been removed, all 61 Rust files were scanned, the Rust CI workflow now triggers for `phase2a/**`, and CI was observed starting on commit `888d6c940d7ecd0363eea345bcc5cd246aa36391`. At the time of this audit update, workspace metadata validation, `cargo check --workspace --locked`, native PostgreSQL installation and disposable database creation had completed successfully; SQLx migration application was still running.
+
+**A2 is implementation-complete but not yet verification-closed.** Do not mark it complete until the same CI run reports successful migration application, `cargo test --workspace --locked` with required test URL mode, and the backup/restore drill. Any failure must be investigated and fixed before A8 approval.
