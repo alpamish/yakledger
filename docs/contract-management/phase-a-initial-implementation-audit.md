@@ -2810,3 +2810,56 @@ The workflow's `Test workspace` and `PostgreSQL backup and restore drill` steps 
 - A8: not approved. Phase B must not begin until A3–A7 exit criteria and final architecture review are complete.
 
 No application schema or runtime database configuration was changed as part of closing A2. PR #1 remains open, draft and unmerged.
+
+
+## 81. A3 nested workflow and bulk-operation verification — additional findings
+
+A focused re-read of the live Next.js handlers and their service implementations confirms several important legacy behavior and migration constraints. These findings supplement the route-family inventory; they do not imply that the legacy paths are safe to carry forward unchanged.
+
+### 81.1 Claim supply-settlement attachment and detachment
+
+The route `POST/DELETE /api/contractor-claims/[id]/supply-settlements` first resolves the path claim through the contractor access scope. POST then calls `applySettlementToClaim(settlementId, claimId, userId)`; the service checks that the settlement is PENDING, the claim is DRAFT, and the contractor IDs match. It creates a claim deduction, marks the settlement APPLIED, updates the supply settlement status and recomputes claim totals in one transaction.
+
+The DELETE handler is materially different: after checking that the path claim is visible, it calls `removeSettlementFromClaim(settlementId, userId)` without passing the path claim ID. The service looks up the settlement's own `claimId`, checks only that its attached claim is DRAFT, deletes the deduction and detaches the settlement. Therefore the claim in the URL is not bound to the settlement being detached. A caller with settlement permission and visibility of any claim could potentially use a different visible claim ID in the URL while detaching a settlement attached to another draft claim. This is a confirmed object-binding/authorization defect in the legacy endpoint contract.
+
+**Target requirement:** bind DELETE to both `claimId` and `settlementId`; inside one transaction require `settlement.claimId = claimId`, enforce company/project/record-manage scope for both records, verify matching contractor and DRAFT state, then remove only that exact deduction. Add cross-claim, cross-contractor, cross-company and already-posted-claim negative tests. POST needs equivalent tenant/project checks on the settlement source, not only contractor-ID equality.
+
+### 81.2 Bulk timesheet creation
+
+`POST /api/timesheets/bulk` checks the broad `timesheets:create` permission and validates the request shape, but its prefetches use unscoped IDs:
+- Machinery rows are loaded by machinery ID only.
+- Active contracts are loaded by contractor ID and ACTIVE status only.
+- Each submitted contractor, machine, machinery rate and explicit contract is not resolved as one authenticated company/project relationship tuple before insert.
+- The transaction creates rows from those prefetched values and writes one aggregate audit event after the transaction.
+
+The service does resolve rates and auto-discovers an active contract by contractor/date, and the transaction keeps the individual row inserts atomic. Those are useful legacy behaviors to preserve. However, the discovery rule is ambiguous when multiple active contracts overlap; the current code silently selects the latest start date. It does not require uniqueness or reject ambiguous contract matches.
+
+**Target requirement:** prevalidate all referenced contractors, machines, rates and contracts against one company/project scope; verify each machine/contract relationship and work date; reject ambiguous active contracts unless an explicit selection policy is approved; retain all-or-nothing bulk semantics; add per-row idempotency/replay protection and tests for cross-tenant IDs, mismatched contractor-machine-contract combinations, duplicate rows and overlapping contracts.
+
+### 81.3 Bulk fuel usage creation
+
+`POST /api/fuel-usage/bulk` validates a source container ID, contractor/machinery IDs, fuel type and positive quantities. It creates fuel ISSUE transactions and usage records in one database transaction, checks container fuel type and available stock for each row, snapshots average purchase cost, and writes one audit record for the bulk operation.
+
+The current handler does not first resolve the container, contractor and machinery through the authenticated user's company/project scope, nor validate that the machinery is assigned to the specified contractor. Its average-price aggregation filters by transaction type, container and fuel type, but has no explicit company/project predicate. There is no per-row idempotency key in the bulk request contract. The one aggregate audit row also makes it harder to identify an individual row in later investigation.
+
+**Target requirement:** validate source container, fuel type, contractor, machine, assignment, project and ownership together before mutation; scope average-cost inputs; enforce stock checks under appropriate row locks; define replay behavior for each row; retain atomic bulk behavior; and preserve a per-row audit/reference trail.
+
+### 81.4 Machinery supply service boundary
+
+The action route for machinery-supply reverse/install selects distinct permissions (`machinerySupplies:approve` for reversal and `machinerySupplies:create` for installation), and validates the action payload. The underlying `reverseMachinerySupply` and `recordInstallation` service APIs accept a record ID and user ID but no authenticated company/project scope. The service resolves supply, machinery, stock transaction, settlement and claim by IDs. It does preserve valuable business rules: only active supplies can be reversed/installed; a supply can have one installation record; reversing an applied supply is blocked when its claim has progressed beyond DRAFT; and stock reversal plus supply reversal bookkeeping is orchestrated.
+
+**Target requirement:** pass an explicit actor/access context into service methods, scope the parent supply and every related stock/machinery/settlement/claim row, and preserve the existing state-transition and stock-restoration invariants. The same scoped service contract must be used by list, detail, issue, install, reverse and settlement routes.
+
+### 81.5 Upload ownership and storage
+
+The contractor ID upload route checks `contractors:create` for temporary uploads and `contractors:edit` when a `contractorId` is supplied. It does not resolve that contractor through the caller's record/company/project scope before writing. The supplied contractor ID is also interpolated into a filesystem path under `public/uploads/contractors`; target code must not treat a client-provided identifier as a trusted path segment. Filenames use millisecond timestamps, which are not a robust uniqueness primitive under concurrent uploads.
+
+The asset upload route checks `assets:create` but accepts no parent asset ID and writes into a shared public assets directory. The shared upload helper trusts declared MIME types for file-kind decisions, uses the original filename extension for some allowed types, and does not persist a scoped attachment record in the route shown.
+
+**Target requirement:** resolve and authorize the parent record before upload; generate opaque server-side storage keys; enforce canonical path containment; inspect actual file signatures/content; use collision-resistant names; store metadata and parent linkage transactionally; enforce scoped download access rather than assuming public URL possession is authorization; and add cross-company upload/download tests.
+
+### 81.6 A3 disposition
+
+This focused verification adds concrete method-level evidence for claim settlement, bulk timesheet, bulk fuel, machinery supply actions and upload routes. It confirms that legacy workflows contain business rules worth preserving, but also confirms that endpoint presence and broad permission checks are not sufficient evidence of tenant-safe behavior.
+
+**A3 remains open.** Remaining work is to complete the method-to-DTO/service/test crosswalk for the remaining route families and record each legacy behavior as (a) preserve, (b) replace, (c) intentionally defer, or (d) unsafe/unsupported. A3 must not be closed by simply counting route files. Findings requiring tenant/project/record authorization remain cross-referenced to A5; posting and reconciliation implications remain cross-referenced to A6.
