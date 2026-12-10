@@ -486,7 +486,13 @@ export function SettingsCenter() {
               <button
                 key={domain.id}
                 type="button"
-                onClick={() => setActiveDomain(domain.id)}
+                onClick={() => {
+                  if (dirty && activeDomain !== domain.id) {
+                    toast.error(uiText("Save or discard your changes before switching sections.", "پیش از تغییر بخش، تغییرات را ذخیره یا لغو کنید."));
+                    return;
+                  }
+                  setActiveDomain(domain.id);
+                }}
                 className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-start text-sm transition-colors hover:bg-muted ${activeDomain === domain.id ? "bg-muted font-medium" : ""}`}
                 aria-current={activeDomain === domain.id ? "page" : undefined}
               >
