@@ -18,7 +18,7 @@ vi.mock("@/hooks/use-permissions", () => ({
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("lucide-react", () => ({
   Check: () => null, ChevronRight: () => null, Loader2: () => null,
-  RefreshCw: () => null, Settings2: () => null,
+  RefreshCw: () => null, Search: () => null, Settings2: () => null, RotateCcw: () => null,
 }));
 vi.mock("@/components/ui/badge", () => ({
   Badge: ({ children }: React.PropsWithChildren) => <span>{children}</span>,
