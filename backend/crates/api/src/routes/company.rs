@@ -1,6 +1,6 @@
 //! Company profile and tenant settings endpoints.
 
-use axum::{extract::State, Json};
+use axum::{extract::{Path, State}, Json};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -235,6 +235,159 @@ pub async fn patch_company_settings(
     Ok(Json(after))
 }
 
+
+
+/// Domain-scoped settings are versioned independently so unrelated settings
+/// sections cannot overwrite one another.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct CompanySettingDomain {
+    pub domain: String,
+    pub settings: sqlx::types::Json<Value>,
+    pub version: i32,
+    pub updated_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PutCompanySettingDomain {
+    /// Use 0 when creating a domain for the first time.
+    pub expected_version: i32,
+    pub settings: Value,
+}
+
+const SETTING_DOMAINS: &[&str] = &[
+    "company", "localization", "finance", "projects", "inventory",
+    "hr", "documents", "security", "integrations", "operations",
+];
+
+fn validate_setting_domain(domain: &str, settings: &Value) -> AppResult<()> {
+    if !SETTING_DOMAINS.contains(&domain) {
+        return Err(AppError::Validation("unsupported settings domain".to_string()));
+    }
+    let object = settings.as_object().ok_or_else(|| {
+        AppError::Validation("domain settings must be a JSON object".to_string())
+    })?;
+    if object.is_empty() {
+        return Err(AppError::Validation("domain settings must contain at least one property".to_string()));
+    }
+    if matches!(domain, "security" | "integrations") {
+        for key in object.keys() {
+            let normalized = key.to_ascii_lowercase();
+            if ["password", "secret", "token", "privatekey", "private_key", "credential"]
+                .iter()
+                .any(|blocked| normalized.contains(blocked))
+            {
+                return Err(AppError::Validation(
+                    "credentials and secrets must use a dedicated secret store, not company settings".to_string()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn get_company_setting_domain(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(domain): Path<String>,
+) -> AppResult<Json<Option<CompanySettingDomain>>> {
+    if !SETTING_DOMAINS.contains(&domain.as_str()) {
+        return Err(AppError::NotFound("settings domain".to_string()));
+    }
+    require(&user.0, &format!("settings:{domain}:view"))?;
+    let setting = sqlx::query_as::<_, CompanySettingDomain>(
+        r#"
+        SELECT domain, settings, version, updated_by, created_at, updated_at
+        FROM core.company_setting_domain
+        WHERE company_id = $1 AND domain = $2
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(&domain)
+    .fetch_optional(&state.pool)
+    .await?;
+    Ok(Json(setting))
+}
+
+pub async fn put_company_setting_domain(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(domain): Path<String>,
+    Json(payload): Json<PutCompanySettingDomain>,
+) -> AppResult<Json<CompanySettingDomain>> {
+    if !SETTING_DOMAINS.contains(&domain.as_str()) {
+        return Err(AppError::NotFound("settings domain".to_string()));
+    }
+    require(&user.0, &format!("settings:{domain}:edit"))?;
+    validate_setting_domain(&domain, &payload.settings)?;
+    if payload.expected_version < 0 {
+        return Err(AppError::Validation("expectedVersion cannot be negative".to_string()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let before = sqlx::query_as::<_, CompanySettingDomain>(
+        r#"
+        SELECT domain, settings, version, updated_by, created_at, updated_at
+        FROM core.company_setting_domain
+        WHERE company_id = $1 AND domain = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(&domain)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let current_version = before.as_ref().map(|row| row.version).unwrap_or(0);
+    if current_version != payload.expected_version {
+        return Err(AppError::Conflict(
+            "settings domain changed by another request; reload and retry".to_string()
+        ));
+    }
+
+    let after = sqlx::query_as::<_, CompanySettingDomain>(
+        r#"
+        INSERT INTO core.company_setting_domain
+            (company_id, domain, settings, version, updated_by)
+        VALUES ($1, $2, $3, 1, $4)
+        ON CONFLICT (company_id, domain) DO UPDATE
+        SET settings = EXCLUDED.settings,
+            version = core.company_setting_domain.version + 1,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = now()
+        RETURNING domain, settings, version, updated_by, created_at, updated_at
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(&domain)
+    .bind(sqlx::types::Json(payload.settings))
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let before_json = before
+        .map(|row| serde_json::to_value(row).unwrap_or(Value::Null))
+        .unwrap_or(Value::Null);
+    let after_json = serde_json::to_value(&after)
+        .map_err(|error| AppError::Internal(error.into()))?;
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'COMPANY_SETTING_DOMAIN_UPDATED', 'COMPANY_SETTING_DOMAIN', $1, $3, $4)
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(before_json)
+    .bind(after_json)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(after))
+}
 
 const DEFAULT_LEGACY_SETTINGS_SOURCE: &str = "prisma-appsettings:default";
 
