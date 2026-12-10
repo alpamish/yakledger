@@ -627,3 +627,39 @@ The complete `backend/crates/api/src/routes` directory contains 17 Rust route so
 | A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Main lifecycle and existing test coverage documented; full account mapping and cross-domain reconciliation tests pending |
 | A7 | Produce requirements crosswalk and migration recommendation | Initial recommendation; final crosswalk awaits A2/A4/A5/A6 closure |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
+
+## 30. Legacy endpoint surface inventory — A3/A4 follow-up
+
+The branch directory listing confirms that the legacy Next.js route surface is substantially larger than the four root handlers initially inspected.
+
+| Route family | Registered legacy route groups observed |
+|---|---|
+| Contractors | root; `[id]`; contacts; bank accounts; compliance; documents; ledger; lifecycle; outstanding; plus bulk-action, dashboard, financial-report, list, reports and upload |
+| Contracts | root; `[id]`; nested rates and variations |
+| Machinery | root; `[id]`; assignments; daily logs; downtime; financial report; rates; plus bulk-action, contractor-summary, fuel-summary, fuel-variance, list, summary, types, upload and work-hours-summary |
+| Machinery supplies | root; `[id]`; actions; installations; reports/consumption; settlements |
+| Fuel transactions | root; `[id]`; average unit price; financial summary; stock |
+| Fuel usage | root; `[id]`; bulk; monthly analysis (daily detail and PDF); summary |
+| Timesheets | root; `[id]`; approval; bulk; monthly summary |
+| Fuel containers | root |
+| Inventory | adjustments; alerts; categories; items; stock; transactions; units; valuation; warehouses |
+
+This confirms a much richer legacy API lifecycle than the Rust route registry currently exposes. It also means the final route-by-route authorization review must inspect nested handlers (especially contractor lifecycle/compliance/documents, machinery assignment/downtime, supply actions/settlements, and claim-linked financial operations), not just root `route.ts` files.
+
+### API migration control
+
+The current BFF catch-all does not intercept these direct `/api/*` requests. A safe migration must explicitly change each service client or route adapter to call `/api/bff/*`, then test the actual selected upstream. The Rust prefix catalogue should be treated as routing configuration only, not evidence of service-client migration or endpoint parity.
+
+## 31. Phase A checkpoint update — legacy route surface
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust schema, routes, permissions and integration tests | Core route and integration coverage reviewed; embedded unit tests and handler edge cases pending |
+| A3 | Inspect legacy Prisma models, API routes and tests | Core model crosswalk and endpoint family inventory complete; detailed nested-handler permission/test review pending |
+| A4 | Map frontend service clients to actual Next.js/Rust handlers | Service-client/BFF behavior and legacy endpoint families mapped; full method-by-method matrix pending |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Core identity and permission gaps documented; nested-resource matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Core lifecycle comparison and test gaps documented; chart-of-accounts reconciliation pending |
+| A7 | Produce requirements crosswalk and migration recommendation | Initial recommendation; final crosswalk awaits remaining evidence |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
