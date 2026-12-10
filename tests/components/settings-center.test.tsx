@@ -217,6 +217,7 @@ describe("SettingsCenter", () => {
     const section = container.querySelector('section[aria-label="Settings Center"]');
     expect(section?.getAttribute("dir")).toBe("rtl");
     expect(section?.getAttribute("lang")).toBe("fa-AF");
+    expect(container.textContent).toContain("واحد پول پیش‌فرض");
   });
 
   it("shows a recoverable inline error when loading settings fails", async () => {
