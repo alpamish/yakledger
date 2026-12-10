@@ -2781,3 +2781,32 @@ A second Rust validation run (`48624200306`, commit `fca10afeb17f8b2c466ab850299
 - progressed to `cargo test --workspace --locked`.
 
 At the time this section was written, the full workspace test step was still running. The backup/restore drill had not yet started. Therefore A2 remains implementation-complete but verification-open until this second run finishes successfully. If it fails, inspect the job log, fix the actual failure and rerun before closure.
+
+
+## 80. A2 verification closure (Phase A)
+
+The second phase2a Rust validation run is now complete:
+
+- Workflow run: [48624200306](https://github.com/alpamish/yakledger/actions/runs/48624200306)
+- Commit: `fca10afeb17f8b2c466ab8502995a5af8774f713`
+- Overall conclusion: **success**
+- Workspace metadata validation: passed.
+- `cargo check --workspace --locked`: passed.
+- Native PostgreSQL installation and isolated `yakledger_test` creation: passed.
+- Backend SQLx migrations: passed.
+- `cargo test --workspace --locked`: passed.
+- PostgreSQL backup and restore drill: passed.
+
+The workflow's `Test workspace` and `PostgreSQL backup and restore drill` steps both completed successfully. This supplies the missing execution evidence for the source-level test URL isolation remediation documented above.
+
+**A2 status: CLOSED.** The test-helper source scan, required-mode CI execution against the disposable database, and backup/restore verification are complete. The earlier sections 78–79 record the sequence and first failed compile attempt; this section supersedes their interim status.
+
+### Phase A checkpoint after A2
+
+- A1: complete.
+- A2: complete and verification-closed.
+- A3: source review substantially completed; remaining endpoint/service/DTO lifecycle and test-parity gaps must be resolved or explicitly recorded before closure.
+- A4–A7: remain open.
+- A8: not approved. Phase B must not begin until A3–A7 exit criteria and final architecture review are complete.
+
+No application schema or runtime database configuration was changed as part of closing A2. PR #1 remains open, draft and unmerged.
