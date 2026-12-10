@@ -239,3 +239,65 @@ New permissions should be action-specific for contractor machinery, contractor/s
 | A7 | Produce final requirements crosswalk and migration recommendation | Pending |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
 
+
+
+## 15. Financial, stock and settlement comparison — A6 initial findings
+
+### Legacy Prisma settlement lifecycle
+
+The legacy application has a dedicated `MachinerySupply` and `SupplySettlement` workflow:
+
+1. A stock issue is created and linked to a machinery-supply record.
+2. The supply snapshots moving-average stock cost and, for billable items, a sale/charge price.
+3. A deductible issue creates exactly one `PENDING` settlement; a free issue has no payable deduction.
+4. Applying a pending settlement to a DRAFT claim creates a linked contractor deduction and changes the settlement to `APPLIED`.
+5. Posting the claim changes applied settlements to `POSTED`.
+6. Reversing a claim releases the settlement back to `PENDING` for a corrected claim.
+7. Reversing a supply creates a stock reversal and reverses/detaches the settlement subject to claim-state locks.
+8. The legacy code uses an idempotency key on the stock issue so a replay returns the original supply rather than issuing stock twice.
+
+Fuel has a parallel legacy path: a billable fuel issue can create a `PENDING` fuel settlement, which is applied to a claim as a FUEL deduction and follows the claim posting/reversal lifecycle.
+
+### Important legacy limitations against the finalized requirements
+
+- The inspected fuel route creates a billable settlement only when the transaction is an ISSUE with both `contractorId` and `machineryId`, and `billable=true`. This means a direct-to-contractor fuel issue without machinery does not follow that billable settlement path. The target must allow machinery linkage to be optional.
+- The inspected supply settlement choices are `DEDUCT_FROM_CONTRACTOR` and `FREE_COMPANY_SUPPLIED`. A separate immediate cash sale, credit sale/receivable, and explicit payment-in-kind/set-off workflow are not established by this settlement model.
+- The legacy machinery-supply recipient is either a machinery unit or a contractor. It does not yet represent the new multi-level subcontract recipient/contract relationship as a first-class target.
+- The legacy claim service validates that a settlement's contractor matches the claim's contractor, but the target must additionally validate company, project, contract, parent/subcontract and recipient-machine relationships.
+- Legacy contract/claim money uses JavaScript/Prisma numeric fields and major-unit rounding; the Rust target uses integer minor units and `MoneyMinor`. A documented conversion and reconciliation policy is required before migrating monetary history.
+
+### Rust/PostgreSQL financial path
+
+- Rust stock issue uses the inventory stock ledger and posts a matching GL journal in the same transaction.
+- Stock moves carry a generic `source_type/source_id`, project/cost center, journal and idempotency key. There is no dedicated contractor-supply or fuel-settlement entity in the inspected Rust schema.
+- Rust claim creation derives the contractor from the selected contract, creates account-coded claim lines and deductions, and validates project dimensions.
+- Rust claim posting recalculates gross, retention, advance recovery and deductions, posts a double-entry journal, updates the claim and records advance recoveries in one transaction.
+- Rust claim deductions currently reduce contractor payable in the posting journal, but there is no first-class link from a stock issue to a claim deduction/settlement state in the inspected Rust model.
+- Rust advance recovery is FIFO and serialized against advance rows. It is separate from supply recovery and must remain so.
+
+### Target financial design decision
+
+The target Rust implementation should introduce a domain-level issue/settlement lifecycle that references, but does not replace, the authoritative stock move and accounting journal. Recommended state transitions:
+
+- Free issue: issue posted → company/project cost; no contractor recovery.
+- Recoverable issue: issue posted → recovery pending → allocated to an eligible draft claim → applied → posted with claim.
+- Direct sale: sale/receivable → payment or approved credit settlement; not silently treated as a work deduction.
+- Returnable asset: custody assignment → return/inspection; damage/loss recovery is a separate approved charge.
+- Claim reversal: reverse the claim journal and release eligible linked recoveries under controlled rules.
+- Issue reversal: reverse the stock movement and void/reverse any unposted recovery; posted dependencies require compensating financial entries.
+
+The exact GL accounts and posting policy for free supply, credit sale, deduction and set-off must be approved against the existing chart-of-accounts design before implementation.
+
+## 16. Revised Phase A checkpoint status
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset schema and route surface | Initial inspection complete; exhaustive route review pending |
+| A3 | Inspect legacy Prisma models and Next.js contractor/contract/machinery/fuel/supply workflows | Initial inspection complete; service/test mapping pending |
+| A4 | Map active frontend API paths to Prisma or Rust backend | Initial route-path mapping complete |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Initial findings documented; exhaustive matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Initial comparison complete; account mapping and test coverage pending |
+| A7 | Produce final requirements crosswalk and migration recommendation | Pending |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
