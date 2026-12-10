@@ -583,3 +583,108 @@ test("project administration UI creates projects and revokes removed member scop
   expect(await projectCodes(page)).toEqual(["E2E-A-ALLOWED"]);
 });
 
+
+
+test("legacy AppSettings screenshot source imports safely into the isolated Rust tenant", async ({ page }) => {
+  await signIn(page, users.alphaAdmin);
+
+  const source = {
+    companyName: "آریا خان افغان شرکت",
+    companyLogo: "/uploads/logo-1784153353131.png",
+    address: null,
+    phone: null,
+    email: null,
+    website: null,
+    taxId: null,
+    allowSignup: false,
+    updatedAt: "2026-07-15T22:09:13.155Z",
+    lastSyncTimestamp: "2026-07-07T09:15:02.833Z",
+  };
+  const sourceKey = "prisma-appsettings:default:1784153353155";
+  const companyResponse = await page.request.get("/api/bff/company");
+  expect(companyResponse.status()).toBe(200);
+  const company = await companyResponse.json() as { version: number; name: string };
+  const settingsResponse = await page.request.get("/api/bff/company/settings");
+  expect(settingsResponse.status()).toBe(200);
+  const currentSettings = await settingsResponse.json() as {
+    updated_at: string | null;
+    settings: Record<string, unknown>;
+  };
+
+  const previewRequest = {
+    sourceKey,
+    mode: "dry_run" as const,
+    expectedCompanyVersion: company.version,
+    expectedSettingsUpdatedAt: currentSettings.updated_at,
+    confirmOverwrite: false,
+    source,
+  };
+  const previewResponse = await page.request.post("/api/bff/company/settings/import", {
+    data: previewRequest,
+  });
+  expect(previewResponse.status(), await previewResponse.text()).toBe(200);
+  const preview = await previewResponse.json() as {
+    status: string;
+    source_hash: string;
+    conflicts: string[];
+    company_version: number;
+    settings_updated_at: string | null;
+  };
+  expect(preview.status).toBe("dry_run");
+  expect(preview.conflicts).toContain("company.name");
+
+  // A stale company version must be rejected even when overwrite is approved.
+  const staleApply = await page.request.post("/api/bff/company/settings/import", {
+    data: {
+      ...previewRequest,
+      mode: "apply",
+      expectedCompanyVersion: preview.company_version + 1,
+      expectedSettingsUpdatedAt: preview.settings_updated_at,
+      confirmOverwrite: true,
+    },
+  });
+  expect(staleApply.status()).toBe(409);
+
+  const applyRequest = {
+    ...previewRequest,
+    mode: "apply" as const,
+    expectedCompanyVersion: preview.company_version,
+    expectedSettingsUpdatedAt: preview.settings_updated_at,
+    confirmOverwrite: true,
+  };
+  const applyResponse = await page.request.post("/api/bff/company/settings/import", {
+    data: applyRequest,
+  });
+  expect(applyResponse.status(), await applyResponse.text()).toBe(200);
+  const applied = await applyResponse.json() as { status: string; company_version: number };
+  expect(applied.status).toBe("applied");
+  expect(applied.company_version).toBe(company.version + 1);
+
+  const importedCompanyResponse = await page.request.get("/api/bff/company");
+  const importedCompany = await importedCompanyResponse.json() as { name: string; tax_id: string | null };
+  expect(importedCompany.name).toBe(source.companyName);
+  expect(importedCompany.tax_id).toBeNull();
+
+  const importedSettingsResponse = await page.request.get("/api/bff/company/settings");
+  const importedSettings = await importedSettingsResponse.json() as {
+    settings: Record<string, unknown>;
+  };
+  expect(importedSettings.settings.companyLogo).toBe(source.companyLogo);
+  expect(importedSettings.settings.address).toBeNull();
+  expect(importedSettings.settings.legacyCompatibility).toMatchObject({ allowSignup: false });
+
+  // The exact source is replay-safe, but changed content cannot reuse its key.
+  const replayResponse = await page.request.post("/api/bff/company/settings/import", {
+    data: applyRequest,
+  });
+  expect(replayResponse.status()).toBe(200);
+  expect((await replayResponse.json()).status).toBe("already_applied");
+
+  const changedSourceResponse = await page.request.post("/api/bff/company/settings/import", {
+    data: {
+      ...applyRequest,
+      source: { ...source, companyName: "Changed source must conflict" },
+    },
+  });
+  expect(changedSourceResponse.status()).toBe(409);
+});
