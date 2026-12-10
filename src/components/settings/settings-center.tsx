@@ -210,7 +210,12 @@ export function SettingsCenter() {
         settings[field.key] = value.trim();
       }
     }
-    if (Object.keys(errors).length > 0) {\n      setFieldErrors(errors);\n      toast.error("Correct the highlighted fields before saving");\n      return;\n    }\n    setFieldErrors({});\n    if (Object.keys(settings).length === 0) {
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      toast.error("Correct the highlighted fields before saving");
+      return;
+    }
+    setFieldErrors({});\n    if (Object.keys(settings).length === 0) {
       toast.error("Enter at least one setting before saving");
       return;
     }
