@@ -298,7 +298,8 @@ export function SettingsCenter() {
               <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading domain settings…</div>
             ) : (
               <>
-                {conflict && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">Settings were changed by another user. Reload this section before making further changes.</div>}\n                <div className="grid gap-4 sm:grid-cols-2">
+                {conflict && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">Settings were changed by another user. Reload this section before making further changes.</div>}
+                <div className="grid gap-4 sm:grid-cols-2">
                   {(DOMAINS.find((item) => item.id === activeDomain)?.fields ?? []).map((field) => (
                     <div key={field.key} className="space-y-2">
                       <Label htmlFor={`setting-${field.key}`}>{field.label}</Label>
