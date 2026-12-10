@@ -29,11 +29,19 @@ This is a valid schema profile, but it is not a populated-data reconciliation. T
 
 Run `scripts/migration/profile-legacy-project-strings.sql` against a read-only copy of the actual source database when a populated export is available. It reports counts and normalized distinct counts without printing project labels.
 
+For candidate generation, use `scripts/migration/reconcile-legacy-project-strings.py` with:
+- a sanitized SQLite source copy;
+- a target-project CSV with `id,code,name,company_id,status`;
+- the intended target company ID;
+- an optional explicit legacy-ID crosswalk CSV (`legacy_project_id,target_project_id`).
+
+The tool opens SQLite with `mode=ro`, filters target projects to the selected company, excludes cancelled projects, preserves original source values, and writes only a candidate CSV. Text values are matched by exact normalized code/name only. ID values are never fuzzy-matched. Decisions include `MATCHED_EXACT`, `AMBIGUOUS`, `UNMATCHED`, `BLANK`, `NEEDS_ID_CROSSWALK`, and `INVALID_CROSSWALK`. It does not update the ERP database.
+
 ## Reconciliation policy
 
 1. Preserve the original source value and source row identifier in a staging/export artifact.
 2. Normalize only for candidate matching: trim surrounding whitespace and compare case-insensitively. Do not discard the original string.
-3. Auto-map only when one and only one active target project matches an authoritative project code or an exact normalized project name within the same company.
+3. Auto-map only when one and only one non-cancelled target project matches an authoritative project code or an exact normalized project name within the same company. Preserve links to completed/closed projects for historical records; cancelled-project matches require explicit manual review.
 4. If multiple target projects match, mark `AMBIGUOUS` and require a reviewer.
 5. If no target project matches, mark `UNMATCHED`; do not silently assign a default project.
 6. Resolve `projectId` columns using an explicit legacy-ID-to-new-project-ID crosswalk. Do not fuzzy-match identifiers.
@@ -45,8 +53,9 @@ Run `scripts/migration/profile-legacy-project-strings.sql` against a read-only c
 ## Rehearsal result
 
 - Schema-level profile: complete for the uploaded snapshot.
-- Data-level candidate generation: not possible because all source tables are empty and the legacy Project table is absent.
+- Data-level candidate generation: the reconciliation tool and synthetic tests are in place; the uploaded source itself produces zero candidate rows because all source tables are empty and the legacy Project table is absent.
 - Reconciliation writes: none; this is intentional.
+- Synthetic tool tests cover unique exact match, ambiguous name, unmatched value, blank value, company isolation, valid/invalid ID crosswalk, and read-only source behavior.
 - Remaining evidence required before Phase 2 closure: a populated, sanitized production-like export (or an explicitly approved representative export), target project crosswalk, dry-run candidate report, manual resolution of ambiguous/unmatched rows, and post-import reconciliation counts.
 
 **Do not mark project-string data migration complete on the basis of this empty snapshot.**
