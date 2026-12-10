@@ -182,3 +182,119 @@ async fn domain_settings_http_routes_enforce_cookie_auth_permissions_versions_an
         .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup companies");
     pool.close().await;
 }
+
+
+#[tokio::test]
+async fn legacy_app_settings_import_http_route_supports_preview_review_apply_and_replay() {
+    let Some(pool) = test_pool().await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let company_id = seed_company(&pool, &format!("{suffix}-IMPORT")).await;
+    let user_id = seed_user(&pool, company_id, &format!("{suffix}-importer")).await;
+    seed_permission(&pool, company_id, user_id, "company:edit").await;
+    seed_permission(&pool, company_id, user_id, "settings:edit").await;
+    let cookie = access_cookie(&pool, company_id, user_id).await;
+    let app = create_app(pool.clone(), Config::default());
+
+    let source = json!({
+        "companyName": "Sanitized Example Construction",
+        "companyLogo": "/uploads/sanitized-logo.png",
+        "address": "Sanitized Address, Afghanistan",
+        "phone": "+93-700-000-000",
+        "email": "fixture@example.invalid",
+        "website": "https://example.invalid",
+        "taxId": "AF-SANITIZED-HTTP-01",
+        "allowSignup": false,
+        "updatedAt": "2026-12-01T00:00:00Z",
+        "lastSyncTimestamp": null
+    });
+    let preview_body = json!({
+        "sourceKey": "prisma-appsettings:http-fixture",
+        "mode": "dry_run",
+        "expectedCompanyVersion": 1,
+        "expectedSettingsUpdatedAt": null,
+        "confirmOverwrite": false,
+        "source": source
+    });
+
+    let (status, preview) = send(
+        app.clone(), "POST", "/api/v1/company/settings/import", Some(&cookie), Some(preview_body.clone()),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "authorized importer can preview through HTTP");
+    assert_eq!(preview["status"], "dry_run");
+    assert!(preview["conflicts"].as_array().is_some_and(|items| items.iter().any(|v| v == "company.name")));
+
+    let blocked_apply = json!({
+        "sourceKey": "prisma-appsettings:http-fixture",
+        "mode": "apply",
+        "expectedCompanyVersion": 1,
+        "expectedSettingsUpdatedAt": null,
+        "confirmOverwrite": false,
+        "source": preview_body["source"].clone()
+    });
+    let (status, _) = send(
+        app.clone(), "POST", "/api/v1/company/settings/import", Some(&cookie), Some(blocked_apply),
+    ).await;
+    assert_eq!(status, StatusCode::CONFLICT, "conflicting values require explicit overwrite confirmation");
+
+    let apply_body = json!({
+        "sourceKey": "prisma-appsettings:http-fixture",
+        "mode": "apply",
+        "expectedCompanyVersion": 1,
+        "expectedSettingsUpdatedAt": null,
+        "confirmOverwrite": true,
+        "source": preview_body["source"].clone()
+    });
+    let (status, applied) = send(
+        app.clone(), "POST", "/api/v1/company/settings/import", Some(&cookie), Some(apply_body.clone()),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(applied["status"], "applied");
+    assert_eq!(applied["company_version"], 2);
+
+    let imported_name: String = sqlx::query_scalar("SELECT name FROM core.company WHERE id = $1")
+        .bind(company_id).fetch_one(&pool).await.expect("verify imported company name");
+    let imported_tax_id: Option<String> = sqlx::query_scalar("SELECT tax_id FROM core.company WHERE id = $1")
+        .bind(company_id).fetch_one(&pool).await.expect("verify imported tax ID");
+    let imported_settings: Value = sqlx::query_scalar("SELECT settings FROM core.company_setting WHERE company_id = $1")
+        .bind(company_id).fetch_one(&pool).await.expect("verify imported settings");
+    assert_eq!(imported_name, "Sanitized Example Construction");
+    assert_eq!(imported_tax_id.as_deref(), Some("AF-SANITIZED-HTTP-01"));
+    assert_eq!(imported_settings["address"], "Sanitized Address, Afghanistan");
+    assert_eq!(imported_settings["legacyCompatibility"]["allowSignup"], false);
+    assert!(imported_settings.get("allowSignup").is_none());
+
+    let (status, replay) = send(
+        app.clone(), "POST", "/api/v1/company/settings/import", Some(&cookie), Some(apply_body),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replay["status"], "already_applied", "exact source replay must be idempotent");
+
+    let receipt_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.legacy_import_receipt WHERE company_id = $1 AND source_key = 'prisma-appsettings:http-fixture'",
+    ).bind(company_id).fetch_one(&pool).await.expect("count import receipt");
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.audit_event WHERE company_id = $1 AND action = 'LEGACY_APP_SETTINGS_IMPORTED'",
+    ).bind(company_id).fetch_one(&pool).await.expect("count import audit");
+    assert_eq!(receipt_count, 1);
+    assert_eq!(audit_count, 1);
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup import audit");
+    sqlx::query("DELETE FROM core.legacy_import_receipt WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup import receipt");
+    sqlx::query("DELETE FROM core.company_setting WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup imported settings");
+    sqlx::query("DELETE FROM core.session WHERE user_id = $1")
+        .bind(user_id).execute(&pool).await.expect("cleanup import session");
+    sqlx::query("DELETE FROM core.user_role WHERE user_id = $1")
+        .bind(user_id).execute(&pool).await.expect("cleanup import user role");
+    sqlx::query("DELETE FROM core.role_permission WHERE role_id IN (SELECT id FROM core.role WHERE company_id = $1)")
+        .bind(company_id).execute(&pool).await.expect("cleanup import role permissions");
+    sqlx::query("DELETE FROM core.role WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup import roles");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(user_id).execute(&pool).await.expect("cleanup import user");
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup import company");
+    pool.close().await;
+}
