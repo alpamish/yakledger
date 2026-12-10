@@ -100,6 +100,7 @@ async fn domain_settings_http_routes_enforce_cookie_auth_permissions_versions_an
     seed_permission(&pool, company_a, viewer, "settings:finance:view").await;
     seed_permission(&pool, company_a, editor, "settings:finance:view").await;
     seed_permission(&pool, company_a, editor, "settings:finance:edit").await;
+    seed_permission(&pool, company_b, foreign_admin, "settings:finance:view").await;
 
     let viewer_cookie = access_cookie(&pool, company_a, viewer).await;
     let editor_cookie = access_cookie(&pool, company_a, editor).await;
@@ -142,8 +143,8 @@ async fn domain_settings_http_routes_enforce_cookie_auth_permissions_versions_an
     let (status, foreign) = send(
         app.clone(), "GET", "/api/v1/company/settings/domains/finance", Some(&foreign_cookie), None,
     ).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "foreign tenant without a domain grant cannot read another tenant's settings");
-    assert_eq!(foreign, Value::Null);
+    assert_eq!(status, StatusCode::OK, "a valid user in another tenant can read only their own settings row");
+    assert_eq!(foreign, Value::Null, "tenant B must not see tenant A settings");
 
     let (status, _) = send(
         app.clone(), "GET", "/api/v1/company/settings/domains/not-a-domain", Some(&editor_cookie), None,
@@ -157,6 +158,12 @@ async fn domain_settings_http_routes_enforce_cookie_auth_permissions_versions_an
         .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup domain settings");
     sqlx::query("DELETE FROM core.session WHERE user_id = ANY($1)")
         .bind(vec![viewer, editor, foreign_admin]).execute(&pool).await.expect("cleanup sessions");
+    sqlx::query("DELETE FROM core.user_role WHERE user_id = ANY($1)")
+        .bind(vec![viewer, editor, foreign_admin]).execute(&pool).await.expect("cleanup user roles");
+    sqlx::query("DELETE FROM core.role_permission WHERE role_id IN (SELECT id FROM core.role WHERE company_id = ANY($1))")
+        .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup role permissions");
+    sqlx::query("DELETE FROM core.role WHERE company_id = ANY($1)")
+        .bind(vec![company_a, company_b]).execute(&pool).await.expect("cleanup roles");
     sqlx::query("DELETE FROM core.app_user WHERE id = ANY($1)")
         .bind(vec![viewer, editor, foreign_admin]).execute(&pool).await.expect("cleanup users");
     sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
