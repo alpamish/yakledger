@@ -2935,3 +2935,64 @@ Gaps:
 This pass adds service-level evidence for advance, payment, assignment and asset-log families. It reinforces a consistent target rule: route-level prechecks are useful defense in depth, but domain services must receive authenticated actor and scope context and enforce their own tenant/project/record constraints before financial or operational mutation.
 
 **A3 remains open.** The remaining crosswalk still needs to cover fuel transaction edit/transfer/reversal lifecycle, machinery daily logs/downtime/rates, contractor compliance/documents/bank details, contractor reports and inventory/asset lifecycle routes, with matching test coverage and explicit disposition. A3 cannot close until these families and their cross-domain dependencies are reconciled.
+
+
+## 83. A3 fuel, machinery operations and rate lifecycle crosswalk
+
+### 83.1 Fuel transaction lifecycle
+
+Legacy behavior:
+- Fuel transaction types are PURCHASE, TRANSFER and ISSUE.
+- Purchase can optionally create a linked expense through a dedicated purchase-expense service, with expense permission and payment details checked before mutation.
+- ISSUE and TRANSFER check source stock before mutation; transfer requires distinct source/destination containers.
+- A billable issue to a contractor and machinery snapshots a charge on the transaction and creates one pending `SupplySettlement` in the same transaction. A corresponding FuelUsage row is also created for contractor issues.
+- Charge computation is centralized in `machinery-charge.service`; it chooses billing override, then total cost, then unit price × quantity, then total-cost fallback, and converts to minor units once.
+- Editing a pending settlement updates its amount; applied/posted settlement changes are blocked. Deletion/voiding of a settlement is blocked when it is locked to a non-draft claim; a draft deduction can be retired before voiding.
+- Transaction list/detail reads use fuel-transaction access scope.
+
+Gaps:
+- Create accepts container, destination, asset, contractor and machinery IDs but the reviewed route does not resolve all of them through one caller-scoped same-company/project relationship before creating.
+- Transfer checks only that source and destination differ; same-company, same-fuel-type, active status, capacity and project compatibility need explicit validation.
+- A billable settlement is materialized only when both contractorId and machineryId are present; contractor-only issues and machinery-only issues follow different/no settlement behavior. The target must explicitly model recipient and billing intent instead of relying on this implicit condition.
+- PUT scopes the existing transaction, but updates to linked asset/container/destination/contractor/machinery IDs require complete post-update relationship validation. A source/destination inequality check alone is insufficient.
+- Fuel stock validation and average-cost aggregation need transaction-safe locking and scoped source data; bulk issue replay protection is absent.
+- FuelTransaction uses major-unit Float amounts while SupplySettlement stores minor units. The conversion boundary must remain explicit and reconciled.
+
+**Disposition:** preserve purchase-to-expense coupling, stock non-negativity, transfer history, centralized charge calculation, one pending settlement per eligible billable issue, and claim-state locks. Replace implicit recipient rules with explicit company/contractor/machinery ownership and supply-treatment options. Add tenant/project validation, transfer invariants, stock concurrency/replay tests, charge rounding tests, and issue→claim→reversal reconciliation.
+
+### 83.2 Machinery daily logs
+
+Legacy behavior:
+- Daily log captures opening/closing meter, normal/overtime/idle/breakdown hours, weather, delay reason, operator label and optional contract.
+- The route first scopes the parent machinery and validates the request; service creates the log and list service supplies paginated history.
+- Contract ID is checked for existence, but not shown as validated against the machine's contractor/company/project context.
+- The service APIs accept machinery/contract IDs and user ID but do not receive authenticated access scope.
+
+**Disposition:** preserve operating-day log fields and pagination; replace free-text operator with a validated employee/operator reference where appropriate; require closing meter >= opening meter; validate contract belongs to the same tenant/project and is applicable to the machine on the log date; pass actor context into the service. Add date uniqueness/duplicate policy, meter rollback, cross-company contract and concurrency tests.
+
+### 83.3 Machinery downtime
+
+Legacy behavior:
+- Downtime records have start/end, reason, chargeable flag, notes and logger.
+- Routes scope the parent machine before listing or creating; service handles the actual operation.
+- The reviewed schema accepts an optional end date but does not establish end >= start at the route boundary.
+- Chargeable downtime is only a flag in this family; the financial rule, rate basis, liable party and approval/posting treatment are not demonstrated by this route/service contract.
+
+**Disposition:** preserve downtime history and chargeable metadata, but defer monetary deductions until a separate approved downtime valuation/claim policy exists. Validate chronological ranges, overlaps and actor/project scope. Keep downtime entry separate from any automatic claim charge until the policy and evidence requirements are approved.
+
+### 83.4 Machinery rates
+
+Legacy behavior:
+- Per-machine rate records support monthly, daily and hourly values, contract days per month, work hours per day and a default marker.
+- Creating a default rate clears the prior default and inserts the new rate plus audit event in one transaction.
+- Rate list uses rate scope; create scopes the parent machinery.
+- The create route uses `machinery:edit`; a separate rate-management permission is not evident in the reviewed method.
+- Rate defaults are used by timesheet work-hour calculations and rate resolution, so changing them can affect future valuation.
+
+**Disposition:** preserve multi-basis rates and configurable day/hour assumptions. In the target, version rates with effective dates and prevent silent retroactive changes to already approved timesheets/claims. Define whether exactly one active default is required and enforce it transactionally. Use explicit rate-management permission and test effective-date selection, overlap, default switching and historical immutability.
+
+### 83.5 A3 disposition and remaining scope
+
+The fuel, daily-log, downtime and rate routes are now mapped to their service behavior and target disposition. These families reinforce the need for temporal contract/machinery relationships and for separating operational records from financial claims.
+
+**A3 remains open.** Remaining legacy crosswalk includes machinery financial/report summaries, contractor compliance and bank/document lifecycle, contractor reports, inventory/warehouse/adjustment lifecycle, asset lifecycle and their DTO/frontend consumers. A3 closure still requires an explicit preserved/replaced/deferred/unsupported decision and test gap mapping for each family.
