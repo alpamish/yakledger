@@ -1718,3 +1718,22 @@ The test files were inspected after the approval route findings:
 - `tests/lib/access-control.test.ts` tests helper shape, including default view grant inclusion in buildAccessScope and content-permission scope relaxation; no route-level mutation tests are present in the inspected suite.
 
 These are coverage gaps, not claims that the existing positive tests are invalid. Add the regression cases in sections 55 and 57 before migrating or reusing these routes.
+
+
+## 59. Database-test isolation source check — A2 (refined)
+
+A fresh source check confirms the test database fallback behavior:
+
+- `backend/crates/accounting/tests/integration.rs::database_url()` checks `YL_TEST_DATABASE_URL`, then falls back to process `DATABASE_URL`, then reads `backend/.env` for `DATABASE_URL`. This is unsafe for a test helper because a missing isolated test URL can silently select the runtime database.
+- `backend/crates/api/src/routes/claims.rs::project_scoped_advance_recovery_tests::database_url()` checks `YL_TEST_DATABASE_URL` then falls back to process `DATABASE_URL`. This has the same risk.
+- A second claims test helper, `concurrent_advance_recovery_tests::database_url()`, accepts only `YL_TEST_DATABASE_URL`; this is the required pattern.
+- `backend/crates/api/src/bin/e2e_seed.rs` is different: it requires explicit `YL_E2E_SEED=1` and rejects any database name other than exactly `yakledger_e2e`. Keep this guard.
+
+Required remediation before any database-backed Rust test execution:
+1. Change every DB-backed test helper to accept only `YL_TEST_DATABASE_URL`.
+2. If absent, skip locally; when `YL_TEST_DATABASE_REQUIRED=1`, fail immediately with a clear message.
+3. Never load runtime `.env` or fall back to `DATABASE_URL` in a test helper.
+4. Keep operational binaries and runtime configuration on their normal `DATABASE_URL`; do not change runtime config to solve test isolation.
+5. Run the accounting/API database suites only after an isolated disposable PostgreSQL database has been created, migrated and verified by database name.
+
+No tests were run during this source check.
