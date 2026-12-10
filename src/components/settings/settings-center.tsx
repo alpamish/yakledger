@@ -175,10 +175,8 @@ export function SettingsCenter() {
   }, [activeDomain, visibleDomains]);
 
   useEffect(() => {
-    if (activeDomain && visibleDomains.some((item) => item.id === activeDomain)) {
-      void loadDomain(activeDomain);
-    }
-  }, [activeDomain, visibleDomains, loadDomain]);
+    if (activeDomain) void loadDomain(activeDomain);
+  }, [activeDomain, loadDomain]);
 
   if (visibleDomains.length === 0) return null;
 
