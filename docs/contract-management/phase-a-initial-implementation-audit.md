@@ -1115,3 +1115,34 @@ The Playwright E2E spec exists in the tree, but its presence alone does not prov
 ### 43.4 A2/A3 test-mapping status
 
 The repository-wide test file inventory is now available at tree level and the contractor/machinery/fuel/inventory test families have been sampled. Remaining work is to map individual handlers to assertions, inspect the full Playwright E2E coverage and reconcile the test inventory with the workspace's actual configured test commands. Database-backed tests remain unexecuted until the test URL fallback is fixed and isolated PostgreSQL is confirmed.
+
+
+## 44. Test harness safety and browser-acceptance coverage — A2
+
+### 44.1 Frontend Vitest isolation is fail-closed
+
+- vitest.config.ts explicitly overrides DATABASE_URL to the disposable SQLite file prisma/db/test-vitest.db.
+- tests/setup.ts checks that DATABASE_URL contains test-vitest.db before it runs Prisma db push with --accept-data-loss and deletes test rows.
+- If that guard fails, setup throws before resetting tables.
+- This is a good isolation pattern for the legacy Next.js/Prisma test suite. It does not validate PostgreSQL-specific behavior.
+
+### 44.2 Playwright E2E fixture safety
+
+- tests/e2e/browser-acceptance.spec.ts requires YL_E2E_PASSWORD of at least 12 characters.
+- backend/crates/api/src/bin/e2e_seed.rs requires explicit YL_E2E_SEED=1, requires DATABASE_URL, and refuses any database whose parsed database name is not exactly yakledger_e2e.
+- The seed uses the production Argon2 password hashing implementation and creates two disposable companies, separate tenant admins, a project viewer and a scoped finance user, project memberships, chart of accounts, cost center and WARN/STOP/IGNORE budgets.
+- The Playwright spec exercises real login, HttpOnly access/refresh cookies, reload/session refresh, project scope, cross-company project isolation, budget posting controls, cost-center UI and the sanitized AppSettings import.
+- This is meaningful browser acceptance coverage for the migrated Rust/BFF platform and project/finance flows. It does not yet exercise contractor onboarding, contract lifecycle, claims, advances, machinery assignment, fuel or inventory migration.
+
+The E2E seeder's database-name guard is stronger than the accounting/API test helper URL fallback. Keep the E2E database isolated and never repoint it to the normal development or production database.
+
+### 44.3 Documentation drift
+
+- TESTING_REPORT.md is historical and reports 66 frontend files / 625 tests in its 2026-10-15 update.
+- docs/architecture/13_TESTING_AND_DATA_INTEGRITY.md reports 100 files / 884 tests and explicitly describes the target testing plan as not yet fully implemented.
+- The current branch tree contains 111 frontend test/spec files.
+- These counts use different dates and possibly different counting rules. They must not be treated as a current passing-test count. CI output or a fresh local test run is required to establish current pass/fail totals.
+
+### 44.4 A2 status
+
+Frontend test harness safety and E2E seed safeguards are source-reviewed. PostgreSQL integration-test safety is still blocked by the DATABASE_URL fallback in the accounting integration helper and API claims test helper. No test, build, typecheck or Playwright run was performed during this documentation audit.
