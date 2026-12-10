@@ -2128,6 +2128,55 @@ async fn project_scope_policy_matrix_blocks_company_wide_catalogues_and_operatio
         Err(AppError::Forbidden)
     ), "contractor master data must require company-wide scope");
 
+    let company_wide = AuthUser {
+        user_id,
+        company_id,
+        email: "company-wide-scope@test.invalid".to_string(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(
+            [
+                "assets:view", "inventory:view", "suppliers:view",
+                "employees:view", "payments:view", "contractors:view",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+        ),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    };
+    assert!(assets::list_assets(
+        State(state.clone()), CurrentUser(company_wide.clone()),
+        Query(assets::AssetQuery { status: None, category_id: None, limit: Some(10) }),
+    ).await.is_ok(), "company-wide actor can list assets");
+    assert!(inventory::list_items(
+        State(state.clone()), CurrentUser(company_wide.clone()),
+        Query(inventory::ItemQuery { category: None, active: None, limit: Some(10) }),
+    ).await.is_ok(), "company-wide actor can list inventory items");
+    assert!(inventory::list_warehouses(
+        State(state.clone()), CurrentUser(company_wide.clone()),
+        Query(inventory::WarehouseQuery { active: None }),
+    ).await.is_ok(), "company-wide actor can list warehouses");
+    assert!(procurement::list_suppliers(
+        State(state.clone()), CurrentUser(company_wide.clone()),
+        Query(procurement::SupplierQuery { status: None, limit: Some(10) }),
+    ).await.is_ok(), "company-wide actor can list suppliers");
+    assert!(payroll::list_employees(
+        State(state.clone()), CurrentUser(company_wide.clone()),
+        Query(contractors::ContractorQuery { status: None, limit: Some(10) }),
+    ).await.is_ok(), "company-wide actor can list employees");
+    assert!(payments::list_payments(
+        State(state.clone()), CurrentUser(company_wide.clone()),
+        Query(payments::PaymentQuery {
+            from: None, to: None, party_type: None, party_id: None,
+            status: None, wallet_id: None, limit: Some(10),
+        }),
+    ).await.is_ok(), "company-wide actor can list payments");
+    assert!(contractors::list_contractors(
+        State(state.clone()), CurrentUser(company_wide),
+        Query(contractors::ContractorQuery { status: None, limit: Some(10) }),
+    ).await.is_ok(), "company-wide actor can list contractors");
+
     sqlx::query("DELETE FROM projects.project WHERE id = $1")
         .bind(project_id).execute(&pool).await.expect("cleanup scope matrix project");
     sqlx::query("DELETE FROM core.app_user WHERE id = $1")
