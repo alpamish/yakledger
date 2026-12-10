@@ -316,7 +316,7 @@ fn validate_setting_domain(domain: &str, settings: &Value) -> AppResult<()> {
             ("finance", "roundingMode") => { choice(value, key, &["HALF_UP", "HALF_EVEN", "DOWN", "UP"])?; }
             ("projects", "projectCodePrefix") => {
                 let prefix = text_value(value, key, 12)?;
-                if prefix.len() < 2 || !prefix.bytes().all(|b| b.is_ascii_alphanumeric() || *b == b'-') {
+                if prefix.len() < 2 || !prefix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
                     return Err(AppError::Validation("projectCodePrefix must be 2 to 12 letters, numbers or hyphens".to_string()));
                 }
             }
