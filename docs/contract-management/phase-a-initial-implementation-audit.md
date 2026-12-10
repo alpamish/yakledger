@@ -2444,3 +2444,65 @@ Required: service methods must accept a validated actor/company/project authoriz
 8. Machinery supply issue/reverse/install require parent/child manage scope and validate all related records; denied actions do not mutate stock, journals, claims, settlements, installation history or audit events.
 
 **A5 status:** record grant administration, contractor documents, asset logs, fuel transaction relationships and machinery supply service scope have now been source-mapped. The remaining work is project/company/settings scope review and a final route-method coverage ledger. No application code or tests were changed/run.
+
+
+## 73. Approvals queue, company settings and remaining project/report boundaries — A5 (source-verified)
+
+### 73.1 Approval queue is globally queried after only a module-level permission check
+
+The approvals queue endpoint calls `requireAnyPermission` for one of several approval permissions, then queries every configured entity table by approval status. The inspected `GET /api/approvals` does not apply company, project, record, approver-assignment or ownership scope to:
+- expense, timesheet, fuel usage, cash transaction and transfer queue rows;
+- attendance, asset log and loan queue rows;
+- contractor claims and their contractor/creator enrichment.
+
+The returned count per entity, combined total, pagination and queue summary are also global. A user who can approve one module may see pending records from other modules because the endpoint accepts any permission in the combined list and does not filter each entity by the actor's corresponding scope/role. This also risks exposing names, amounts, notes, dates and operational details before opening the record.
+
+Single approval POST resolves the entity record by ID alone. For generic entities it updates status by ID and applies wallet effects; contractor claims call claim services with ID and user ID. There is no explicit record/company/project or approver-assignment check in the route. Bulk approval repeats the same ID-only lookup/update and permission check per item, reporting partial success, but does not authorize each row against company/project/approver scope.
+
+The existing route does at least couple generic approval status, audit log and wallet effect in one DB transaction; preserve that atomicity while adding authorization. Attendance approval triggers payroll recalculation after the transaction and logs recalculation errors rather than failing approval; this behavior needs a durable retry/reconciliation mechanism so approval success cannot silently leave payroll stale.
+
+Required: define explicit approval assignments and company/project-wide approver roles. Queue list, per-entity counts, pagination and summaries must use identical per-entity visibility predicates. Single/bulk action must validate actor authority and current state in the same transaction as posting. Denied rows must have no wallet, claim, payroll or audit side effects. Bulk must document atomic vs partial-success semantics and return row-level outcomes without disclosing unauthorized record existence.
+
+### 73.2 Settings API is a legacy singleton, not a tenant-aware company settings center
+
+- `GET /api/settings` is unauthenticated in the inspected route and returns the singleton row with ID `default`.
+- `PUT /api/settings` requires `settings:edit` but updates the same global `default` row; there is no companyId/tenant selection or company membership context.
+- `allowSignup` is included in the same general settings update payload, so a settings editor may be able to change an authentication/security-sensitive signup policy unless permission catalog intentionally limits this role.
+- `POST /api/settings/upload-logo` checks `settings:edit`, accepts MIME-declared image/GIF/SVG, and writes to public uploads. It does not bind the logo to a company record or verify file signatures. SVG can contain active content depending on serving policy; sanitize/rasterize or disallow active SVG, and use generated extension based on validated content rather than the client filename.
+- No tenant-specific settings read/write or cross-company isolation exists in this singleton route design.
+
+Target: company profile/settings must be keyed by company_id and guarded by company settings permissions. Split branding/contact preferences from security/authentication controls such as signup policy. Validate and isolate uploads; store private company documents outside public static paths unless intentionally public. Provide audit history and explicit company-scoped read/edit tests.
+
+### 73.3 Contractor operations report scope is incomplete as a project/tenant policy
+
+`GET /api/contractor-ops-reports/project-cost` builds a contractor access scope and passes it to the report service. This scopes the initial contractor selection but does not by itself prove all linked claims, contracts, projects, payments, retention and ledger rows share the same company/project scope. The service must constrain every join/aggregate to the authorized contractor IDs and company/project relationships. A contractor-level scope is not a substitute for a project assignment check when one contractor operates across multiple projects.
+
+### 73.4 Project master and project assignment API boundary
+
+The inspected Next.js API tree contains project-cost report endpoints but no dedicated project CRUD or project-membership assignment route family in the 203 route handlers reviewed. This means project master and user-project assignment appear to be handled outside this legacy Next.js API surface (or are not yet implemented here). Do not infer that project scope is enforced by this frontend route inventory. The Rust API/migrations and browser flows must be separately audited for:
+- company-scoped project creation/update/archive;
+- user-to-project membership and role assignment;
+- project switch/session context and server-side revalidation;
+- cross-company project ID rejection;
+- project selection/reference APIs filtered to company and user's permitted projects;
+- audit trail for membership and role changes.
+
+### 73.5 Document/download boundary
+
+No general-purpose document/download API route appeared in the inspected 203 Next.js route handlers. Contractor documents store `fileUrl` and employee documents use separate upload helpers; asset/expense uploads use public paths. The absence of a dedicated download route does not establish privacy: review every UI link/static path, object-storage policy and Rust endpoint. Target attachments need entity binding, tenant/project scope, per-download authorization, short-lived signed URLs and audit events for sensitive files.
+
+### 73.6 Test inventory and required additions
+
+The reviewed API test inventory has no dedicated approvals queue isolation test or settings multi-company test. Add:
+1. User with only `expenses:approve` cannot enumerate payroll/loan/claim/fuel queue data or counts without corresponding approval role and scope.
+2. Project A approver queue excludes Project B rows and company B rows; detail, count and bulk action parity.
+3. Single and bulk approval reject foreign IDs and leave all side effects unchanged.
+4. Approval assignment revocation takes effect immediately; creator cannot self-approve where separation of duties applies.
+5. Attendance approval payroll recalculation failure is observable and retryable.
+6. Company A settings/logo cannot be read or changed by Company B; anonymous settings read exposes only explicitly public branding fields.
+7. Signup/security settings require a separate privileged permission and auditable event.
+8. Contractor project-cost report reconciles only authorized project/company claims, payments and retention.
+9. Rust project membership and selection endpoints reject cross-company and unassigned projects.
+10. Every document/file retrieval path enforces parent entity authorization.
+
+**A5 status:** approval queue/action authorization, singleton company settings, contractor project-cost report scope, project API inventory and document-download boundary have now been reviewed. The source-level review is broad across all major Next.js API families; final closure still needs the method-level ledger reconciled against the Rust API and explicit classification of intended company-wide exceptions. No source code or tests were changed/run.
