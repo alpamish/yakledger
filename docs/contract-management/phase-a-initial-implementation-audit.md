@@ -2670,3 +2670,27 @@ Apply one shared test-only connection policy consistently to every DB-backed tes
 6. A source scan of all Rust test modules must show no test-only `DATABASE_URL` fallback and no test-time read of `backend/.env`.
 
 **A2 status:** the two known unsafe helpers are confirmed in current branch source. The adjacent concurrency helper demonstrates the correct explicit-variable-only pattern. Remediation has not yet been applied and no DB tests have been executed. A2 remains open until all helpers are scanned, changed, and the required positive/negative isolation checks pass against a disposable PostgreSQL instance.
+
+
+## 77. API integration-test URL scan — ten-file cross-check (A2)
+
+A targeted scan was performed against all ten API integration-test files already inventoried in this audit. Each was fetched from the active audit branch and checked for database URL selection and connection calls.
+
+| API integration test | Observed test database selection | Finding |
+|---|---|---|
+| `ai_chat.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `claim_retention_integrity.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `company_settings.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `company_settings_http.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `legacy_identity_mapping.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `project_scope.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `session_expiry.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `user_lifecycle.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `user_permissions.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+| `user_provisioning.rs` | `YL_TEST_DATABASE_URL` only | No runtime URL fallback observed |
+
+This is a bounded source scan of the ten API integration-test files, not an exhaustive scan of every Rust unit test, binary, example, script or CI workflow. It does not close A2. The two unsafe helpers confirmed in section 76 remain the immediate remediation targets:
+- accounting crate integration tests: runtime `DATABASE_URL` and `backend/.env` fallback;
+- claims route unit-test module `project_scoped_advance_recovery_tests`: runtime `DATABASE_URL` fallback.
+
+The API test files' use of `YL_TEST_DATABASE_URL` is a positive control only. Their missing-URL behavior and the CI workflow's explicit required-mode configuration still need to be checked uniformly. No tests were run during this scan.
