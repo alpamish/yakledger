@@ -245,8 +245,9 @@ export function SettingsCenter() {
   const [conflict, setConflict] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const isRtl = activeDomain === "localization" && values.direction === "rtl";
   const displayLocale = values.language?.trim() || "en-US";
+  const languageImpliesRtl = /^(fa|ps|ar|ur)(-|$)/i.test(displayLocale);
+  const isRtl = activeDomain === "localization" && (values.direction === "rtl" || (!values.direction && languageImpliesRtl));
   const dirty = useMemo(() => JSON.stringify(values) !== JSON.stringify(savedValues), [values, savedValues]);
   const filteredDomains = useMemo(() => visibleDomains.filter((domain) => `${domain.title} ${domain.description}`.toLowerCase().includes(search.toLowerCase().trim())), [visibleDomains, search]);
   const [loading, setLoading] = useState(false);
@@ -363,7 +364,7 @@ export function SettingsCenter() {
   };
 
   return (
-    <section className="space-y-4" aria-label="Settings Center" dir={isRtl ? "rtl" : "ltr"} lang={isRtl ? displayLocale : undefined}>
+    <section className="space-y-4" aria-label="Settings Center" dir={isRtl ? "rtl" : "ltr"} lang={activeDomain === "localization" ? displayLocale : undefined}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-lg font-semibold">
@@ -490,7 +491,7 @@ export function SettingsCenter() {
                       >
                         <RotateCcw className="me-2 size-4" /> Discard
                       </Button>
-                      <Button type="button" onClick={save} disabled={!dirty || saving || loading}>
+                      <Button type="button" onClick={save} disabled={!dirty || saving || loading || conflict}>
                         {saving ? <Loader2 className="me-2 size-4 animate-spin" /> : <Check className="me-2 size-4" />}
                         Save settings
                       </Button>
