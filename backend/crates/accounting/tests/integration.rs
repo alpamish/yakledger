@@ -10,14 +10,10 @@
 //! against a shared development database and need no cleanup or extra
 //! privileges.
 //!
-//! Connection resolution order:
-//!   1. `YL_TEST_DATABASE_URL` (explicit opt-in, must be reachable)
-//!   2. `DATABASE_URL` from the environment
-//!   3. `DATABASE_URL` in `backend/.env`
-//!
-//! If no reachable database is configured the tests print a `SKIP` notice and
-//! return successfully, so `cargo test` still passes on machines without
-//! PostgreSQL. Provide a database to run them for real.
+//! DB-backed tests connect only when `YL_TEST_DATABASE_URL` is explicitly set.
+//! Without it they skip locally, unless `YL_TEST_DATABASE_REQUIRED=1` (or
+//! `true`) requires a test database. A configured but unreachable URL fails.
+//! Runtime `DATABASE_URL` and dotenv files are never consulted by tests.
 
 use chrono::NaiveDate;
 use sqlx::{Connection, PgConnection};
@@ -40,22 +36,9 @@ fn from_dmy((y, m, d): (i32, u32, u32)) -> NaiveDate {
 }
 
 fn database_url() -> Option<String> {
-    for key in ["YL_TEST_DATABASE_URL", "DATABASE_URL"] {
-        if let Ok(url) = std::env::var(key) {
-            if !url.trim().is_empty() {
-                return Some(url);
-            }
-        }
-    }
-    let env_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env");
-    let text = std::fs::read_to_string(env_path).ok()?;
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(rest) = line.strip_prefix("DATABASE_URL=") {
-            return Some(rest.trim().trim_matches('"').to_string());
-        }
-    }
-    None
+    std::env::var("YL_TEST_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
 }
 
 /// Connect to the configured database, or return `None` (skip) when no
@@ -68,9 +51,9 @@ async fn maybe_connect() -> Option<PgConnection> {
                 .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
                 .unwrap_or(false);
             if required {
-                panic!("YL_TEST_DATABASE_REQUIRED is set, but no YL_TEST_DATABASE_URL / DATABASE_URL is configured");
+                panic!("YL_TEST_DATABASE_REQUIRED is set, but no YL_TEST_DATABASE_URL is configured");
             }
-            eprintln!("SKIP: no DATABASE_URL / YL_TEST_DATABASE_URL configured");
+            eprintln!("SKIP: YL_TEST_DATABASE_URL is not configured");
             return None;
         }
     };
