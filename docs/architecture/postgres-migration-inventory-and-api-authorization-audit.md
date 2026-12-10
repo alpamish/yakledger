@@ -2,7 +2,7 @@
 
 **Repository:** `alpamish/yakledger`  
 **Branch audited:** `phase1c/financial-data-integrity`  
-**Audited head:** `d7d13e867e6d3bd8c4cf208ac5bf26b6d3da626e`  
+**Audited source head:** `9902156cd632a6b7f25f00a5ba34f5f1bba6a695`  
 **Scope:** SQLx migration files, Rust API route registry/handlers, auth scope helpers, and Prisma model inventory.  
 **Important:** This is an audit of the current Rust/PostgreSQL implementation. It is not the final YakLedger + NextErp schema specification and does not treat the legacy SQLite schema as the target.
 
@@ -10,7 +10,7 @@
 
 - **37 ordered SQLx migrations**, from `0001_core.sql` through `0037_company_setting_domains.sql`.
 - **71 PostgreSQL tables** are created by those migrations (including tables added after initial domain migrations).
-- **16 feature route modules** are registered under `/api/v1` (accounts, AI, assets, claims, company, contractors, expenses, health, inventory, journals, payments, payroll, procurement, projects, reports, wallets; health is included as the seventeenth module).
+- **16 feature route modules** are registered under `/api/v1` (accounts, AI, assets, claims, company, contractors, expenses, health, inventory, journals, payments, payroll, procurement, projects, reports, wallets).
 - **75 Prisma models** are declared in the legacy schema.
 - The current Rust/PostgreSQL API has substantive finance, project, contractor-claim, payroll, procurement, inventory, fixed-asset, wallet, settings, and AI-chat foundations.
 - The PostgreSQL model is materially different from the legacy SQLite model; there is no one-to-one model/table parity and no justification for copying the legacy schema wholesale.
