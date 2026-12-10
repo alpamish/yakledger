@@ -488,3 +488,132 @@ async fn legacy_app_settings_import_is_dry_run_conflict_checked_and_idempotent()
         .await
         .expect("cleanup import company");
 }
+
+
+#[tokio::test]
+async fn domain_settings_are_tenant_scoped_permission_checked_versioned_and_audited() {
+    let Some(pool) = test_pool().await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let company_a: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(format!("DOMAIN-SETTINGS-A-{suffix}"))
+    .bind("Domain Settings A")
+    .fetch_one(&pool).await.expect("insert company A");
+    let company_b: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(format!("DOMAIN-SETTINGS-B-{suffix}"))
+    .bind("Domain Settings B")
+    .fetch_one(&pool).await.expect("insert company B");
+    let user_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO core.app_user (company_id, email, password_hash, full_name)
+        VALUES ($1, $2, 'test-hash', 'Domain Settings Test')
+        RETURNING id
+        "#,
+    )
+    .bind(company_a)
+    .bind(format!("domain-settings-{suffix}@test.invalid"))
+    .fetch_one(&pool).await.expect("insert domain settings user");
+
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let editor = user(company_a, user_id, &[
+        "settings:finance:view", "settings:finance:edit",
+        "settings:integrations:view", "settings:integrations:edit",
+    ]);
+
+    let Json(missing) = company::get_company_setting_domain(
+        State(state.clone()), CurrentUser(editor.clone()),
+        axum::extract::Path("finance".to_string()),
+    ).await.expect("read missing domain settings");
+    assert!(missing.is_none());
+
+    let Json(created) = company::put_company_setting_domain(
+        State(state.clone()), CurrentUser(editor.clone()),
+        axum::extract::Path("finance".to_string()),
+        Json(company::PutCompanySettingDomain {
+            expected_version: 0,
+            settings: json!({ "fiscalYearStartMonth": 1, "baseCurrency": "AFN" }),
+        }),
+    ).await.expect("create finance settings");
+    assert_eq!(created.version, 1);
+    assert_eq!(created.settings.0["baseCurrency"], "AFN");
+
+    assert!(matches!(
+        company::put_company_setting_domain(
+            State(state.clone()), CurrentUser(editor.clone()),
+            axum::extract::Path("finance".to_string()),
+            Json(company::PutCompanySettingDomain {
+                expected_version: 0,
+                settings: json!({ "baseCurrency": "USD" }),
+            }),
+        ).await,
+        Err(AppError::Conflict(_))
+    ), "stale settings writes must be rejected");
+
+    let Json(updated) = company::put_company_setting_domain(
+        State(state.clone()), CurrentUser(editor.clone()),
+        axum::extract::Path("finance".to_string()),
+        Json(company::PutCompanySettingDomain {
+            expected_version: 1,
+            settings: json!({ "fiscalYearStartMonth": 1, "baseCurrency": "AFN", "roundingMode": "HALF_UP" }),
+        }),
+    ).await.expect("update finance settings");
+    assert_eq!(updated.version, 2);
+
+    let Json(read_back) = company::get_company_setting_domain(
+        State(state.clone()), CurrentUser(editor.clone()),
+        axum::extract::Path("finance".to_string()),
+    ).await.expect("read finance settings");
+    assert_eq!(read_back.expect("finance settings exist").version, 2);
+
+    let viewer_only = user(company_a, user_id, &["settings:finance:view"]);
+    assert!(matches!(
+        company::put_company_setting_domain(
+            State(state.clone()), CurrentUser(viewer_only),
+            axum::extract::Path("finance".to_string()),
+            Json(company::PutCompanySettingDomain {
+                expected_version: 2,
+                settings: json!({ "baseCurrency": "USD" }),
+            }),
+        ).await,
+        Err(AppError::Forbidden)
+    ), "view-only settings users cannot write");
+
+    assert!(matches!(
+        company::put_company_setting_domain(
+            State(state.clone()), CurrentUser(editor.clone()),
+            axum::extract::Path("integrations".to_string()),
+            Json(company::PutCompanySettingDomain {
+                expected_version: 0,
+                settings: json!({ "apiToken": "must-not-be-stored" }),
+            }),
+        ).await,
+        Err(AppError::Validation(_))
+    ), "integration secrets must not be stored in generic settings");
+
+    let other_tenant = user(company_b, user_id, &["settings:finance:view"]);
+    let Json(other_tenant_settings) = company::get_company_setting_domain(
+        State(state.clone()), CurrentUser(other_tenant),
+        axum::extract::Path("finance".to_string()),
+    ).await.expect("other tenant reads only its own settings");
+    assert!(other_tenant_settings.is_none(), "settings must never cross tenant boundaries");
+
+    let audit_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint FROM core.audit_event
+        WHERE company_id = $1 AND action = 'COMPANY_SETTING_DOMAIN_UPDATED'
+        "#,
+    ).bind(company_a).fetch_one(&pool).await.expect("count domain settings audit");
+    assert_eq!(audit_count, 2);
+
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id IN ($1, $2)")
+        .bind(company_a).bind(company_b).execute(&pool).await.expect("cleanup audit");
+    sqlx::query("DELETE FROM core.company_setting_domain WHERE company_id IN ($1, $2)")
+        .bind(company_a).bind(company_b).execute(&pool).await.expect("cleanup domain settings");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(user_id).execute(&pool).await.expect("cleanup user");
+    sqlx::query("DELETE FROM core.company WHERE id IN ($1, $2)")
+        .bind(company_a).bind(company_b).execute(&pool).await.expect("cleanup companies");
+}
