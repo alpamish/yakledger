@@ -132,6 +132,44 @@ const DOMAINS: Array<{
   },
 ];
 
+const DARI_FIELD_LABELS: Record<string, string> = {
+  legalName: "نام قانونی",
+  registrationNumber: "شماره ثبت",
+  defaultCurrency: "واحد پول پیش‌فرض",
+  language: "زبان پیش‌فرض",
+  timezone: "منطقه زمانی",
+  dateFormat: "قالب تاریخ",
+  numberFormat: "قالب اعداد",
+  direction: "جهت نوشتار",
+  baseCurrency: "ارز پایه",
+  fiscalYearStartMonth: "ماه آغاز سال مالی",
+  roundingMode: "روش گرد کردن",
+  projectCodePrefix: "پیشوند کد پروژه",
+  budgetControlDefault: "کنترل بودجه پیش‌فرض",
+  defaultWarehouseCode: "کد گدام پیش‌فرض",
+  valuationMethod: "روش ارزیابی موجودی",
+  allowNegativeStock: "اجازه موجودی منفی",
+  payrollPeriod: "دوره معاشات",
+  workingDaysPerMonth: "روزهای کاری ماه",
+  pageSize: "اندازه صفحه",
+  defaultDocumentLanguage: "زبان اسناد",
+  showCompanyLogo: "نمایش لوگوی شرکت",
+  approvalPolicy: "پالیسی تأیید",
+  provider: "فراهم‌کننده",
+  enabled: "فعال",
+  backupRetentionDays: "مدت نگهداری نسخه پشتیبان (روز)",
+};
+
+function formatUpdatedAt(value: string, locale: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  try {
+    return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  } catch {
+    return date.toLocaleString();
+  }
+}
+
 function validateSetting(domain: Domain, key: string, value: string): string | null {
   if (value.trim() === "") return null;
   const text = value.trim();
@@ -404,7 +442,7 @@ export function SettingsCenter() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   {(DOMAINS.find((item) => item.id === activeDomain)?.fields ?? []).map((field) => (
                     <div key={field.key} className="space-y-2">
-                      <Label htmlFor={`setting-${field.key}`}>{field.label}</Label>
+                      <Label htmlFor={`setting-${field.key}`}>{isRtl ? DARI_FIELD_LABELS[field.key] ?? field.label : field.label}</Label>
                       <Input
                         id={`setting-${field.key}`}
                         type={field.type === "number" ? "number" : "text"}
@@ -435,7 +473,7 @@ export function SettingsCenter() {
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                   <p className="text-xs text-muted-foreground">
-                    {record ? `Version ${record.version} · Updated ${new Intl.DateTimeFormat(displayLocale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(record.updated_at))}` : "Not configured yet"}
+                    {record ? `Version ${record.version} · Updated ${formatUpdatedAt(record.updated_at, displayLocale)}` : "Not configured yet"}
                   </p>
                   {canEdit && (
                     <div className="flex flex-wrap gap-2">
