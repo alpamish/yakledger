@@ -153,10 +153,14 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    fetchSettings();
-    fetchSyncStatus();
+    if (canView("settings")) {
+      fetchSettings();
+      fetchSyncStatus();
+    } else {
+      setIsLoading(false);
+    }
     if (isAdmin) fetchBackups();
-  }, [fetchSettings, fetchSyncStatus, fetchBackups, isAdmin]);
+  }, [canView, fetchSettings, fetchSyncStatus, fetchBackups, isAdmin]);
 
   const onSubmit = async (values: SettingsFormValues) => {
     setIsSaving(true);
@@ -313,9 +317,11 @@ export function SettingsPage() {
 
       <SettingsCenter />
 
-      {canView("settings") && <LegacySettingsImportPanel />}
+      {canView("settings") && (
+        <>
+          <LegacySettingsImportPanel />
 
-      <Form {...form}>
+          <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
           {/* Company Logo */}
           <Card>
@@ -740,7 +746,9 @@ export function SettingsPage() {
             </div>
           )}
         </form>
-      </Form>
+          </Form>
+        </>
+      )}
     </div>
   );
 }
