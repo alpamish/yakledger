@@ -43,25 +43,17 @@ def normalize(value: str) -> str:
 
 def read_projects(path: Path, company_id: str) -> list[dict[str, str]]:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    required = {"id", "code", "name", "company_id", "status"}
-    if not rows and not required.issubset(set(rows[0].keys()) if rows else required):
-        # An empty but correctly headed export is valid.
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            headers = set(next(csv.reader(handle), []))
-        missing = required - headers
+        reader = csv.DictReader(handle)
+        required = {"id", "code", "name", "company_id", "status"}
+        missing = required - set(reader.fieldnames or [])
         if missing:
             raise ValueError(f"target project CSV is missing columns: {', '.join(sorted(missing))}")
-    else:
-        missing = required - set(rows[0].keys())
-        if missing:
-            raise ValueError(f"target project CSV is missing columns: {', '.join(sorted(missing))}")
+        rows = list(reader)
     return [
         row for row in rows
         if row["company_id"].strip() == company_id
         and row["status"].strip().upper() != "CANCELLED"
     ]
-
 
 def read_crosswalk(path: Path | None) -> dict[str, str]:
     if path is None:
