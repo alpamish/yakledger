@@ -1146,3 +1146,34 @@ The E2E seeder's database-name guard is stronger than the accounting/API test he
 ### 44.4 A2 status
 
 Frontend test harness safety and E2E seed safeguards are source-reviewed. PostgreSQL integration-test safety is still blocked by the DATABASE_URL fallback in the accounting integration helper and API claims test helper. No test, build, typecheck or Playwright run was performed during this documentation audit.
+
+
+## 45. Full legacy inventory and fuel-container route review — A3/A5
+
+### 45.1 Inventory endpoints use permission-only authorization
+
+The remaining item/category/unit/warehouse/alerts/valuation routes were inspected. The legacy inventory family consistently uses inventory:view/create/edit/issue/adjust/approve permissions, but does not apply the record-level access-control helpers used by contractor/machinery/fuel records.
+
+- Item detail GET loads by ID with findUnique. Item update calls updateItem by ID after permission and payload validation.
+- Warehouse update calls updateWarehouse by ID after permission and payload validation.
+- Category and unit lists query all active rows (or all rows when includeInactive=true); category/unit mutations use their IDs without caller record scope.
+- Stock alerts and inventory valuation call services without caller/project scope.
+- Stock balances and stock cards call getBalances/getStockCard without caller/project scope. Stock reconciliation and transaction reversal/adjustment approval are permission-gated but not scoped to a project/warehouse/company.
+- Transactions and adjustments list handlers similarly query without a caller/project predicate.
+
+The existing legacy data model has no companyId on InventoryItem, Warehouse, InventoryCategory, UnitOfMeasure, StockTransaction or InventoryBalance. A warehouse has only free-text projectName; stock transactions have nullable free-text projectId. These rows cannot be reliably isolated by company or project. The current behavior is a shared legacy inventory catalogue/ledger. The target must not copy this model as the final multi-company schema.
+
+### 45.2 Fuel-container scope behavior
+
+- Fuel-container listing checks assets:view or content:fuel-containers.
+- Without the content permission, the container query applies asset record scope and the stock aggregation applies fuelTransaction record scope.
+- With content:fuel-containers, both are intentionally unrestricted at the legacy record layer.
+- This is still not a company boundary: the inspected legacy asset/fuel transaction schema is not tenant-keyed. The target must enforce company scope independently of any content-wide permission.
+
+### 45.3 Positive test coverage and gap
+
+The legacy tests cover item price rules, free vs recoverable contractor supplies, direct contractor supply, inventory valuation, stock issue/receipt/transfer, no-negative stock, adjustment approval, reversal and idempotency. They do not test cross-user/project/company visibility for inventory catalogue, stock balances/cards, alerts, valuation or transaction actions.
+
+### 45.4 Target controls
+
+All inventory master data and stock operations must carry companyId and relational project/warehouse dimensions. Enforce company ownership on item/category/UOM/warehouse references, and project authorization on stock movement, valuation, alerts, reconciliation, approval and reversal. A company-wide inventory permission may widen project visibility only inside the active company; it must never widen company tenancy.
