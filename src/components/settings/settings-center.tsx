@@ -132,6 +132,66 @@ const DOMAINS: Array<{
   },
 ];
 
+function validateSetting(domain: Domain, key: string, value: string): string | null {
+  if (value.trim() === "") return null;
+  const text = value.trim();
+  const oneOf = (allowed: string[]) => allowed.includes(text);
+  const maxLength = (max: number) => text.length <= max;
+  const integerRange = (min: number, max: number) => {
+    const number = Number(text);
+    return Number.isInteger(number) && number >= min && number <= max;
+  };
+
+  switch (domain) {
+    case "company":
+      if (key === "legalName" && !maxLength(200)) return "Must be 200 characters or fewer.";
+      if (key === "registrationNumber" && !maxLength(80)) return "Must be 80 characters or fewer.";
+      break;
+    case "localization":
+      if (key === "defaultCurrency" && !/^[A-Za-z]{3}$/.test(text)) return "Enter a 3-letter currency code.";
+      if (key === "language" && !maxLength(20)) return "Must be 20 characters or fewer.";
+      if (key === "timezone" && !maxLength(64)) return "Must be 64 characters or fewer.";
+      if (key === "dateFormat" && !oneOf(["yyyy/MM/dd", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd"])) return "Choose a supported date format.";
+      if (key === "numberFormat" && !oneOf(["1,234.56", "1.234,56", "1 234,56", "1234.56"])) return "Choose a supported number format.";
+      if (key === "direction" && !oneOf(["rtl", "ltr"])) return "Use rtl or ltr.";
+      break;
+    case "finance":
+      if (key === "baseCurrency" && !/^[A-Za-z]{3}$/.test(text)) return "Enter a 3-letter currency code.";
+      if (key === "fiscalYearStartMonth" && !integerRange(1, 12)) return "Enter a whole month from 1 to 12.";
+      if (key === "roundingMode" && !oneOf(["HALF_UP", "HALF_EVEN", "DOWN", "UP"])) return "Choose HALF_UP, HALF_EVEN, DOWN or UP.";
+      break;
+    case "projects":
+      if (key === "projectCodePrefix" && (!/^[A-Za-z0-9-]{2,12}$/.test(text))) return "Use 2–12 letters, numbers or hyphens.";
+      if (key === "budgetControlDefault" && !oneOf(["STOP", "WARN", "IGNORE"])) return "Choose STOP, WARN or IGNORE.";
+      break;
+    case "inventory":
+      if (key === "defaultWarehouseCode" && !maxLength(30)) return "Must be 30 characters or fewer.";
+      if (key === "valuationMethod" && !oneOf(["FIFO", "WEIGHTED_AVERAGE"])) return "Choose FIFO or WEIGHTED_AVERAGE.";
+      if (key === "allowNegativeStock" && !oneOf(["true", "false"])) return "Enter true or false.";
+      break;
+    case "hr":
+      if (key === "payrollPeriod" && !oneOf(["MONTHLY", "WEEKLY", "BIWEEKLY"])) return "Choose MONTHLY, WEEKLY or BIWEEKLY.";
+      if (key === "workingDaysPerMonth" && !integerRange(1, 31)) return "Enter a whole number from 1 to 31.";
+      break;
+    case "documents":
+      if (key === "pageSize" && !oneOf(["A4", "A3", "LETTER"])) return "Choose A4, A3 or LETTER.";
+      if (key === "defaultDocumentLanguage" && !maxLength(20)) return "Must be 20 characters or fewer.";
+      if (key === "showCompanyLogo" && !oneOf(["true", "false"])) return "Enter true or false.";
+      break;
+    case "security":
+      if (key === "approvalPolicy" && !oneOf(["ROLE_BASED", "MANAGER", "WORKFLOW"])) return "Choose ROLE_BASED, MANAGER or WORKFLOW.";
+      break;
+    case "integrations":
+      if (key === "provider" && !maxLength(80)) return "Must be 80 characters or fewer.";
+      if (key === "enabled" && !oneOf(["true", "false"])) return "Enter true or false.";
+      break;
+    case "operations":
+      if (key === "backupRetentionDays" && !integerRange(1, 3650)) return "Enter a whole number from 1 to 3650.";
+      break;
+  }
+  return null;
+}
+
 export function SettingsCenter() {
   const { hasPermission } = usePermissions();
   const visibleDomains = useMemo(
@@ -196,14 +256,14 @@ export function SettingsCenter() {
     const errors: Record<string, string> = {};
     for (const field of definition?.fields ?? []) {
       const value = values[field.key] ?? "";
+      const validationError = validateSetting(activeDomain, field.key, value);
+      if (validationError) {
+        errors[field.key] = validationError;
+        continue;
+      }
       if (value === "") continue;
       if (field.type === "number") {
-        const number = Number(value);
-        if (!Number.isInteger(number)) {
-          toast.error(`${field.label} must be a whole number`);
-          return;
-        }
-        settings[field.key] = number;
+        settings[field.key] = Number(value);
       } else if (value === "true" || value === "false") {
         settings[field.key] = value === "true";
       } else {
@@ -325,8 +385,24 @@ export function SettingsCenter() {
                         value={values[field.key] ?? ""}
                         placeholder={field.placeholder}
                         disabled={!canEdit}
-                        onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                        aria-invalid={Boolean(fieldErrors[field.key])}
+                        aria-describedby={fieldErrors[field.key] ? `setting-error-${field.key}` : undefined}
+                        onChange={(event) => {
+                          const nextValue = event.target.value;
+                          setValues((current) => ({ ...current, [field.key]: nextValue }));
+                          setFieldErrors((current) => {
+                            if (!current[field.key]) return current;
+                            const next = { ...current };
+                            delete next[field.key];
+                            return next;
+                          });
+                        }}
                       />
+                      {fieldErrors[field.key] && (
+                        <p id={`setting-error-${field.key}`} role="alert" className="text-sm text-destructive">
+                          {fieldErrors[field.key]}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
