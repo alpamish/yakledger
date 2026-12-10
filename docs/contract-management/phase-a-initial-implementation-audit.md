@@ -966,3 +966,39 @@ Add explicit tests for:
 | A6 | Financial lifecycle and reconciliation | Fuel settlement identity drift and claim-settlement scope gaps documented; full COA and reconciliation evidence pending |
 | A7 | Final requirements crosswalk/recommendation | Pending |
 | A8 | Phase A gate review | Pending |
+
+
+## 40. Rust workspace integration-test inventory and database fallback — A2 test-safety follow-up
+
+The accounting crate contains one integration-test file, backend/crates/accounting/tests/integration.rs, with eight PostgreSQL-backed test functions covering:
+- balanced posting and financial statements;
+- rejection of unbalanced journals;
+- exactly-once source-document posting;
+- journal reversal and net-zero statements;
+- dashboard KPI agreement with statements;
+- STOP budget enforcement;
+- subledger/GL reconciliation and CSV export;
+- employee-loan issue, repayment and reversal reconciliation.
+
+These tests seed a uniquely named company and related rows inside a transaction and roll the transaction back. That rollback design is useful, but the test helper's connection selection is not isolated:
+
+1. It first accepts YL_TEST_DATABASE_URL.
+2. If absent, it accepts DATABASE_URL from the process environment.
+3. If absent, it reads DATABASE_URL from backend/.env.
+4. YL_TEST_DATABASE_REQUIRED only causes failure when no URL is found or connection fails; it does not require the URL to be YL_TEST_DATABASE_URL.
+
+Thus setting YL_TEST_DATABASE_REQUIRED=1 while leaving only DATABASE_URL configured still permits the accounting integration tests to connect to the runtime-configured database. Although the inspected tests wrap their fixture writes in a transaction and roll back, they can still acquire locks, exercise triggers/constraints, and issue queries against that database. The rollback behavior is not a substitute for explicit test database isolation.
+
+**Required correction:** accounting integration tests must use only YL_TEST_DATABASE_URL. When it is missing, skip locally or fail when YL_TEST_DATABASE_REQUIRED=1. Do not read DATABASE_URL or backend/.env from tests. Run them only against a disposable PostgreSQL database.
+
+### Current test inventory boundaries
+
+- API integration directory: 10 listed test source files (including the 2 project/claim-specific coverage files, user/auth lifecycle, settings and AI chat).
+- Accounting integration directory: 1 file with 8 test functions.
+- Embedded unit tests: targeted markers in API claims/AI/company/payroll/projects/reports, accounting reconciliation, core account-role/idempotency/money/session, and DB helper modules.
+- No test run is claimed in this audit. The review is source inspection only.
+- A compiler-driven, exhaustive scan of all Rust source files and test targets is still required before stating that every workspace test has been inventoried.
+
+### A2 test-safety status correction
+
+A2 remains open. The API claims test helper and accounting integration helper both have DATABASE_URL fallback behavior and must be isolated before any database-backed test execution. The broader workspace test-target inventory is also still pending.
