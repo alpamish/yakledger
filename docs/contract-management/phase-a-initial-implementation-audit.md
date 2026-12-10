@@ -733,3 +733,40 @@ This is a Phase F/Phase G implementation acceptance requirement, not a blocker t
 | A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Claim and stock posting paths mapped; complete COA decisions and cross-domain tests pending |
 | A7 | Produce requirements crosswalk and migration recommendation | Initial recommendation; final crosswalk awaits remaining evidence |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
+
+## 34. Embedded Rust unit-test inventory and test-database safety — A2/A6
+
+The targeted source inspection found embedded tests in:
+- API `routes/claims.rs`: project-scoped advance recovery, checked claim amount sums, invalid/overflowing claim net, and concurrent/committed advance-balance recovery behavior.
+- API `routes/ai.rs`: input/normalization tests.
+- API `routes/company.rs`: company/settings validation tests.
+- API `routes/payroll.rs`: extensive payroll calculation, attendance and lifecycle tests.
+- API `routes/projects.rs`: project/budget helper tests.
+- API `routes/reports.rs`: report helper tests.
+- Accounting `reconciliation.rs`: reconciliation helper test.
+- Core `account_role.rs`, `idempotency.rs`, `money.rs` and `session.rs`: account role, idempotency, money and session tests.
+- DB `lib.rs`: database helper/configuration tests.
+
+No embedded test markers were detected in the inspected contractor, procurement, inventory, asset, payment or wallet route source files. This is a targeted source inspection, not a compiler-driven exhaustive count of every test in the workspace. The API integration test directory inventory is recorded in section 28.
+
+### Critical test isolation finding
+
+The embedded database tests in `backend/crates/api/src/routes/claims.rs` use a helper that selects `YL_TEST_DATABASE_URL` **or falls back to `DATABASE_URL`**. By contrast, the dedicated API integration tests inspected use only `YL_TEST_DATABASE_URL` and skip unless explicitly configured (or fail when `YL_TEST_DATABASE_REQUIRED=1`).
+
+This means running the claims module tests with a normal runtime `DATABASE_URL` but without `YL_TEST_DATABASE_URL` can target the runtime-configured database. The audit does not claim that this happened, and no test was executed as part of this review. However, the fallback violates the required test isolation policy.
+
+**Required remediation before running these tests:** change every database-backed test helper to accept only `YL_TEST_DATABASE_URL`; when missing, skip locally or fail under `YL_TEST_DATABASE_REQUIRED=1`. Do not use `DATABASE_URL` as a test fallback. Then run the suite against a disposable database with `YL_TEST_DATABASE_REQUIRED=1`. This remediation should be a separate, reviewed test-safety checkpoint and must not touch production/runtime DB configuration.
+
+## 35. Phase A checkpoint update — workspace test review
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust schema, routes, permissions and tests | API test directory and targeted embedded tests reviewed; broader workspace test scan and handler edge cases pending |
+| A3 | Inspect legacy Prisma models, API routes and tests | Core model and route-family inventory complete; detailed nested-handler review pending |
+| A4 | Map frontend service clients to actual Next.js/Rust handlers | Main service-client/BFF split mapped; method-level endpoint matrix pending |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Main identity and permission gaps documented; nested-resource matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Main posting flows and coverage mapped; account policy and cross-domain reconciliation pending |
+| A7 | Produce requirements crosswalk and migration recommendation | Initial recommendation; final crosswalk awaits remaining evidence |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
