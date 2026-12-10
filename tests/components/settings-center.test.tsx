@@ -346,6 +346,8 @@ describe("SettingsCenter", () => {
       root.render(<SettingsCenter />);
       await Promise.resolve();
       await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
     });
     const financeButton = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("مالی و حسابداری"));
     await act(async () => {
