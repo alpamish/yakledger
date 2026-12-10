@@ -912,3 +912,57 @@ Before the fuel workflow is migrated or reused:
 ### 38.4 A6 status correction
 
 A6 now has concrete legacy settlement identity-drift and direct-fuel parity findings. The final chart-of-accounts crosswalk and end-to-end posting/reversal reconciliation evidence remain outstanding.
+
+
+## 39. Nested approval, claim-settlement and machinery-operation checks — A2/A3/A5/A6
+
+### 39.1 Timesheet approval bypasses the record-scope helper
+
+The legacy POST /api/timesheets/[id]/approve handler checks timesheets:approve, then performs findUnique({ id }) and update({ where: { id } }). Unlike the timesheet list/detail/update/delete handlers, it does not call buildAccessScope/buildListScope or resolve a scoped parent machine/contractor. The endpoint therefore relies on the permission grant alone for target selection. Add an explicit scope lookup before mutation and a cross-user denial test. Do not assume that the permission catalog alone represents per-record access.
+
+### 39.2 Settlement DELETE does not bind the supplied settlement to the route claim
+
+POST/DELETE /api/contractor-claims/[id]/supply-settlements first resolves the route claim through the caller's contractor scope.
+
+- POST then calls applySettlementToClaim(settlementId, routeClaimId, userId). The service verifies DRAFT status and matching contractor, but does not verify project/contract equality.
+- DELETE calls removeSettlementFromClaim(settlementId, userId) and does not pass the route claim ID into the service. The service loads the settlement by its own ID and detaches it from whichever DRAFT claim is stored on that settlement.
+- Consequently, authorization of claim A does not prove authorization of a settlement attached to claim B. If a caller can invoke the endpoint with a settlement ID from another claim, the service can act on that other claim without binding it to the authorized route claim.
+
+This is a confirmed parent/child authorization defect in the inspected implementation. The target route must require settlement.claimId == route claim ID (and verify the caller can access both records) before removing it. Add a regression test with two claims and a settlement attached to the second claim.
+
+### 39.3 Machinery daily-log contract reference is not relationship-validated
+
+The daily-log POST handler correctly scopes the machinery parent. If contractId is supplied, however, it only performs a global findUnique on the contract ID. It does not establish that the selected contract is visible to the caller or that it belongs to the machinery's assigned contractor and applicable project. The final model must validate machinery/contract/contractor/project relationships atomically.
+
+### 39.4 Nested resource checks that are correctly parent-bound
+
+The inspected contract rates and variations handlers first resolve the contract under the caller's contract scope, then constrain child lookup/mutation by both child ID and parent contract ID. Contractor bank-account edit/verify handlers resolve the scoped contractor and verify account.contractorId equals the route contractor ID. Contractor contacts/documents similarly resolve the scoped contractor before listing or writing child rows. These are useful patterns to preserve.
+
+### 39.5 Claims, advances and payments — initial nested-route review
+
+- Claim list/detail/edit/workflow handlers resolve claims through the contractor scope before performing lifecycle actions. The claim workflow currently uses a shared approve permission for several distinct transitions (verify, finance review, approve/post, reject, reverse and retention release); the final permission matrix must split these duties and define separation-of-duties rules.
+- Advance list/detail/write-off paths inspected use contractor scope. Creation must still be checked with the service for target contractor/contract/wallet relationship validation and project matching.
+- Contractor payment list/detail/reversal and allocation routes resolve the payment through contractor scope. Payment creation first verifies that the contractor is visible. Allocation service validation and claim/contract/project matching remain part of the A6 financial review.
+
+### 39.6 Required regression coverage
+
+Add explicit tests for:
+- timesheet approval against another user's/ungranted record;
+- removing a settlement ID that belongs to a different route claim;
+- applying a settlement for the same contractor but a different project/contract;
+- a daily log referencing a contract belonging to a different contractor/project;
+- nested child IDs that belong to a different parent;
+- each claim workflow transition under its own permission, including unauthorized cross-role attempts.
+
+### 39.7 Phase A checkpoint status
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Repository/PR/branch baseline | Complete |
+| A2 | Rust and legacy handler authorization/test review | Core review complete; remaining route families and full workspace test inventory pending |
+| A3 | Legacy model/API/service/test crosswalk | Core contractor/contract/machinery/fuel/supply paths inspected; remaining endpoint families and test mapping pending |
+| A4 | Frontend client to handler mapping | Client-family map complete; method-level matrix pending |
+| A5 | Tenant/project/record-scope matrix | Confirmed legacy scope and parent-binding defects documented; exhaustive matrix pending |
+| A6 | Financial lifecycle and reconciliation | Fuel settlement identity drift and claim-settlement scope gaps documented; full COA and reconciliation evidence pending |
+| A7 | Final requirements crosswalk/recommendation | Pending |
+| A8 | Phase A gate review | Pending |
