@@ -2363,3 +2363,84 @@ No source implementation should be migrated merely because a route has a permiss
 Latest audit commit at time of this checkpoint: `9cddb32a9f97af8fa54a9f0981f7d69f5c1a7930`. Compared with PR #1's original base `a4bcfd25ddca461a9e0286dc929ae847a6527ce9`, branch is 45 commits ahead and 0 behind. The comparison reports exactly one changed file, this audit document, with 2,334 additions and 0 deletions. PR #1 remains open, draft and unmerged on `phase1c/financial-data-integrity`.
 
 No application source, schema, migrations or database records were changed. No tests, builds or browser acceptance were executed in this documentation-only continuation.
+
+
+## 72. Record grants, contractor documents, asset logs, fuel and machinery supplies — A5 (source-verified)
+
+### 72.1 Record-access administration remains an authorization boundary failure
+
+The shared access endpoints confirm the previously noted risk:
+
+- `GET /api/access?entity=...&entityId=...` checks only the broad `expenses:view` permission, then lists every grant for the supplied entity ID. It does not load the parent record or call `canManageRecord`/a dedicated grant-management policy. A user with that module permission can enumerate grants for records they do not own/manage.
+- `POST /api/access` checks `expenses:edit`, loads the target record by raw ID, then calls `canManageRecord`. The ownership/edit-grant check is better than GET, but the lookup and grant model have no explicit company boundary, and the endpoint accepts any target user ID without validating that the recipient belongs to the same company.
+- The POST model registry omits `contract`, even though contracts are listed in `RECORD_ENTITIES`; it also omits several workflow entities that might appear in the UI (e.g. loan/contractorClaim), so supported shareable entities are inconsistent.
+- `DELETE /api/access/[id]` checks only `expenses:edit`, loads a grant by grant ID and deletes it. It does not prove the caller owns/manages the referenced record or is authorized to revoke this grant.
+- The route creates audit events after the grant mutation as separate operations; grant mutation and audit should be transactionally coupled.
+- `canManageRecord` treats any EDIT grant as sufficient to manage the record, including the ability to grant/revoke access. Target policy should distinguish content edit from access-administration authority; otherwise an editor may be able to delegate access without an explicit sharing permission.
+
+Required: grant list/create/revoke all resolve the parent under tenant and record scope; access administration requires a dedicated action permission; target user must be an active member of the same company; grant rows carry company and optional project scope; grant and audit are one transaction; access delegation is a distinct capability.
+
+### 72.2 Contractor documents: parent checks are present, but preserve and tighten them
+
+Contractor document GET/POST resolve the contractor through the contractor access scope before listing or creating documents. The detail helper resolves the contractor under scope, loads the document by ID and checks `document.contractorId === contractorId`. This is a positive parent-child pattern.
+
+However, detail PUT/DELETE subsequently update/delete by document ID alone after the prior check. Bind the mutation itself to both document ID and contractor ID (e.g. updateMany/deleteMany with both predicates, or transactionally recheck and mutate) to prevent time-of-check/time-of-use and future refactor regressions. Also apply company scoping and private attachment download authorization; storing a `fileUrl` does not establish access control.
+
+### 72.3 Asset logs: parent/reference validation and enrichment gaps
+
+- Asset-log create accepts an assetId but the inspected route writes the log without first resolving that asset under asset scope.
+- Asset-log update can change linked asset/operator fields; validate every supplied asset and employee/operator ID against tenant and project scope before writing.
+- PATCH approval/rejection updates the row after checking asset-log record scope; the action permission is currently `assets:edit`, which conflates ordinary asset editing with approval authority.
+- DELETE resolves the existing log under scope, but any dependent reversal or asset counter update must use the same transaction and tenant boundary.
+- `GET /api/asset-logs/stats` scopes the log aggregation, then fetches asset names using only the resulting asset IDs without company scope. IDs derived from the scoped rows reduce exposure, but tenant filter and relationship checks should still be applied to enrichment.
+
+### 72.4 Fuel transaction writes do not validate the full relationship tuple
+
+The fuel transaction create route validates stock quantity for source container, and validates basic TRANSFER shape (both container IDs, distinct). It does not visibly resolve all supplied references under caller scope or validate same-company/type compatibility for:
+- source and destination fuel containers;
+- assetId;
+- contractorId;
+- machineryId;
+- contractor ↔ machinery assignment/contract relationship;
+- expense walletId when a purchase expense is created and paid now.
+
+A billable issue creates a fuel settlement only when contractorId and machineryId are both supplied; an issue with contractor but no machinery creates a FuelUsage row without a settlement. That is a business behavior requiring explicit policy, not an authorization check. The route also derives average cost from matching purchases without an explicit company/container tenant predicate beyond fuelType and optional containerId.
+
+Fuel transaction PUT checks the transaction's existing record scope, but writes replacement asset/container/contractor/machinery IDs without validating each new reference. It updates the transaction and derived FuelUsage by IDs inside a transaction; it does not prove the new tuple is coherent or that a changed contractor/machine remains valid. A linked settlement is synchronized after the main transaction, so failure/retry semantics need dedicated atomicity/idempotency review. DELETE checks the source transaction scope and reverses settlement/deletes derived usage, but does not apply an explicit company-level relationship predicate to all affected children.
+
+Required: validate source/destination containers, asset, contractor, machine, project, wallet and expense in one company-scoped service before stock or financial side effects. Transfer must require same-company containers, compatible fuel type and capacity rules. Reassignment must reconcile old/new settlement and derived usage atomically or reject edits to posted/locked sources.
+
+### 72.5 Machinery supplies are a major service-level authorization gap
+
+The machinery-supply route family checks module permissions but does not pass actor access context or company/project scope into the service:
+
+- `GET /api/machinery-supplies` calls `listSupplies(filters)`; service builds a filter from caller-supplied machineryId/contractorId/status/date and runs count, list and groupBy without company/project/record scope.
+- `GET /api/machinery-supplies/[id]` calls `getSupply(id)`, which loads by ID alone and includes machinery, contractor, settlements and installations.
+- `POST /api/machinery-supplies` calls `issueMachinerySupply(input, userId)`; service resolves machinery, contractor, item and warehouse by raw IDs. It checks existence/status, ownership type, assignment and billing policy, but does not prove that all referenced entities belong to the actor's company/project or that the selected warehouse/item are accessible.
+- `POST /api/machinery-supplies/[id]/actions` calls reverse or installation service methods with supply ID and user ID only. Those services load the supply by ID and perform stock reversal, settlement changes, claim deduction deletion/recalculation or installation creation without actor record/project scope.
+- `GET /api/machinery-supplies/settlements` calls `listPendingSettlements(contractorId?)`; service returns pending settlements globally, optionally filtered by an arbitrary contractor ID. This can disclose contractor supply/fuel charges and claim-deduction candidates across projects/companies.
+- `GET /api/machinery-supplies/installations` and consumption report use machineryId/date filters but service aggregation/enrichment has no actor scope. Settlement fuel-machine name enrichment also queries machine IDs without company scope.
+
+These are not just missing route checks: the service signatures themselves have no authorization context, making it easy for another caller to bypass any route-level check.
+
+Required: service methods must accept a validated actor/company/project authorization context and use it for every lookup, list, aggregate, enrichment, reverse and installation mutation. Apply scope before count/groupBy; bind every supply child to its parent; verify company/project consistency among item, warehouse, stock balance, movement, machinery, contractor, contract and settlement. A module permission alone is not record authorization.
+
+### 72.6 Existing test coverage checked
+
+- `tests/lib/access-control.test.ts` covers access helper semantics but not endpoint grant enumeration/revocation against foreign records or company membership.
+- `tests/services/machinery-supply.test.ts` covers inventory/settlement business rules, but does not establish caller-level company/project/record authorization for list, detail, issue, reverse or installation.
+- No dedicated asset-log scope suite, fuel transaction reference-scope suite or contractor-document cross-company suite was found in the inspected test inventory.
+- Existing contractor document handlers provide a useful parent-child validation pattern to reuse, but tests must cover mismatched document IDs and company isolation.
+
+### 72.7 Required security regressions
+
+1. Non-owner cannot list or revoke grants for a foreign record; EDIT content grant alone cannot delegate unless explicit share permission exists.
+2. Grant recipient must be an active same-company member; no cross-company grant.
+3. Contractor document mutation binds child and parent in the actual DB mutation.
+4. Asset log create/update rejects out-of-scope asset/operator IDs and approval uses a distinct permission.
+5. Fuel purchase/transfer/issue rejects inaccessible or cross-company references before stock, expense, wallet or settlement side effects.
+6. Fuel transaction edit cannot reassign to another company's container/contractor/machine or leave orphaned/mismatched settlement/usage rows.
+7. Machinery supply list/detail/aggregate/settlements/installations/consumption all exclude other companies/projects and return matching totals/counts.
+8. Machinery supply issue/reverse/install require parent/child manage scope and validate all related records; denied actions do not mutate stock, journals, claims, settlements, installation history or audit events.
+
+**A5 status:** record grant administration, contractor documents, asset logs, fuel transaction relationships and machinery supply service scope have now been source-mapped. The remaining work is project/company/settings scope review and a final route-method coverage ledger. No application code or tests were changed/run.
