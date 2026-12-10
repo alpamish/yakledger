@@ -2764,3 +2764,20 @@ This matrix distinguishes direct API-handler/route coverage from lower-level acc
 The unsafe fallbacks have been removed, all 61 Rust files were scanned, the Rust CI workflow now triggers for `phase2a/**`, and CI was observed starting on commit `888d6c940d7ecd0363eea345bcc5cd246aa36391`. At the time of this audit update, workspace metadata validation, `cargo check --workspace --locked`, native PostgreSQL installation and disposable database creation had completed successfully; SQLx migration application was still running.
 
 **A2 is implementation-complete but not yet verification-closed.** Do not mark it complete until the same CI run reports successful migration application, `cargo test --workspace --locked` with required test URL mode, and the backup/restore drill. Any failure must be investigated and fixed before A8 approval.
+
+
+## 79. CI compile feedback and remediation retry (A2)
+
+The first phase2a Rust validation run (`48623399697`, commit `888d6c940d7ecd0363eea345bcc5cd246aa36391`) completed workspace metadata validation, `cargo check --workspace --locked`, native PostgreSQL installation, disposable database creation and SQLx migrations. It then failed while compiling tests because one payroll route test still used the removed local variable `url` when constructing its `Config`.
+
+The failure was isolated to `backend/crates/api/src/routes/payroll.rs` in the employee-loan route fixture. The correction now reads `YL_TEST_DATABASE_URL` explicitly for that test's `Config.database_url`, after the test-only pool helper has already required/validated the same setting. Four now-unused local `sqlx::PgPool` imports were also removed.
+
+A second Rust validation run (`48624200306`, commit `fca10afeb17f8b2c466ab8502995a5af8774f713`) has:
+- passed workspace metadata validation;
+- passed `cargo check --workspace --locked`;
+- installed native PostgreSQL;
+- created the disposable `yakledger_test` database;
+- applied SQLx migrations successfully;
+- progressed to `cargo test --workspace --locked`.
+
+At the time this section was written, the full workspace test step was still running. The backup/restore drill had not yet started. Therefore A2 remains implementation-complete but verification-open until this second run finishes successfully. If it fails, inspect the job log, fix the actual failure and rerun before closure.
