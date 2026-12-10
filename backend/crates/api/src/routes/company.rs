@@ -845,4 +845,24 @@ mod tests {
         payload.expected_version = 0;
         assert!(matches!(validate_company_update(&payload), Err(AppError::Validation(_))));
     }
+    #[test]
+    fn domain_settings_reject_unknown_fields_invalid_types_and_ranges() {
+        assert!(validate_setting_domain("finance", &serde_json::json!({"baseCurrency":"AFN","fiscalYearStartMonth":1,"roundingMode":"HALF_UP"})).is_ok());
+        assert!(validate_setting_domain("inventory", &serde_json::json!({"allowNegativeStock":false,"valuationMethod":"FIFO"})).is_ok());
+        for (domain, payload) in [
+            ("finance", serde_json::json!({"fiscalYearStartMonth":13})),
+            ("finance", serde_json::json!({"fiscalYearStartMonth":"1"})),
+            ("inventory", serde_json::json!({"allowNegativeStock":"false"})),
+            ("projects", serde_json::json!({"budgetControlDefault":"ALLOW"})),
+            ("hr", serde_json::json!({"workingDaysPerMonth":0})),
+            ("documents", serde_json::json!({"unexpectedOption":true})),
+            ("integrations", serde_json::json!({"apiToken":"not-allowed"})),
+            ("security", serde_json::json!({"approvalPolicy":"ANYONE"})),
+        ] {
+            assert!(matches!(validate_setting_domain(domain, &payload), Err(AppError::Validation(_))), "payload should be rejected: {payload}");
+        }
+        assert!(matches!(validate_setting_domain("finance", &serde_json::json!([])), Err(AppError::Validation(_))));
+        assert!(matches!(validate_setting_domain("finance", &serde_json::json!({})), Err(AppError::Validation(_))));
+    }
+
 }
