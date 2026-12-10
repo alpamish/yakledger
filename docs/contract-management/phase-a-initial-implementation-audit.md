@@ -3056,3 +3056,64 @@ Legacy statement route checks `reports:view`, scopes the contractor, then calls 
 The reviewed contractor compliance, bank, document, lifecycle and report routes now have target dispositions. Their core business purpose should be retained, while service-level scope, privacy, temporal evidence and report reconciliation need a stronger target design.
 
 **A3 remains open.** Remaining substantial route families include inventory item/category/unit/warehouse/stock/adjustment/valuation, asset create/update/disposal/maintenance/logs, machinery financial reports and dashboard summaries, plus the frontend consumers and legacy tests. The next pass should close those domain crosswalks before final A3 reconciliation.
+
+
+## 85. A3 inventory, stock posting and asset lifecycle crosswalk
+
+### 85.1 Inventory master data
+
+Reviewed item and warehouse routes provide:
+- Item catalogue with code/name/part number/brand, category hierarchy, base unit, nature/use-area and active status.
+- Warehouse catalogue with active/inactive filtering and creation.
+- Category and unit CRUD routes are present in the route tree and require their own child/master-data validation.
+- Item/warehouse list and create routes reviewed here use broad inventory permissions but do not visibly apply company/project access scope. The service APIs accept user ID but not a scoped actor context.
+
+**Disposition:** preserve item identity, category hierarchy, units/precision, use-area and warehouse metadata. In the target, define company-wide vs project-controlled stock locations, and validate item/category/UOM/warehouse references within the same tenant. Master catalogue visibility must not imply permission to receive, issue, adjust or transfer stock.
+
+### 85.2 Stock movement posting
+
+Legacy single posting endpoint dispatches RECEIPT, ISSUE, RETURN, CONSUMPTION and TRANSFER to dedicated stock-transaction service methods with distinct permissions:
+- `inventory:receive` for receipt/return;
+- `inventory:issue` for issue/consumption;
+- `inventory:transfer` for transfer.
+
+The service layer already has valuable accounting/inventory invariants documented and partially reviewed earlier: atomic stock movement, moving-average cost, negative-stock prevention, source linkage, idempotency support and reversal records. These should be retained as domain rules rather than reimplemented independently in route handlers.
+
+Gaps:
+- The endpoint and GET ledger route shown do not pass an explicit company/project/warehouse access scope into the stock service/list query.
+- Item and warehouse IDs must be validated as a same-company tuple, and project restrictions must apply to both source and destination.
+- Posting permission and approval/workflow authority need to be distinct where adjustments or controlled issues require approval.
+- The GET transaction list filters by IDs but does not visibly apply record/aggregate access scope.
+- Idempotency must be required or generated consistently for externally retried posting requests; unique-key support alone is not proof every caller supplies a key.
+
+**Disposition:** preserve the one posting engine and movement types, but make actor/company/project/warehouse scope mandatory service inputs. Add tenant-safe composite FKs, row locks, replay protection, negative-stock and concurrent transfer tests, plus reversal and GL reconciliation tests.
+
+### 85.3 Stock adjustments
+
+Legacy adjustment POST creates a DRAFT adjustment request; GET lists adjustment transactions and can filter to pending drafts. This establishes a request/approval distinction, but the reviewed GET handler uses an unscoped stock-transaction query and the service call accepts only payload and user ID.
+
+**Disposition:** preserve draft request and separately authorized posting/approval. Add an explicit approval action with separation of duties, same-company/project warehouse scope, reason/evidence requirements, immutable posted adjustment and compensating reversal. Ensure pending queue, counts and approval actions use the same scope. Add tests for cross-warehouse, cross-company, unauthorized approval, duplicate/replay and adjustment valuation.
+
+### 85.4 Inventory valuation
+
+Legacy valuation route delegates to a service with warehouse/category/use-area/date filters and documents integer minor-unit output. The route itself does not pass authenticated actor/scope context.
+
+**Disposition:** preserve cost-based valuation and minor-unit outputs. Replace implicit/global aggregation with a scoped inventory valuation service; reconcile on-hand quantity × moving-average cost to stock movement value and inventory GL control. Clarify whether recoverable contractor issues remain in stock valuation or move to a distinct receivable/clearing balance. Test filter consistency, historical cutoffs, reversals and reconciliation.
+
+### 85.5 Asset lifecycle
+
+Legacy asset catalogue supports asset categories, purchase/current value, quantity, serial/plate, employee assignment, status, fuel-container metadata, maintenance/log/fuel relationships and optional purchase-expense creation.
+- Create couples asset creation, audit and optional purchase expense inside a transaction.
+- Detail/list routes scope the asset, but update accepts `assignedToId` without scoped employee resolution.
+- Update mutation and audit are separate operations.
+- DELETE physically deletes an asset after a scoped lookup; it does not enforce a lifecycle/disposal policy or preserve a disposal event.
+- Dashboard aggregates assets, maintenance and fuel using separate access scopes; the calculations are useful but require cross-domain company/project reconciliation.
+- Asset upload helper writes to a shared public path rather than a parent-linked private attachment record.
+
+**Disposition:** preserve asset register, purchase capitalization/expense policy, assignment, maintenance, logs and fuel linkage. Replace physical deletion with archive/dispose/sell/loss lifecycle events, preserving original cost, accumulated depreciation, proceeds, gain/loss and linked journals. Resolve assigned employee under the same company; enforce assignment history and audit atomicity. Treat fuel-container assets as a specialized stock-location/containment relationship, not a generic asset flag alone. Add lifecycle, depreciation, assignment, disposal, upload and report reconciliation tests.
+
+### 85.6 A3 status
+
+This pass documents the inventory master, stock posting, adjustment, valuation and asset lifecycle families. It confirms reusable stock-domain logic but also identifies that the legacy route layer is not a reliable multi-tenant authorization boundary by itself.
+
+**A3 remains open.** Remaining work is to inspect category/unit/warehouse/item child routes, inventory reversals and detail actions, asset maintenance/depreciation/report endpoints, machinery financial summaries and the frontend consumers/tests. A3 must then reconcile all route families into a single preserved/replaced/deferred/unsupported matrix and identify which legacy features are intentionally not part of the initial simple product.
