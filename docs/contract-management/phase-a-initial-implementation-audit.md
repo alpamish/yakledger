@@ -1946,3 +1946,25 @@ Every scenario should assert:
 - reversal journals net to zero and subledger states return to the expected position.
 
 **A6 status:** main posting paths have now been source-mapped. The complete COA policy, missing reconciliation families, test implementation and isolated execution remain open. No financial posting code or database data was changed in this audit checkpoint.
+
+
+## 64. Phase A checkpoint update — 2026-12-10 (A6 source review)
+
+| Checkpoint | Updated status | Remaining exit criteria |
+|---|---|---|
+| A1 — Repository/PR baseline | Complete and reverified | Keep PR #1 open/draft/unmerged |
+| A2 — Rust schema/routes/permissions/tests | Source inventory and test coverage map established | Remediate test-only DB URL fallbacks; execute required suites against disposable PostgreSQL; close route-to-test coverage |
+| A3 — Legacy models/API/services/tests | Main contractor, contract, machinery, fuel, inventory, asset, maintenance, report, bulk and upload families reviewed | Finish remaining nested endpoint and behavior crosswalk |
+| A4 — Frontend client/API mapping | Main service clients and resource method families mapped | Complete per-method DTO, permission, behavioral and test parity for migration slices |
+| A5 — Tenant/project/record authorization | RecordAccess/content permission bypass and generic approval scope findings documented | Finish complete route/child/aggregate matrix and define target company/project/record policy and tenant-safe relational constraints |
+| A6 — Posting/accounting/reconciliation | Rust inventory, procurement, claim, payment, advance, retention, wallet and reversal paths source-mapped; missing reconciliation families and supply accounting policy decisions documented | Approve COA treatment policy; implement inventory/GRIR/contractor-receivable/supply-settlement reconciliation; add and execute cross-domain tests on isolated PostgreSQL |
+| A7 — Requirements crosswalk | Preliminary 19 confirmed requirements mapped to target phases | Finalize against closed A2–A6 evidence |
+| A8 — Final review / Phase B approval | Pending | All A2–A7 exit criteria and final architecture review |
+
+### A6 decisions intentionally not assumed
+
+No final choice has been made for general-material sales revenue, COGS, contractor recoverable-supply control account, tax treatment or returnable-asset custody accounting. The collision in the current default mapping of contractor receivable and contractor advance roles must be resolved as part of that policy. No posting code should be written on the assumption that billable-fuel income is the correct account for all contractor supplies.
+
+### Current change boundary
+
+Latest audit checkpoint: `10877ece78255d954d95cbc35c90de46cea1952c`. The branch comparison against PR #1's original base reports 39 commits ahead, 0 behind, and exactly one changed file: this audit document (1,948 additions, 0 deletions). PR #1 remains open, draft and unmerged. No application code, migrations, database data, tests or builds were changed/run in this A6 documentation checkpoint.
