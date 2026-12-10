@@ -46,7 +46,7 @@ This matrix records the current Rust API policy and the regression coverage in `
 ## Current verification and limits
 
 - The existing PostgreSQL route-level tests cover company boundaries, project list/detail, project-linked expenses/journals, contracts/claims, membership CRUD, permission override least privilege, and non-mutation after denied claim transitions.
-- The added policy-matrix test verifies that a user who has the module view permission but only one-project scope is still denied from the asset, inventory, warehouse, supplier, employee, payment, and contractor company-wide catalogue endpoints.
+- The added policy-matrix test verifies both sides of the policy: a user who has the module view permission but only one-project scope is denied from asset, inventory, warehouse, supplier, employee, payment, and contractor company-wide catalogue endpoints; a company-wide actor with the same module permissions can successfully list each catalogue.
 - The HTTP settings test exercises cookie authentication and tenant isolation through the actual Axum router.
 - Browser acceptance previously verified project permission boundaries, tenant isolation, project membership assignment/removal, and fresh-session revocation.
 
