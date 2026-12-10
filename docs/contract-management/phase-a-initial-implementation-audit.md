@@ -2049,3 +2049,67 @@ This is an explicit legacy global-wallet policy, not proof of tenant-safe wallet
 11. Verify the employee upload helper independently for record authorization, opaque filenames, MIME/content validation, size limits and path containment.
 
 **A5 status:** employee child-resource and payroll authorization gaps are now source-mapped. The remaining work is to inspect the rest of the 203-route API surface (including expenses, attendance, loans, project cost and shared document/upload endpoints), consolidate the complete company/project/record matrix, and turn the findings into the target authorization specification and regression suite.
+
+
+## 66. Expenses, attendance, loans and project-cost scope — A5 (source-verified)
+
+### 66.1 Attendance create and bulk parent scope
+
+The single attendance GET/list path applies attendance list scope, and PUT/DELETE by attendance ID first resolve the existing attendance row through `buildAccessScope(user, "attendance")`. However:
+
+- `POST /api/attendance` accepts `employeeId`, computes hours by loading the employee, and creates a new attendance row without first resolving that employee under the caller's employee manage scope. The existing-row upsert branch scopes the existing attendance row, but the new-row branch has no equivalent employee authorization check.
+- `POST /api/attendance/bulk` loads every referenced employee by raw ID (for schedule data) without applying employee scope. It applies attendance scope to existing attendance rows and correctly rejects overwriting an existing row outside that scope. For a new employee/day pair, however, it can proceed to create attendance without proving the employee is within the caller's employee scope.
+- The bulk endpoint's comment and current checks protect existing attendance rows, but do not close the parent employee authorization gap for new rows.
+- `POST /api/attendance` and bulk writes trigger payroll recalculation for approved rows. Unauthorized creation can therefore influence payroll figures for an employee outside the caller's employee/project assignment.
+
+Required: authorize each referenced employee under explicit employee manage scope before any create/upsert; ensure the scope is based on project/company assignment, not merely an attendance row that may not exist yet. Tests must include out-of-scope employee IDs for both single and bulk creation and assert no attendance or payroll side effect.
+
+### 66.2 Loan create, edit and repayment are ID-based
+
+- `GET /api/loans` applies `buildListScope(user, "loan")`.
+- `POST /api/loans` checks `cashAdvance:create`; `loanService.create` loads employee by ID only and creates/disburses a loan without receiving employee/project manage scope.
+- `PATCH /api/loans/[id]` checks `cashAdvance:edit`, then reads and updates a loan by ID only.
+- `POST /api/loans/[id]/repayment` checks `cashAdvance:create` and calls `loanService.recordRepayment({loanId,...}, user)`; the service loads the loan by ID only and records the repayment without verifying that its employee is within the actor's project/company scope.
+- The loan service does enforce important financial rules: positive principal/repayment, active and approved status for repayment, outstanding-balance ceiling, pending/approved disbursement behavior and payroll allocation. Those do not replace actor-to-employee authorization.
+
+Required: resolve loan and employee together under caller scope before create/edit/repayment; bind every operation to company and employee project assignments; pass a validated authorization context to the service. Test out-of-scope employee loan creation, edit and repayment, with no cash transaction, balance change or audit side effect.
+
+### 66.3 Expense references and mutations
+
+- Expense detail GET/PUT/DELETE first resolve the expense under `buildAccessScope(user, "expense")`. This is subject to the already documented view-grant and content-permission scope conflation.
+- PUT accepts changes to `paidById`, `paidToId`, `paidToContractorId`, `paidByContractorId` and `walletId`. The route checks that the expense itself is accessible, but the inspected handler does not resolve every newly supplied employee/contractor/wallet reference under the relevant access policy before updating it. Changing an expense's payee/payer/wallet must not allow attaching a foreign or out-of-scope party or wallet.
+- Bulk expense POST does perform reference checks for employees, contractors and wallets. However, its employee/contractor checks are conditional on `Object.keys(scope).length > 0`; when `buildAccessScope` returns unrestricted/empty because of content permissions, it skips the reference check. This is the previously documented content-permission bypass expressed in a concrete expense write path.
+- Bulk expense DELETE resolves selected expense rows through `buildAccessScope`, but that remains vulnerable to the same view-only/content-permission scope semantics. It reverses company-wallet deductions before deleting rows, so denied operations must be proven side-effect-free.
+- Expense upload creates an opaque timestamp/random filename in the shared uploads directory and does not accept a caller path. It checks declared MIME and size, but does not validate actual file signatures/content. It creates an unattached file; target should bind upload to an authorized draft/source document or use a short-lived upload token and content validation.
+
+Required: validate every changed foreign key in single and bulk expense writes; use independent read and manage predicates; company-scope wallet/employee/contractor references; test reference reassignment to an out-of-scope employee, contractor and wallet. Verify rejected edits do not alter wallet balances, approval state or audit history.
+
+### 66.4 Project-cost reports and aggregate scope
+
+- `GET /api/project-cost` and `GET /api/project-cost/summary` apply entity-specific access scopes to expenses, fuel transactions, timesheets, cash transactions, assets, employees, attendance, machinery and machinery rates.
+- This is stronger than unscoped aggregate loading, and the report code includes explicit machinery/rate scopes in the inspected paths.
+- Nevertheless, every scope is built using the same legacy `buildAccessScope` helper, so the previously documented `content:*` unrestricted-scope behavior can affect these reports. The helper also treats view grants as included IDs; this can widen read results for a view grant, which may be intended for read but must not be reused for mutation.
+- Project allocation labels and legacy project strings are not relational project FKs. Report filters and dimensions must not assume a text label proves company/project membership.
+- The reviewed project-cost tests verify accounting arithmetic and report tie-outs, but not project-scoped user visibility or cross-company aggregate exclusion.
+
+Required: define report read scope separately from record manage scope; aggregate only after tenant/project filtering; ensure every join/enrichment uses the same scoped ID set; add project-A vs project-B and company-A vs company-B aggregate tests, including count/total/detail parity and no metadata leakage.
+
+### 66.5 Existing test coverage checked
+
+- `tests/api/attendance-bulk.test.ts` covers date/status validation, upsert, duplicate employee/day handling and refusing to overwrite an existing inaccessible attendance row. It does not test creating a new attendance row for an out-of-scope employee.
+- `tests/api/attendance-update.test.ts` covers partial field updates and hour recomputation, not project/company record scope.
+- `tests/api/loans.test.ts` covers approval, balance rules, repayments and module permissions, not employee/project scope for create/edit/repay.
+- `tests/api/expenses-bulk.test.ts` covers inaccessible employee references and wallet balance, but does not cover the content-permission-expanded empty-scope case or contractor references with such permissions.
+- `tests/api/project-cost.test.ts` verifies calculations and cross-report arithmetic, but not scoped user/company aggregate isolation.
+- No test was found in the inspected set that asserts an expense PUT cannot reassign payer/payee/contractor/wallet to an inaccessible record.
+
+### 66.6 Required regression matrix additions
+
+1. Attendance create/upsert: out-of-scope employee rejected for single and bulk endpoints; no attendance row or payroll recalculation.
+2. Loan create/edit/repay: out-of-scope employee rejected; no disbursement, cash transaction, repayment, balance or audit side effect.
+3. Expense PUT: out-of-scope payer/payee/contractor/wallet references rejected; prior wallet deduction correctly reversed/reapplied only after authorized validation.
+4. Expense bulk: use actual transitive permission expansion to demonstrate that content:* does not bypass reference manage scope.
+5. Project-cost reports: user assigned only to Project A sees no Project B detail, totals, counts, contractor/employee names or machinery enrichment; same for separate companies.
+6. All report filters and aggregates must use identical tenant/project constraints, including pagination counts and export paths.
+
+**A5 status:** this pass mapped attendance creation, loans, expense reference reassignment and project-cost aggregate boundaries. Remaining route families still require inspection, especially cash transactions/advances, employee wallet, asset upload helpers, project APIs and generic upload/catch-all handlers. No source code or tests were changed/run.
