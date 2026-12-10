@@ -589,16 +589,16 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
   await signIn(page, users.alphaAdmin);
 
   const source = {
-    companyName: "آریا خان افغان شرکت",
-    companyLogo: "/uploads/logo-1784153353131.png",
+    company_name: "آریا خان افغان شرکت",
+    company_logo: "/uploads/logo-1784153353131.png",
     address: null,
     phone: null,
     email: null,
     website: null,
-    taxId: null,
-    allowSignup: false,
-    updatedAt: "2026-07-15T22:09:13.155Z",
-    lastSyncTimestamp: "2026-07-07T09:15:02.833Z",
+    tax_id: null,
+    allow_signup: false,
+    updated_at: "2026-07-15T22:09:13.155Z",
+    last_sync_timestamp: "2026-07-07T09:15:02.833Z",
   };
   const sourceKey = "prisma-appsettings:default:1784153353155";
   const companyResponse = await page.request.get("/api/bff/company");
@@ -662,14 +662,14 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
 
   const importedCompanyResponse = await page.request.get("/api/bff/company");
   const importedCompany = await importedCompanyResponse.json() as { name: string; tax_id: string | null };
-  expect(importedCompany.name).toBe(source.companyName);
+  expect(importedCompany.name).toBe(source.company_name);
   expect(importedCompany.tax_id).toBeNull();
 
   const importedSettingsResponse = await page.request.get("/api/bff/company/settings");
   const importedSettings = await importedSettingsResponse.json() as {
     settings: Record<string, unknown>;
   };
-  expect(importedSettings.settings.companyLogo).toBe(source.companyLogo);
+  expect(importedSettings.settings.companyLogo).toBe(source.company_logo);
   expect(importedSettings.settings.address).toBeNull();
   expect(importedSettings.settings.legacyCompatibility).toMatchObject({ allowSignup: false });
 
