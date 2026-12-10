@@ -153,3 +153,38 @@ This checkpoint does not:
 Phase A is complete only when A2–A7 are evidenced and the final crosswalk identifies exactly which legacy behaviors must be preserved, which Rust capabilities can be reused, which target gaps require implementation, and how every new relationship will enforce company/project ownership.
 
 Only then should the Business Partner/Contractor foundation be designed for incremental implementation.
+
+
+## 11. Active frontend API routing — A4 findings
+
+The current frontend uses a strangler-style transition between legacy Next.js/Prisma routes and the Rust API.
+
+Verified findings:
+
+- `src/app/api/contracts/route.ts` reads and writes `db.contractorContract` through Prisma.
+- `src/app/api/contractors/route.ts` reads and writes `db.contractor` through Prisma.
+- `src/app/api/machinery-supplies/route.ts` is a legacy Next.js API route.
+- `src/app/api/fuel-transactions/route.ts` reads and writes `db.fuelTransaction` through Prisma.
+- `src/services/contract-api.ts` calls `/api/contracts`, so the current contract tab remains on the legacy Next.js API.
+- `src/services/contractor-api.ts` calls `/api/contractors`, `/api/machinery` and `/api/fuel-usage` through the legacy API base.
+- `src/services/asset-api.ts` calls `/api/fuel-transactions` and `/api/fuel-containers`.
+- `src/services/inventory-api.ts` calls `/api/machinery-supplies`.
+- `src/app/api/bff/[...path]/route.ts` smart-routes BFF requests to Rust when their path matches a Rust-known prefix; otherwise it forwards to the legacy Next.js API.
+- `src/lib/bff-routing.ts` includes Rust prefixes for `/contractors`, `/contracts`, `/inventory`, `/assets` and `/machinery`, among others. It does not list explicit prefixes for `/machinery-supplies`, `/fuel-transactions`, `/fuel-usage` or `/fuel-containers`.
+- The BFF comments describe legacy fallback as intentional during migration. Merely having a Rust prefix in the BFF does not mean the existing `/api/*` service client has migrated to Rust.
+
+**Conclusion:** Contractor/contract, machinery, fuel and supply workflows are currently split across two execution paths. The inspected Next.js feature APIs remain Prisma-backed; Rust has parallel contractor/contract/inventory foundations but not parity for the legacy machinery/fuel/supply domain. Phase B+ must not simply change service URLs or remove Prisma routes. Each workflow needs an explicit Rust endpoint, DTO/validation contract, authorization mapping, integration tests and browser migration before cutover.
+
+## 12. Revised Phase A checkpoint status
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset schema and route surface | Initial inspection complete; detailed authorization review pending |
+| A3 | Inspect legacy Prisma models and Next.js contractor/contract/machinery/fuel/supply workflows | Initial inspection complete; deeper service/test mapping pending |
+| A4 | Map active frontend API paths to Prisma or Rust backend | Initial route-path mapping complete |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Pending |
+| A7 | Produce final requirements crosswalk and migration recommendation | Pending |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
