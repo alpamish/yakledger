@@ -164,50 +164,6 @@ jobs:
           PG_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
         run: bunx prisma generate --schema=prisma/schema.pg.prisma
 
-      - name: Seed the screenshot-derived legacy Prisma AppSettings row
-        working-directory: .
-        env:
-          PG_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
-          PG_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
-        run: |
-          bun -e '
-            import { PrismaClient } from "./node_modules/.prisma/pg-client/index.js";
-            const prisma = new PrismaClient();
-            try {
-              await prisma.appSettings.upsert({
-                where: { id: "default" },
-                update: {
-                  companyName: "آریا خان افغان شرکت",
-                  companyLogo: "/uploads/logo-1784153353131.png",
-                  address: null,
-                  phone: null,
-                  email: null,
-                  website: null,
-                  taxId: null,
-                  allowSignup: false,
-                  lastSyncTimestamp: new Date(1783415702833),
-                  updatedAt: new Date(1784153353155),
-                },
-                create: {
-                  id: "default",
-                  companyName: "آریا خان افغان شرکت",
-                  companyLogo: "/uploads/logo-1784153353131.png",
-                  address: null,
-                  phone: null,
-                  email: null,
-                  website: null,
-                  taxId: null,
-                  allowSignup: false,
-                  lastSyncTimestamp: new Date(1783415702833),
-                  updatedAt: new Date(1784153353155),
-                },
-              });
-              console.log("Seeded one isolated legacy AppSettings row.");
-            } finally {
-              await prisma.$disconnect();
-            }
-          '
-
       - name: Start Rust API against disposable PostgreSQL
         env:
           YL_ENV: development
