@@ -1800,3 +1800,149 @@ A resource family is not ready for migration until every write method has behavi
 5. These findings require a centralized authorization model and route-level regression tests before the legacy behavior is migrated or reused.
 
 **Change boundary:** this branch still changes only `docs/contract-management/phase-a-initial-implementation-audit.md`. No application source, schema, migrations or database data have been changed. No tests, builds or browser acceptance were executed.
+
+
+## 62. Rust financial posting crosswalk — source-verified A6
+
+### 62.1 Inventory and procurement posting
+
+**Stock issue** (`backend/crates/api/src/routes/inventory.rs::issue_stock`):
+- Requires `inventory:issue` and company-wide project scope.
+- Locks item, checks active status, locks/reads stock balance and refuses issue above on-hand.
+- Values issue at moving-average cost; zero-value issues are rejected.
+- Resolves item inventory role to MATERIALS or FUEL.
+- Debits an explicitly selected expense account when supplied; otherwise debits ConstructionCostMaterials or ConstructionCostFuel.
+- Credits InventoryMaterials or InventoryFuel.
+- Posts the journal and inserts the negative stock_move in one SQL transaction; both carry project/cost-center dimensions and journal linkage.
+- Idempotency key is unique per company in stock_move; a replay returns the existing movement.
+- This is a company-cost issue. It does not identify a contractor receivable, a sale, a claim deduction settlement or custody assignment.
+
+**Goods receipt** (`procurement.rs`):
+- Debits inventory by item role and credits GR/IR clearing.
+- Persists goods-receipt lines and stock receipt movements in the same transaction.
+- PO-linked supplier invoice posting debits GR/IR and credits supplier AP.
+- Non-PO supplier invoice posting debits configured expense accounts and credits supplier AP.
+- Reversal handlers post compensating journals and corresponding reversed stock movements/statuses.
+- The lifecycle is a useful purchase/receipt foundation, but GR/IR clearing currently has no corresponding line in the full subledger reconciliation report.
+
+### 62.2 Contractor claim posting
+
+**Claim posting** (`claims.rs::post_claim`) is transactionally strong in several important respects:
+- Claim row is locked; company and project dimensions are checked; claim must be in FINANCE_REVIEW.
+- Contractor must be active and compliance blockers are checked.
+- Persisted claim lines/deductions and their project/cost-center dimensions are revalidated inside the posting transaction.
+- Gross is the checked sum of positive claim lines; retention cannot exceed gross.
+- Advance recovery is calculated from the contract percentage, FIFO against open advances for the same contractor and project, with rows locked.
+- Journal debits the configured expense account on each gross line and credits contractor AP for gross.
+- Retention debits contractor AP and credits retention payable.
+- Advance recovery debits contractor AP and credits contractor advance.
+- Deductions debit contractor AP and credit the account selected on each deduction line.
+- Journal lines carry project/cost-center and contractor party attribution.
+- The journal, advance recovery rows, advance balance changes and claim POSTED status are committed together.
+- A mismatch in advance recovery aborts the transaction.
+
+**Important limitation:** a claim deduction is currently a generic account-coded AP reduction. There is no first-class link from a stock issue/supply settlement to the deduction line, no settlement status/remaining balance in the Rust claim model, and no automatic proof that the credit account is the contractor receivable that was originally recognized. A user-selected deduction account alone is not an auditable supply-settlement lifecycle.
+
+### 62.3 Contractor payment posting and reversal
+
+**Payment creation/posting** (`payments.rs`):
+- Checks the payment action permission and company-wide project-scope policy.
+- Resolves cash/bank or wallet funding; custodial wallet funding checks available balance.
+- Validates allocation target belongs to the same company and is in POSTED status; claim and invoice allocations lock the target and check outstanding amount.
+- For claim allocations, debits contractor AP and records contractor party; for supplier invoices, debits supplier AP and records supplier party.
+- Credits the selected funding account; journal and payment/allocation/wallet mirror are created in one transaction.
+- Wallet subledger signs differ intentionally: PERSONAL is a liability, CUSTODIAL is an asset.
+- Reversal posts an equal-and-opposite journal, mirrors wallet reversal, decreases claim/invoice paid amounts, and marks the payment REVERSED in the same transaction.
+
+This gives a useful claim/payable settlement path. However, the acceptance suite still needs a single end-to-end assertion that claim gross, retention, advance recovery, deductions, net payable, payment allocations, wallet/cash, GL party balances and all reversals reconcile after partial and multiple payments.
+
+### 62.4 Account-role and chart mapping issue to resolve before supply accounting
+
+The current seeded chart includes:
+- 1110 — Contractor advances;
+- 1100 — Accounts receivable;
+- 4010 — Billable fuel income;
+- 5002 — Construction cost — materials;
+- 5005 — Construction cost — fuel;
+- 1200 / 1210 — Inventory materials / fuel.
+
+In `accounting::accounts::seed_role_defaults`, both `contractor_receivable_account_id` and `contractor_advance_account_id` are seeded to account 1110. The roles have separate default columns, but the default mapping points both at the same GL account. This may be acceptable for the current limited advance use, but it is not sufficient to independently reconcile contractor receivables from direct sales/recoverable supplies and contractor advances.
+
+Before implementing Phase F/G supply accounting, decide whether contractor receivables and contractor advances are separate control accounts (recommended for independent reconciliation) or intentionally one combined control account with a unified subledger. Do not post recoverable supplies to this account until the corresponding subledger and reconciliation are defined.
+
+The existing `BILLABLE_FUEL_INCOME` role is fuel-specific. Do not reuse it for oils, filters, spare parts or general materials without an explicit accounting policy and chart-of-accounts decision. The current role set has no dedicated general-materials sales/revenue or COGS role, nor a dedicated recoverable-supply clearing role.
+
+### 62.5 Required target supply accounting treatments
+
+These treatments must remain distinct and must each have a documented journal, subledger event, permission, idempotency rule and reversal path:
+
+| Treatment | At issue/dispatch | Later settlement | Required control |
+|---|---|---|---|
+| Free company issue | Dr project/material/fuel cost; Cr inventory | No contractor deduction | Free issue reason and approval; no receivable |
+| Direct cash sale | Dr cash/bank; Cr sales revenue; separately Dr COGS / Cr inventory | Already settled | Sale document, price/tax policy and stock linkage |
+| Credit sale | Dr contractor receivable; Cr sales revenue; separately Dr COGS / Cr inventory | Receipt debits cash/bank, credits receivable | Customer invoice/receivable subledger and allocation |
+| Recoverable issue, later work deduction | Dr contractor recoverable-supply receivable (or approved clearing asset); Cr inventory, with cost/sale basis policy explicit | Dr contractor AP; Cr contractor receivable on approved claim setoff | Source issue -> settlement -> claim deduction immutable linkage |
+| Returnable asset / custody | No expense or contractor debt merely on handover; asset remains on balance sheet/custody register | Return closes custody; approved loss/damage may create charge | Serialized asset custody, handover, return and condition history |
+| Fuel to company-owned machinery | Dr project fuel cost; Cr fuel inventory | No contractor receivable | Company ownership and project/machine attribution |
+| Fuel to contractor-owned/assigned machinery | Determined by free, sale or recoverable treatment above | According to selected settlement | Ownership, assignment effective dates, quantity, valuation and reversal |
+
+No final account codes are prescribed here for sales, COGS, tax, recoverable supplies or custody: these require an approved accounting policy. In particular, do not treat recoverable issues as income merely because a contractor will eventually bear the cost.
+
+## 63. Subledger reconciliation coverage and financial acceptance gaps — A6
+
+### 63.1 Current Rust full-reconciliation coverage
+
+`backend/crates/accounting/src/reconciliation.rs::full_reconciliation` currently reports:
+- supplier payable vs posted supplier invoices;
+- contractor payable vs posted claims net of paid amounts;
+- retention payable vs unreleased retention on posted claims;
+- salary payable;
+- employee loans;
+- contractor advances;
+- employee advances;
+- individual wallet balances vs each wallet's GL account.
+
+The report does **not** currently include:
+1. Inventory materials and fuel stock_move value totals vs their inventory GL control accounts.
+2. GR/IR clearing vs receipts and supplier invoices not yet matched/cleared.
+3. Contractor receivable vs an issue/sale/recoverable-supply subledger.
+4. Contractor supply settlement balances vs claim deductions and contractor AP.
+5. Payment allocation totals vs payment, claim and supplier-invoice paid amounts as a separate integrity check.
+6. Machinery/fuel issue cost and billable/recoverable amounts vs their source movement and financial documents.
+
+The stock and procurement handlers do link journals to movements, but those transaction-level links are not a substitute for a report that independently compares subledger totals with GL control balances.
+
+### 63.2 Existing reconciliation tests and their limits
+
+- `backend/crates/accounting/tests/integration.rs::reconciliation_is_consistent_and_exports_csv` checks the current report after a cash expense and employee loan; it asserts all lines returned by the report reconcile. It does not create stock, GR/IR, contractor supply or contractor receivable activity.
+- The same integration file tests balanced posting, unbalanced-journal rejection, source-document exactly-once, reversal net-to-zero, dashboard statement totals, budget STOP, and employee-loan issue/repayment/reversal reconciliation.
+- `backend/crates/accounting/src/reconciliation.rs` has an arithmetic overflow unit test, not a database-backed test of every subledger family.
+- Rust API route files inspected for claims, inventory, procurement and payments contain no embedded route unit tests. API integration tests include claim-retention integrity and project-scope coverage, but no complete stock-to-claim-to-payment reconciliation suite.
+- Legacy frontend/service tests cover inventory billing, stock arithmetic, free vs billable supply and some settlement behavior. Those tests are Prisma/legacy behavior, not proof of Rust parity.
+
+### 63.3 Required cross-domain acceptance scenarios
+
+Before Phase A can close A6, specify and then implement/run isolated-database tests for:
+
+1. Receipt -> stock value -> inventory GL -> GR/IR -> supplier invoice -> supplier AP -> partial payment -> payment reversal.
+2. Stock issue -> project cost -> stock ledger -> inventory GL; verify both MATERIALS and FUEL roles and explicit expense-account override.
+3. Contractor advance -> claim FIFO recovery -> contractor advance subledger -> contractor AP -> claim reversal; include concurrent claims sharing an advance.
+4. Claim with gross lines, retention, advance recovery and multiple deductions -> posted AP -> multiple partial payments -> payment reversal -> claim reversal.
+5. Free company issue -> stock and project cost only; prove no contractor receivable or claim deduction appears.
+6. Recoverable issue -> contractor receivable/settlement -> draft claim deduction -> claim posting -> contractor AP setoff -> partial payment -> reversal of each allowed stage.
+7. Direct cash sale and credit sale with separate revenue, COGS, inventory, receivable/cash and settlement reconciliation.
+8. Returnable asset handover/return and damage/loss charge; prove handover alone does not create an expense or contractor payable deduction.
+9. Idempotent replay and concurrent duplicate submission for every source document; exactly one stock movement, settlement, journal and claim deduction.
+10. Reversal at each allowed lifecycle state; ensure no source document, stock, settlement, claim, wallet or payment balance is silently deleted or double-reversed.
+
+Every scenario should assert:
+- source document quantities and immutable cost/price snapshots;
+- stock quantity/value by item and warehouse;
+- inventory GL balance by role;
+- journal debit equals credit;
+- project/cost-center and contractor/supplier party dimensions;
+- subledger balances equal their mapped GL control balances;
+- payment allocations equal paid/outstanding amounts;
+- reversal journals net to zero and subledger states return to the expected position.
+
+**A6 status:** main posting paths have now been source-mapped. The complete COA policy, missing reconciliation families, test implementation and isolated execution remain open. No financial posting code or database data was changed in this audit checkpoint.
