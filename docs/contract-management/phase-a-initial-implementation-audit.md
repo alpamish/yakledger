@@ -562,3 +562,68 @@ The legacy fuel route creates a billable settlement only when the transaction is
 | A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Main lifecycle comparison documented; full account mapping and reconciliation tests pending |
 | A7 | Produce requirements crosswalk and migration recommendation | Initial recommendations sharpened; final crosswalk awaits A2/A4/A5/A6 closure |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
+
+
+## 28. Rust API integration-test inventory — A2/A6 correction
+
+The complete directory listing for `backend/crates/api/tests` on this branch contains these integration-test files:
+
+- `ai_chat.rs`
+- `claim_retention_integrity.rs`
+- `company_settings.rs`
+- `company_settings_http.rs`
+- `legacy_identity_mapping.rs`
+- `project_scope.rs`
+- `session_expiry.rs`
+- `user_lifecycle.rs`
+- `user_permissions.rs`
+- `user_provisioning.rs`
+
+Relevant verified tests:
+
+1. `project_scope.rs::contractor_contracts_claims_and_claim_transitions_are_project_scoped`
+   - Builds two projects in one company, one contractor, one contract and claim per project.
+   - Verifies a project-scoped actor cannot list/get the company-wide contractor master.
+   - Verifies contract and claim lists are filtered to the actor's project.
+   - Verifies out-of-scope contract/claim detail and claim submit/verify/finance-review return not found and do not mutate the out-of-scope claim.
+   - Verifies an in-scope claim can be submitted.
+2. `project_scope.rs::project_scope_policy_matrix_blocks_company_wide_catalogues_and_operations`
+   - Verifies project-scoped actors are blocked from asset, inventory, warehouse, supplier, employee, payment and contractor master catalogues.
+   - Verifies company-wide actors with the same read permissions can access those catalogues.
+3. `claim_retention_integrity.rs::retention_releases_have_claim_scoped_idempotency_and_reversal_metadata`
+   - Verifies duplicate retention-release idempotency keys are rejected, separate partial release keys are accepted, and reversal metadata is present.
+4. `legacy_identity_mapping.rs::identity_mapping_is_explicit_company_scoped_audited_and_admin_only`
+   - Tests legacy **user** identity mapping, permission overrides, audit event creation, duplicate mapping rejection, admin-only behavior and cross-company isolation.
+   - It does not test contractor/supplier Business Partner identity matching or migration.
+
+These tests use `YL_TEST_DATABASE_URL`; unless `YL_TEST_DATABASE_REQUIRED=1` is set, the test helper skips when no test database URL is configured. This audit inspected the test code, not an execution result. No test pass is claimed here.
+
+### Current evidence gaps in test coverage
+
+The listed API integration suite has no dedicated test file for:
+- contractor advances and recovery/reversal lifecycle;
+- contract variations, rates, multi-party allocations or contract approval;
+- contractor machinery assignment, operational logs, custody, return and damage/loss;
+- contractor/subcontractor stock issue, return and settlement lifecycle;
+- fuel issue settlement including direct contractor issue without machinery;
+- supplier invoice/PO/receipt posting and reversal;
+- cross-domain stock/GL/contractor payable reconciliation for free issue, direct sale, recoverable issue and claim deduction.
+
+The absence above is limited to the listed API integration-test directory. Unit tests embedded in Rust source files and tests in other crates still need a full workspace-wide inventory before declaring the overall Rust test suite exhaustive.
+
+### Route inventory correction
+
+The complete `backend/crates/api/src/routes` directory contains 17 Rust route source files including `mod.rs`. It includes contractors, claims, inventory and procurement, but **no dedicated machinery route module**. This confirms that operational machinery APIs are not yet a standalone Rust route surface in this branch. Existing fixed-asset routes must not be treated as machinery operations.
+
+## 29. Phase A checkpoint status — test evidence correction
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset/procurement schema, routes and permissions | Core routes and integration tests inspected; embedded unit tests and remaining handler-level checks pending |
+| A3 | Inspect legacy Prisma identity and operational models | Core contractor/contract/machinery/fuel/supply crosswalk complete; legacy API/test matrix pending |
+| A4 | Map frontend service clients to actual Next.js/Rust handlers | Direct client/BFF distinction documented; exhaustive endpoint matrix pending |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Main identity and permission gaps documented; exhaustive nested-resource matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Main lifecycle and existing test coverage documented; full account mapping and cross-domain reconciliation tests pending |
+| A7 | Produce requirements crosswalk and migration recommendation | Initial recommendation; final crosswalk awaits A2/A4/A5/A6 closure |
+| A8 | Review Phase A deliverables and approve Phase B scope | Pending |
