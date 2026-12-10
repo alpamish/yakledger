@@ -96,10 +96,18 @@ describe("SettingsCenter", () => {
     });
     const currency = container.querySelector<HTMLInputElement>("#setting-baseCurrency");
     expect(currency?.value).toBe("AFN");
+    await act(async () => {
+      if (currency) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(currency, "USD");
+        currency.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
     const save = [...container.querySelectorAll("button")].find((button) =>
       button.textContent?.includes("Save settings"),
     );
     expect(save).toBeTruthy();
+    expect(save?.disabled).toBe(false);
     await act(async () => {
       save?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await Promise.resolve();
@@ -129,8 +137,9 @@ describe("SettingsCenter", () => {
         search.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
-    expect(container.textContent).toContain("HR & payroll");
-    expect(container.textContent).not.toContain("Finance & accounting");
+    const navigationButtons = [...container.querySelectorAll("button")].map((button) => button.textContent ?? "");
+    expect(navigationButtons.some((label) => label.includes("HR & payroll"))).toBe(true);
+    expect(navigationButtons.some((label) => label.includes("Finance & accounting"))).toBe(false);
   });
 
   it("enables discard after edits and restores the saved value", async () => {
