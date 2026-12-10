@@ -872,3 +872,43 @@ This closes the client-base/BFF routing question for the inspected service files
 ### A4 status correction
 
 A4 is now **service-client family mapping complete; individual method/handler parity matrix pending**. No client was modified and no route was switched.
+
+
+## 38. Fuel edit and settlement consistency review — A3/A6
+
+The fuel transaction and fuel usage detail handlers were inspected alongside machinery-charge.service.ts.
+
+### 38.1 Confirmed identity-drift risk on fuel edits
+
+- FuelTransaction PUT scopes the original transaction to the caller, but its update schema permits changing contractorId, machineryId, type, containerId and other source fields.
+- When a linked FuelUsage exists, the handler mirrors the updated contractorId/machineryId and other fields into FuelUsage.
+- The linked SupplySettlement is not updated with the new contractorId or machineryId. The handler re-syncs only amountMinor through syncFuelSettlement.
+- Billable eligibility and charge calculation are based on the original transaction's contractorId/machineryId and original type, not the effective post-update identity/type.
+- FuelUsage PUT likewise permits changing contractorId and machineryId. It updates the linked FuelTransaction, but settlement synchronization/create uses the existing FuelUsage contractorId/machineryId values captured before the edit.
+- Therefore an edit that changes the contractor or machinery can leave FuelTransaction, FuelUsage and SupplySettlement pointing at different identities. Changing an ISSUE to another type can also leave the existing settlement attached unless a separate guard prevents the transition; the inspected handler does not show that guard.
+
+This is a confirmed consistency weakness in the inspected update logic. No live database mutation or HTTP test was run.
+
+### 38.2 Direct-to-contractor fuel parity gap
+
+- FuelTransaction creation marks an issue billable only when type is ISSUE and both contractorId and machineryId are present.
+- FuelUsage creation requires both contractorId and machineryId.
+- createFuelSettlement requires both machineryId and contractorId.
+- This means the legacy fuel settlement path does not support a billable direct-to-contractor fuel issue without machinery, even though the machinery-supply path now supports direct-to-contractor stock supplies.
+- This does not satisfy the requested business case where fuel can be supplied to a contractor without a machinery assignment. The target design must make machinery attribution optional while keeping contractor identity mandatory for contractor charges.
+
+### 38.3 Required remediation and acceptance coverage
+
+Before the fuel workflow is migrated or reused:
+
+1. Compute the effective post-edit transaction, usage and settlement identities together.
+2. Either forbid changes to contractor/machinery/type after a settlement exists, or update all three records atomically with explicit revalidation.
+3. Reject edits that would move a posted/applied settlement to a different contractor, project or contract; use a controlled reversal and replacement issue instead.
+4. Make settlement contractor and optional machinery derive from the authoritative source issue at creation and validate them again when applying to a claim.
+5. Support contractor-only fuel issues with nullable machineryId.
+6. Add tests for contractor reassignment, machinery reassignment, ISSUE-to-TRANSFER/PURCHASE conversion, settlement amount changes, applied/posted settlement locks, and direct contractor fuel issue.
+7. Reconcile source fuel transaction, usage mirror, settlement amount/identity and claim deduction after both forward edits and reversals.
+
+### 38.4 A6 status correction
+
+A6 now has concrete legacy settlement identity-drift and direct-fuel parity findings. The final chart-of-accounts crosswalk and end-to-end posting/reversal reconciliation evidence remain outstanding.
