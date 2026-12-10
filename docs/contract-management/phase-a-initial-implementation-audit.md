@@ -1511,3 +1511,102 @@ This preliminary crosswalk maps the confirmed Contractor & Contract Management r
 6. Machinery-supply service reads and writes do not receive caller scope, so route permission checks alone do not constrain record visibility or tenant boundaries.
 
 **No production/application implementation was changed.** The only file changed on this branch remains the Phase A audit document. No database was accessed for mutation and no tests/builds were run.
+
+
+## 55. RecordAccess mutation-scope impact matrix — A5 (source-verified)
+
+### 55.1 Exact helper semantics
+
+The current access-control implementation has three distinct problems that must not be collapsed into one:
+
+1. `buildAccessScope(user, entity)` includes records created by the caller OR every RecordAccess grant for that entity. It does not filter `accessType`.
+2. For the entities contractor, contract, machinery, employee and machineryRate, the helper returns an empty/unrestricted scope when the caller has the corresponding `content:*` permission. Those permissions are described as reference-list visibility, not edit authority.
+3. `canManageRecord` correctly accepts only owner/admin or a grant with `accessType === "edit"`, but the source search found it used by the generic POST /api/access grant endpoint, not as a guard in the ordinary record mutation handlers.
+
+Therefore, when a handler first checks a module action permission (for example contractors:edit) and then uses buildAccessScope to find the record before updating/deleting it, the record-scope predicate can be satisfied by:
+- an owner;
+- a view-only grant;
+- an edit grant; or
+- for content-mapped entities, a content-permission holder, even with no record grant.
+
+The last case is an important distinction: content:* is a read/reference-list permission and must never silently become record edit authority.
+
+### 55.2 Source-verified mutation surface
+
+The following handlers were inspected directly. The issue applies where the route uses buildAccessScope to select the parent/target before performing a mutation. A module-level action permission is still required; this is not a claim that every user can mutate every record.
+
+| Resource / route family | Mutation handlers using buildAccessScope as record gate | Notes |
+|---|---|---|
+| Contractors / [id] | PUT, DELETE | Requires contractors:edit or delete/archive action permission |
+| Contractor bank accounts | POST, PUT, DELETE; verify POST | Parent contractor scope is the gate |
+| Contractor contacts | POST, PUT, DELETE | Parent contractor scope is the gate |
+| Contractor documents | POST, PUT, DELETE | Parent contractor scope is the gate |
+| Contractor lifecycle | POST | Parent contractor scope is the gate |
+| Contracts / [id] | PUT, DELETE | Contract record scope |
+| Contract rates | POST, PUT, DELETE | Parent contract scope |
+| Contract rate approval | POST | Parent contract scope |
+| Contract variations | POST, variation action POST | Parent contract scope |
+| Machinery / [id] | PUT, DELETE | Machinery record scope |
+| Machinery assignments | POST, PUT | Parent machinery scope |
+| Machinery daily logs | POST, PUT, DELETE | Parent machinery scope |
+| Machinery downtime | POST, PUT, DELETE | Parent machinery scope |
+| Machinery rates | POST, PUT, DELETE | Parent machinery/rate scope; rate-specific child checks also exist |
+| Assets / [id] | PUT, DELETE | Asset record scope |
+| Employees / [id] | PUT, DELETE | Employee record scope |
+| Employee leave, documents, salary history | POST/PATCH and related child mutations | Parent employee scope |
+| Expenses / [id] and bulk-delete | PUT, DELETE, bulk delete | Expense record scope |
+| Timesheets / [id] | PUT, DELETE | Timesheet record scope |
+| Attendance / [id] and upsert | PUT, DELETE, update-existing POST path | Attendance record scope |
+| Fuel usage / [id] | PUT, DELETE | Fuel usage record scope |
+| Fuel transactions / [id] | PUT, DELETE | Fuel transaction record scope |
+| Asset logs / [id] | PUT, PATCH, DELETE | Asset-log record scope |
+| Contractor claims | PUT, DELETE, lifecycle POST; deductions and supply-settlement POST/DELETE | Parent claim's contractor scope is used |
+| Contractor advances | PUT; write-off POST; list/create path | Parent contractor scope is used |
+| Contractor payments | allocation POST/DELETE and reversal POST | Parent contractor scope is used |
+| Cash transactions / [id] | PATCH, DELETE | Cash transaction record scope |
+
+Read-only uses of buildAccessScope/buildListScope/buildAggregateScope are not defects merely because they include view grants. For example, contractor/employee/machinery detail reads and report scopes legitimately need view visibility. The defect is using the same read predicate as a mutation authorization decision.
+
+Machinery-supply endpoints and several inventory/wallet/loan routes do not use these helpers; they have separate authorization and relationship issues documented elsewhere and must not be assumed fixed by the helper correction.
+
+### 55.3 Generic access grant management
+
+- POST /api/access calls canManageRecord before creating a grant; this is the correct intended authority model.
+- GET /api/access checks expenses:view but reads grants by arbitrary entity/entityId without resolving owner or edit-manager authority.
+- DELETE /api/access/[id] checks expenses:edit, loads grant by grant ID, and deletes it without checking whether the caller owns or can manage the referenced record.
+- The generic RecordAccess model has no polymorphic FK to the target record; every entity mapping must be resolved safely by a server-owned registry, with tenant/company scope where available.
+- The current create model map omits the "contract" entity even though contract appears in RECORD_ENTITIES and content-permission mapping. Contract access sharing therefore cannot use the generic create route as currently written.
+
+### 55.4 Required authorization design (do not patch piecemeal)
+
+Keep separate predicates and use them consistently:
+
+- **View scope:** admin, creator, explicit view/edit grant, or appropriate content/reference permission; approval visibility rules still apply.
+- **Edit/manage scope:** admin, creator/owner, or explicit edit grant. A content/reference permission must not widen this scope.
+- **Action permission:** the user must separately hold the relevant action permission (edit, delete, approve, reverse, verify, etc.).
+- **Tenant/project policy:** company/project membership and parent-child relationship constraints remain mandatory, including for admins where company boundaries are intended to be hard tenant boundaries.
+- **Approval action policy:** a view/edit grant is not automatically permission to approve, post, reverse, release retention or write off. These require dedicated action permissions and separation of duties.
+
+Suggested implementation shape: introduce an explicit `buildManageScope` or `findManageableRecord` helper and migrate every mutation route to it; retain read helpers for GET/list/report operations. Do not silently change buildAccessScope globally until every existing caller has been classified, because it is currently also used for legitimate read visibility.
+
+### 55.5 Regression test matrix
+
+Add route-level tests using real users, module permissions and RecordAccess rows:
+1. Owner + action permission can mutate.
+2. Edit grant + action permission can mutate.
+3. View-only grant + action permission can read but receives 404/403 on update/delete.
+4. No grant + action permission cannot mutate another user's record.
+5. Content permission + action permission cannot mutate another user's contractor, contract, machinery, employee or machinery-rate record.
+6. Content permission alone cannot perform a write.
+7. Edit grant without the required module action permission cannot mutate.
+8. View/edit grants cannot cross company/project boundaries.
+9. Child route mutations require edit authority on the correct parent and validate child belongs to that parent.
+10. Claim/payment/retention/reversal actions require dedicated workflow permissions even for record editors.
+11. GET access grants is limited to record owner/admin/editor.
+12. DELETE access grant is limited to record owner/admin/editor and revocation is audited.
+13. Contract is supported in the access grant registry only after a safe contract parent resolver exists.
+14. Revoked or downgraded grants stop authorizing immediately.
+
+### 55.6 Test inventory correction
+
+The existing `tests/lib/access-control.test.ts` confirms that a default view grant appears in `buildAccessScope`, but it does not test the promised view/edit distinction at a mutation boundary. Its current assertion is a helper-shape test, not evidence that a view grant should authorize writes. Add explicit tests for buildViewScope/buildManageScope and route behavior; update the helper test so the policy is unambiguous.
