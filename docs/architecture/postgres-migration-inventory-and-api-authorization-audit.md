@@ -289,25 +289,43 @@ The helpers provide a clear authorization foundation, but the route matrix still
 
 ## 6. Index inventory and tuning notes
 
-Indexes are created in the migrations for:
-- session lookup by user, token hash, expiry, access expiry;
-- audit entity, actor, occurrence time;
-- pending outbox processing and company filtering;
-- cost-center hierarchy, project status/manager, budget project;
-- account hierarchy/root/type, fiscal period dates;
-- journal company/date/source/reversal and journal-line account/project/cost-center/party/journal;
-- payment party/date/allocation target;
-- expense date/project/cost center/status;
-- wallet holder/account/transactions/source/journal and payment wallet;
-- contractor/contract/variation/compliance/advance/claim/retention lookup paths;
-- employee/payroll/advance/loan/payment allocations;
-- inventory warehouse/item/stock movement/source/idempotency;
-- procurement supplier/PO/GRN/invoice and their line relations;
-- asset register/category/depreciation period/lines;
-- legacy identity/import receipts;
-- project budget approval uniqueness;
-- AI conversation owner/recent and message order/owner;
-- company settings domain update time.
+### 6.1 Named indexes created by migrations
+
+The following names were extracted from the SQL migration source. The owning table is indicated by the migration's index definition and naming convention; consult the SQL statement for the exact indexed columns and any partial predicate.
+
+| Domain / migration group | Index names |
+|---|---|
+| Core sessions | `idx_session_user`, `idx_session_token_hash`, `idx_session_expires`, `idx_session_token_expires`, `idx_session_access_expires`, `uq_session_access_token_hash` |
+| Core audit/outbox | `idx_audit_entity`, `idx_audit_actor`, `idx_audit_occurred`, `idx_outbox_pending`, `idx_outbox_company`, `idx_outbox_company_pending` |
+| Projects / cost centers / budgets | `idx_cost_center_parent`, `idx_project_status`, `idx_project_manager`, `idx_budget_project`, `uq_project_budget_one_approved_period` |
+| Accounting | `idx_account_parent`, `idx_account_root`, `idx_account_company_root_type`, `idx_period_date`, `idx_journal_company_date`, `idx_journal_source`, `idx_journal_reversal`, `idx_journal_line_account`, `idx_journal_line_project`, `idx_journal_line_cost_center`, `idx_journal_line_party`, `idx_journal_line_journal`, `idx_journal_entry_company_status_date` |
+| Payments / expenses / wallets | `idx_payment_party`, `idx_payment_date`, `idx_payment_allocation_target`, `idx_payment_wallet`, `idx_expense_date`, `idx_expense_project`, `idx_expense_cost_center`, `idx_expense_status`, `idx_wallet_holder`, `idx_wallet_account`, `idx_wallet_tx_wallet`, `idx_wallet_tx_source`, `idx_wallet_tx_journal` |
+| Contractors / claims | `idx_contractor_status`, `idx_contract_contractor`, `idx_contract_project`, `idx_contract_variation`, `idx_compliance_contractor`, `idx_advance_contractor`, `idx_advance_project`, `idx_claim_contractor`, `idx_claim_status`, `idx_claim_contract`, `idx_claim_line_claim`, `idx_claim_deduction_claim`, `idx_claim_recovery_advance`, `idx_retention_release_claim`, `uq_retention_release_idempotency`, `idx_retention_release_unreversed` |
+| Payroll / employees / loans | `idx_employee_status`, `idx_employee_advance`, `idx_payroll_run_status`, `idx_payroll_line_run`, `idx_payroll_payment_run`, `idx_payroll_attendance_period`, `idx_employee_advance_allocation_run`, `idx_employee_advance_allocation_advance`, `idx_employee_advance_fifo`, `idx_payroll_payment_allocation_payment`, `idx_payroll_payment_allocation_line`, `idx_payroll_payment_allocation_run`, `idx_employee_loan_employee_status`, `idx_employee_loan_allocation_loan`, `idx_employee_loan_allocation_run`, `idx_employee_loan_repayment_loan` |
+| Inventory / procurement | `idx_warehouse_company`, `idx_item_company`, `idx_stock_move_item`, `idx_stock_move_source`, `idx_stock_move_idempotency`, `idx_supplier_company`, `idx_po_company`, `idx_po_supplier`, `idx_po_line_po`, `idx_grn_po`, `idx_grn_supplier`, `idx_grn_line_grn`, `idx_supplier_invoice_supplier`, `idx_supplier_invoice_line_invoice` |
+| Assets | `idx_fixed_asset_company`, `idx_fixed_asset_category`, `idx_depreciation_run_period`, `idx_depreciation_run_unique_period`, `idx_depreciation_run_posted_period`, `idx_depreciation_line_asset` |
+| Legacy migration / AI / settings | `idx_legacy_identity_company`, `idx_legacy_import_receipt_imported_at`, `uq_core_app_user_company_id_id`, `idx_ai_conversation_owner_recent`, `idx_ai_message_conversation_order`, `idx_ai_message_owner`, `idx_company_setting_domain_updated` |
+
+### 6.2 Important named constraints and database guards
+
+- `chk_session_access_before_refresh`: access credential cannot outlive refresh credential.
+- `ck_claim_paid_not_over_net`, `ck_supplier_invoice_paid_not_over_total`, `ck_payroll_run_paid_not_over_net`, `ck_payroll_line_paid_not_over_net_payable`, `ck_fixed_asset_depreciation_not_over_depreciable`: financial upper bounds added as `NOT VALID` in migration 0029.
+- `uq_project_budget_one_approved_period`: one approved budget for a company/project/period.
+- `trg_project_budget_immutable` and the budget-line guard trigger/function: protect approved budget identity and prevent line mutation outside DRAFT.
+- `uq_retention_release_idempotency`: idempotent retention release per company/claim/key.
+- `uq_session_access_token_hash` and `uq_core_app_user_company_id_id`: access token and tenant/user identity uniqueness.
+- AI message composite FK ties message to the exact conversation/company/user tuple.
+
+### 6.3 Performance review
+
+Indexes support:
+- session and audit lookup;
+- outbox polling;
+- project, budget, cost-center and account lookup;
+- journal-to-line joins and report date filters;
+- payment, wallet, expense, contractor and payroll lookup;
+- inventory and procurement document traversal;
+- depreciation, AI chat and migration receipt access.
 
 The migration index inventory is not a substitute for workload profiling. Before launch, run EXPLAIN/ANALYZE on realistic tenant/project sizes and verify indexes against actual query plans. Do not add speculative indexes without measured query evidence.
 
