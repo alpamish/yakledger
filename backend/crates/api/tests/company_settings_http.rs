@@ -138,7 +138,7 @@ async fn domain_settings_http_routes_enforce_cookie_auth_permissions_versions_an
         app.clone(), "PUT", "/api/v1/company/settings/domains/finance", Some(&editor_cookie),
         Some(json!({"expected_version": 1, "settings": {"apiToken": "must-not-be-stored"}})),
     ).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "unknown or secret-like settings keys must be rejected");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "unknown or secret-like settings keys must be rejected");
 
     let (status, foreign) = send(
         app.clone(), "GET", "/api/v1/company/settings/domains/finance", Some(&foreign_cookie), None,
