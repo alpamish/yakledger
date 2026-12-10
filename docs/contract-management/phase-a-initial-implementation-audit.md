@@ -301,3 +301,78 @@ The exact GL accounts and posting policy for free supply, credit sale, deduction
 | A7 | Produce final requirements crosswalk and migration recommendation | Pending |
 | A8 | Review Phase A deliverables and approve Phase B scope | Pending |
 
+
+
+## 17. Existing test inventory — A2/A3 supporting evidence
+
+The repository already has substantial **legacy Next.js/Prisma** test coverage for:
+- `contracts.test.ts` and `contract-types-schedule.test.ts`;
+- contractor scoping, financials, reports and compliance;
+- `fuel.test.ts` and `fuel-billing.test.ts`;
+- `inventory.test.ts` and `inventory-billing.test.ts`;
+- `machinery.test.ts`, `machinery-ops.test.ts`, `machinery-supplies.test.ts`;
+- `timesheets-hours.test.ts` and related monthly summaries;
+- service-level machinery-supply, stock and inventory tests.
+
+The inspected Rust API integration-test directory includes general `project_scope.rs` and `claim_retention_integrity.rs` tests, but no dedicated contractor/contract/machinery/fuel/supply integration test file was present in that directory listing.
+
+This does not prove the Rust unit-test tree has no related tests. The final Phase A evidence inventory must search the complete Rust workspace for unit tests and fixtures before concluding exact test absence.
+
+## 18. Phase A requirements crosswalk and migration recommendation — A7
+
+### What can be reused
+
+- Existing Rust contractor master, contract, variation, compliance, advance, claim, deduction, retention, payment, accounting, project and inventory foundations.
+- Existing Rust project-scope and authorization helpers.
+- Existing Rust stock ledger, GL posting, idempotency, reversal and claim-posting patterns.
+- Legacy contract categories, contract-rate/schedule concepts, contractor profile UX, machinery/fuel operations, billable/free issue UX and settlement lifecycle as behavioral references.
+- Existing Next.js tests as regression specifications while equivalent Rust endpoints are introduced.
+
+### What must be extended or added in the Rust target
+
+1. Business Partner identity and role model that can represent contractor and supplier roles without duplicating the same legal person/company.
+2. Contract category/subtype, contract lines, rate schedules, mixed pricing and line-level responsibility.
+3. Contract parties/JV members and parent-contract relationships, with advanced project allocation deliberately deferred.
+4. Construction measurement/BOQ and claim source references; preserve existing account-coded claim posting.
+5. Operational machinery register, contractor ownership/assignment, meter logs, downtime and maintenance.
+6. Explicit fuel issue domain linked to fuel stock source, contractor, optional machinery, project and contract.
+7. Explicit warehouse supply issue domain linked to stock move, contractor, optional machinery, project and contract.
+8. Free/recoverable/direct-sale/work-deduction/returnable-asset treatments and immutable settlement lifecycle.
+9. Durable asset custody/assignment/return and approved damage/loss recovery, distinct from fixed-asset depreciation.
+10. Optional machinery attribution on payment allocations, without creating a second payment ledger.
+11. Tenant-safe composite FK design, permission matrix and idempotent/reversal test coverage for the new relationships.
+
+### Recommended migration sequence
+
+- Do not alter legacy SQLite data or perform a broad legacy data migration in this module.
+- Preserve existing Rust tables and services as the target financial/stock authority.
+- Introduce new tables incrementally only after the complete schema crosswalk and composite tenant-FK design are reviewed.
+- For legacy behavior migration, use explicit source-to-target mappings and dry-run reconciliation; never copy mutable legacy balances as authoritative ledger transactions.
+- Keep legacy Prisma routes available until each replacement Rust endpoint passes parity, integration, browser and reconciliation acceptance.
+- Switch each frontend service deliberately to the Rust BFF route only after endpoint parity; then retire the legacy route only after usage and regression checks.
+- Avoid changing the global supplier/contractor model in one destructive migration. Use a staged Business Partner bridge and role mapping, with uniqueness and duplicate-resolution rules approved before backfill.
+
+### Phase A exit recommendation
+
+The initial audit is sufficient to reject a greenfield contractor rewrite and to define Phase B design boundaries. It is **not yet sufficient to authorize production DDL or a broad Prisma-to-Rust cutover**.
+
+Before Phase B schema implementation, close:
+- the complete route/service/test inventory for contractor, contracts, machinery, fuel and supplies;
+- supplier/contractor duplicate identity and Business Partner mapping;
+- composite company/project FK matrix;
+- account mapping for free supply, direct sale, recoverable issue, claim deduction and set-off;
+- exact permission matrix for new issue, return, settlement, payment and custody operations.
+
+## 19. Revised Phase A checkpoint status
+
+| Checkpoint | Work | Status |
+|---|---|---|
+| A1 | Verify repository, PR, branch and commit baseline | Complete |
+| A2 | Inspect Rust contractor/contract/claim/inventory/fixed-asset schema and route surface | Initial schema/route review complete; exhaustive workspace test/authorization review pending |
+| A3 | Inspect legacy Prisma models and Next.js contractor/contract/machinery/fuel/supply workflows | Initial model/UI/service/test inventory complete; exhaustive route/service audit pending |
+| A4 | Map active frontend API paths to Prisma or Rust backend | Initial route-path mapping complete |
+| A5 | Complete data ownership, tenant/project FK and authorization matrix | Initial findings documented; full matrix pending |
+| A6 | Compare financial effects, settlement/reversal/idempotency and stock accounting | Initial lifecycle comparison complete; chart-of-accounts mapping and test coverage pending |
+| A7 | Produce final requirements crosswalk and migration recommendation | Initial crosswalk and staged recommendation complete |
+| A8 | Review Phase A deliverables and approve Phase B scope | Ready for final audit closure |
+
