@@ -4061,7 +4061,6 @@ mod attendance_payroll_policy_tests {
             build_payroll_accrual_journal_lines, build_payroll_payment_journal_lines,
             plan_payroll_payment_allocations, PayrollLine,
         };
-        use sqlx::PgPool;
         use uuid::Uuid;
         use yl_core::Currency;
         use yl_domain::{JournalCommand, JournalType};
@@ -4312,7 +4311,6 @@ mod attendance_payroll_policy_tests {
     #[tokio::test]
     async fn concurrent_payroll_approvals_serialize_fifo_recovery_and_reversal() {
         use super::{allocate_employee_advances_for_run, reverse_employee_advance_allocations};
-        use sqlx::PgPool;
         use std::time::Duration;
         use tokio::sync::oneshot;
         use uuid::Uuid;
@@ -4726,7 +4724,6 @@ mod attendance_payroll_policy_tests {
     async fn employee_loan_recovery_serializes_concurrent_runs_and_rolls_back_cleanly() {
         use super::{allocate_employee_loans_for_run, reverse_employee_loan_allocations};
         use chrono::NaiveDate;
-        use sqlx::PgPool;
         use tokio::sync::Barrier;
         use uuid::Uuid;
 
@@ -4874,7 +4871,6 @@ mod attendance_payroll_policy_tests {
         };
         use axum::{extract::{Path, State}, http::StatusCode, Json};
         use chrono::NaiveDate;
-        use sqlx::PgPool;
         use std::time::Duration;
         use uuid::Uuid;
         use yl_core::{
@@ -4918,11 +4914,13 @@ mod attendance_payroll_policy_tests {
             .execute(&mut *tx).await.expect("accounting period");
         tx.commit().await.expect("commit fixture");
 
+        let database_url = std::env::var("YL_TEST_DATABASE_URL")
+            .expect("configured YL_TEST_DATABASE_URL must be present");
         let state = State(AppState {
             pool: pool.clone(),
             config: Config {
                 environment: Environment::Development,
-                database_url: url,
+                database_url,
                 database_max_connections: 5,
                 bind_addr: "127.0.0.1:0".into(),
                 public_base_url: "http://localhost".into(),
