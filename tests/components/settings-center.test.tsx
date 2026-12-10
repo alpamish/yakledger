@@ -121,7 +121,7 @@ describe("SettingsCenter", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(container.querySelector("#setting-baseCurrency")?.disabled).toBe(true);
+    expect(container.querySelector<HTMLInputElement>("#setting-baseCurrency")?.disabled).toBe(true);
     expect(container.textContent).not.toContain("Save settings");
   });
 });
