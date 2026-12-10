@@ -1737,3 +1737,42 @@ Required remediation before any database-backed Rust test execution:
 5. Run the accounting/API database suites only after an isolated disposable PostgreSQL database has been created, migrated and verified by database name.
 
 No tests were run during this source check.
+
+
+## 60. Frontend service-client to route method crosswalk — A4 (continued)
+
+The following service clients were inspected directly. They use `API_BASE = "/api"` and call the legacy Next.js route paths directly; these calls do not pass through the `/api/bff/[...path]` catch-all. Do not infer Rust routing from the existence of a matching BFF prefix.
+
+| Service client | Client operations and HTTP methods | Matching Next.js route family |
+|---|---|---|
+| `contract-api.ts` | GET list/detail; POST create; PUT/DELETE contract; GET/POST/PUT/DELETE rates; POST rate approval; GET/POST variations; POST variation decision | `/api/contracts/**` |
+| `contractor-api.ts` | Contractor CRUD/bulk/dashboard/list/report; timesheet CRUD/approval/bulk; fuel usage CRUD/bulk; machinery CRUD/bulk/types/summary/list/rates/upload | `/api/contractors/**`, `/api/timesheets/**`, `/api/fuel-usage/**`, `/api/machinery/**` |
+| `contractor-compliance-api.ts` | Contacts, bank accounts, bank-account verification, documents, compliance, lifecycle, payment authorization create/update/revoke | `/api/contractors/[id]/**`, `/api/payment-authorizations/**` |
+| `contractor-financials-api.ts` | Claims create/read/update/delete/workflow; deductions; advances create/update/write-off; payments create/read/allocations/reversal; ledger/outstanding | `/api/contractor-claims/**`, `/api/contractor-advances/**`, `/api/contractor-payments/**`, `/api/contractors/[id]/**` |
+| `machinery-ops-api.ts` | Assignment list/create/update; daily-log list/create/update/delete; downtime list/create/update/delete; fuel variance | `/api/machinery/[id]/**`, `/api/machinery/fuel-variance` |
+| `asset-api.ts` | Asset CRUD/upload/dashboard; fuel transaction CRUD/stock/summary; maintenance CRUD; asset-log CRUD/approval/stats | `/api/assets/**`, `/api/fuel-transactions/**`, `/api/maintenance/**`, `/api/asset-logs/**` |
+| `inventory-api.ts` | Items/categories/warehouses/units create/update; stock transaction issue/receive/transfer/adjust/reverse; adjustments/stock; machinery supplies issue/detail/actions/installations/settlements/consumption; claim supply settlement; valuation/alerts | `/api/inventory/**`, `/api/machinery-supplies/**`, `/api/contractor-claims/**` |
+
+### 60.1 Confirmed client/route parity risks
+
+1. These clients still call direct legacy Next.js routes. Changing BFF prefix routing alone will not migrate them to Rust.
+2. Contract API exposes rate and variation endpoints, but the Rust contract route registry inspected in Phase A does not expose equivalent complete variation/rate approval lifecycle parity.
+3. Client calls to machinery supply endpoints depend on legacy route/service behavior; the Rust stock movement model is not a drop-in replacement for the full contractor settlement and claim lifecycle.
+4. The client exposes asset-log PATCH approval and fuel transaction/fuel usage update operations; Rust equivalents must preserve permission granularity, record scope, idempotency and financial side effects before switching.
+5. Contractor financial clients expose claim workflow, advance write-off, payment allocations and reversal. Route parity must include accounting journals, advance recovery, retention, payment allocation and reversal behavior—not just matching URLs.
+6. Upload clients send multipart payloads to legacy upload endpoints. Migration must include storage security, record ownership, actual file-content validation and authorization; do not merely proxy uploads.
+7. The service clients' response wrappers differ (some return `data`, others unwrap nested `data.data`). Define canonical DTOs and error contracts before switching an endpoint group.
+
+### 60.2 Required migration gate per resource family
+
+For every route/client method, record:
+- exact method, path, query/body DTO and response DTO;
+- action permission and record-level view/edit/approval policy;
+- company/project and parent-child relationship constraints;
+- validation and state transitions;
+- idempotency/replay and concurrency semantics;
+- posting/ledger/stock/wallet effects and reversal behavior;
+- matching frontend tests, legacy route tests and Rust integration tests;
+- browser acceptance evidence.
+
+A resource family is not ready for migration until every write method has behavioral and financial parity and every read/report method has equivalent scope and filtering. Keep each family independently switchable in BFF configuration; never change a shared API_BASE globally.
