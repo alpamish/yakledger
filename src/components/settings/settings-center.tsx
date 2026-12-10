@@ -182,7 +182,6 @@ const DARI_VALIDATION_ERRORS: Record<string, string> = {
   "Choose a supported date format.": "قالب تاریخ پشتیبانی‌شده را انتخاب کنید.",
   "Choose a supported number format.": "قالب عدد پشتیبانی‌شده را انتخاب کنید.",
   "Use rtl or ltr.": "یکی از مقادیر rtl یا ltr را وارد کنید.",
-  "Enter a 3-letter currency code.": "کد ارز باید سه حرف باشد.",
   "Enter a whole month from 1 to 12.": "ماه را به صورت عدد صحیح از ۱ تا ۱۲ وارد کنید.",
   "Choose HALF_UP, HALF_EVEN, DOWN or UP.": "یکی از روش‌های HALF_UP، HALF_EVEN، DOWN یا UP را انتخاب کنید.",
   "Use 2–12 letters, numbers or hyphens.": "از ۲ تا ۱۲ حرف، عدد یا خط تیره استفاده کنید.",
