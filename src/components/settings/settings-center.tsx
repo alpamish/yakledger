@@ -1,0 +1,320 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { Check, ChevronRight, Loader2, RefreshCw, Settings2 } from "lucide-react";
+import { usePermissions } from "@/hooks/use-permissions";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+
+type Domain =
+  | "company"
+  | "localization"
+  | "finance"
+  | "projects"
+  | "inventory"
+  | "hr"
+  | "documents"
+  | "security"
+  | "integrations"
+  | "operations";
+
+type DomainRecord = {
+  domain: Domain;
+  settings: Record<string, unknown>;
+  version: number;
+  updated_at: string;
+};
+
+const DOMAINS: Array<{
+  id: Domain;
+  title: string;
+  description: string;
+  fields: Array<{ key: string; label: string; placeholder: string; type?: "number" }>;
+}> = [
+  {
+    id: "company",
+    title: "Company & branding",
+    description: "Company identity, registration and branding preferences.",
+    fields: [
+      { key: "legalName", label: "Legal name", placeholder: "Registered company name" },
+      { key: "registrationNumber", label: "Registration number", placeholder: "Company registration number" },
+    ],
+  },
+  {
+    id: "localization",
+    title: "Regional & localization",
+    description: "Language, currency, timezone and regional display defaults.",
+    fields: [
+      { key: "defaultCurrency", label: "Default currency", placeholder: "AFN" },
+      { key: "language", label: "Default language", placeholder: "fa-AF" },
+      { key: "timezone", label: "Timezone", placeholder: "Asia/Kabul" },
+      { key: "dateFormat", label: "Date format", placeholder: "yyyy/MM/dd" },
+      { key: "numberFormat", label: "Number format", placeholder: "1,234.56" },
+      { key: "direction", label: "Text direction", placeholder: "rtl or ltr" },
+    ],
+  },
+  {
+    id: "finance",
+    title: "Finance & accounting",
+    description: "Fiscal-year, currency and rounding defaults. Posted transactions are not rewritten.",
+    fields: [
+      { key: "baseCurrency", label: "Base currency", placeholder: "AFN" },
+      { key: "fiscalYearStartMonth", label: "Fiscal year start month (1–12)", placeholder: "1", type: "number" },
+      { key: "roundingMode", label: "Rounding mode", placeholder: "HALF_UP" },
+    ],
+  },
+  {
+    id: "projects",
+    title: "Projects & construction",
+    description: "Project numbering and default budget-control preferences.",
+    fields: [
+      { key: "projectCodePrefix", label: "Project code prefix", placeholder: "PRJ" },
+      { key: "budgetControlDefault", label: "Budget control default", placeholder: "WARN / STOP / IGNORE" },
+    ],
+  },
+  {
+    id: "inventory",
+    title: "Inventory & procurement",
+    description: "Stock and warehouse defaults. Domain services remain authoritative.",
+    fields: [
+      { key: "defaultWarehouseCode", label: "Default warehouse", placeholder: "MAIN" },
+      { key: "valuationMethod", label: "Valuation method", placeholder: "FIFO" },
+      { key: "allowNegativeStock", label: "Allow negative stock", placeholder: "false" },
+    ],
+  },
+  {
+    id: "hr",
+    title: "HR & payroll",
+    description: "Payroll calendar and attendance defaults.",
+    fields: [
+      { key: "payrollPeriod", label: "Payroll period", placeholder: "MONTHLY" },
+      { key: "workingDaysPerMonth", label: "Working days per month", placeholder: "31", type: "number" },
+    ],
+  },
+  {
+    id: "documents",
+    title: "Documents & printing",
+    description: "Document branding and print defaults.",
+    fields: [
+      { key: "pageSize", label: "Page size", placeholder: "A4" },
+      { key: "defaultDocumentLanguage", label: "Default document language", placeholder: "fa-AF" },
+      { key: "showCompanyLogo", label: "Show company logo", placeholder: "true" },
+    ],
+  },
+  {
+    id: "security",
+    title: "Users, security & approvals",
+    description: "Security policy metadata and approval defaults. Credentials are never stored here.",
+    fields: [
+      { key: "approvalPolicy", label: "Approval policy", placeholder: "ROLE_BASED" },
+    ],
+  },
+  {
+    id: "integrations",
+    title: "Integrations",
+    description: "Integration preferences only. API keys and secrets belong in a dedicated secret store.",
+    fields: [
+      { key: "provider", label: "Provider", placeholder: "Integration provider name" },
+      { key: "enabled", label: "Enabled", placeholder: "false" },
+    ],
+  },
+  {
+    id: "operations",
+    title: "Backup & operations",
+    description: "Operational preferences and backup visibility.",
+    fields: [
+      { key: "backupRetentionDays", label: "Backup retention (days)", placeholder: "30", type: "number" },
+    ],
+  },
+];
+
+export function SettingsCenter() {
+  const { hasPermission } = usePermissions();
+  const visibleDomains = useMemo(
+    () => DOMAINS.filter((domain) => hasPermission(`settings:${domain.id}:view`)),
+    [hasPermission],
+  );
+  const [activeDomain, setActiveDomain] = useState<Domain | null>(null);
+  const [record, setRecord] = useState<DomainRecord | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const canEdit = activeDomain ? hasPermission(`settings:${activeDomain}:edit`) : false;
+
+  const loadDomain = useCallback(async (domain: Domain) => {
+    setLoading(true);
+    setRecord(null);
+    try {
+      const response = await fetch(`/api/bff/company/settings/domains/${domain}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error((await response.text()) || "Unable to load settings");
+      const data = (await response.json()) as DomainRecord | null;
+      setRecord(data);
+      const definition = DOMAINS.find((item) => item.id === domain);
+      const next: Record<string, string> = {};
+      for (const field of definition?.fields ?? []) {
+        const value = data?.settings?.[field.key];
+        next[field.key] = value == null ? "" : String(value);
+      }
+      setValues(next);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to load settings");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!activeDomain && visibleDomains.length > 0) setActiveDomain(visibleDomains[0].id);
+  }, [activeDomain, visibleDomains]);
+
+  useEffect(() => {
+    if (activeDomain && visibleDomains.some((item) => item.id === activeDomain)) {
+      void loadDomain(activeDomain);
+    }
+  }, [activeDomain, visibleDomains, loadDomain]);
+
+  if (visibleDomains.length === 0) return null;
+
+  const save = async () => {
+    if (!activeDomain || !canEdit) return;
+    const definition = DOMAINS.find((item) => item.id === activeDomain);
+    const settings: Record<string, unknown> = {};
+    for (const field of definition?.fields ?? []) {
+      const value = values[field.key] ?? "";
+      if (value === "") continue;
+      if (field.type === "number") {
+        const number = Number(value);
+        if (!Number.isInteger(number)) {
+          toast.error(`${field.label} must be a whole number`);
+          return;
+        }
+        settings[field.key] = number;
+      } else if (value === "true" || value === "false") {
+        settings[field.key] = value === "true";
+      } else {
+        settings[field.key] = value.trim();
+      }
+    }
+    if (Object.keys(settings).length === 0) {
+      toast.error("Enter at least one setting before saving");
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await fetch(`/api/bff/company/settings/domains/${activeDomain}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expected_version: record?.version ?? 0, settings }),
+      });
+      if (response.status === 409) {
+        toast.error("These settings changed elsewhere. Reload before saving.");
+        return;
+      }
+      if (!response.ok) throw new Error((await response.text()) || "Unable to save settings");
+      const updated = (await response.json()) as DomainRecord;
+      setRecord(updated);
+      toast.success("Settings saved");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to save settings");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="space-y-4" aria-label="Settings Center">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="flex items-center gap-2 text-lg font-semibold">
+            <Settings2 className="size-5" /> Settings Center
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            Company-scoped configuration, organized by ERP domain.
+          </p>
+        </div>
+        <Badge variant="outline">Domain settings</Badge>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,2fr)]">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Configuration</CardTitle>
+            <CardDescription>Only sections you can view are shown.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-1">
+            {visibleDomains.map((domain) => (
+              <button
+                key={domain.id}
+                type="button"
+                onClick={() => setActiveDomain(domain.id)}
+                className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted ${activeDomain === domain.id ? "bg-muted font-medium" : ""}`}
+                aria-current={activeDomain === domain.id ? "page" : undefined}
+              >
+                <span>{domain.title}</span>
+                <ChevronRight className="size-4 text-muted-foreground" />
+              </button>
+            ))}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <CardTitle>{DOMAINS.find((item) => item.id === activeDomain)?.title ?? "Settings"}</CardTitle>
+                <CardDescription>
+                  {DOMAINS.find((item) => item.id === activeDomain)?.description}
+                </CardDescription>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => activeDomain && void loadDomain(activeDomain)} disabled={loading || !activeDomain}>
+                <RefreshCw className={`mr-2 size-4 ${loading ? "animate-spin" : ""}`} /> Reload
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {loading ? (
+              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading domain settings…</div>
+            ) : (
+              <>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {(DOMAINS.find((item) => item.id === activeDomain)?.fields ?? []).map((field) => (
+                    <div key={field.key} className="space-y-2">
+                      <Label htmlFor={`setting-${field.key}`}>{field.label}</Label>
+                      <Input
+                        id={`setting-${field.key}`}
+                        type={field.type === "number" ? "number" : "text"}
+                        value={values[field.key] ?? ""}
+                        placeholder={field.placeholder}
+                        disabled={!canEdit}
+                        onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+                  <p className="text-xs text-muted-foreground">
+                    {record ? `Version ${record.version} · Updated ${new Date(record.updated_at).toLocaleString()}` : "Not configured yet"}
+                  </p>
+                  {canEdit && (
+                    <Button type="button" onClick={save} disabled={saving || loading}>
+                      {saving ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Check className="mr-2 size-4" />}
+                      Save settings
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </section>
+  );
+}
