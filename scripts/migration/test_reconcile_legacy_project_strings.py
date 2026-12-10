@@ -41,11 +41,16 @@ class LegacyProjectReconciliationTests(unittest.TestCase):
                     ("unmatched", "Unknown Legacy Project"),
                     ("blank", "   "),
                     ("foreign", "FOREIGN"),
+                    ("cancelled-target", "Cancelled Project"),
                 ],
             )
             connection.execute(
                 'INSERT INTO StockTransaction (id, projectId) VALUES (?, ?)',
                 ("crosswalk-valid", "legacy-42"),
+            )
+            connection.execute(
+                'INSERT INTO StockTransaction (id, projectId) VALUES (?, ?)',
+                ("crosswalk-cancelled", "legacy-cancelled"),
             )
             connection.execute(
                 'INSERT INTO MachinerySupply (id, projectId) VALUES (?, ?)',
@@ -74,6 +79,7 @@ class LegacyProjectReconciliationTests(unittest.TestCase):
             writer.writerows([
                 {"legacy_project_id": "legacy-42", "target_project_id": "p3"},
                 {"legacy_project_id": "legacy-foreign", "target_project_id": "foreign"},
+                {"legacy_project_id": "legacy-cancelled", "target_project_id": "cancelled"},
             ])
 
     def test_classifies_exact_ambiguous_unmatched_blank_and_crosswalk_values(self):
@@ -88,9 +94,11 @@ class LegacyProjectReconciliationTests(unittest.TestCase):
         self.assertEqual(by_source[("EmployeeContract", "unmatched")]["decision"], "UNMATCHED")
         self.assertEqual(by_source[("EmployeeContract", "blank")]["decision"], "BLANK")
         self.assertEqual(by_source[("EmployeeContract", "foreign")]["decision"], "UNMATCHED")
+        self.assertEqual(by_source[("EmployeeContract", "cancelled-target")]["decision"], "REVIEW_CANCELLED_TARGET")
         self.assertEqual(by_source[("StockTransaction", "crosswalk-valid")]["decision"], "MATCHED_ID_CROSSWALK")
         self.assertEqual(by_source[("StockTransaction", "crosswalk-valid")]["candidate_target_project_ids"], "p3")
         self.assertEqual(by_source[("MachinerySupply", "crosswalk-invalid")]["decision"], "INVALID_CROSSWALK")
+        self.assertEqual(by_source[("StockTransaction", "crosswalk-cancelled")]["decision"], "REVIEW_CANCELLED_TARGET")
 
     def test_missing_id_crosswalk_is_not_fuzzy_matched(self):
         rows = MODULE.profile(self.source, MODULE.read_projects(self.projects_csv, "company-a"), {})
@@ -103,7 +111,7 @@ class LegacyProjectReconciliationTests(unittest.TestCase):
         self.assertEqual(self.source.stat().st_size, before)
         connection = sqlite3.connect(f"file:{self.source}?mode=ro", uri=True)
         try:
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM EmployeeContract").fetchone()[0], 5)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM EmployeeContract").fetchone()[0], 6)
         finally:
             connection.close()
 
