@@ -393,3 +393,12 @@ The follow-up source pass resolved the fuel financial-summary query question: th
 The test inventory was expanded to include contractor financials, contractor compliance and payroll payment tests. Contractor financials has a positive watcher out-of-scope test for payment detail (404), in addition to payment idempotency, allocation, reversal, wallet credit-back and insufficient-balance coverage. Preserve this regression test. It does not prove all service-level or child-ID paths safe. Machinery-supplies tests still lack explicit cross-company/project scope cases in the inspected test set. No tests were run.
 
 **Evidence boundary:** source/test files were fetched and inspected; exact blob SHAs and findings are recorded in the supporting review. No runtime code, tests, migration, workflow or database changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 24. Generic approvals queue and mutation revalidation
+
+A separate targeted artifact is recorded: [A8 generic approvals security revalidation](./phase-a8-generic-approvals-security-revalidation.md).
+
+The current approvals queue requires any one configured approval permission, then queries nine entity collections without visibly applying each entity's own permission and company/project row scope. The entity filter narrows query selection but does not add the missing entity policy. Single and bulk mutations do require each entity's configured permission, but load target rows by ID without visible caller-scope resolution. Their transaction-wrapped audit and wallet effects are positive controls to preserve. Contractor claims use their specialized posting service. Bulk approval has a sequential partial-success response contract that needs explicit tests.
+
+**Evidence boundary:** the queue, single/bulk mutation handlers and entity/wallet-effect configuration were fetched and inspected; exact blob SHAs and remediation/test requirements are in the supporting artifact. Tests were not executed. No runtime code, test, migration, workflow or database changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
