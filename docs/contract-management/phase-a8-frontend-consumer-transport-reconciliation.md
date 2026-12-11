@@ -910,3 +910,29 @@ The employee, contractor, asset, machinery and expense Zustand store hooks inspe
 - Continue the full PDF renderer/import graph and raw fetch/upload/download inventory before declaring the component graph exhaustive.
 
 This is source inspection only. No code or tests were changed or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 26. Complete PDF renderer directory source inventory
+
+The repository tree at the reviewed branch head contains 44 TypeScript/TSX files under src/components/pdf/. All 44 files were fetched and scanned for direct network requests, API paths, authentication headers/tokens, browser storage, React state/effects, and file URL access.
+
+Result of this static scan:
+
+- No direct fetch/Axios API transport, authentication/session lookup, localStorage access or API route invocation was found in the PDF renderer/document files.
+- No renderer was found to perform its own row lookup or enforce authorization. These files consume props and format the supplied records into PDF elements; they are presentation layers, not security boundaries.
+- The inspected machinery timesheet form references a supplied companyLogo image prop; the scan did not find it retrieving a logo itself.
+- The PDF download/preview components are different: they own browser state, rendering and Blob URL lifecycle, already described in §25. They are included in the 44-file directory count but should not be conflated with pure document renderers.
+- One machinery financial PDF includes a comment tying its values to the machinery financial-report API response; this is a data-contract comment, not an API call from the renderer.
+
+### Scope and remaining caller evidence
+
+This closes the direct-transport scan for the 44 files in src/components/pdf/, not the entire PDF import-use graph. It does not establish that every renderer has a known active caller, that every dynamically imported renderer is reachable in production UI, or that every caller supplies server-authorized rows and fields. The report-tab and consumer inspection in §§22 and 25 remains targeted; the complete caller/import graph and every upstream data-loader-to-renderer relationship remain to be reconciled.
+
+### Acceptance consequences
+
+- Keep authorization and project/employee/record scoping in server endpoints/services; never rely on PDF renderers or hidden UI buttons.
+- For each active renderer, map its caller, source query/service, permission gate, filters, sensitive fields and export counterpart.
+- Assert row and field parity between the screen and each generated PDF/CSV/XLSX format.
+- Treat unreferenced or legacy renderers as disposition candidates only after caller/import reachability is proven; do not delete or replace based solely on a zero-hit transport scan.
+
+This is static source inspection. No tests, builds, browser workflows or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
