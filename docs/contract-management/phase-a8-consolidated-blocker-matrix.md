@@ -294,3 +294,15 @@ Evidence: [A8 fuel, supplies, settlements and contractor payment review](./phase
 ## 28. Asset dashboard positive-scope confirmation
 
 The current asset dashboard source independently applies asset, maintenance and fuel-transaction scopes to its counts and aggregates. Asset detail resolves its parent under asset scope. Preserve these positive controls; child maintenance/log/fuel relation integrity remains a schema-level tenant invariant. Existing assignedToId and asset audit-atomicity blockers remain unchanged.
+
+
+## 29. Employee financial nested-write findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Reimbursement POST | Target employee is loaded by ID only; walletId is passed to deduction without visible caller wallet access check. | Scope employee, validate expense IDs and wallet access/company/active state, keep payment/ledger/audit atomic. |
+| P0 | Salary-history POST | URL employeeId is passed to ID-only salary service without employee scope. | Scope employee and pass actor scope into salary-change service transaction. |
+| P1 | Employee contract/document uploads | Existing employee upload routes do not scope-check parent employee and write into public employee upload storage. | Scoped parent + edit/manage permission; private authenticated document storage and downloads. |
+| P1 | Leave approval | leaveId is updated by ID without proving it belongs to URL employeeId; audit may be attributed to another employee. | Bind child to parent and revalidate in transaction. |
+
+Evidence: [A8 employee financial nested-write review](./phase-a8-employee-financial-nested-write-review.md). Existing tests cover reimbursement GET isolation, not POST target/wallet scope.
