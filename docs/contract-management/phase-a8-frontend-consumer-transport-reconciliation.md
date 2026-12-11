@@ -872,3 +872,41 @@ A follow-up inspection read the test names and selected assertions for the speci
 Inspected test blob SHAs: payroll payment `49da08c187b36b97e0c6bc46c857099f5cb90bcb`; payroll reconcile `c7f36355a70fbfe8119cf2d1adfe936e1ef47398`; fuel `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa`; machinery supplies `7f9ad670c68f3f88ab5a0271f6d2f4efb1d2f368`; contracts `04be08ebd8b51cb9634b43449d3ee6f569f30bd2`.
 
 The acceptance plan should add deterministic concurrency barriers and fault-injection seams only after implementation approval, then assert exact row counts and balances across every affected ledger. Do not treat a passing single-request happy-path test as proof of exactly-once semantics. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 25. Report/PDF consumers and ID-document upload lifecycle continuation
+
+Targeted component and hook inspection on branch `phase2a/contractor-contract-management` adds the following source evidence. The inspection covered the named components below; it is not a claim that every PDF renderer, report tab, or upload consumer in the repository has now been exhaustively traversed.
+
+### Report and PDF data paths
+
+- `PayrollExportDropdown` performs direct browser `fetch` calls to legacy `/api/payroll/export` for JSON and CSV, attaching the legacy Bearer token. JSON is converted client-side into spreadsheet output; full and summary PDF files are rendered client-side from the payroll rows supplied to the component. The UI permission gate for PDF is `reports:generatePdf`; the server-side export endpoint must independently enforce row and sensitive-field scope. CSV download creates an object URL and revokes it immediately after the anchor click; browser-level completion has not been verified.
+- `EmployeeReportsTab` and `ContractorReportsTab` generate PDFs in the browser from component-loaded employee, contractor, financial, and operational data. UI PDF permission gates are present. This does not prove that every upstream dataset has the same server-side row scope or salary-field authorization, nor that report output is parity-equivalent to CSV/XLSX.
+- `FuelReportsTab` renders purchased-fuel, issued-fuel and usage PDFs from the records already loaded into the component. The inspected export handlers do not make a fresh server-side export request; authorization and row scope therefore depend on the upstream data-loading path as well as the UI action gate.
+- `MachineryReportsTab` renders multiple machinery summaries in the browser from component state and uses Blob URLs for downloads. Immediate revocation follows anchor clicks in the inspected handlers; download completion and browser compatibility remain unverified.
+- `ProjectCostReportsTab` directly fetches legacy `/api/project-cost/summary` for display and again for PDF export. It conditionally attaches a legacy Bearer header when a token exists. The endpoint must enforce authentication, project scope and field-level financial permissions regardless of the optional client header; no inference about its middleware behavior is made here.
+- `PdfDownloadButton` and `PdfPreviewModal` render expense PDFs client-side from supplied expense data and a company name. The download button revokes its object URL immediately after the click. The preview component revokes previous URLs during regeneration/cleanup; browser download/print behavior and lifecycle under rapid open/close remain acceptance-test items.
+- The targeted report review did not exhaustively inspect every `src/components/pdf/*` renderer or every report-tab loader. PDF renderers should be treated as presentation-only: they are not an authorization boundary and must not independently widen the data supplied to them.
+
+### ID-document and record upload consumers
+
+- `EmployeeIdDocumentsTab` uploads to `/api/employees/upload`, then separately updates employee ID-image metadata through `employeesApi.update`. A metadata-update failure can leave a stored upload without a linked record unless a compensating cleanup/retry mechanism exists elsewhere; none is visible in this component flow.
+- `ContractorIdDocumentsTab` uploads to `/api/contractors/upload`; the component reports success after receiving the returned path. The upload route's parent binding and the subsequent metadata persistence path require their own route/service proof; the component alone does not establish a parent-scope check.
+- `EmployeeRecordsTabs` uploads employee contracts/documents first and then creates metadata records with the returned `fileUrl`. These are separate requests, so orphan-file handling and ownership binding must be explicit. Download links use the stored file URL.
+- Both employee and contractor ID preview JSX call `URL.createObjectURL(pendingFile)` in render expressions. Repeated renders can allocate additional object URLs; the inspected components do not establish a stable one-per-file lifecycle with cleanup. Require a memoized/revocable preview URL and a test for replacement/unmount cleanup.
+- These consumers use direct legacy routes and/or Bearer compatibility rather than demonstrating a complete Rust/BFF file transport. A successful upload response is not proof that the file is private, bound to the correct parent, or safe to serve anonymously.
+
+### Hooks and shared transport boundary
+
+The employee, contractor, asset, machinery and expense Zustand store hooks inspected here delegate their create/update actions to the corresponding service clients. They are state orchestration, not independent authorization boundaries. The shared `src/services/api.ts` still contains direct fetch, legacy Bearer refresh/retry and a separate expense attachment multipart path as recorded in §19; this targeted pass did not find evidence that these remaining direct routes have all been migrated.
+
+### Acceptance additions
+
+- Verify project-cost summary endpoint authentication, project scoping and financial-field permissions with missing, stale and valid session credentials.
+- Compare the exact authorized row/field dataset across screen, CSV, XLSX and PDF outputs, including salary-sensitive fields and employee filters.
+- Exercise download completion in supported browsers before revoking Blob URLs; test preview rapid open/close and unmount cleanup.
+- Ensure every ID/contract/document upload is bound to an authorized parent and private storage reference; inject metadata-write failure and prove cleanup or safe recoverability.
+- Test preview object-URL replacement and component unmount cleanup for employee/contractor ID images.
+- Continue the full PDF renderer/import graph and raw fetch/upload/download inventory before declaring the component graph exhaustive.
+
+This is source inspection only. No code or tests were changed or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
