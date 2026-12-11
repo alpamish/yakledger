@@ -319,3 +319,16 @@ This pass found that the generic approval queue queries several entity types aft
 ### Updated security evidence status
 
 Targeted current-source evidence now covers uploads/nested resources, attendance/payroll/loans/wallets, generic approvals, employee transfers and selected financial summary/statement paths. Remaining Phase A work includes broader approval/entity configuration review, reports/exports and other domains, test inventory/review, and completion of the endpoint-by-endpoint matrix. Runtime adversarial tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 17. Reports, expenses, fuel usage and timesheets
+
+A further targeted Phase A artifact is recorded: [A8 reports, expenses, fuel and timesheets review](./phase-a8-reports-expenses-fuel-timesheets-review.md).
+
+The pass found an unscoped employee query in the project-cost summary salary section. Reviewed contractor operations report routes pass machinery/contractor scope into their services; expense dashboard and list routes use scope; bulk expense create validates referenced entities and bulk delete scopes IDs. Single expense create does not visibly validate its referenced entities, while fuel usage and timesheet creation do not visibly resolve all related parents under caller scope before writing. Fuel stock/settlement/usage creation remains transaction-wrapped. Claim creation delegates to a dedicated service whose full relationship predicates remain to be reviewed.
+
+**Evidence boundary:** source files and selected report service were fetched and inspected with exact blob SHAs in the supporting artifact. Tests were not executed. This is not exhaustive report/export or service coverage. No runtime code, test, migration, workflow or database was changed; documentation only, no CI result.
+
+### Updated security evidence status
+
+Targeted source evidence now includes selected reports, expenses, fuel usage and timesheets in addition to the earlier HR/finance/approval/upload reviews. Remaining Phase A work includes further service-level relationship checks, report/export route inventory, other domains (assets, machinery, inventory, fuel transactions, maintenance and procurement/supplies), exact associated test review and consolidation of the endpoint matrix. Runtime adversarial tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
