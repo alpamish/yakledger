@@ -97,3 +97,46 @@ However:
 - No runtime code, tests, migrations, workflows, database or production data were modified.
 - This pass does not close the remaining fuel/supply/payment domain audit: route inventories, nested action handlers, stock/fuel helpers, settlement mutation endpoints, service callers and associated test coverage still require reconciliation.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Follow-up pass — nested actions, fuel stock helpers and test coverage
+
+Additional current-source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/machinery-supplies/[id]/actions/route.ts` | `93cc0a78c4b89c65667deedc5cbbb6535ef315ac` |
+| `src/app/api/fuel-transactions/[id]/route.ts` | `8d3d3afe85a6e54c71343db2952e10e117d30de9` |
+| `src/app/api/fuel-transactions/stock/route.ts` | `7c6075b64dd444877fcb17612fc9a1f71fe9f892` |
+| `src/app/api/fuel-transactions/financial-summary/route.ts` | `049fe1a2a3201e776d3eeead23f374148873e41e` |
+| `src/app/api/fuel-transactions/avg-unit-price/route.ts` | `87aa83d83b7e1ea14db1d0777f6891e8de63b8df` |
+| `src/app/api/contractor-payments/[id]/reverse/route.ts` | `b5f833d5d736bd5939563f133abcae5a20c684e0` |
+| `src/app/api/contractor-payments/[id]/allocations/route.ts` | `8898897cf00fe8afca8cd534f859156f54f82264` |
+| `src/lib/fuel-stock.ts` | `43e6cdd6b73475534e1d3b87f846a51797aa2534` |
+| `src/services/machinery-charge.service.ts` | `7947c1be72f9b7da0d00fac83da79c9b60793d42` |
+
+### Additional findings
+
+- Supply `REVERSE` and `INSTALL` actions require the respective approve/create permissions, but call service methods with the URL supply ID and no scoped supply lookup. The installation service likewise loads the supply by ID only.
+- Fuel transaction GET and DELETE correctly scope the existing transaction. PUT also scopes the original transaction, but does not visibly scope-check replacement asset/container/contractor/machinery IDs supplied in the update payload.
+- Fuel transaction PUT commits the row and derived FuelUsage changes before calling `syncFuelSettlement` outside the transaction. If settlement synchronization rejects (for example, because the settlement has become locked), the source transaction may already have changed while the settlement has not. Move the re-sync into the same transaction and add a concurrent claim-application/edit test.
+- `getContainerBalance`, `getContainerFuelType` and `ensureSufficientStock` query by container/transaction IDs without a tenant scope argument. These helpers protect arithmetic and fuel-type consistency, but do not establish caller authorization.
+- The container-specific stock GET uses an unscoped `asset.findUnique` for the requested container ID. Its transaction rows are scoped, but the returned container metadata should be resolved under asset scope as well.
+- The fuel financial-summary handler requires view permission but its source queries need a complete query-by-query scope audit; do not infer tenant isolation from permission checks alone.
+- Contractor payment reverse and allocation routes positively scope the payment through its contractor before invoking services. The service methods still re-read payment/allocation/claim records by ID without receiving scope. The allocation service checks claim-to-payment contractor equality, which is a useful business invariant but not a company/project authorization substitute.
+- The fuel settlement helper creates exactly one pending settlement per source fuel transaction and preserves integer minor-unit amounts. Settlement sync/void enforce applied/posted locks and should remain part of the same atomic source-record lifecycle.
+
+### Existing tests inspected (not run)
+
+| Test file | Blob SHA | Existing coverage observed | Material gaps in the inspected test names/content |
+|---|---|---|---|
+| `tests/api/fuel.test.ts` | `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa` | Company/container balance across transfer; negative stock; same-container transfer rejection; fuel-type mismatch; total-cost update. | No explicit cross-company/project container IDs, foreign machinery/contractor references or scope-negative tests. |
+| `tests/api/fuel-billing.test.ts` | `7fa3f56324da22e436207a371eee97b4589ef295` | Billing override snapshots; pending settlement repricing; applied-claim lock; settlement void/delete lifecycle. | No adversarial concurrent edit/apply/reverse or tenant/project isolation cases. |
+| `tests/api/fuel-purchase-expense.test.ts` | `d2d3f64554be050a1882b677ed464b7aa15594b8` | Purchase-to-expense linkage, wallet deduction, unpaid purchase, expense permission and fuel usage linkage. | No foreign wallet/container/contractor/machinery/expense reference isolation cases. |
+| `tests/api/machinery-supplies.test.ts` | `7f9ad670c68f3f88ab5a0271f6d2f4efb1d2f368` | Authentication/permission, payload validation, issue/list/detail, settlement apply/detach, installation, reversal and consumption report. | No cross-company/project IDs, service-boundary authorization, concurrent reversal/installation or unauthorized aggregate-read cases. |
+
+The tests above were fetched and inspected, not executed. Their presence does not establish passing status.
+
+### Revised disposition
+
+The route/service/test pass is more complete, but it remains targeted. The fuel financial-summary route, all supply report/action call sites, mutation callers, tenant scoping tests and complete contractor payment service tests still need exact review. The service-level scope and transaction-boundary findings remain unresolved. No application code, test, migration, workflow or database was changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
