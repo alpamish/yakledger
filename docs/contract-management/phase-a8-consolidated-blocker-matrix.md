@@ -746,3 +746,12 @@ Evidence: A8 frontend consumer/transport reconciliation §34; employee salary vi
 | P1 | Fuel summary Blob lifecycle | FuelPage revokes object URL immediately after anchor click. | Browser-test download completion and standardize URL cleanup. |
 
 Evidence: A8 frontend consumer/transport reconciliation §35. Source/test-file inspection only; no tests were executed.
+
+
+## 53. Unbounded employee report picker query
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Employee picker unbounded list | GET /api/employees/list uses findMany without page/pageSize/limit; EmployeeReportsTab requests ACTIVE and ALL full projections. | Return a scoped minimal picker DTO with an explicit cap or pagination; test large employee populations and row-scope isolation. |
+
+Evidence: A8 frontend consumer/transport reconciliation §36. Source inspection only; no tests were executed.
