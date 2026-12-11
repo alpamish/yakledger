@@ -561,3 +561,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-EMP-10 | Bulk activate/deactivate/delete with mixed in-scope and foreign employee IDs, including an employee with financial links. | Foreign IDs remain unchanged; delete retains the single-delete financial-link guard; result/audit lists only authorized affected IDs. |
 
 These cases extend SEC-EMP-01/02 and the existing employee coverage. Existing tests cover salary-field hiding on profile/list, bulk deactivation date behavior, statement calculations and upload type/size; they do not cover the adversarial cases above. Test source was inspected, not executed.
+
+
+## 11. Reporting, dashboard and aggregate-scope test additions
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-REP-01 | Project-cost summary is requested by a user whose employee scope excludes employees in another company/project. | Salary accrual, paid salary detail, employee names and aggregate totals include only authorized employees; salary permission is independently enforced. |
+| SEC-REP-02 | Project-cost summary includes approved timesheets for machinery outside the caller's machinery scope but inside a broader timesheet scope. | Machinery-cost totals and contractor attribution are limited to the scoped machinery ID set; no out-of-scope machinery cost is inferred. |
+| SEC-REP-03 | Contractor dashboard and machinery contractor-summary enrichment resolve contractor names from IDs returned by scoped aggregates. | Enrichment lookups apply contractor scope or a verified same-tenant invariant; foreign contractor names and metadata never leak. |
+| SEC-REP-04 | Machinery-supply consumption report is invoked by a user with report permission but no scope over the referenced machinery/supply records. | Aggregate service receives and enforces actor scope; totals, item names and machinery labels exclude foreign records. |
+| SEC-REP-05 | Dashboard/report aggregates are compared with the same caller's authorized detail rows across company/project boundaries. | Totals reconcile exactly to authorized rows; no count, trend, top-N, average or grouped label leaks foreign data. |
+
+Existing positive controls include contractor portfolio reports using contractor scope, scoped contractor statement resolution, scoped contractor/machinery dashboards, scoped expenses dashboard aggregates, and restricted WATCHER tests. These cases target the specific remaining report enrichment and aggregate gaps; tests were inspected, not executed.
