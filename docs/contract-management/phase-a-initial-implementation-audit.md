@@ -3249,3 +3249,35 @@ This pass closes the source inspection for the remaining inventory master/stock 
 4. reconcile route coverage and unresolved findings into one A3 exit checklist.
 
 Do not begin Phase B until A3–A7 reconciliation and A8 approval are complete.
+
+
+## 87. A3 frontend consumer and workflow call-site map
+
+The following component call sites were inspected to connect the API-client inventory to actual user workflows:
+
+| UI component | API/service families used | User workflow and target implication |
+|---|---|---|
+| `src/components/inventory/inventory-page.tsx` | inventory items, categories, warehouses, units; machinery and contractor reference lists | Inventory catalogue and master-data screens depend on shared machinery/contractor selectors. Preserve the guided catalogue workflow but replace legacy global reference reads with scoped selector endpoints. |
+| `src/components/inventory/item-profile.tsx` | item detail, stock balances, stock card | Item profile is a combined master-data and movement-history view. Target needs item-level authorization applied consistently to all three calls. |
+| `src/components/inventory/movement-form-dialog.tsx` | stock receipt/issue/transfer and machinery supply issue | The same UI distinguishes ordinary stock movement from a contractor/machinery supply. Keep these as different business actions; a supply issue must invoke the settlement workflow, not merely decrement stock. |
+| `src/components/inventory/stock-tab.tsx` | balances, ledger list, reconciliation, reversal, adjustment request and approval | This is the operational control surface for stock ledger and approvals. Target must apply identical warehouse/project scope to queue, ledger, balances, approval, reversal and reconciliation. |
+| `src/components/inventory/valuation-tab.tsx` | warehouses, categories and inventory valuation | Filters are reference-data selectors; the resulting stock and recoverability totals must use the same selected and authorized scope. |
+| `src/components/contractor/contractor-supplies-tab.tsx` | machinery supply list and pending settlements | Contractor profile exposes issued supplies and outstanding recovery. Preserve traceability from issue through settlement state. |
+| `src/components/contractor/contractor-claims-tab.tsx` | contractor claims, contracts, timesheets, supply settlements | Claim preparation links contract/work evidence and applies pending supply settlements to a claim. Preserve exact settlement-to-claim linkage and prevent cross-contractor or cross-project application. |
+| `src/components/machinery/machinery-financial-report-dialog.tsx` | per-machine financial report and settings | Report is rendered from server-calculated figures; preserve one canonical rate and date-filter calculation rather than duplicating money math in the UI. |
+| `src/components/asset-logs/asset-logs-page.tsx` | asset list and settings | Asset log workflow depends on the asset selector; ensure the selector and log read/write operations share the same asset access scope. |
+
+### 87.1 Frontend migration implications
+
+- These screens call typed service clients, which in turn call direct Next.js `/api` routes. The fact that a BFF catch-all exists does not mean these consumers have moved to Rust.
+- Inventory movement UI offers receipt, transfer and machinery supply issue as distinct actions. The target must not collapse a supply issue into a generic stock issue because it creates contractor recovery/settlement obligations.
+- Stock tab exposes powerful approval/reconciliation controls. These must be permission-gated in both UI and service layer; hiding a control is not an authorization boundary.
+- Contractor claims UI explicitly attaches supply settlements to a claim. The target contract should carry the settlement identity and amount through draft, approval, posting and reversal, with one-time application enforced server-side.
+- Machinery financial report dialog consumes an already aggregated server payload. Keep the backend authoritative for rates, hours, fuel costs and totals; use a stable, versioned DTO for web and PDF.
+- Asset log selector reads assets via `assetsApi.getAll`; the asset and log scopes must agree, and asset assignment must be tenant-valid.
+
+### 87.2 A3 frontend evidence boundary
+
+The inspected component call sites establish the principal user workflows, not exhaustive parity for every screen. A complete A3 exit still requires a repository-wide search of API-client imports/call sites, matching each route method to its consuming component, documenting every response DTO and identifying orphaned/unused endpoints. Do not infer that a route is unused simply because it was not present in this focused component sample.
+
+**A3 remains open.** The next pass should complete the remaining component/client and legacy-test inventory, then publish the single consolidated preserve / replace / defer / unsupported matrix and A3 exit checklist.
