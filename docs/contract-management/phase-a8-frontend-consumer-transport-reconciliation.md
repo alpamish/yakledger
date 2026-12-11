@@ -1006,3 +1006,40 @@ Remaining import evidence gaps: no executed test result is claimed; inspect whet
 
 This source revalidation adds a confirmed route-level blocker and narrows the importer uncertainty. No tests or runtime checks were executed.
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 29. Employee and contractor report loader-to-route revalidation
+
+A further caller-to-route pass was performed for employee and contractor reports, with the following refinements to earlier provisional blockers.
+
+### Employee PDF wallet data: server scope is present; permission composition remains open
+
+- The employee report tab and employee PDF preview dynamically import the employee PDF renderer and call cashAdvanceApi.getEmployeeWallet(employeeId) before rendering wallet balance and ledger data.
+- The client API maps this to GET /api/employee-wallet?employeeId=... .
+- The inspected route requires cashAdvance:view, builds the employee access scope, and resolves the requested employee through withScope before returning wallet data. A caller cannot obtain another employee's wallet merely by substituting an employeeId if this route's visible scope is enforced.
+- This is positive route-level authorization evidence and narrows the earlier concern that employee wallet data had no visible scope. The endpoint does not rely on the PDF renderer for authorization.
+- A remaining functional/permission-composition question exists: the report UI's PDF affordance is gated by reports:generatePdf, while the wallet subrequest separately requires cashAdvance:view. A user allowed to generate an employee PDF but not view cash advances may encounter a failed PDF generation; conversely, the PDF must not include wallet/ledger fields unless cashAdvance:view is granted. Verify this behavior and make the optional wallet section explicit or gate the preview action on both permissions. The client currently treats wallet retrieval as a required part of generation.
+
+### Employee list and report loaders
+
+- Employee report tab loads ACTIVE and ALL employee lists through employeesApi.getList and loads a selected employee through employeesApi.getById. The all-employee list is then used for PDF/XLSX report construction, including optional salary fields and salary totals controlled by UI state.
+- UI toggles such as showSalary do not establish server-side field authorization. Confirm employee list/detail endpoints independently enforce employee row scope and salary/payroll field permissions; test a restricted role requesting ALL employees and toggling salary output.
+- Selected employee PDF generation separately requests wallet data as above, then uses expense relationships already present on the employee object and applies date filters client-side. Verify that the employee detail response scopes and filters those expense relations and sensitive fields before they reach the browser.
+
+### Contractor report loaders and server-aggregated report routes
+
+- The general contractor report tab loads contractor profile, timesheets, fuel usages and assigned machinery through four service clients using caller-selected contractor IDs. It then composes contractor and machinery PDFs from those loaded records. Each endpoint must independently authorize the contractor/machinery relationship and project scope; the PDF component itself is not a scope boundary.
+- The all-contractors financial report uses contractorsApi.getFinancialReport and passes its server-returned array directly to the PDF renderer. This is a distinct broad financial export path and requires a specific role/field policy, not just the selected-contractor report policy.
+- Contractor finance report API methods use a shared legacy Bearer request helper and call dedicated report endpoints. The inspected statement route requires reports:view and resolves contractorId through buildAccessScope/withScope. Payable-aging, retention, advance-recovery, deductions, claims-payments and contract-summary routes also require reports:view and build contractor access scope before calling their report services.
+- Contractor operations report routes inspected for project cost also require reports:view and build contractor access scope. The client comment documents contractor scope, but full service-level data joins and every report endpoint's query behavior still need per-route review; do not infer all underlying related rows are correctly constrained solely from the route preamble.
+- Contractor finance and operations tabs load their reports on demand. The UI passes date windows and contractor IDs, but endpoint authorization and filtering remain authoritative.
+
+### Revised acceptance matrix
+
+- Employee list/detail: restricted user cannot enumerate out-of-scope employees; salary fields require the intended payroll/financial permission regardless of client toggles.
+- Employee PDF: test reports:generatePdf with and without cashAdvance:view; wallet data is absent without the latter, and the report still behaves according to the intended optional-section contract.
+- Contractor selected report: cross-project contractor, machinery, timesheet and fuel IDs are denied or filtered consistently across all four source endpoints.
+- All-contractor financial report: test explicit permission and company/project scope; assert no salary/contractor financial leakage to ordinary report viewers.
+- Contractor report families: independently test each route and service join for contractor scope, linked machinery/timesheet/fuel/claim/retention/advance/settlement row scope, date-window consistency and zero side effects.
+
+This is static source review only. No tests or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
