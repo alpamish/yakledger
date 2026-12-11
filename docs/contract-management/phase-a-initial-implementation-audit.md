@@ -3765,3 +3765,41 @@ The registered Rust handler implementations were inspected for their explicit pe
 7. Review handlers whose list methods do not call an explicit project-scope helper by inspecting their SQL predicates; absence of a helper alone is not proof of a leak, but the SQL scope must be demonstrated and tested.
 
 **A4 remains in progress.** This permission map is a source-level inventory. The next step is a route-by-route SQL predicate and response DTO review, followed by parity adapters and tests. It does not certify all Rust handlers as secure.
+
+
+## 102. A4 SQL scope confirmation and response-shape compatibility
+
+### 102.1 List-query scope confirmation
+
+The focused SQL review confirms several Rust list handlers do apply project scope in SQL even where they do not call a standalone scope helper:
+- Contract list filters by company and `project_scope.all OR project_id = ANY(project_scope.ids)`; contract detail resolves company ownership and then validates project membership.
+- Contractor advance list filters by company, project membership and company-owned cost center; detail validates project/cost-center dimensions.
+- Claim list filters by company, project existence, cost-center ownership and the user's project snapshot; claim detail validates the project and every line/deduction cost-center reference.
+- Contractor master, payments, inventory master/moves/on-hand, fixed assets and procurement use explicit company-wide scope policy plus company-keyed queries.
+
+This is evidence of the current intended split: project-scoped visibility for project-linked contracts/advances/claims, and company-wide access for selected master, inventory, asset, payment and procurement operations. A5 must still validate the policy against the user's desired role matrix and adversarial tests; this source review is not a full security certification.
+
+### 102.2 Important workflow parity differences
+
+- Rust inventory adjustment is immediately posted: `adjust_stock` validates the quantity/direction, locks the item, checks on-hand, creates the accounting journal and stock movement in one transaction. It does not create a DRAFT adjustment request or a separate approval event.
+- Legacy stock UI has a draft adjustment request and approval flow. This is a behavior difference, not a naming difference. Product policy must decide whether the target should retain maker-checker approval; do not silently treat immediate posting as equivalent.
+- Rust claim submit, verify and finance-review handlers all check `contractors:claims:approve`, then use a shared helper that checks project scope and state transitions. The transition guard is useful, but the same permission does not preserve the desired separation of duties.
+- Rust payment creation accepts allocations in the create request and posts the journal/payment in one transaction. The legacy UI has separate allocation add/remove actions; a compatibility adapter or explicit target workflow is needed if users must allocate after creating a payment.
+- Rust fixed-asset depreciation and disposal are posted accounting workflows, whereas legacy asset forms expose purchase/current values and employee assignment. Do not map the new Rust asset register to the legacy asset DTO without a clear conversion and lifecycle adapter.
+
+### 102.3 Response envelope mismatch
+
+- Legacy clients commonly expect `ApiResponse<T>` with `success`, `data`, `error` and `message`, sometimes nesting `PaginatedResponse<T>` inside `data`.
+- The Rust Axum handlers commonly return bare JSON arrays or domain objects via `Json<T>`, with errors mapped by the Rust API error layer.
+- The BFF catch-all forwards upstream status, body and headers unchanged; it does not normalize the Rust response into the legacy `ApiResponse<T>` envelope.
+
+Therefore, changing a legacy client URL from `/api/resource` to `/api/bff/resource` without also changing its typed DTO/error handling is not a safe migration. Each migrated client needs an explicit adapter or a deliberate new canonical client contract.
+
+### 102.4 A4 next gate
+
+Before any client is switched:
+1. agree whether legacy workflows (draft adjustment approval, post-create payment allocation, contract rate/variation editing, contractor compliance lifecycle and machinery/fuel operations) are retained, redesigned or deferred;
+2. publish canonical DTOs and error/pagination schemas for the Rust route;
+3. implement BFF path mapping and compatibility conversion where required;
+4. add contract tests proving request/response shape and authorization parity;
+5. only then migrate one UI workflow at a time with browser acceptance and a rollback path.
