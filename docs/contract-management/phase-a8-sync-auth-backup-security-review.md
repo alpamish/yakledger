@@ -155,3 +155,28 @@ Confirmed details:
 - No dedicated sync route/worker test file was found in the inspected API test directory.
 
 This confirms the earlier P1 sync finding. No sync was executed and no DB was touched.
+
+
+## 8. Legacy auth route-tree current-source revalidation
+
+Current source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/auth/login/route.ts` | `410c51e79190ec0e43462db7c03f026e16074f94` |
+| `src/app/api/auth/logout/route.ts` | `e65ae28ea0b6723a812444b5878e54a150ad458d` |
+| `src/app/api/auth/me/route.ts` | `0e25db4b02d5e1ee2f435001dd009a8e50a9495a` |
+| `src/app/api/auth/permissions/route.ts` | `8b1da72e8c0d81e1a47425b013cb465cb6da3896` |
+| `src/app/api/auth/register/route.ts` | `640a8318a26839b85246f5223e7fda56de978837` |
+
+Positive controls:
+- Login delegates authentication to Rust and only issues legacy compatibility JWT in HttpOnly cookie after explicit mapping + email/role/status match.
+- `auth/me` validates canonical Rust session and clears legacy token cookie if compatibility mapping is no longer valid.
+- Legacy registration returns 410; identity creation remains in Rust/PostgreSQL.
+
+Confirmed residual:
+- Legacy `POST /api/auth/logout` calls Rust logout fire-and-forget, ignores non-2xx responses and network errors, clears local cookies and always returns `success: true`. A failed server-side revocation can leave the canonical session active while the client believes it logged out. This is distinct from the BFF logout route, which returns non-success when Rust logout fails.
+- `auth/permissions` obtains effective permissions from the legacy permission store after getAuthenticatedUser; preserve live-session checks and ensure legacy permission cache cannot override canonical Rust permissions.
+- No dedicated auth route tests were found in the inspected API test directory.
+
+Tests were not executed.
