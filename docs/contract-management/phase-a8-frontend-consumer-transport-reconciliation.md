@@ -1298,3 +1298,15 @@ The remaining profile-level PDF paths were checked against their exact employee/
 - Keep the dedicated employee statement route's payroll permission and employee scope independent from profile/PDF UI permissions.
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 39. Bulk employee financial-summary permission reconciliation (2026-12-11)
+
+- `EmployeeFinancialSummary` receives selected employee IDs from `EmployeePage` and calls `employeesApi.financialSummary(ids)` → `POST /api/employees/financial-summary`. The route requires `employees:view`, applies employee access scope to the requested ID set, and separately scopes expense, cash-transaction and attendance aggregates.
+- The route's selected employee projection includes `salary`, and its response includes salary totals/calculations and related financial metrics. The inspected route does not visibly require `employees:salary:view` or sanitize salary-derived fields for callers lacking that permission. This is a sensitive-field authorization gap distinct from the earlier employee list/detail sanitizer finding.
+- The client-side PDF button is gated by `reports:generatePdf`; the endpoint's data authorization is `employees:view`. The PDF UI gate does not replace salary permission at the API boundary.
+- Existing `tests/api/employee-salary-visibility.test.ts` covers salary sanitization in employee list/detail paths; it does not establish salary suppression in `POST /api/employees/financial-summary`. The employee financial-summary UI has no evidence in the inspected test tree of a route-specific salary-permission test. No tests were executed.
+
+Acceptance: enforce `employees:salary:view` (or an explicitly approved role policy) before returning salary and salary-derived values; alternatively return a sanitized projection and omit salary totals for unauthorized callers. Test employee-scope filtering and salary permission independently, including mixed selected IDs where some are out of scope. Do not rely on the modal's PDF button gate.
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
