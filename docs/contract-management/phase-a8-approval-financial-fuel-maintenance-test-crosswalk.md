@@ -230,3 +230,41 @@ This confirms that relevant positive read-scope tests exist for fuel and contrac
 5. Record any uncovered API route groups as missing tests rather than assuming adjacent service tests cover them.
 
 No test commands were run and no runtime code or test files were modified.
+
+
+## 11. User directory, record grants and payment-authorization lifecycle
+
+A final targeted path pass pinned these files:
+
+| Route | Blob SHA | Current-source observation | Test evidence in inspected `tests/api` directory |
+|---|---|---|---|
+| `src/app/api/users/route.ts` | `a1732a4e479421d28a45abfd35ac8efc207f44e9` | GET requires `users:view`, then returns the user directory with each user's permission assignments. Legacy POST returns 410 and directs provisioning to canonical Rust/PostgreSQL admin endpoints. | No dedicated users-directory or permission-admin API test file found |
+| `src/app/api/users/[userId]/route.ts` | `1e83a0f104cb356c378c28725ddc05ea9de4cc29` | Legacy PUT/DELETE are disabled with 410; user mutation is delegated to canonical Rust/PostgreSQL administration. | No dedicated test file found in inspected `tests/api` |
+| `src/app/api/access/route.ts` | `926b70c2b766fdb5770cedcdc1f7188af3a04606` | GET requires `expenses:view` and queries record grants by entity/entityId without visible caller record-manage scope. POST requires `expenses:edit`, loads the target record by ID, then calls `canManageRecord`; it writes grant and audit as separate operations. | No dedicated record-access grant API test file found |
+| `src/app/api/access/[id]/route.ts` | `3d6122aeb4bc0c8bcc696abac0b4a4f202a35c88` | DELETE requires `expenses:edit`, loads grant by ID, deletes by ID, then writes audit separately; no visible owner/manage check for the exact grant/record before deletion. | No dedicated record-access grant API test file found |
+| `src/app/api/payment-authorizations/route.ts` | `115058f403c959a89eaf04c8463880cc1f568464` | GET scopes by contractor; POST requires `contractors:authorize`, resolves contractor under contractor scope and creates the authorization inside a transaction. No audit write was visible in the reviewed create handler. | No dedicated `payment-authorizations.test.ts` found in inspected `tests/api` |
+| `src/app/api/payment-authorizations/[id]/route.ts` | `08f05b8883aa7f5600913f4e3b1f75597185173d` | PUT scopes the authorization lookup through contractor scope and rejects revoked records, then updates by ID. No audit write was visible in the reviewed update handler. | No dedicated `payment-authorizations.test.ts` found in inspected `tests/api` |
+
+### 11.1 Refined security and test conclusions
+
+- The legacy user mutation endpoints are intentionally disabled; do not propose re-enabling them. Their canonical Rust/PostgreSQL replacements need their own security/test evidence.
+- User-directory visibility includes permission-assignment data. Confirm that `users:view` is intended to expose all users and grant details within the applicable company/tenant boundary; do not infer company scope from the legacy route.
+- Record-grant GET must require authority to inspect grants on the exact target record. A broad `expenses:view` permission alone must not expose arbitrary grant/user relationships.
+- Record-grant DELETE must revalidate the caller's authority to manage the exact record and grant, and mutation plus audit should be atomic or use an approved durable audit outbox.
+- Record-grant POST has a positive `canManageRecord` check, but grant mutation and audit are separate writes; failure-injection coverage remains needed.
+- Payment-authorization POST does perform a scoped contractor lookup and transaction-wrapped creation, a positive control to preserve. The missing visible audit event remains a separate finding.
+- Payment-authorization PUT performs a scoped pre-read but updates by bare ID after that read; the update predicate should preserve scope/active-state concurrency protection, and the lifecycle change needs an audit event in the same transaction.
+
+### 11.2 Additional acceptance cases
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-USER-01 | User with `users:view` reads the directory across company boundaries | Return only users and permission details the actor is authorized to view |
+| SEC-ACCESS-01 | User with `expenses:view` requests grants for a record they cannot access/manage | Deny or return no grant metadata |
+| SEC-ACCESS-02 | User with `expenses:edit` attempts to revoke a grant on a record they do not manage | Deny; grant remains intact |
+| SEC-ACCESS-03 | Caller changes grant/record ID between pre-read and delete | Scoped conditional delete rejects; no unauthorized mutation |
+| TX-ACCESS-01 | Record-grant create/revoke succeeds but audit insertion fails | Grant mutation rolls back or durable audit outbox preserves the obligation |
+| SEC-PAYAUTH-02 | Concurrent revoke/update races with payment authorization edit | Revoked authorization cannot be resurrected or modified through stale pre-read |
+| AUD-PAYAUTH-01 | Payment authorization is created or updated | Audit includes actor, contractor, authorization ID, action and changed fields atomically |
+
+No new user or record-grant test implementation was found in the inspected `tests/api` inventory. These scenarios are catalogue additions, not implemented tests.
