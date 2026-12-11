@@ -307,3 +307,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SYNC-05 | Restart process during sync and retry. | Durable cursor/checkpoint resumes safely; completed rows are idempotent and failed rows are retried. |
 
 Planning only; do not execute sync or run DB tests while Phase B remains frozen.
+
+
+## 24. BFF token and compatibility reconciliation tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-BFF-01 | Refresh legacy-compatible session and inspect JSON/body. | No legacy JWT or access/refresh credential appears in JSON; credentials only in HttpOnly Set-Cookie. |
+| SEC-BFF-02 | Attempt to use BFF refresh token on business/legacy upstream route. | Refresh credential is never forwarded outside Rust refresh/logout operations. |
+| TX-BFF-01 | Rust user PATCH fails after legacy compatibility update; compensation also fails. | Durable reconciliation state and admin-visible repair status; no silent divergence. |
+| TX-BFF-02 | Audit insert fails during BFF user compatibility update. | Mutation is rolled back or durable audit obligation recorded. |
+| SEC-BFF-03 | Non-super-admin calls identity mapping/admin user/permission endpoints. | Rust canonical authorization denies; BFF origin check alone never grants access. |
+
+Planning only; no tests were implemented or executed.
