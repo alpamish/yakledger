@@ -686,3 +686,8 @@ The [A8 fuel, supplies, settlements and contractor payment review](./phase-a8-fu
 ## 56. Machinery-supply adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes direct service-call authorization, cross-company/project supply list/issue/settlement/report tests, tenant-bound idempotency replay, same-contractor cross-project claim rejection, and reversal failure/concurrency tests for the two-transaction reversal lifecycle. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 57. Machinery nested-route and service-boundary revalidation
+
+A new [A8 machinery nested service-boundary review](./phase-a8-machinery-nested-service-boundary-review.md) records current routes, services and test SHAs. Positive controls include scoped machinery parents, child-to-parent ID checks, scoped rate tiers and scoped summary datasets. Residual findings: assignment create/update do not fully scope contractor/contract references; daily-log contract IDs are existence-only on create and unvalidated on update; assignment/log/downtime services accept IDs without actor scope; downtime lifecycle has no visible audit events. Summary enrichment queries are distinguished from fully unscoped aggregates. Tests were inspected, not run. No runtime changes or CI occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
