@@ -4637,3 +4637,17 @@ The requirements are approved as the planning baseline, but the actual schema, A
 <badge color="success">Closed</badge> **A7 — User requirements crosswalk complete.**
 
 A7 closure means every confirmed requirement has a target disposition and test. It does not mean the features are implemented. A8 final architecture review and approval is the remaining Phase A checkpoint; Phase B remains blocked until A8 passes.
+
+
+## 126. Final CI verification for A4 routing and wallet path changes
+
+All CI workflows triggered by the A4 application-code changes have completed successfully:
+
+- **Frontend validation 48720959944 — PASS:** application TypeScript, test TypeScript and full Vitest suite, including the dynamic BFF-prefix-to-Axum-router parity test.
+  https://github.com/alpamish/yakledger/actions/runs/48720959944
+- **Rust validation 48720552161 — PASS:** workspace metadata, `cargo check --workspace --locked`, isolated PostgreSQL, SQLx migrations, `cargo test --workspace --locked`, PostgreSQL backup/restore.
+  https://github.com/alpamish/yakledger/actions/runs/48720552161
+- **Browser acceptance 48720552128 — PASS:** isolated PostgreSQL and migrations, E2E fixtures, Rust API/Next.js health, Playwright typecheck, Chromium and real browser acceptance tests.
+  https://github.com/alpamish/yakledger/actions/runs/48720552128
+
+The BFF prefix correction and wallet route-ID correction are therefore CI-verified on this branch. The broader wallet model/client DTO mismatch and the other API parity gaps remain documented and are not implied to be fixed.
