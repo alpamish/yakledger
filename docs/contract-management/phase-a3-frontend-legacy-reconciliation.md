@@ -391,3 +391,8 @@ The caller reconciliation source fingerprints are recorded in A8 frontend eviden
 | Fuel variance and timesheets | Preserve machinery and timesheet scope. | Keep permission-specific direct route tests. | Combined operational dashboard. | Treat machinery:view as equivalent to timesheets:view. | Fuel variance requires machinery:view; timesheet list requires timesheets:view and caps pageSize at 100. |
 
 See A8 frontend evidence §42. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 29. Machinery operational source fingerprint cross-reference
+
+The additional machinery operational caller and route blob fingerprints are indexed in A8 frontend evidence §43. One service SHA is explicitly marked uncaptured; no fingerprint should be inferred. The graph remains targeted, not exhaustive.
