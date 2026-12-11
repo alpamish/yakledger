@@ -1383,3 +1383,28 @@ The machinery detail tabs and table filter-option loaders were traced beyond the
 Acceptance: add pagination or a deliberate cap to the assignment-history and machinery-list dropdown endpoints; test 201+ daily logs/downtime rows and cross-project parent IDs; add direct route tests for machinery list/types and content:machinery access. Keep machinery:view, content:machinery and timesheets:view as distinct route policies.
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 43. Machinery operational caller source fingerprints
+
+Supplement to §41; exact Git blob SHAs for the operational machinery caller paths inspected in §42:
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/machinery/machinery-table.tsx` | `f928365ed820de04927c60598b4fe38d0ed5a043` |
+| `src/hooks/use-machinery-store.ts` | `f74116518f059c71f2e1c2019098606373dc6392` |
+| `src/components/machinery/machinery-summary.tsx` | `c7aa44b3a27f407e1ec4b60a788ee5645a445a06` |
+| `src/components/machinery/daily-logs-tab.tsx` | `43d115ba19a7c24e7d289f363ced6e5677511d73` |
+| `src/components/machinery/assignments-tab.tsx` | `79833ab1fd1fe2fbba9e0d020e982b53105a2c18` |
+| `src/components/machinery/downtime-tab.tsx` | `6f70dd7c0394340523eccafd95cc9a3b73754a2a` |
+| `src/components/machinery/fuel-variance-tab.tsx` | `94effa42206c1a379edf38b4ebb208f9d776870f` |
+| `src/components/machinery/timesheets-tab.tsx` | `921971b5d7afd32492864154e49db1496b504720` |
+| `src/services/machinery-ops-api.ts` | `<sha-not-captured>` |
+| `src/app/api/machinery/[id]/assignments/route.ts` | `91d657a5bd4b3fa20f5ae1a7dbb218c22718d26f` |
+| `src/app/api/machinery/[id]/daily-logs/route.ts` | `36f713c78b40299dbc93cddb963b32de81b2fcfa` |
+| `src/app/api/machinery/[id]/downtime/route.ts` | `3fa6c34a39780b11dd1bcc65aa7319c2b6abc2b7` |
+| `src/app/api/machinery/fuel-variance/route.ts` | `536ae53ebbe35a6f4e9701f9430d4cf95166cafe` |
+| `src/app/api/machinery/route.ts` | `c305c7f690d448361fc3ae069460e71d9bc38b78` |
+| `src/app/api/machinery/list/route.ts` | `d96d7693e348bd4a21a89bed22b222586aebf673` |
+
+The service fingerprint was not captured in this pass; the path and exact method mapping were inspected, but do not invent a SHA. These fingerprints remain source snapshots, not test results.
