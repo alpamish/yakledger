@@ -159,3 +159,41 @@ Additional tests inspected:
 Correction/qualification: contractor financials tests do include an out-of-scope watcher test for payment detail and contractor claims; this is a positive route-level scope regression test and must be preserved. It does not establish that all service entry points or allocation/reversal child IDs are tenant-safe under adversarial cross-project conditions. The machinery-supplies test file still has no explicit cross-company/project scope tests in the inspected cases.
 
 No tests were executed. This follow-up resolves the fuel financial-summary scope question at source level but leaves the machinery-supply consumption report unscoped, and service-level scope/atomicity concerns open.
+
+
+## 9. Machinery-supply route and service full-path revalidation
+
+Additional current-source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/machinery-supplies/route.ts` | `d67cb6604523b5b7c53067357dc49cda3768a3ee` |
+| `src/app/api/machinery-supplies/[id]/route.ts` | `bd63efd603dc7230d167a97eb379afb834b2c267` |
+| `src/app/api/machinery-supplies/[id]/actions/route.ts` | `93cc0a78c4b89c65667deedc5cbbb6535ef315ac` |
+| `src/app/api/machinery-supplies/installations/route.ts` | `2fcc65dedc85247d15cd3f183a5ca763b3e20778` |
+| `src/app/api/machinery-supplies/settlements/route.ts` | `a823eab9503b143a1ab5450505d4f27d939e310c` |
+| `src/app/api/machinery-supplies/reports/consumption/route.ts` | `5fa6a4cfa05f98033b9e0e0c3422ba752df9219b` |
+| `src/services/machinery-supply.service.ts` | `2066dd3d74c2f9c0a1c8c57b146ff14ea25165d8` |
+| `tests/api/machinery-supplies.test.ts` | `7f9ad670c68f3f88ab5a0271f6d2f4efb1d2f368` |
+
+### Confirmed positive controls
+
+- Supply issue uses a transaction for stock movement, supply row, optional pending settlement and audit.
+- Stock issue carries an idempotency key; duplicate-key conflicts are translated to a conflict response.
+- Company-owned machinery cannot be charged to a contractor; only billable items can be deducted.
+- Settlement apply/unapply and installation creation are transaction-wrapped with audit; settlement apply requires a draft claim and matching contractor.
+- Supply reversal has stock-ledger reversal and finalization phases, with guards against reversing an applied deduction on a non-draft claim.
+- Existing API tests cover issue, detail, settlement list/apply/detach, installation, reversal, report aggregation and basic role gating.
+
+### Confirmed residual findings
+
+- All six route handlers require machinerySupplies permissions but pass no actor scope into the service. `listSupplies`, `getSupply`, `listInstallations`, `listPendingSettlements` and `supplyConsumptionReport` query without company/project predicates. The settlements endpoint optionally filters by caller-supplied contractorId but does not validate that contractor under caller scope.
+- `issueMachinerySupply` loads machinery, contractor and inventory item by ID only; it reads balance by item/warehouse and accepts warehouseId/projectId without validating same-company/project relationships or actor scope. Direct-to-contractor sale and machinery-assigned-contractor relationship also need same-company/project integrity.
+- Idempotency replay lookup returns an existing supply by stock transaction key before any actor/tenant relationship check. Replays must be bound to tenant, actor/request scope and the original resource.
+- `reverseMachinerySupply` performs its initial supply/settlement/claim guards by ID only. It reverses stock in a separate service transaction, then finalizes supply/settlement/claim deduction in another transaction. A failure during finalization can leave stock reversed while supply state remains active; the operation needs an orchestrated atomic/compensating lifecycle with concurrency tests.
+- `applySettlementToClaim` checks contractor equality but not company/project equality between settlement source and claim. `removeSettlementFromClaim` also loads settlement and claim by ID without scope context.
+- `recordInstallation` loads supply by ID only; caller must be authorized for that supply/machinery/project. One-installation-per-supply uniqueness and transactional audit are positive controls.
+- `listPendingSettlements` and `supplyConsumptionReport` expose cross-tenant aggregates and labels without scope. Fuel machine-name enrichment is also ID-only.
+- Test names inspected do not include cross-company/project list, issue, installation, settlement, reversal, or aggregate isolation cases. Existing role-denial tests do not establish record-level scope.
+
+Tests were inspected, not executed. The service and all route handlers listed above were fetched; no code, tests, migrations, workflows or databases were changed.
