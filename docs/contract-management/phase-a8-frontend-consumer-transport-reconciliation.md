@@ -1043,3 +1043,32 @@ A further caller-to-route pass was performed for employee and contractor reports
 - Contractor report families: independently test each route and service join for contractor scope, linked machinery/timesheet/fuel/claim/retention/advance/settlement row scope, date-window consistency and zero side effects.
 
 This is static source review only. No tests or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 30. Employee salary visibility and all-contractor financial report route review
+
+This pass inspected the employee list/detail GET handlers, the broad contractor financial-report handler and their focused existing test sources. It refines two earlier broad statements.
+
+### Employee list/detail salary projection: positive source and test evidence
+
+- GET /api/employees requires employees:view, applies buildAccessScope(user, "employee") through withScope, checks employees:salary:view and runs sanitizeSalaryFields on every returned employee.
+- GET /api/employees/[id] requires employees:view, resolves the employee within employee access scope, scopes expense relations and attendance aggregation, then checks employees:salary:view. When absent, it sanitizes salary fields and removes totalSalaryPaid and overtimePay from the response.
+- tests/api/employee-salary-visibility.test.ts contains cases for ADMIN salary visibility, USER salary omission on list, MANAGER visibility for its own employee, and USER omission of salary-derived fields on detail. These are existing source-level test assertions only; they were not executed in this review.
+- This is positive evidence for salary field projection on these two endpoints and narrows the earlier blocker wording. The separate GET /api/project-cost/summary salary aggregation remains a distinct path: it enumerates employees without a visible employee scope or employees:salary:view check in the inspected handler. The employee list/detail controls do not automatically protect that project-cost endpoint.
+
+### All-contractor financial report endpoint
+
+- POST /api/contractors/financial-report requires contractors:view.
+- It builds access scopes for machinery and machinery rates, and list scopes for timesheets and expenses. Machinery is the anchor dataset; the endpoint derives contractor IDs from the scoped machinery, then constrains timesheets by those machinery IDs and expenses by those contractor IDs while applying the respective access scopes.
+- The broad report is therefore not an unscoped arbitrary contractor enumeration in the inspected route. However, its permission policy is contractors:view rather than a dedicated reports:view or finance-specific permission. Confirm that this is the intended policy for salary/contractor financial data and that machinery scope is the intended business boundary for contractors with no assigned machinery.
+- tests/api/contractors-financial-report.test.ts contains focused rate-tier and AFN receivable-threshold cases. It does not visibly establish restricted-role denial, cross-company/project exclusion, no-machinery contractor behavior or sensitive-field policy.
+- Existing tests/api/employee-salary-visibility.test.ts provide useful salary projection assertions for employee list/detail. No test execution is claimed.
+
+### Updated acceptance requirements
+
+- Preserve the employee list/detail salary sanitizer and its intended employees:salary:view policy; add no duplicate or conflicting client-side field policy.
+- Add project-cost-specific tests proving employees outside the caller's scope are excluded and salary details are unavailable without the approved salary permission.
+- Verify the all-contractor financial report's contractors:view policy against product permission intent; test a restricted user, cross-project machinery, timesheets and expenses, and contractors with no scoped machinery.
+- Do not describe employee list/detail salary projection as wholly unprotected; retain the narrower project-cost salary query as a separate P0 issue.
+
+Static source/test inspection only. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
