@@ -294,3 +294,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | LIFE-SET-01 | Replace logo repeatedly and abandon upload before settings update. | Orphaned files are cleaned; old logo lifecycle and cache invalidation are deterministic. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 23. Legacy sync failure and concurrency tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SYNC-01 | Force one row upsert failure in a batch. | Sync reports failure/partial state explicitly; watermark does not advance past unprocessed row. |
+| SYNC-02 | Trigger updatedAt query failure for a table. | Sync fails closed; never silently switches to full-table export. |
+| SYNC-03 | Run sync concurrently on two application instances. | Durable lock prevents overlapping syncs and duplicate/conflicting writes. |
+| SYNC-04 | Simulate identity/permission ID conflicts and cross-company data. | Explicit mapping/conflict policy; no permission or identity overwrite without approved reconciliation. |
+| SYNC-05 | Restart process during sync and retry. | Durable cursor/checkpoint resumes safely; completed rows are idempotent and failed rows are retried. |
+
+Planning only; do not execute sync or run DB tests while Phase B remains frozen.
