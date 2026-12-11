@@ -1110,3 +1110,8 @@ The fuel-container source allows either `assets:view` or `content:fuel-container
 The crosswalk update is documentation-only, committed as `590101ff1576bc452b29752f1e36c53ec269102f`. No tests were executed and no runtime/test code was changed.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 101. Payroll adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign employee payroll generation, cross-payroll line ID substitution, foreign payroll delete/audit/payment/allocation access, bulk approval and global reconciliation scope, foreign adjustment/period expense, unauthorized wallet/evidence references, concurrent approval/payment and adjustment audit-failure tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
