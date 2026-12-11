@@ -662,3 +662,17 @@ A new [A8 top-level API route inventory](./phase-a8-top-level-api-route-inventor
 ## 53. Adversarial test-gap and acceptance matrix
 
 A new [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) converts the confirmed source findings into P0 cross-company/project access tests, P1 transaction/audit rollback tests, lifecycle and privacy-policy tests, and per-test evidence requirements. It is a test design artifact only: no tests were implemented or run. It preserves the isolated native-PostgreSQL requirement and prohibits runtime/production database use. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 54. Reconciliation of earlier open-work statements with later evidence
+
+This section clarifies the chronology so earlier section snapshots are not mistaken for the latest state:
+
+- Section 17's remaining domain list was subsequently advanced by Sections 38–53 and the route inventory. Employee directory, additional fuel usage/container paths, approval queue, asset logs, contractor payments/advances, maintenance, user administration and payment-authorization routes now have dedicated targeted evidence. This does not close their findings.
+- Section 19's nested asset/machinery work was extended by Sections 26, 42, 43, 46 and 48. Some route/service paths are now reviewed; complete service-caller and nested-child coverage remains open.
+- Section 20's inventory transaction-detail route remains an open nested path: this later inventory pass fetched transaction list and transaction action route, but did not claim full review of every transaction detail handler.
+- Sections 21–23 remain relevant for fuel transactions, machinery supplies, installation/settlement helpers and contractor payment invariants. Sections 47 and 49 add separate cash/contractor-payment and fuel-usage/container source evidence; they do not replace the earlier supply/fuel-transaction review.
+- Section 23's positive finding about the fuel-transaction financial-summary route is specific to that endpoint. Section 49's ID-only machinery enrichment finding concerns the separate fuel-usage summary route; these are not contradictory.
+- The top-level route inventory in Section 52 maps route families only. It does not assert that every nested handler, imported service, test file or frontend consumer has been exhausted.
+
+The package's earlier sections are historical checkpoints; the latest consolidated blocker matrix and linked source artifacts govern the current evidence status. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
