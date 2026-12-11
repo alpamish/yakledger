@@ -219,3 +219,20 @@ Confirmed observations:
 The artifact also records positive transactional company-wallet transfer legs and the required service/database invariants. This is targeted evidence, not an exhaustive approval-entity or report/test audit. Tests were not executed and no runtime files were changed.
 
 **Disposition:** generic approval, employee transfer and selected financial-read evidence is advanced. Adversarial tests, remaining domain coverage, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 12. Targeted current-source review — reports, expenses, fuel and timesheets (2026-12-11)
+
+A separate evidence artifact records the exact files and blob SHAs: [A8 reports, expenses, fuel and timesheets review](./phase-a8-reports-expenses-fuel-timesheets-review.md).
+
+Confirmed observations:
+- project-cost route scopes its component datasets; the project-cost summary has an unscoped employee query in its salary section, affecting employee salary rows/totals;
+- contractor downtime, utilization and project-cost report routes pass machinery or contractor scopes into report services, and reviewed service queries apply those scopes;
+- expense dashboard aggregates and expense listing use access scopes. Bulk expense create validates referenced employee/contractor/wallet visibility, and bulk delete scopes IDs and protects payroll-generated salary expenses;
+- single expense create does not visibly validate all supplied employee/contractor/wallet references under caller scope, unlike bulk create;
+- fuel usage GET is scoped; POST atomically checks stock and creates issue/settlement/usage rows but does not visibly validate contractor, machinery, linked expense and container relationships against caller scope;
+- timesheet GET is scoped; POST loads contractor/machinery/contract references without visible scoped parent resolution. Claim create delegates to a dedicated service and requires service-level predicate review before disposition.
+
+This is targeted source evidence; tests were not executed and no application code was changed. Positive controls and exact blob SHAs are recorded in the supporting artifact.
+
+**Disposition:** selected operational report and construction operations paths are reviewed. Additional report/export routes and service-level claim predicates remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
