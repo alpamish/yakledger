@@ -267,3 +267,14 @@ See A8 frontend evidence §29. This refines, rather than closes, earlier report 
 | All-contractor financial report | Preserve rate-tier calculations, date filters and receivable adjustment behavior. | Replace permission only if policy review confirms contractors:view is too broad; keep linked machinery/timesheet/expense scopes consistent. | Cross-portfolio financial report without dedicated approval. | Treating a client-selected contractorId as the authorization boundary. | POST /api/contractors/financial-report anchors contractor IDs in scoped machinery and scopes related timesheets, expenses and rates; existing tests cover calculation/threshold, not restricted roles or cross-project access. |
 
 See A8 frontend evidence §30. This is source/test inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 17. Employee and fuel export permission composition refinement (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Employee list export | Preserve employee filters, scoped collection, and server-side salary sanitizer. | Keep employeesApi.getAll bound to GET /api/employees and validate full pagination/export behavior. | Scheduled roster exports. | Treat client salary display flags as authorization or bypass employee collection scope. | Service method maps directly to /api/employees; route applies employee scope and employees:salary:view sanitization. |
+| Fuel summary export | Preserve date filters and fuel/machinery financial scope. | Align the UI action permission with the endpoint's fuelUsage:view requirement. | Broader analytics. | reports:generatePdf alone granting fuel financial data. | UI PDF gate is reports:generatePdf; data route requires fuelUsage:view and scopes both fuel transactions and machinery. |
+| Download lifecycle | Preserve PDF download behavior. | Use a verified Blob URL lifecycle that waits until browser consumption is complete. | Browser-specific optimizations. | Assume anchor.click() means download bytes are safely consumed before immediate revoke. | Employee and fuel direct PDF handlers revoke immediately after click; browser completion unverified. |
+
+See A8 frontend evidence §31. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
