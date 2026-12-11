@@ -3639,3 +3639,32 @@ The principal route families are now linked to their service clients and UI cons
 ### 98.2 Remaining reconciliation boundary
 
 The route-to-client map covers all principal audited business domains. Some low-level routes are invoked indirectly by generic API helpers, shared hooks, dialogs, export actions or server components rather than the named primary tabs. Those remaining consumers must be checked before declaring the frontend inventory exhaustive. A route not found in the inspected primary components must be marked “indirect/unused—verify”, not assumed unused.
+
+
+## 99. A3 exit review and checkpoint closure
+
+### A3 exit evidence
+
+The legacy implementation audit now has the required domain-level evidence:
+- Prisma legacy model and SQLx migration inventory and parity findings are recorded in the earlier audit sections.
+- The recursive branch tree was enumerated without truncation: 203 API route files overall and 113 in the audited contractor/contract/machinery/fuel/inventory/asset/timesheet/report domains.
+- Remaining inventory master/stock/reversal/adjustment/valuation, asset/maintenance and machinery summary route families were inspected in Sections 85–86.
+- Principal domain service-client families and their methods are inventoried in Sections 60, 87 and 90.
+- All 79 domain-named component files in the recursive tree filter were inspected for direct service/API usage; principal workflows and indirect/shared calls are recorded in Sections 87, 90, 93 and 95. Generic non-domain components are outside this focused domain scan and will be covered by A4 integration review.
+- The recursive test tree was enumerated without truncation: 114 test files. Domain-relevant legacy tests and evidence gaps are mapped in Sections 88, 91 and 92.
+- The preserve / replace / defer / unsupported matrix is recorded in Section 89.
+- The proposed target acceptance-test register is recorded in Section 97.
+- Legacy depreciation is explicitly identified as a new target capability, not an existing parity item.
+
+### A3 unresolved findings are assigned, not ignored
+
+The unresolved items are target architecture/security/accounting work, not missing audit discovery:
+- A4: canonical API DTOs, request/response envelopes, client migration map and browser integration.
+- A5: tenant/project/record/action authorization, composite tenant-safe relationships and adversarial matrix.
+- A6: posting policy, money representation, settlement/subledger/GL reconciliation and concurrency.
+- A7: confirmed requirement-to-schema/API/test crosswalk.
+- A8: final review and Phase B approval.
+
+<badge>Closed</badge> **A3 — Legacy models, APIs, services, frontend domain consumers and tests audit complete.**
+
+Closure means the audit inventory and dispositions are complete; it does not mean the legacy gaps are fixed or that the target implementation has passed acceptance tests. No application code, Prisma schema, SQLx migration or database data was changed by this checkpoint. Phase B remains blocked until A4–A7 and A8 are complete.
