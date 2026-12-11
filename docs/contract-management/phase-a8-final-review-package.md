@@ -721,3 +721,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 63. Project-cost summary current-source revalidation
 
 The [A8 reporting/dashboard scope reconciliation](./phase-a8-reporting-dashboard-scope-reconciliation.md) now records the current `project-cost/summary` source and test SHAs. In addition to the unscoped global employee salary query, the route scopes machinery and timesheet datasets separately but does not restrict timesheets to the already scoped machinery IDs, allowing unauthorized machinery work to influence contractor-level totals. Positive controls for scoped expenses, fuel, machinery, rates and paid salary expenses are retained. Existing tests cover arithmetic/reconciliation, not cross-company/project isolation. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 64. Project-cost report adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds cross-company employee salary isolation, timesheet-visible/machinery-hidden contractor cost isolation, and root-versus-summary report population reconciliation. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
