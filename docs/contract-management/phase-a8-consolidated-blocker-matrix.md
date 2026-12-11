@@ -755,3 +755,15 @@ Evidence: A8 frontend consumer/transport reconciliation §35. Source/test-file i
 | P1 | Employee picker unbounded list | GET /api/employees/list uses findMany without page/pageSize/limit; EmployeeReportsTab requests ACTIVE and ALL full projections. | Return a scoped minimal picker DTO with an explicit cap or pagination; test large employee populations and row-scope isolation. |
 
 Evidence: A8 frontend consumer/transport reconciliation §36. Source inspection only; no tests were executed.
+
+
+## 54. Legacy contractor and expense PDF completeness blockers
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Contractor profile data marked loaded after child failure | fetchTimesheets/fetchFuelUsages swallow errors; ensureProfileData marks profileDataLoadedFor after Promise.all even when a child loader failed. | Propagate failures or return explicit results; set loaded only when both required datasets succeed; add injected-failure tests. |
+| P1 | Contractor profile PDF pagination | Timesheet and fuel-usage routes cap pageSize at 100; profile requests 100 and legacy reports tab requests 500 once. | Fetch every page or use export endpoints; test datasets above 100 rows and row-count parity. |
+| P1 | Expense PDF current-page scope | Expense store defaults to 50 and API caps at 100; PDF uses currently loaded store rows rather than all filtered rows. | Define current-page vs full-filtered export; label and test exact row/filter parity. |
+| P1 | Direct PDF download lifecycle | Expense and contractor direct-download handlers revoke object URLs immediately after anchor click. | Browser-test byte completion and managed cleanup. |
+
+Evidence: A8 frontend consumer/transport reconciliation §37. Source inspection only; no tests were executed.
