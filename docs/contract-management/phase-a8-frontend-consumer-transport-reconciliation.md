@@ -1310,3 +1310,15 @@ Static source/test-file inspection only. No tests, builds, browser workflows or 
 Acceptance: enforce `employees:salary:view` (or an explicitly approved role policy) before returning salary and salary-derived values; alternatively return a sanitized projection and omit salary totals for unauthorized callers. Test employee-scope filtering and salary permission independently, including mixed selected IDs where some are out of scope. Do not rely on the modal's PDF button gate.
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 40. Per-machinery financial PDF endpoint reconciliation (2026-12-11)
+
+- `MachineryFinancialReportDialog` calls `machineryApi.getFinancialReport(machinery.id, filters)` → `GET /api/machinery/:id/financial-report`. The route requires `machinery:view`, verifies the machinery ID through machinery access scope, applies timesheet list scope and fuel-usage aggregate scope to its two transaction collections, and applies date filters to both. The route intentionally fetches all matching timesheet and fuel rows for one machine without pagination; unlike the fixed-page report routes, this avoids a 1000-row page truncation but leaves per-machine memory/runtime volume unbounded.
+- The same endpoint loads all rate tiers with `where: { machineryId: id }` after confirming the parent machinery is in scope. There is no explicit machineryRate access-scope predicate on this relation query. Parent-child ownership makes this narrower than a global rate scan, but relation-level policy should be verified and tested rather than inferred from the parent check.
+- Existing `tests/api/machinery-financial-report.test.ts` covers authentication, unknown machinery, rate-tier calculations, reconciliation and date filters. It does not establish behavior for very large per-machine histories, nor an explicit rate-scope substitution test.
+- The dialog's PDF preview/download is a presentation wrapper around the endpoint response. Its PDF button is UI-gated by `reports:generatePdf`, while the data route requires `machinery:view`; both permissions must be satisfied according to the approved policy. The preview modal revokes prior URLs on replacement/cleanup; browser download completion remains a separate acceptance item.
+
+Acceptance: retain complete per-machine date-filter semantics, but define a bounded/streamed strategy or explicit volume guard for very large histories; add large-history and related-rate-scope tests; explicitly compose reports:generatePdf with machinery:view for the data load and download action.
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
