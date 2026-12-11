@@ -267,3 +267,13 @@ Evidence: [A8 attendance, payroll, loans and wallet review](./phase-a8-attendanc
 | P1 | Wallet tenant model | Global wallet queries and transfer have no explicit company ownership/same-company transfer rule. | Define wallet company ownership and prevent implicit cross-company transfers. |
 
 Evidence: [A8 company-wallet assignment scope review](./phase-a8-company-wallet-assignment-scope-review.md). Existing tests cover ledger and balance behavior, not assignment authorization.
+
+
+## 26. Employee-wallet transfer findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Employee-to-employee transfer | Transfer POST accepts from/to employee IDs without employee scope; service writes transfer/account/balance/audit as separate operations. | Scope both employees, enforce same-company/project policy, transact transfer/account/balance/audit together. |
+| P0 | Employee-to-company wallet bridge | No employee scope or wallet hasUserAccess/active check; service loads both IDs directly; force flag can overdraw; audit after commit. | Scope employee, validate wallet access and active state, restrict force permission, atomically audit. |
+
+Evidence: [A8 employee-wallet transfer scope review](./phase-a8-employee-wallet-transfer-scope-review.md). Existing tests cover normal and force transfers but not foreign employee/wallet access.
