@@ -3736,3 +3736,32 @@ The Rust router currently registers 135 unique paths, while the hand-authored `b
 A4 has started. This pass establishes the Rust-versus-legacy capability gap and identifies BFF prefix drift and incomplete OpenAPI coverage. Next, map the actual Rust request/response DTOs and permissions for each migrated family, then create the canonical compatibility adapters and route migration sequence.
 
 No application code or API route was changed in this audit pass.
+
+
+## 101. A4 Rust endpoint permission and scope contract map
+
+The registered Rust handler implementations were inspected for their explicit permission checks and scope helpers.
+
+| Rust route family / handler group | Explicit permission(s) observed | Scope helper observed | A4/A5 implications |
+|---|---|---|---|
+| Contractor master | `contractors:view`, `contractors:create`, `contractors:edit` | Company-wide project scope | Keep company-wide contractor master policy explicit; map legacy contractor profile permissions. |
+| Contractor compliance docs/status | `contractors:view`, `contractors:authorize` | Company-wide project scope | Legacy contacts, bank, document lifecycle, payment authorization and suspend/reactivate operations are not all registered. |
+| Contracts | `contracts:create`, `contractors:view` | Create/detail validate project in company; list has no explicit project-dimension helper in the inspected function | Verify list SQL filters and define project visibility consistently; contract rate/variation permissions and routes are absent. |
+| Contractor advances | `contractors:advances:create`, `contractors:view` | Create/detail use project dimensions; list has no explicit project-dimension helper in the inspected function | Verify list SQL scope; add update/write-off route and dedicated write-off permission if retained. |
+| Claims | `contractors:claims:create`, `contractors:claims:view`, `contractors:claims:approve`, `contractors:claims:reverse` | Create/detail/post/release/reverse use project dimensions and company validation; list/action helpers need SQL-scope verification | Submit, verify, finance review and post currently share `contractors:claims:approve`; split workflow authority to preserve separation of duties. |
+| Generic payments | `payments:create`, `payments:view`, `payments:reverse` | Company-wide project scope and project-dimension validation | Map contractor/supplier/employee party and allocation permissions; allocations are supplied during payment creation, with no separate allocation route registered. |
+| Inventory | `inventory:view`, `inventory:create`, `inventory:edit`, `inventory:issue`, `inventory:adjust` | Company-wide project scope; issue/adjust validate project dimensions | No separate adjustment approval permission/route is registered; confirm whether adjustment is immediately posted. Define project-scoped warehouse access and add missing category/UOM/transfer/return/valuation APIs. |
+| Fixed assets | `assets:view`, `assets:create`, `assets:depreciate`, `assets:dispose` | Company-wide project scope; acquisition/depreciation/disposal validate dimensions | Specific depreciation/disposal permissions are good foundations; asset update, maintenance, logs, custody and attachment routes remain missing. |
+| Procurement | `suppliers:view/create/edit`, `procurement:view`, `procurement:purchaseOrders:create`, `procurement:approve`, `procurement:goodsReceipts:create/reverse`, `procurement:invoices:create/post/reverse` | Company-wide project scope; project/cost-center dimensions validated on writes | Distinct approval/post/reverse permissions are a useful target pattern. Add the correct BFF route prefixes and typed client adapters. |
+
+### 101.1 Explicit permission parity decisions
+
+1. Keep action permission, tenant/project scope and record authority as independent checks.
+2. Split claim workflow permissions so submit, technical verify, finance review, approve/post, reject/void, retention release and reverse cannot all be performed under one broad `contractors:claims:approve` permission.
+3. Preserve dedicated permissions for depreciation and disposal; do not fold them into generic asset edit.
+4. Preserve procurement's separate PO approval, GRN reversal and invoice posting/reversal permissions.
+5. Decide whether inventory adjustment is a request/approval workflow or a directly posted adjustment. If request/approval is required, register separate create/request and approve actions and retain the immutable decision history.
+6. Align generic payment permission checks with party/target type and allocation actions; do not let a general payment permission imply authority over every contractor/supplier claim or payable.
+7. Review handlers whose list methods do not call an explicit project-scope helper by inspecting their SQL predicates; absence of a helper alone is not proof of a leak, but the SQL scope must be demonstrated and tested.
+
+**A4 remains in progress.** This permission map is a source-level inventory. The next step is a route-by-route SQL predicate and response DTO review, followed by parity adapters and tests. It does not certify all Rust handlers as secure.
