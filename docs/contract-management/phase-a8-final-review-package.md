@@ -726,3 +726,8 @@ The [A8 reporting/dashboard scope reconciliation](./phase-a8-reporting-dashboard
 ## 64. Project-cost report adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds cross-company employee salary isolation, timesheet-visible/machinery-hidden contractor cost isolation, and root-versus-summary report population reconciliation. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 65. Contractor detail, compliance, ledger and lifecycle service-boundary review
+
+A new [A8 contractor detail and ledger service review](./phase-a8-contractor-detail-ledger-service-review.md) records current route/service/test SHAs. Positive controls include scoped contractor detail and related aggregates, transactional archive/lifecycle audit, signed-ledger balance derivation, compliance payment gate and financial lifecycle/concurrency tests. Residuals: contractor PUT and audit are separate writes; compliance/ledger/outstanding services accept contractorId without actor scope; lifecycle service checks prior status before transaction and does not conditionally revalidate it inside the transaction. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
