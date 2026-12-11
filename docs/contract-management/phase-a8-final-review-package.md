@@ -657,3 +657,8 @@ The existing [A8 payment-authorizations and settings review](./phase-a8-payment-
 ## 52. Top-level API route-family inventory
 
 A new [A8 top-level API route inventory](./phase-a8-top-level-api-route-inventory.md) maps every current `src/app/api` top-level route family to its Phase A8 evidence artifact and records the public root `GET /api` behavior. This is a route-family index only; nested-route, imported-service and frontend-consumer reconciliation remains open. The existence of an evidence link is not proof of exhaustive inspection or closure. No code/tests/CI were run and no runtime changes occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 53. Adversarial test-gap and acceptance matrix
+
+A new [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) converts the confirmed source findings into P0 cross-company/project access tests, P1 transaction/audit rollback tests, lifecycle and privacy-policy tests, and per-test evidence requirements. It is a test design artifact only: no tests were implemented or run. It preserves the isolated native-PostgreSQL requirement and prohibits runtime/production database use. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
