@@ -442,3 +442,12 @@ Positive controls include scoped loan/cash transaction/employee-wallet reads, co
 Residual findings: loan creation, edit and manual repayment do not visibly resolve employee/loan IDs under caller scope; manual repayment splits cash-row creation, loan balance reduction and wallet recomputation across operations; cash transaction creation accepts employee/wallet IDs without visible scope validation; employee-to-employee transfer does not visibly scope either employee; and employee-to-company-wallet transfer checks permissions but not scoped employee/wallet ownership. Existing loan/cash advance/transfer tests cover core lifecycle behavior but not the cross-company/project ID and repayment fault-atomicity cases. Exact blob SHAs and test references are in the supporting artifact.
 
 **Evidence boundary:** source/test files were inspected, not executed. Contractor advance service call sites and the complete wallet-service public-method caller inventory remain open. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 29. Company wallet and contractor advance service reconciliation
+
+The loans/wallet supporting artifact now includes company-wallet routes/services and contractor-advance service paths. Positive controls: wallet detail/fund/adjust/deactivate/transfer check user access; transfer checks both wallets; transaction listing restricts to allowed wallet IDs; ledger deductions validate active wallet and sufficient balance; contractor advance expense, wallet deduction, advance, ledger and audit writes are atomic.
+
+Residual findings: wallet create/update can assign employee/user IDs without visible caller-scope validation; the employee-filtered wallet list does not first scope-check the requested employee and can return globally unassigned wallets; service wallet mutations rely on route access checks rather than carrying caller authorization; contractor advance create does not visibly validate contractId against contractor/project or walletId against wallet authorization; write-off service re-reads advance by ID without a scope contract. The supporting document records exact source SHAs and test limitations. No tests were run.
+
+**Evidence boundary:** source/test files were inspected only. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
