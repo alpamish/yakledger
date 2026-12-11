@@ -482,3 +482,10 @@ Positive controls: financial summary, statement, salary-history GET, employee au
 Residual findings: salary-history POST does not scope-check employee before service call; reimbursement POST uses unscoped employee lookup and a COMPANY_WALLET wallet ID without visible wallet authorization. Existing tests do not cover these POST foreign employee/wallet cases. Exact source/test SHAs and remediation requirements are in the supporting artifact. Tests were not executed.
 
 **Evidence boundary:** source/test files were inspected only. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 33. Employee nested-resource write parent-scope revalidation
+
+The existing [upload and nested-resource security review](./phase-a8-upload-and-nested-resource-security-review.md) now includes a current-source revalidation of employee assignment, contract, leave and document routes. Their GET routes scope the parent employee; their write routes do not consistently do so. Assignment, contract, leave and document metadata POST handlers use the URL employee ID directly. Leave PATCH updates a leave by leaveId without proving it belongs to the URL employee. Contract/document create and leave update have transaction-wrapped audit behavior worth preserving, but need scoped parent and relationship validation.
+
+The supporting artifact records exact blob SHAs and the absence of foreign employee/child-parent mismatch tests in the inspected API test inventory. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
