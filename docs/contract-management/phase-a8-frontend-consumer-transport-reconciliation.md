@@ -126,3 +126,34 @@ A targeted scan of 25 nested UI component files confirms the following additiona
 The scan surfaced raw direct-fetch call sites that a service-client-only inventory would miss, especially employee contract/document uploads and Settings Center domain routes. It also confirms several screens deliberately compose legacy operational APIs with Rust wallet APIs. Those mixed screens need method-level authorization, error-envelope and side-effect tests on both sides of the boundary.
 
 The remaining work is still to complete the full import/use graph and direct-fetch scan across all components, hooks, stores, PDF/export and upload/download flows; no claim of exhaustive frontend coverage is made. Tests were inspected, not run.
+
+
+## 11. Hook/store consumer graph evidence
+
+| Store/hook | Service dependency | Blob SHA |
+|---|---|---|
+| `src/hooks/use-asset-store.ts` | `assetsApi`, `fuelApi`, `maintenanceApi`, `assetLogApi` from legacy `asset-api.ts`. | `9a9d43d7e016cbafe4796b4952b0217b3e5ea913` |
+| `src/hooks/use-contractor-store.ts` | `contractorsApi`, `timesheetsApi`, `fuelUsageApi`, `machineryApi` from legacy `contractor-api.ts`. | `cda2f53e5a766d3981beb73847a8fb5307696d24` |
+| `src/hooks/use-employee-store.ts` | `employeesApi` from legacy `employee-api.ts`. | `193b8f7a7988cae7a3654037fdd61fae6e9ced83` |
+| `src/hooks/use-expense-query.ts` | `expensesApi` from legacy `api.ts` and expense store. | `ee235446394cc9c81c4cda7def137f4d2a90be4a` |
+| `src/hooks/use-expense-store.ts` | Legacy `authApi` and `expensesApi`; browser token management. | `95ad526584bceadee1b9a013803c5d1791c7a5d2` |
+| `src/hooks/use-machinery-store.ts` | `machineryApi` from legacy `contractor-api.ts`. | `f74116518f059c71f2e1c2019098606373dc6392` |
+
+These store-level dependencies show that page-level imports alone understate the breadth of legacy transport: stores mediate the core asset, contractor, employee, expense and machinery screens. Their consumers must be traced to all calling pages before replacing a store or changing its API adapter.
+
+## 12. Reports, PDF and raw fetch consumer spot-check
+
+| Consumer | Observed transport | Blob SHA |
+|---|---|---|
+| `src/components/reports/contractor-reports-tab.tsx` | Legacy contractor, timesheet, fuel-usage and machinery clients. | `f0cb9fc52ff4edce596e02b9370b372939c6df5c` |
+| `src/components/reports/contractor-finance-reports-tab.tsx` | Legacy contractor client plus `contractor-reports-api.ts`. | `51920a6409b77fe43e6796c1dce1c2e0bf4c4694` |
+| `src/components/reports/contractor-ops-reports-tab.tsx` | Legacy contractor report client plus machinery-ops client. | `79272c355a37dc419e5a68774cc5d0e612b8d312` |
+| `src/components/reports/employee-reports-tab.tsx` | Legacy employee and cash-advance clients. | `44b25b3795709eae15f6fd45d7847b6750e380fa` |
+| `src/components/reports/fuel-reports-tab.tsx` | Legacy asset fuel and contractor fuel-usage clients. | `add4ac420802482fd8c05ea211f36a500e2a2817` |
+| `src/components/reports/machinery-reports-tab.tsx` | Legacy contractor and machinery clients. | `31543de88179e7d625642a4cc115b3d7bf3e9ecd` |
+| `src/components/reports/project-cost-reports-tab.tsx` | Raw direct `fetch('/api/project-cost/summary')`, outside the shared service-client inventory. | `6c963de11f54500a2cdba8ad601b442964f76870` |
+| `src/components/pdf/pdf-download-button.tsx`, `pdf-preview-modal.tsx` | Settings metadata is loaded through legacy settings client; PDF content is generated/rendered client-side by feature-specific components. | `a664a7f7955ae6decb073ec1104a02c5c9e7e3f8`; `30841e57bf04be4d088a649f98499b1957b4392e` |
+
+The project-cost reports tab confirms at least one additional raw legacy fetch outside the service modules. PDF generation is spread across feature-specific documents and preview/download components; the actual data source, permission check and export scope must be traced per PDF rather than assuming the PDF component itself is the authorization boundary.
+
+The combined targeted spot-check now covers 41 selected UI/hook/report/PDF-adjacent files plus the service clients and selected pages listed above. It is not a full 172-file import/use graph and does not exhaustively inspect all dialogs, PDF document components, upload/download handlers or dynamic fetch construction. No tests were executed.
