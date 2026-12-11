@@ -136,3 +136,14 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-EMP-07 | Call employee financial summary/statement service with foreign employee ID directly. | Service requires scope context and denies; no financial rows or balances returned. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 11. Project-cost report isolation tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-PC-01 | Company/project-limited user queries project-cost summary while other companies have active/inactive employees with salaries and paid salary expenses. | Only authorized employees and salary accrual/payment totals appear; no foreign IDs/names/salaries. |
+| SEC-PC-02 | User has broader timesheet visibility than machinery visibility; create approved timesheets for both visible and foreign machinery. | Contractor-level machinery totals include only timesheets whose machinery IDs are in the scoped machinery set. |
+| SEC-PC-03 | Compare root project-cost report and summary across the same scope. | Every expense/fuel/machinery/salary dimension reconciles to the same authorized company/project population. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
