@@ -317,3 +317,14 @@ See A8 frontend evidence §33. Source/test-file inspection only; no tests or bro
 | Project-cost summary | Preserve fuel, machinery, salary and expense breakdowns. | Enforce employee row scope and salary permission on the salary query. | Portfolio salary aggregation pending explicit policy. | Expose employee names/status/salary accrual through projectCost:view without employee scope or salary permission. | Component calls /api/project-cost/summary; route still has unscoped employee salary enumeration. |
 
 See A8 frontend evidence §34. Source/test-file inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 21. Asset detail, dashboard and fuel summary disposition overlay (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Asset dashboard | Preserve scoped counts, category/status breakdowns, maintenance and fuel totals. | Add route tests for each underlying aggregate scope. | Additional asset KPIs. | Treat dashboard's asset permission as blanket authorization for nested fuel/maintenance data. | GET /api/assets/dashboard requires assets:view and applies separate asset, maintenance and fuel-transaction scopes. |
+| Maintenance and asset detail panels | Preserve bounded detail history and independent child-resource checks. | Keep explicit pagination and verify parent/child scope consistency. | Complete all-history export. | Present 20/50-row detail panels as complete histories. | Maintenance route requires assets:view, maintenance scope and caps at 100; asset detail loads maintenance 50, logs 20 and fuel issues 20 with independently scoped endpoints. |
+| Fuel summary PDF | Preserve server-side fuel/machinery aggregation and date filters. | Require the intended fuel data permission in addition to any PDF-generation permission; verify browser Blob completion. | Async report generation. | reports:generatePdf alone authorizing GET /api/fuel-transactions/financial-summary. | Route requires fuelUsage:view and applies fuel transaction/machinery scopes; FuelPage button checks reports:generatePdf and revokes Blob URL immediately. |
+
+See A8 frontend evidence §35. Source/test-file inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
