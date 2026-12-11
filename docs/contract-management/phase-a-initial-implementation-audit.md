@@ -4651,3 +4651,70 @@ All CI workflows triggered by the A4 application-code changes have completed suc
   https://github.com/alpamish/yakledger/actions/runs/48720552128
 
 The BFF prefix correction and wallet route-ID correction are therefore CI-verified on this branch. The broader wallet model/client DTO mismatch and the other API parity gaps remain documented and are not implied to be fixed.
+
+
+## 127. A8 final architecture review and Phase B approval
+
+### 127.1 Architecture review result
+
+The reviewed architecture is coherent and supports the confirmed requirements without hardcoding the example project. The remaining issues are implementation gates with clear ownership and phase placement; none requires returning to a single-contractor/single-project legacy design.
+
+**Decision: approve Phase B — Business Partner and Contractor foundation, with the guardrails below.**
+
+### 127.2 Approved architecture baseline
+
+1. **Project boundary:** YakLedger / YakLedger + NextErp remains a separate product and codebase from YakAssist. No YakAssist database, runtime or implementation assumptions are imported.
+2. **Application stack:** Next.js frontend, Rust/Axum backend, PostgreSQL/SQLx as the target data platform. Prisma remains operational as a compatibility layer until Rust/API parity and migration verification are demonstrated.
+3. **Legacy database:** `custom.db` is only a legacy source for selective, sanitized import/reconciliation. It is not the final database, schema baseline or runtime database.
+4. **Identity:** create a company-scoped Business Partner identity for an individual or company; contractor, supplier and other capabilities are independent roles over that identity. Never auto-merge financially active or ambiguous legacy records.
+5. **Contract model:** contracts support multiple parties, parent/child subcontract relationships, typed lines, measurement/rates, responsibility, guarantees and JV participation. Parent-relative and whole-project share bases are explicit.
+6. **Work versus finance:** scope share, measured work, certification, claim posting, payable and payment are separate events. A percentage allocation never automatically creates earned revenue or payment.
+7. **Inventory/fuel/assets:** consumable stock, fuel-container stock, fixed assets and returnable custody are distinct but linked domains. Direct sale, free issue, recoverable issue, work deduction and returnable custody have separate accounting treatments.
+8. **Accounting:** immutable journal/source links, integer AFN minor units, idempotent posting, compensating reversals and subledger-to-GL reconciliation are mandatory. COA roles must be corrected before new supply posting is enabled.
+9. **Authorization:** company membership, project scope, record authority, exact action permission and workflow authority remain independent dimensions. Composite tenant-safe foreign keys and scoped child relationships are required.
+10. **Localization:** formal Dari/RTL with Vazirmatn and English/LTR; the required PDF/report set is a release acceptance gate.
+11. **AI assistant:** bottom-right dialog/icon, permission-gated read-only data access, no AI-originated write action, audited query/result.
+12. **Testing and operations:** isolated native PostgreSQL, SQLx migrations, `YL_TEST_DATABASE_URL`, required-database CI mode, Playwright browser acceptance. No Docker is introduced.
+
+### 127.3 Phase B approved scope
+
+Phase B is limited to the Business Partner and Contractor foundation:
+
+- B1: canonical Business Partner schema for person/company identity, company ownership, status, code and immutable audit metadata.
+- B2: partner role assignments for contractor and supplier, allowing one partner to hold both roles without duplicate identity.
+- B3: contractor category catalogue with the eight confirmed categories; contractor-specific profile fields remain in a role/profile table, not the shared identity row.
+- B4: contacts, addresses, private bank-account references and document metadata with masking, verification and access policy.
+- B5: legacy source-link tables for contractor/supplier IDs and a sanitized importer/reconciliation workflow; ambiguous or financially active matches require manual resolution.
+- B6: scoped Rust CRUD/search APIs and simple Next.js screens using canonical DTOs; no new broad UI framework or separate AI page.
+- B7: composite company-safe relationships, permission tests, duplicate/replay tests, migration rollback tests and Playwright acceptance.
+
+### 127.4 Phase B non-goals and hard gates
+
+- Do not build the full contract/rate/variation engine in Phase B; that is Phase C.
+- Do not enable material/fuel contractor settlement posting until A6 COA roles and reconciliation policy are approved and tested.
+- Do not switch the legacy wallet UI to Rust until the wallet medium/ownership/access model, DTO adapter and tests are complete.
+- Do not implement machinery/fuel workflows before Phases E/F.
+- Do not run the `custom.db` importer against production or mutate the source database.
+- Do not delete legacy Prisma models/routes until data and behavior parity is proven.
+- Do not merge PR #1 or change its branch/head.
+- Do not add Docker.
+
+### 127.5 Required decisions carried into implementation
+
+The following defaults are adopted for design, with finance/security review required before their relevant posting/release gates:
+- Contractor advances and contractor receivables/recoverable supplies must have distinct subledger meaning and account-role mapping.
+- Accumulated depreciation is a contra-asset with credit normal balance.
+- Expense payable and supplier AP sharing one control account must be an explicit accounting policy, not an accidental seed alias.
+- Wallet account medium (cash/bank/mobile/other), custodial/personal ownership, holder identity, multi-user access and opening-balance journal are separate dimensions.
+- Company-wide versus project-scoped access for inventory, assets, treasury, payroll, procurement and reports must be decided per role before enabling project-level access.
+
+### 127.6 A8 exit
+
+- A1–A7 audit checkpoints are closed.
+- Architecture boundaries, target entities, implementation sequencing, security model, accounting gates, legacy migration policy and acceptance tests are recorded.
+- The Phase B scope and non-goals are explicit.
+- Current CI for A4 route and wallet-path changes passed (frontend, Rust and browser acceptance).
+
+<badge color="success">Approved</badge> **A8 — Final architecture review complete. Phase B is approved with the gates in Sections 127.3–127.5.**
+
+This approval authorizes the Phase B foundation work only. It does not authorize production migration, PR #1 merge, broad legacy client cutover or financial posting before the relevant acceptance gates pass.
