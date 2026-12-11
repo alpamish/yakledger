@@ -831,3 +831,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 85. Record-access grant route current-source revalidation
 
 The [A8 record-access and user-admin review](./phase-a8-record-access-and-user-admin-security-review.md) now records the exact current route/helper SHAs. Confirmed: GET exposes grants for arbitrary entity IDs with only expenses:view; POST loads record by ID and `canManageRecord` checks admin/creator/edit grant but not company/project scope or recipient membership; DELETE revokes any grant ID with expenses:edit and no owner/admin check; grant mutation and audit are separate writes. No dedicated access-grant API test file was found. This remains a P0 blocker. Tests were not executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 86. Record-access grant adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign grant-list reads, cross-company/project recipient grants, unauthorized grant revocation and grant/audit failure rollback. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
