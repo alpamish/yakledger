@@ -1570,3 +1570,10 @@ No tests, builds, browser workflows or runtime checks were executed. No runtime 
 ## 144. Source fingerprint and remaining graph audit
 
 The exact source paths and Git blob SHAs inspected for the targeted payroll, asset, machinery, fuel, employee, contractor and expense report callers are indexed in A8 frontend evidence §41. The index supports reproducibility but does not close the entire frontend consumer graph: all remaining non-PDF data consumers and dynamic import edges still require reconciliation. A8 therefore remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 145. Machinery operational tabs and picker evidence
+
+A8 frontend evidence §42 extends the machinery caller graph beyond reports. The main table uses GET /api/machinery (machinery:view or content:machinery, scoped, paginated, cap 1000; store default 20). The dropdown uses GET /api/machinery/list (same any-permission policy and scope, but unpaginated). Assignments use GET /api/machinery/:id/assignments (machinery:view, scoped parent, unpaginated); daily logs and downtime use their respective scoped routes capped at 200; fuel variance requires machinery:view; timesheets require timesheets:view and cap at 100. Existing machinery-ops tests cover selected operational behavior but not large histories or all picker route policy combinations.
+
+No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
