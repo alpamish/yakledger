@@ -2,8 +2,9 @@
 
 **Repository:** `alpamish/yakledger`  
 **Branch:** `phase2a/contractor-contract-management`  
-**Reviewed branch head:** `3df56191b7c507a0ad2d7c1d9c85914e8184572e`  
-**Code baseline (parent):** `96bc06b107fb18921c5fef343bb13167606d8e8c`  
+**Latest documentation evidence head before consolidated blocker matrix:** `377c344e01997c8a0ac0ff013a302d9ba1752df4`  
+**Code baseline used for source audits:** `96bc06b107fb18921c5fef343bb13167606d8e8c`  
+**Consolidated blocker matrix commit:** `37610bcda36db44ed43efda152e8e26eb55d6c8a`  
 **Package status:** **PREPARED — NOT APPROVED**  
 **Execution authority:** Phase B is on hold. No new Phase B work, migration execution, production data operation, PR merge or broad frontend cutover is authorized by this package.
 
@@ -167,9 +168,9 @@ This section supersedes any earlier status in this package that described the fo
 
 ### 9.3 Latest documentation evidence head
 
-The Phase A evidence artifacts were committed sequentially on `phase2a/contractor-contract-management`. The latest evidence commit before this package update is `2d20c7656128110efbee848bd51b5570c092b4da` (disaster-recovery assessment). Its commit contains only the new documentation file and has no push workflow run attached.
+The Phase A evidence artifacts were committed sequentially on `phase2a/contractor-contract-management`. The latest documentation evidence head before the consolidated blocker matrix was `377c344e01997c8a0ac0ff013a302d9ba1752df4`. Since the earlier A8 package revision, sequential documentation-only source revalidations have covered fuel/supplies, approvals, reports, asset/machinery nested resources, loans/wallets, payroll, employee financials and directory, settings/access/auth/BFF, attendance/timesheets, contracts/claims, inventory, expenses and contractor/machinery root routes. The consolidated blocker matrix is `37610bcda36db44ed43efda152e8e26eb55d6c8a`.
 
-This package update is also documentation-only. Do not treat it as a code verification or green CI result.
+These are documentation-only commits. No source-code implementation, test execution or CI verification is implied. The reviewed source-code baseline remains `96bc06b107fb18921c5fef343bb13167606d8e8c`; no same-head code CI has been established.
 
 ### 9.4 Final A8 disposition
 
@@ -588,3 +589,18 @@ Residual findings: employee picker/list endpoint requires employees:view or cont
 ## 44. Contractor operations report scope verification
 
 The reporting artifact now includes the three `contractor-ops-reports` routes and their shared service. All require reports:view and pass typed machinery or contractor scope into the report service; the service applies it to machinery parent and related daily-log/downtime queries, and contractor-scoped contracts for project-cost reporting. This is positive scope evidence, supported by existing restricted-watcher report tests. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 45. Consolidated blocker matrix and final current disposition
+
+The current consolidated [A8 blocker matrix](./phase-a8-consolidated-blocker-matrix.md) supersedes earlier partial blocker summaries for the latest evidence pass. It prioritizes the current source findings across BFF token exposure, record-access grants, employee directory/bulk operations, payroll, attendance/timesheets, claims/settlements, inventory, expenses/assets, fuel/supplies, wallets, settings, sync, authentication, reporting, data migration, CI provenance, accounting and disaster recovery.
+
+The matrix separately records positive controls that must be preserved and evidence still required before A8 approval. In particular:
+- BFF refresh JSON token exposure and broad record-access grant authorization are P0 security blockers.
+- Several legacy endpoints lack employee/company/project scope even where their list or parent routes are scoped.
+- Cross-domain financial relationships and settlement lifecycles require service-level scope and transactional checks.
+- The empty supplied `custom.db` still blocks populated AppSettings/project-string rehearsal.
+- Historical Rust validation on code commit `6887aa5` remains failed for two claim fixture tests; no current code-head CI has been run.
+- Offsite backup/key recovery, RPO/RTO and production-sized recovery evidence remain open.
+
+**Final current disposition: A8 HOLD / NOT APPROVED. Phase B FROZEN.** This review has not applied fixes, executed tests/CI, run migration 0038, imported legacy data, deployed, merged or cut over any frontend consumers. Only an explicit fresh owner approval can lift the freeze.
