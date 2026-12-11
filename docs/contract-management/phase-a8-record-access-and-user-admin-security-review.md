@@ -68,3 +68,23 @@ Disposition: documentation-only; A8 HOLD / Phase B FROZEN.
 - No tests were executed.
 - No code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 6. Record-access route and authorization-helper current-source revalidation
+
+Current source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/access/route.ts` | `926b70c2b766fdb5770cedcdc1f7188af3a04606` |
+| `src/app/api/access/[id]/route.ts` | `3d6122aeb4bc0c8bcc696abac0b4a4f202a35c88` |
+| `src/lib/access-control.ts` | `7f9c6289e5350243093377bf5351b86b6960e4ae` |
+
+Confirmed details:
+- GET requires only expenses:view for every record entity and queries grants by arbitrary entity/entityId; no entity-specific record scope or owner/manage authority is applied.
+- POST loads target record by ID only; `canManageRecord` returns true for admin, record creator or existing edit grant, but does not establish company/project scope. The target user is not checked for membership in the record's company/project.
+- POST upserts grant then writes audit separately; grant can commit without audit.
+- DELETE requires expenses:edit, loads grant by ID only and deletes it without verifying grant owner, grantor, entity scope or admin authority; audit is separate.
+- No dedicated access-grant API test file was found in the inspected `tests/api` directory.
+
+The earlier matrix finding is confirmed and remains P0. Tests were not executed.
