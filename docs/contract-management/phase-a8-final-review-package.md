@@ -202,3 +202,25 @@ Findings:
 **Disposition:** B1 remains open. The narrow proposed remediation is to make the two claims test fixtures create valid same-company Business Partner, CONTRACTOR role and source-link records, then rerun targeted tests and full same-head Rust/browser/backup verification. This remediation has NOT been applied and requires separate authorization because Phase B remains frozen.
 
 Do not weaken migration 0038's NOT NULL or same-company constraints to make incomplete fixtures pass. Do not rerun the B1 migration rehearsal until the freeze is explicitly lifted.
+
+
+## 11. Tenant-safe relationship integrity plan
+
+A further Phase A design artifact is now recorded: [A8 tenant-safe relationship integrity plan](./phase-a8-tenant-safe-relationship-integrity-plan.md).
+
+It converts the source-level tenant/project findings into:
+- relationship-family invariants for company, project, partner, contract, claim, inventory, machinery/assets, procurement, wallets, journals and AI records;
+- a schema-accurate implementation sequence that requires inspecting real migrations and write paths before selecting constraints;
+- read-only profiling before any constraint validation or data repair;
+- guidance for composite tenant-qualified foreign keys, transactional validation and fail-closed authorization;
+- adversarial tests for cross-tenant, cross-project, forged-parent, TOCTOU, bulk, export and idempotency cases.
+
+**Evidence boundary:** this is a design/review artifact only. It does not prove that composite foreign keys exist across the schema, that runtime authorization is complete, or that any adversarial test has passed. No migration, application code, test, workflow or database was changed or executed for this artifact.
+
+The new document was committed as `5fc4c42d1356614cc200d1d6ad5be9444d8ad95f`. The branch now points to this documentation commit; the historical code CI results listed above remain tied to their original code commits. There is no claim of same-head code CI verification.
+
+### Updated A8-04 disposition
+
+The tenant-integrity design-plan deliverable is now prepared. A8-04 is **partially satisfied at documentation/design level only**. Schema-accurate relationship mapping, historical-data profiling, implementation, migration rehearsal, and the SEC-SCOPE/REL-TENANT runtime tests remain open and require separately authorized work.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
