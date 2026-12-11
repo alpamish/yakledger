@@ -318,3 +318,14 @@ Evidence: [A8 employee financial nested-write review](./phase-a8-employee-financ
 | P1 | Payroll adjustment create | POST accepts employeeId without employee scope. | Scope employee and revalidate in create adjustment transaction. |
 
 Positive controls: payroll list/create/export/summary/adjustment list scope employee IDs; approval/payment separation and financial invariants are covered by existing tests.
+
+
+## 31. Settings and logo-upload current-source findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Settings GET | Unauthenticated endpoint returns full AppSettings record including company contact/tax data and signup control. | Define public-safe settings projection; protect admin fields behind settings permission. |
+| P1 | Settings PUT | No visible audit event for settings mutation. | Audit settings changes with actor and changed-field receipt. |
+| P1 | Logo upload | Accepts SVG, trusts client MIME/extension and stores original bytes in public uploads. | Restrict to safe raster formats or sanitize/encode server-side; server-generated extension; lifecycle/cleanup; test content sniffing. |
+
+Evidence: [A8 payment-authorizations and settings security review](./phase-a8-payment-authorizations-and-settings-security-review.md), Section 8. No dedicated settings API tests found.
