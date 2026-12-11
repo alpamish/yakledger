@@ -1043,3 +1043,23 @@ A new [A8 project-cost report scope review](./phase-a8-project-cost-report-scope
 ## 99. Project-cost adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes project-cost salary employee-scope isolation, contractor-name scope through timesheets, expense/cash related-entity visibility, date-window validation and explicit cumulative salary-accrual semantics. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 100. Approval, asset-log, cash/contractor finance, fuel and maintenance test crosswalk
+
+A new [A8 approval, financial, fuel and maintenance endpoint-to-test crosswalk](./phase-a8-approval-financial-fuel-maintenance-test-crosswalk.md) maps the latest source findings to route families and the adversarial acceptance catalogue.
+
+The crosswalk:
+- distinguishes source inspection, scenario cataloguing, test implementation verification and actual test execution;
+- maps the generic approval queue, single/bulk approval actions, asset logs, cash advances, contractor advances/payments, fuel usage/containers, maintenance and payment authorizations to existing or newly specified test IDs;
+- preserves the observed per-item partial-success behavior of bulk approval as a compatibility decision rather than assuming all-or-nothing semantics;
+- adds explicit cases for entity-specific queue visibility, workflow authority, employee/wallet mismatch, payment target mismatch, global fuel-container permission, maintenance audit failure in both write orders, payment-authorization lifecycle audit and permission-administration authority;
+- records the remaining need to pin exact route/test paths and map individual test functions.
+
+**Evidence boundary:** this is a planning crosswalk. Existing test IDs are not proof of test implementation. Exact test-file/function coverage and execution have not been verified by this document. No tests or runtime code were changed or run.
+
+The crosswalk was committed as `0fa3745c9836128a18d84b5489013b3c56019c85`. It is documentation-only and does not provide same-head code CI evidence.
+
+### Updated Phase A status
+
+The endpoint-to-test planning map is prepared for the reviewed approval, asset-log, cash/contractor finance, fuel and maintenance areas. The next Phase A task is to inspect exact test files/functions, identify implemented versus missing cases, and record fixture/side-effect assertions. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
