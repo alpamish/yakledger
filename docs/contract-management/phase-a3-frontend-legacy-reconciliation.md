@@ -223,3 +223,14 @@ This overlay adds acceptance requirements only. It does not authorize implementa
 | PDF document renderers | Preserve report meaning, Dari/RTL layout, formatting, totals and selected fields. | Replace only after caller-to-dataset and DTO parity is established; keep renderers free of transport and authorization responsibilities. | Unreferenced legacy renderers pending reachability and product decision. | Treating a renderer or hidden UI button as an authorization boundary; removing a renderer solely because its own file has no API calls. | Static scan covered all 44 files under src/components/pdf/; no direct API/auth/storage transport was found in renderer files. Caller/import reachability and upstream row/field scope remain incomplete. |
 
 The renderer directory scan closes one bounded source-inventory item; it does not close the broader component/hook/import graph. See A8 frontend evidence §26. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 13. Report preview and settings import disposition overlay (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Report preview loaders | Preserve selected entity filters, financial meanings and report fields. | Replace ad hoc per-report client composition with explicit scoped report contracts and shared permission/data rules. | Cross-report analytics and scheduled snapshots. | Treating a PDF preview component as a server authorization boundary or including employee wallet/salary data without permission. | Contractor finance/operations tabs call multiple report clients; employee preview also loads wallet data; server scope and cross-report parity remain to be proven. |
+| Preview/download lifecycle | Preserve preview, print and download behavior. | Standardize managed Blob URL lifecycle and stale-generation cancellation. | Advanced annotations/archive. | Immediate revocation that breaks browser downloads, leaked URLs or stale preview after close/unmount. | Several preview modals use effect/ref cleanup; shared downloadPdfBlob revokes immediately after click. Browser acceptance is outstanding. |
+| Legacy settings import | Preserve explicit dry-run preview, conflict display and reviewed overwrite choice. | Replace client-only stale-source comparison with server-enforced company/source version checks, atomic idempotent apply and durable audit. | Automated field mapping and broad settings migration. | Blind apply, replayed duplicate import, cross-company import or overwrite after stale preview. | Panel separates preview/apply and client re-reads source before apply; server-side concurrency/idempotency/authorization proof and sanitized rehearsal remain open. |
+
+See A8 frontend evidence §27. This is a disposition update only; no implementation or tests were performed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
