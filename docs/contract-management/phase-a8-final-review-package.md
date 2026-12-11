@@ -574,3 +574,12 @@ A new artifact is recorded: [A8 contractor and machinery root-route revalidation
 Positive controls: machinery list/detail/types, contractor list/root dashboard and contractor bulk actions apply the relevant scopes; contractor creation with inline machinery is transactional; project-cost root report applies separate employee, expense, fuel, cash, asset, attendance, machinery, rate and transfer scopes. This is distinct from the previously identified unscoped employee salary query in project-cost summary.
 
 Residual findings: machinery POST accepts assignedContractorId without visible contractor scope; machinery driver-ID upload accepts machineryId and writes to a public ID-derived path without scoped machine resolution and always requires machinery:create even for an existing machine. Exact source/test SHAs and required tests are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 43. Employee directory, bulk action and upload scope revalidation
+
+A new artifact is recorded: [A8 employee directory and bulk scope review](./phase-a8-employee-directory-bulk-scope-review.md).
+
+Positive controls: main employee GET, dashboard, alerts, financial summary and employee detail use employee scope; salary-derived fields are permission-sanitized; employee create plus audit is transactional.
+
+Residual findings: employee picker/list endpoint requires employees:view or content:employees but returns global employee data without employee scope (including PII in full mode); employee bulk action updates/deletes arbitrary IDs without scope and writes one audit after mutation; employee ID upload accepts existing employeeId and writes to a public path without scoped employee lookup, while requiring create permission rather than edit for existing records. The supporting artifact includes exact SHAs, existing tests and missing adversarial cases. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
