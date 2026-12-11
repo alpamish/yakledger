@@ -3306,3 +3306,49 @@ The machinery-supply service tests are materially stronger than the inventory st
 - Do not mark any new target behavior complete based only on these legacy tests. Add isolated PostgreSQL/Rust tests and browser acceptance for the target implementation.
 
 **A3 remains open.** The final outstanding deliverable is the consolidated route/model/behavior matrix and a check that each preserved or replaced behavior has a target owner and acceptance test.
+
+
+## 89. Consolidated A3 preserve / replace / defer / unsupported matrix
+
+This matrix consolidates the inspected legacy models, routes, services, frontend workflows and tests. “Preserve” means retain the business behavior, not necessarily the legacy schema or implementation. It is an audit disposition for target planning, not approval to change production data or to start Phase B.
+
+| Domain / behavior | Preserve | Replace in target | Defer / sequence | Unsupported as a target pattern |
+|---|---|---|---|---|
+| Party identity and roles | Individual/company identity, contacts and multiple business roles | Contractor/supplier/customer identity split across legacy records; introduce shared Business Partner with separate roles | Advanced matching and migration reconciliation after identity foundation | Automatic merge by name, phone, address or national ID |
+| Contractor master and compliance | Contractor profile, contacts, bank verification, documents, expiry, lifecycle and payment-compliance gate | Unscoped legacy contractor ownership and direct public document paths; use tenant-owned partner roles and private attachments | Advanced compliance automation and document workflows after core partner records | Public unscoped files; treating a supplier and contractor as unrelated people when they are the same party |
+| Contract engine | Fixed price, unit rate, hourly/daily/monthly, milestones, mixed lines, variations, guarantees and evidence | Single contractor/project-name assumptions; use relational project, contract parties and line-level responsibility | Advanced certification and allocation calculations in Phase I | Hardcoding Qaisar-Laman or one named main/subcontractor arrangement |
+| Subcontract hierarchy and JV | Parent/child contract relationship, multiple parties, consortium/JV identity and responsibility shares | One contractorId as the only counterparty; add typed contract-party/participation relations | Complex multi-tier share allocation, certification and settlement waterfall in Phase I | Treating scope percentage as automatically earned or payable money |
+| Work measurement and timesheets | Daily records, units, approved work, rate resolution, bulk entry and audit | Free-text project/work references and ambiguous contract selection; use validated contract line/project scope and effective-dated rates | Advanced quantity certification and engineer approval workflows after core contract engine | Silent selection among multiple overlapping active contracts |
+| Machinery register and assignment | Machinery details, ownership type, multiple machines per contractor, rate tiers and assignment history | Single current assignedContractorId as authoritative history; use temporal assignment records and same-tenant relations | Advanced utilization, lifecycle and cost allocation after base machinery foundation | Cross-company or cross-project assignment tuples |
+| Fuel | Purchase, stock, transfer, issue, consumption, machine attribution, fuel variance and reports | Loose container/asset/contractor/machinery IDs and unscoped service methods; use explicit stock locations and scoped transactions | Advanced fuel forecasting/analytics after reliable movement and costing | Transfers that validate only “source differs from destination” |
+| Warehouse and inventory | Item/category/UOM metadata, receipts, issues, returns, consumption, transfers, adjustments, moving average, negative-stock prevention and stock cards | Global catalog/warehouse reads, unscoped movement services and weak idempotency; tenant/project/warehouse-scoped ledger and composite references | More advanced reservation, replenishment and planning after Inventory 2.0 core | Negative stock; direct edits to posted movements; silent cross-tenant references |
+| Contractor supplies and settlement | Free issue, chargeable/recoverable issue, direct sale, issue cost/price snapshots, pending/applied/posted settlement, return/reversal and claim deduction | Generic claim deduction without a first-class issue/settlement link; explicit settlement subledger and distinct treatment types | Advanced sale pricing, credit control and settlement policies after financial lifecycle foundation | Conflating free issue, direct sale, recoverable issue, work deduction and returnable asset custody |
+| Claims, advances and payments | Claim review/post/reverse, retention, FIFO advance recovery, partial allocations, wallet/funding and compensating journals | Shared lifecycle permissions and ID-only service APIs; split duties and require actor scope/locking | Complex payment allocation across multiple contract lines if not required by initial simple workflow | Editing posted financial records or silently reallocating already posted amounts |
+| Accounting and reconciliation | Double-entry posting, minor-unit money, immutable posted journal, reversals and subledger balances | Legacy Float amounts and unlinked stock/supply/claim reconciliations; use integer minor units/decimal-safe amounts and explicit source links | Advanced management reporting after core subledger/GL agreement | Reusing a fuel-only income account as a generic materials-sales policy without an approved COA design |
+| Assets and maintenance | Asset register, assignment, maintenance, logs, fuel/container relationship and purchase-expense coupling | Physical delete, unscoped employee assignment and non-atomic maintenance/audit writes; use lifecycle events and atomic services | Depreciation schedule, disposal/sale gain-loss and advanced asset accounting are new target work; legacy depreciation parity is not evidenced | Deleting fixed-asset or maintenance history |
+| Employee and payroll | Employee lifecycle, contracts, salary history, attendance, leave, payroll, loans/advances and payment audit | Legacy user/employee and project links where they are not tenant-safe; use scoped employee relations and immutable payroll periods | Advanced HR workflows only after payroll/security parity | Double deduction, mutable posted payroll or global employee access |
+| Approvals, bulk operations and uploads | Approval queues, all-or-nothing bulk semantics, per-row audit, document evidence | Global queues, ID-only approvals, inconsistent action permissions and caller-controlled upload paths | Workflow-specific delegated approvals and advanced bulk scheduling | Cross-project/company approval side effects, path traversal and trusting declared MIME alone |
+| Reports and dashboards | Contractor/machinery/asset/fuel/inventory/aging/statement reports | Unscoped enrichment and report populations that do not share identical scope; shared scoped report services and reconciliation | Advanced analytics and forecasting after authoritative source ledgers | Treating filtered current balances as historical period-end valuation |
+
+### 89.1 Confirmed requirement coverage disposition
+
+The user's 19 confirmed business requirements are not rejected by this audit. The target design must retain them across the shared identity, contract, machinery, inventory, supply and finance foundations. Specifically:
+- Unified party identity and multiple roles are foundational, not a later data-cleanup shortcut.
+- Contract party/line relations must support multi-level subcontracting, multiple parties, labor-only execution, all agreed rate bases/units, guarantees and JV/consortium.
+- Machinery assignment and supply workflows must support multiple machines, company/contractor ownership, free versus recoverable issue, direct sale, work deduction, return and optional machinery attribution.
+- Fuel, oils, filters and materials remain separate stock/issue types with consistent valuation and settlement treatment.
+- Advanced project allocation/certification is sequenced to Phase I, but the schema must not block it or hardcode a single project example.
+- The AFN 1,000 contractor receivable adjustment rule and payroll attendance rules remain explicit acceptance criteria for their respective finance/payroll workstreams.
+
+### 89.2 A3 exit status
+
+The matrix now records the principal preserve/replace/defer/unsupported decisions across the reviewed domains. A3 is **not yet closed** because the repository-wide frontend call-site inventory and complete legacy-test inventory have not been proven exhaustive, and each retained behavior still needs a named target acceptance-test mapping.
+
+A3 closure checklist:
+1. Complete API-client import/call-site search across all frontend pages/components, including less-used report and admin screens.
+2. Enumerate all legacy test files for the audited route/service families and map the test intent to target acceptance tests.
+3. Verify that every route family in the earlier A3 inventory appears in this matrix or is explicitly marked not applicable.
+4. Produce the target acceptance-test register with behavior, security boundary, accounting invariant, test layer and owner.
+5. Reconcile unresolved findings with A4–A7; then submit A8 for review.
+
+**Phase B remains blocked pending A3–A7 completion and A8 approval.**
