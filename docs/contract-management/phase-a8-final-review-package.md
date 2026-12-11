@@ -936,3 +936,8 @@ A new [A8 contractor profile and nested-resource review](./phase-a8-contractor-p
 ## 83. Contractor profile adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign contractor ID upload, cross-parent child ID substitution, arbitrary document URL, PII role minimization, audit-failure rollback, nested child TOCTOU and service-direct-call scope tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 84. Fuel usage and container stock revalidation
+
+A new [A8 fuel usage and container scope review](./phase-a8-fuel-usage-container-scope-security-review.md) records six route handlers and the existing fuel test inventory. Positive controls: scoped usage list/detail, transactional stock issue + usage + settlement creation, transactional update/delete and applied-settlement locks. Residuals: single/bulk create accept unscoped contractor/machinery/container/expense IDs; content:fuel-containers bypasses asset and transaction scope and exposes global live stock; update accepts replacement references without scope; summary resolves machinery IDs unscoped; audit is outside create/update/delete/bulk transactions; bulk billable behavior and summary stock filters need explicit policy. Tests were inspected by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
