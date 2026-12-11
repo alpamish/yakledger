@@ -71,3 +71,13 @@ Until a separate explicit owner approval:
 - Do not treat documentation commits, source inspection or historical CI as current-head code verification.
 
 **Final disposition: A8 HOLD / NOT APPROVED. Phase B FROZEN.**
+
+
+## 6. Additional approval-queue and asset-log findings (subsequent source pass)
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Generic approvals | Combined approval queue GET queries all configured entity models by approval status without entity-specific record scope; a user with one approve permission can see unrelated company/project approval records. Individual and bulk approve/reject load and mutate records by ID only after permission checks. | Filter entities by the caller's corresponding approve permission; apply entity-specific list scope to queue/count; scope and revalidate individual/bulk records inside transaction; bind claim posting to authorized claim scope. |
+| P1 | Asset logs | Create accepts assetId/operatorId without visible asset/employee scope; update accepts operatorId without employee scope; create/update audit writes are separate from mutations. | Validate asset and operator relationships under scope; make mutation and audit atomic; add cross-company/project and rollback tests. |
+
+Evidence: [A8 approvals and asset-log security review](./phase-a8-approvals-asset-log-security-review.md). Source/test files were inspected, tests were not executed, and no runtime changes or CI occurred. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
