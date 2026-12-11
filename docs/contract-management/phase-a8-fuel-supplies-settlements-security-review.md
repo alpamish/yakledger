@@ -197,3 +197,36 @@ Additional current-source files inspected:
 - Test names inspected do not include cross-company/project list, issue, installation, settlement, reversal, or aggregate isolation cases. Existing role-denial tests do not establish record-level scope.
 
 Tests were inspected, not executed. The service and all route handlers listed above were fetched; no code, tests, migrations, workflows or databases were changed.
+
+
+## 10. Fuel-transaction route-tree current-source revalidation
+
+Current route tree contains list/create, detail update/delete, average unit price, financial summary and stock. Exact files:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/fuel-transactions/route.ts` | `1ddf6e8ca4abbe6ee6921ab5559346c6b3e9cc10` |
+| `src/app/api/fuel-transactions/[id]/route.ts` | `8d3d3afe85a6e54c71343db2952e10e117d30de9` |
+| `src/app/api/fuel-transactions/avg-unit-price/route.ts` | `87aa83d83b7e1ea14db1d0777f6891e8de63b8df` |
+| `src/app/api/fuel-transactions/financial-summary/route.ts` | `049fe1a2a3201e776d3eeead23f374148873e41e` |
+| `src/app/api/fuel-transactions/stock/route.ts` | `7c6075b64dd444877fcb17612fc9a1f71fe9f892` |
+
+### Positive controls
+
+- Fuel transaction list/detail/update/delete use fuelTransaction scope; average unit price uses fuelTransaction scope.
+- Financial summary scopes fuel transactions and separately scopes machinery list; stock overview scopes assets and fuel transactions.
+- Create transaction groups fuel ledger, usage row, settlement creation and optional purchase expense in one transaction; negative stock is rejected.
+- Delete transaction voids pending settlement, removes linked usage, deletes fuel transaction and writes audit in one transaction.
+- Update transaction groups row and linked FuelUsage update in a transaction; applied/posted settlement lock behavior is preserved by settlement service.
+
+### Residual findings
+
+- Fuel transaction POST accepts assetId, containerId, destinationContainerId, contractorId and machineryId without visible asset/contractor/machinery scope or same-company/project relationship validation. Transfer checks source stock but does not establish destination container ownership/scope.
+- Fuel transaction PUT scopes existing transaction but accepts replacement asset/container/destination/contractor/machinery IDs without scoped reference checks. It updates transaction and linked FuelUsage in a transaction, then calls `syncFuelSettlement` after commit; settlement sync failure can leave the committed source/usage out of sync with its pending settlement.
+- Fuel transaction POST writes audit after its transaction; audit failure can leave stock/usage/settlement/purchase expense committed without audit.
+- `GET /fuel-transactions/stock?containerId=...` loads the requested asset/container by ID only, without asset scope. The no-container overview correctly scopes active FUEL assets. Apply asset scope to the single-container branch too.
+- `financial-summary` uses fuelTransaction scope for transactions and machinery scope for allMachinery. The grouped byMachinery output is derived from scoped fuel transactions and their included machinery relation; confirm that fuelTransaction and machinery scopes are compatible, or intersect issue machinery IDs with scoped machinery IDs before exposing names/totals.
+- Optional createExpense/payNow accepts walletId through purchase-expense helper; ensure that helper enforces caller wallet access and active-wallet policy, not merely expenses:create.
+- Tests inspected for fuel stock and billing cover stock math, type checks, settlement snapshots and claim locking; they do not cover foreign reference IDs, foreign containerId stock lookup, or settlement-sync failure after source update.
+
+Tests were inspected, not executed.
