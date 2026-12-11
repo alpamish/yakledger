@@ -233,3 +233,14 @@ The contract root, detail, rates, rate approval and variation routes were all fe
 | P1 | Timesheet audit | Bulk audit is after row transaction; update audit is separate; delete audit occurs before separate delete. | Make each mutation and audit atomic; add failure injection. |
 
 Positive control: list/monthly-summary scopes, approved-record edit/delete guards and effective-dated rate snapshots are documented in the attendance/timesheet review. Existing tests do not cover the new adversarial cases.
+
+
+## 23. Attendance employee-scope findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Attendance create/bulk | New attendance rows can be created for employee IDs without employee scope; bulk only blocks foreign IDs when a conflicting attendance row already exists. | Scope-check every employee ID before single/bulk create and revalidate inside transaction. |
+| P0 | Attendance day roster | Day roster loads all employees without employee scope and returns PII/work schedule, counting foreign employees as unmarked. | Apply employee scope to roster and summary; ensure employee and attendance scopes align. |
+| P1 | Attendance audit/recalc | Payroll recalculation is best-effort after attendance commit; attendance routes show no audit event. | Confirm HR audit policy; make recalculation failures observable/retryable without changing attendance commit semantics. |
+
+Evidence: [A8 attendance, timesheets and leave-types review](./phase-a8-attendance-timesheets-leave-types-security-review.md), Section 9. Existing tests cover existing-row overwrite denial, not foreign employee creation or roster isolation.
