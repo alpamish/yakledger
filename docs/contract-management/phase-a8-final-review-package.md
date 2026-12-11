@@ -1028,3 +1028,8 @@ The source-review documentation now includes approval/asset-log, cash and contra
 ## 96. Contract lifecycle and approval revalidation
 
 A new [A8 contract lifecycle approval review](./phase-a8-contract-lifecycle-approval-security-review.md) records contract CRUD, rate, variation and validation-schema evidence. Positive controls: scoped parent/child routes, transactional audit/schedule updates, effective-dated rates and historical snapshots. Critical residuals: update schema accepts every contract status while PUT requires only contracts:edit, allowing lifecycle transitions without contracts:approve; variation approval uses a pre-read PENDING check but no conditional state transition, so concurrent decisions can double-apply value/rate effects; pending variations can be approved after contract completion/termination; rate deletion has a timesheet count/delete race; projectName remains free-form. Tests were inspected by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 97. Contract lifecycle adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes non-approver status transitions, concurrent variation approve/approve and approve/reject races, variation approval after contract closure, rate-delete/timesheet insertion race and cross-company project reference tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
