@@ -257,3 +257,52 @@ A source-level renderer inspection does not prove the caller's data is correctly
 - Verify upload/download file ownership, MIME/size limits, storage keys and content authorization separately from PDF rendering.
 
 This pass maps the principal report/PDF data sources but does not yet claim exhaustive coverage of every PDF caller, payroll export, all dynamic fetch construction, or every file endpoint. No code changed and no tests were executed.
+
+
+## 15. Upload, attachment, file-serving and server-generated export route inventory
+
+A targeted handler pass inspected the active file-upload endpoints, employee/contractor document handlers, report-file endpoints and backup route. The findings below are source observations and acceptance risks, not a claim that exploitability has been demonstrated.
+
+### Upload handler inventory
+
+| Route | Method / permission observed | File handling and returned path | Evidence SHA |
+|---|---|---|---|
+| `/api/contractors/upload` | POST; permission is selected from `contractors:create` for temp uploads or `contractors:edit` when `contractorId` is supplied. | Front/back JPEG/PNG, max-size configuration 10 MB, Sharp resize/convert to JPEG; writes under `public/uploads/contractors/{id or temp}/...`; returns public URL. | `c4f5f68ad4c09c65004b7a7fe742a892d47a7d2c` |
+| `/api/employees/upload` | POST; `employees:create` is required regardless of optional `employeeId`. | Front/back JPEG/PNG, max-size configuration 10 MB, Sharp resize/convert; writes under `public/uploads/employees/{id or temp}/...`; returns public URL. | `ebd49e638bcd25f6ecf75bb4fae4a18743d3acb5` |
+| `/api/machinery/upload` | POST; `machinery:create` is required regardless of optional `machineryId`. | Front/back JPEG/PNG, max-size configuration 10 MB, Sharp resize/convert; writes under `public/uploads/machinery/{id or temp}/...`; returns public URL. | `deaafab70cbb48fd2e0514e550853b2062b02f65` |
+| `/api/employees/:id/contracts/upload` | POST; `employees:contract:manage`. | Uses shared `saveEmployeeUpload`; returns `fileUrl`. | `1d201fdb875a6a3d371dcb2fef04aea25d438f8b` |
+| `/api/employees/:id/documents/upload` | POST; `employees:documents:manage`. | Uses shared `saveEmployeeUpload`; returns `fileUrl`. | `f48b19803a608ac0a42c961958f2ae0690413c63` |
+| `/api/assets/upload` | POST; `assets:create`. | Uses shared `saveAssetUpload`; returns path, original name and size. | `50d2ddccbd56d3479df21fb3ca654e0ffd6b3841` |
+| `/api/expenses/upload` | POST; `expenses:create`. | Max 10 MB; MIME allow-list includes image, PDF, office document and CSV types; writes to top-level `public/uploads`; returns path, original name and size. | `25c1277395b9c93494c3496e5b4a43c8fcd2c5cd` |
+| `/api/settings/upload-logo` | POST; `settings:edit`. | Max 5 MB; JPEG/PNG/GIF/WebP/SVG allow-list; writes to top-level `public/uploads`; returns path. | `84c1517f4f1d16dda3e0f99c5c86f0aa577e2bb4` |
+
+Shared `src/lib/uploads.ts` (`4dc6e9bb53887f54bfe47e2f021504672e8ad5cd`) applies a 10 MB limit and MIME allow-list to employee/asset helper uploads, compresses selected image types, and returns public `/uploads/... ` paths. The inspected handlers write files under the Next.js `public` directory; the source review did not find a dedicated authenticated download proxy for those returned static paths.
+
+### Document metadata and download implications
+
+- Employee contract/document upload endpoints use per-domain manage permissions, while corresponding employee contract/document metadata GET handlers use separate view permissions. The metadata handlers and the public file path are distinct authorization surfaces.
+- Contractor document metadata is exposed through contractor document collection/item handlers with contractor permission checks. The item DELETE handler deletes the database document record; the source spot-check did not establish a corresponding physical-file deletion or a protected file download handler.
+- Contractor ID, employee ID and machinery driver ID upload endpoints return static public paths. The caller's use of those paths and the server's static-file serving policy must be checked separately from the POST authorization.
+- Asset/expense/logo helper uploads also return static paths. The source review does not establish per-record file ownership, path-to-record binding, cleanup on record deletion, or access-controlled retrieval.
+
+### Other server-generated exports/download endpoints
+
+| Route | Method / authorization observed | Output | Evidence SHA |
+|---|---|---|---|
+| `/api/machinery/:id/financial-report` | GET; `machinery:view`. | JSON report data consumed by client-side machinery financial PDF generation. | `627dd786ddebe8261e8c1f2969718f61df63c058` |
+| `/api/fuel-usage/monthly-analysis/pdf` | GET; `fuelUsage:view`. | Server-generated HTML response for monthly fuel analysis print/PDF flow. | `9566e8608fe8ff3fa8c3a477c6f4c55eadc8009c` |
+| `/api/payroll/export` | GET; `employees:payroll:view`. | CSV response. | `3f9ca6366cb6a0aedf973613a6205a856553f5fe` |
+| `/api/backup` | GET/POST; authenticated admin guard; POST includes password re-authentication before destructive restore behavior. | Backup listing/export and restore operations. | `a145d80923e58a75eb4c8398a0caf1eeea3ce2af` |
+
+### High-priority adversarial questions (not yet resolved by this source pass)
+
+1. Do ID upload endpoints bind the supplied employee/contractor/machinery ID to a record the actor is authorized to edit, rather than relying only on a create/edit permission bit?
+2. Are `employees:create` and `machinery:create` intentionally the correct permissions when the upload request includes an existing record ID, or should update/edit permissions be required?
+3. Are static `/uploads/**` files intended to be publicly readable? If not, a protected download route/object-store policy is required; if yes, sensitive identity documents need an explicit risk decision and non-guessable, revocable access model.
+4. Do document metadata endpoints enforce the same employee/contractor/project scope as the parent record and the file itself?
+5. Are file bytes validated by content signature in addition to client-supplied MIME, especially for SVG and office document types? Is filename extension normalized safely?
+6. Are file writes and database metadata updates atomic or compensatable, and are orphaned files removed after failed record creation, replacement or deletion?
+7. Does CSV/HTML/PDF export enforce row/column scope server-side, and do generated outputs avoid formula injection, unsafe HTML and unauthorized data leakage?
+8. Does backup GET expose only admin-authorized data and ensure downloads cannot be fetched by an unauthenticated static path?
+
+The above are Phase A evidence gaps and test requirements; no code changes or tests were made. The full dynamic fetch scan and endpoint-to-test/DTO crosswalk remain open.
