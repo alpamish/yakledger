@@ -85,3 +85,117 @@ The new IDs add missing specificity; they do not imply test code exists.
 - No Phase B migration or implementation was performed or authorized.
 
 **Disposition:** the test-coverage planning crosswalk is prepared. Exact test-file inventory and test-function mapping remain the next Phase A evidence task. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Exact test-file inventory and implementation-level coverage review
+
+The following test files were enumerated from the branch's `tests/api` and `tests/services` directories and fetched for source inspection. This section upgrades the earlier scenario-only crosswalk with actual test-function names. It still does not claim execution.
+
+### 7.1 Approval queue and bulk actions
+
+**Files inspected**
+- `tests/api/approvals-list.test.ts` — blob `76c52096b0a7f66b67d6619bb224807705d790bf`.
+- `tests/api/approvals-bulk.test.ts` — blob `1d314adef47aaf25c2cce221e830fa7c3e0c6f4b`.
+- `tests/api/loans.test.ts` — blob `df087e434bd03e1f13bd1a4a17bbfbb0f1dd3b71` (approval pipeline coverage).
+
+**Verified test functions by description**
+- Approval list: pagination/count, second page, page clamp, unauthenticated request.
+- Bulk approval: empty input rejection, approve multiple fuel records, skip already-approved record, create one audit log per approved record.
+- Loan approval pipeline: pending loan appears in queue, approve disburses, reject does not disburse.
+
+**Coverage conclusion**
+- Implemented: basic authentication, pagination, happy-path bulk approval, already-approved skip, audit creation, loan approval/rejection business flow.
+- Missing from the inspected tests: queue isolation by entity permission, foreign company/project record denial, direct single approve/reject scope denial, mixed-scope bulk authorization, maker-checker/workflow authority denial, and injected transaction/audit failure.
+- The current bulk test confirms a happy path and audit creation, not cross-scope partial-result correctness.
+
+### 7.2 Cash advances and employee-wallet transfers
+
+**Files inspected**
+- `tests/api/cash-advance-edit.test.ts` — blob `3d8efe28d4fee17cb38e298c1aa91e7f82ac4ca4`.
+- `tests/api/cash-advance-duedate.test.ts` — blob `182b340bfa3d7c5db13049c3d4c44eb3525e6f4d`.
+- `tests/api/loans.test.ts` — blob `df087e434bd03e1f13bd1a4a17bbfbb0f1dd3b71`.
+- `tests/services/employee-wallet-to-company.test.ts` — blob `eb456f6f2578f1a3037f1b72fae69ac220741b27`.
+
+**Verified test functions by description**
+- Cash-advance edit: payroll recalculation, paid-payroll adjustment, missing edit permission, due-date edit, approved-delete guard, pending delete, payment/accounting/company-wallet debit, paid-on-create behavior, missing wallet rejection, and no double-counted wallet balance.
+- Due-date: stores/list due date, overdue alerts and settlement behavior, invalid date rejection.
+- Loans: admin/manager issue behavior, pending approval, amount validation, repayment, over-repayment rejection, manager repayment pending, loan edit restrictions.
+- Employee-wallet-to-company service: successful transfer, no employee wallet, insufficient balance, non-positive amount, inactive target wallet rollback.
+
+**Coverage conclusion**
+- Implemented: significant financial lifecycle and basic permission/validation coverage, including an inactive-wallet rollback case at service level.
+- Missing from inspected tests: caller-scope denial for foreign employee IDs, employee/wallet cross-company relationship denial, caller access denial for a valid but unauthorized wallet, cash-advance audit failure rollback, and concurrency/idempotency for cash-advance create/payment.
+- The service test constructs a single user/employee and wallet context; it does not establish multi-company isolation.
+
+### 7.3 Contractor advances and payments
+
+**File inspected**
+- `tests/api/contractor-financials.test.ts` — blob `c8d069f74313e9e3ff15367d40dac63f880d5686`.
+
+**Verified test functions by description**
+- Claim creation from approved timesheets and rejection of unapproved/other-contract timesheets.
+- Permission denial for claim creation.
+- Claim deductions and state guards.
+- Approval queue appearance, guarded workflow transitions, exactly-once liability posting, repeat approval rejection and concurrent double-approve protection.
+- Advance disbursement, FIFO recovery, write-off permission.
+- Payment cash-out, idempotent retry, allocation/outstanding guards, reversal, wallet deduction/refund, insufficient wallet balance rejection.
+- Read-only watcher sees empty claim list and receives 404 for direct IDs.
+
+**Coverage conclusion**
+- Implemented: substantial contractor claim/advance/payment lifecycle, posting concurrency, idempotency and some visibility controls.
+- Missing from inspected tests: create advance/payment with a foreign or mismatched contract/contractor/project; inaccessible or foreign wallet; mismatched beneficiary/payment target; cross-contract allocation policy; service-level direct invocation with foreign entity IDs. The watcher test is a positive access-control test for claim reads, not proof of all financial mutation scope.
+
+### 7.4 Fuel usage and containers
+
+**Files inspected**
+- `tests/api/fuel.test.ts` — blob `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa`.
+- `tests/api/fuel-billing.test.ts` — blob `7fa3f56324da22e436207a371eee97b4589ef295`.
+
+**Verified test functions by description**
+- Fuel stock purchase/internal transfer, stock bounds, valid issue, quantity/cost update, mismatched container fuel type, overdraw rejection, usage detail read.
+- Billable override snapshots, default price, non-billable behavior, settlement resynchronization, claim-lock protection, deletion/voiding rules.
+
+**Coverage conclusion**
+- Implemented: stock arithmetic, fuel-type consistency, insufficient-stock behavior, billable settlement lifecycle and claim-lock protections.
+- Missing from inspected tests: foreign contractor/machinery/container/linked-expense scope denial, single/bulk usage cross-company references, update to foreign references, global fuel-container permission exposure policy, container custody/project isolation and audit-failure rollback.
+- The inspected fuel tests validate domain and stock rules, not multi-company authorization.
+
+### 7.5 Asset logs, maintenance and payment authorizations
+
+**Directory inventory result**
+- The enumerated `tests/api` directory contains `assets-upload.test.ts`, but no dedicated `asset-logs.test.ts` or `maintenance.test.ts`.
+- The enumerated `tests/api` directory contains no dedicated `payment-authorizations.test.ts`.
+- The upload test covers image/PDF upload, invalid type, size and authentication. It does not test asset-log operator binding or maintenance/audit atomicity.
+- The maintenance and asset-log route source files were reviewed, but no matching dedicated test file was found in the inspected `tests/api` directory.
+
+**Coverage conclusion**
+- Missing from the inspected API test directory: asset-log parent/operator scope, asset-log audit failure, maintenance create/update scope, maintenance/asset-status/audit atomicity, payment-authorization lifecycle audit and concurrency.
+- A similarly named test outside `tests/api` was not established by this directory inventory; repository-wide absence is therefore not claimed.
+
+### 7.6 Test status summary
+
+| Area | Test file exists in inspected directories? | Relevant behavior implemented | Critical gaps in inspected tests | Executed in this review? |
+|---|---|---|---|---|
+| Approval queue | Yes | Pagination, auth rejection, basic queue/loan approval | Entity isolation, foreign record scope, single-action scope, bulk cross-scope, maker-checker | No |
+| Bulk approval | Yes | Happy path, already-approved skip, audit creation | Mixed-scope batch, per-item authorization denial, failure injection | No |
+| Cash advances | Yes | Payroll integration, payment, edit permissions, due date, wallet rollback | Foreign employee/wallet scope, cross-company relation, audit rollback, concurrency | No |
+| Contractor advances/payments | Yes | Claims, advances, payment, allocations, reversal, idempotency, concurrency | Foreign contract/project/wallet/beneficiary references and direct service scope | No |
+| Fuel usage/containers | Yes | Stock, type, quantity, billing and settlement | Foreign related IDs, bulk scope, global permission, audit rollback | No |
+| Asset logs | No dedicated file found in `tests/api` | Not established | Parent/operator scope and audit atomicity | No |
+| Maintenance | No dedicated file found in `tests/api` | Not established | Parent scope and mutation/audit atomicity | No |
+| Payment authorizations | No dedicated file found in `tests/api` | Not established | Lifecycle audit, actor attribution and concurrency | No |
+
+**Important:** "file exists" means relevant test source was found and inspected, not that all acceptance requirements are implemented. No test commands were executed in this review. The test directory inventory is scoped to the inspected branch and directories.
+
+## 8. Updated disposition
+
+The endpoint-to-test crosswalk now includes exact test-file references and test descriptions for approvals, cash advances, contractor financials, fuel and related wallet services. It identifies substantive existing positive coverage as well as the critical authorization gaps.
+
+The highest-priority missing test groups are:
+1. Cross-company/project approval queue and single/bulk action denial.
+2. Cash-advance employee/wallet relationship scope and audit rollback.
+3. Contractor advance/payment contract, beneficiary and wallet scope.
+4. Fuel single/bulk foreign-reference scope and global-container permission policy.
+5. New dedicated asset-log, maintenance and payment-authorization API tests.
+
+No runtime code, tests, migrations, workflows, databases or production data were changed or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
