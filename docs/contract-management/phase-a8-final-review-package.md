@@ -781,3 +781,8 @@ A new [A8 company-wallet assignment scope review](./phase-a8-company-wallet-assi
 ## 75. Company-wallet adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign employeeId wallet enumeration, employee-restricted wallet access without user assignments, cross-company employee/user assignment, wallet transaction/transfer access, assignment replacement rollback and cross-company transfer policy tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 76. Employee-wallet transfer and company-wallet bridge review
+
+A new [A8 employee-wallet transfer scope review](./phase-a8-employee-wallet-transfer-scope-review.md) records the four route handlers, shared service and test SHAs. Positive controls: employee wallet reads/ledger are employee-scoped; transfer list is scoped; transfer-to-company-wallet groups cash return, company-wallet credit and balance recompute in one transaction. Residuals: employee-to-employee transfer POST accepts both employee IDs without scope and service writes transfer/account/balance/audit separately; transfer-to-company-wallet does not scope employeeId or check wallet access/active status; force overdraw policy needs explicit authorization; bridge audit is after commit. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
