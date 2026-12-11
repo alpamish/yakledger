@@ -891,3 +891,8 @@ The [A8 legacy security findings disposition](./phase-a8-legacy-security-finding
 ## 97. BFF legacy-fallback authentication test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds end-to-end legacy fallback auth, bearer-only denial without Rust session, project-limited legacy route denial and explicit cookie/header contract tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 98. Expense dashboard and update-reference revalidation
+
+The [A8 expense and asset reference review](./phase-a8-expense-asset-reference-security-review.md) now records dashboard, upload and expense detail route SHAs. Dashboard aggregates use expense scopes. Expense PUT correctly scopes the existing row and transactionally couples update, audit and wallet ledger changes, but accepts replacement employee/contractor/wallet IDs without scope/access validation. This extends the previously identified single-create gap to update. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
