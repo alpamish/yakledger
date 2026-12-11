@@ -1238,3 +1238,10 @@ The [frontend consumer transport artifact](./phase-a8-frontend-consumer-transpor
 A further source pass traced six core hooks/stores and report/PDF consumers. The asset, contractor, employee, expense and machinery stores all call legacy API clients; the expense query/store also use legacy auth/token and expense APIs. The report tabs use legacy contractor, employee, fuel, machinery, timesheet and cash-advance clients, with one direct raw `/api/project-cost/summary` fetch outside service modules. PDF preview/download components load settings metadata, while feature-specific PDF documents consume report data; authorization and scope must be verified at the originating data request, not inferred from client-side rendering.
 
 The frontend evidence artifact now contains 41 selected UI/hook/report/PDF-adjacent file checks plus service-client/page-level mapping. This remains a targeted scan, not the complete 172-file graph; dynamic fetches, all PDF documents, dialogs, uploads and downloads remain open. No tests were run. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 113. Frontend transport and cutover adversarial gates added
+
+The A8 adversarial matrix now includes SEC-FE-01 through SEC-FE-08, TX-FE-01 and WF-FE-01. These require proof of the mounted screen's actual request path, method/DTO/response/error compatibility, secure BFF legacy fallback authentication, HttpOnly-only refresh tokens, safe mixed legacy/Rust financial operations, scoped PDF/export/upload/download paths, method-level permissions, no false cutover based on route-prefix existence, and real browser workflow coverage.
+
+These are acceptance gates only; no tests were implemented or executed. The frontend evidence still shows mixed direct-legacy and BFF clients. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
