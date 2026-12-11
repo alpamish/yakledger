@@ -332,3 +332,16 @@ The pass found an unscoped employee query in the project-cost summary salary sec
 ### Updated security evidence status
 
 Targeted source evidence now includes selected reports, expenses, fuel usage and timesheets in addition to the earlier HR/finance/approval/upload reviews. Remaining Phase A work includes further service-level relationship checks, report/export route inventory, other domains (assets, machinery, inventory, fuel transactions, maintenance and procurement/supplies), exact associated test review and consolidation of the endpoint matrix. Runtime adversarial tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 19. Assets, machinery and maintenance
+
+A further targeted Phase A artifact is recorded: [A8 assets, machinery and maintenance security review](./phase-a8-assets-machinery-maintenance-security-review.md).
+
+The source pass records scoped asset/machinery list and detail controls, but finds unvalidated employee assignment references on asset create/update, unvalidated asset/operator references on asset-log creation, and no visible scoped contractor resolution on machinery creation. Nested daily-log/downtime routes scope-check the parent machine; daily-log contract relationship validation and downtime action permission require further work. Machinery financial and operational summaries use scopes in reviewed queries. Maintenance creation scopes the asset parent, while its maintenance row, asset status update and audit are separate writes.
+
+**Evidence boundary:** targeted handlers were fetched and inspected with exact blob SHAs in the supporting artifact. Tests were not executed. Nested rates/assignments and service internals remain incomplete. No application code, tests, migration, workflow or database was changed; documentation only, no CI result.
+
+### Updated security evidence status
+
+Targeted source evidence now includes selected asset, machinery and maintenance paths. Remaining Phase A domains include inventory items/stock/transactions, fuel transactions/containers, machinery supplies/installations/settlements, contractor payments and the remaining asset/machinery child/service/test inventory. Runtime adversarial tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
