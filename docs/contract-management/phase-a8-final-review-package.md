@@ -906,3 +906,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 100. Top-level route inventory refreshed
 
 The [A8 top-level API route inventory](./phase-a8-top-level-api-route-inventory.md) now links the latest nested-route and service-boundary reviews for machinery, contractor detail, employee financial writes, payroll, timesheets, company wallets, employee-wallet transfers, fuel transactions, access grants, BFF/auth, expenses and assets. It remains an index, not proof of exhaustive imported-service or frontend-consumer closure. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 101. Current consolidated P0/P1 blocker summary
+
+The [A8 consolidated blocker matrix](./phase-a8-consolidated-blocker-matrix.md), Section 38, now supersedes its initial priority table with the latest P0/P1 summary incorporating all subsequent source revalidations through Section 37. It groups the current security, tenant-scope, financial-integrity, sync, audit and disaster-recovery blockers. All are source-level findings; tests were inspected but not executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
