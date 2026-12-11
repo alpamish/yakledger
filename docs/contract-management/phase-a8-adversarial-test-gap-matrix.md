@@ -159,3 +159,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-CTR-03 | Race contractor detail update/delete/archive with lifecycle/payment action. | Revalidate status/scope inside transaction; financial/history guards remain intact. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 13. Timesheet scope and audit tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-TS-01 | User with timesheets:approve submits foreign timesheet ID to approve endpoint. | 404/403; no approval state or payroll recalculation changes. |
+| SEC-TS-02 | Create single/bulk timesheets with foreign contractorId, machineryId or contractId, including mismatched contractor-contract-machine relationships. | Reject entire request before timesheet/rate snapshot/audit writes. |
+| SEC-TS-03 | Update in-scope timesheet to foreign contractor/machinery/contract IDs. | Reject; original row and rate snapshot remain unchanged. |
+| TX-TS-01 | Fail bulk audit after bulk timesheet creation; fail audit on update/delete. | Timesheet mutations and audit commit/roll back atomically. |
+| TX-TS-02 | Race timesheet approval with edit/delete and claim creation. | Approved snapshot and claim eligibility remain consistent; no duplicate or stale posting. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
