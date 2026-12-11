@@ -4004,3 +4004,48 @@ CI branch coverage was also corrected:
 - `.github/workflows/browser-acceptance.yml` now includes `phase2a/**` on push.
 
 The frontend workflow was observed running after the branch-filter correction. Its final result must be checked before this change is considered verified. No local test result is claimed.
+
+
+## 109. A4 implementation sequence and migration gates
+
+A4 should proceed in this order to avoid switching clients onto incomplete Rust contracts:
+
+1. **Route contract foundation**
+   - Generate/complete OpenAPI for every registered Rust route.
+   - Add a CI check comparing registered router paths/methods with OpenAPI paths/methods.
+   - Keep BFF prefixes aligned with registered routes; the current prefix correction is the first step.
+2. **Canonical DTO and error contract**
+   - Standardize JSON field naming, pagination, status codes, error codes/details, nullable patch semantics, money minor units and currency.
+   - Publish generated TypeScript types or runtime-validated schemas from the canonical OpenAPI document.
+3. **Close the already-migrated wallet workflow**
+   - Decide the target wallet dimensions and access-membership model.
+   - Correct fund path/body, transaction listing, create/update request mapping and response conversion.
+   - Add BFF contract and browser tests before calling wallet migration complete.
+4. **Complete project-finance client mapping**
+   - Split canonical Rust project expense methods from legacy expense CRUD/upload/bulk methods explicitly.
+   - Add list/detail/reversal adapters and reconcile old expense fields/attachments to Rust source/journal IDs.
+5. **Contractor and contract migration**
+   - Define shared Business Partner/contract-party DTOs, rates/variations, compliance/bank/document/lifecycle, claims, advances and payment allocation contracts.
+   - Preserve the distinct claim workflow permissions and supply settlement links.
+6. **Inventory and supply migration**
+   - Add missing categories/UOM, stock transfer/return/consumption/reversal, adjustment approval policy, stock card/valuation/alerts and contractor supply settlement routes.
+   - Reconcile moving-average stock value to GL and contractor settlement subledger.
+7. **Machinery and fuel migration**
+   - Add machinery master/rates/assignments/daily logs/downtime and fuel container/transaction/usage routes.
+   - Preserve temporal assignments, rate snapshots and contractor/machinery supply relationships.
+8. **Asset migration**
+   - Map fixed asset acquisition, assignment/custody, maintenance/logs, depreciation, disposal and attachments into one lifecycle and accounting DTO.
+9. **Operational reports and browser cutover**
+   - Migrate report DTOs only after source ledgers reconcile.
+   - Switch one page/workflow at a time, with Playwright acceptance and a rollback route to the legacy client until sign-off.
+
+### 109.1 A4 exit criteria
+
+A4 closes only when:
+- every active frontend method has an explicit legacy path, Rust path, DTO adapter, permission, scope, idempotency/posting rule and consuming component;
+- every registered Rust endpoint is represented in OpenAPI;
+- every BFF prefix maps to a registered route or is explicitly marked planned and excluded from dispatch;
+- all migrated methods have contract tests and the primary workflows have browser tests;
+- no client is declared migrated based solely on a base URL or route prefix.
+
+A4 is **in progress**. The wallet contract mismatch is a known blocker, not an approved migration.
