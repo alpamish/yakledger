@@ -431,3 +431,14 @@ The generic approvals artifact now includes the current approvals test inventory
 The asset/machinery nested-resource artifact now records the complete `tests/api` directory inventory: no dedicated asset-log or maintenance API test file is present in that directory; visibility-scoping tests cover timesheets, fuel usage and employee financial reads, not asset logs/maintenance; machinery-ops is the principal nested machinery suite and includes a restricted watcher case. Repository-wide test inventory remains necessary; these observations do not assert no tests exist outside `tests/api`.
 
 All referenced tests were inspected, not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 28. Employee loans, cash transactions and wallet transfer security review
+
+A separate artifact is recorded: [A8 loans, cash transactions and wallet security review](./phase-a8-loans-cash-transactions-wallet-security-review.md).
+
+Positive controls include scoped loan/cash transaction/employee-wallet reads, contractor-scoped advances, transaction-wrapped approved loan disbursement, dual permission checks and atomic employee-to-company-wallet transfer, and paid-advance deletion protection.
+
+Residual findings: loan creation, edit and manual repayment do not visibly resolve employee/loan IDs under caller scope; manual repayment splits cash-row creation, loan balance reduction and wallet recomputation across operations; cash transaction creation accepts employee/wallet IDs without visible scope validation; employee-to-employee transfer does not visibly scope either employee; and employee-to-company-wallet transfer checks permissions but not scoped employee/wallet ownership. Existing loan/cash advance/transfer tests cover core lifecycle behavior but not the cross-company/project ID and repayment fault-atomicity cases. Exact blob SHAs and test references are in the supporting artifact.
+
+**Evidence boundary:** source/test files were inspected, not executed. Contractor advance service call sites and the complete wallet-service public-method caller inventory remain open. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
