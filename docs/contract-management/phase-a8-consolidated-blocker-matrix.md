@@ -353,3 +353,8 @@ The BFF catch-all preserves Rust-vs-legacy credential separation and forwards re
 | P1 | Legacy logout | Rust logout is fire-and-forget; non-2xx/network failure is ignored; local cookies cleared and success:true returned. | Propagate revocation failure or persist a durable retry/reconciliation state; do not report success while canonical session may remain live. |
 
 Positive controls: login delegates to Rust, legacy compatibility JWT stays HttpOnly, auth/me validates Rust session and legacy registration is disabled. Distinguish this legacy logout route from BFF logout.
+
+
+## 35. Backup engine positive-control confirmation
+
+Current Next backup source is SQLite-only and explicitly rejects PostgreSQL; PostgreSQL uses native Rust backup scripts. SQLite path has ADMIN-only controls, password re-authentication for restore, online snapshot, checksum manifest, integrity/FK verification, atomic publication and symlink-safe restore validation. Preserve this separation. Offsite encrypted storage/key recovery, RPO/RTO and representative production-sized PostgreSQL restore remain open operational blockers.
