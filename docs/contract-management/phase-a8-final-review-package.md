@@ -1,0 +1,141 @@
+# A8 — Final Phase A Evidence Reconciliation and Approval Package
+
+**Repository:** `alpamish/yakledger`  
+**Branch:** `phase2a/contractor-contract-management`  
+**Reviewed branch head:** `3df56191b7c507a0ad2d7c1d9c85914e8184572e`  
+**Code baseline (parent):** `96bc06b107fb18921c5fef343bb13167606d8e8c`  
+**Package status:** **PREPARED — NOT APPROVED**  
+**Execution authority:** Phase B is on hold. No new Phase B work, migration execution, production data operation, PR merge or broad frontend cutover is authorized by this package.
+
+## 1. Executive decision
+
+The Phase A audit register records A1–A7 as closed. The evidence supports closing the *audit and requirements-reconciliation checkpoints*, but it does not establish that all target implementation gaps have been fixed or that the whole ERP is production-ready.
+
+**Recommendation: keep A8 pending and do not authorize Phase B yet.** The package is ready for owner review, but there are material evidence and governance issues to resolve before a defensible approval:
+
+1. The historical Phase A audit contains Section 127, which records A8 as approved. The current owner instruction explicitly requires a fresh approval before Phase B. This package is the controlling execution record for the present review: the old approval statement is historical and must not be treated as current authorization.
+2. Phase B B1 artifacts already exist on this branch: migration `0038_business_partner_foundation.sql`, its PostgreSQL integration test, a pre-0038 migration rehearsal in the Rust validation workflow, and a B1 implementation record. The B1 document says verification is pending. These are pre-existing artifacts, not work authorized by this package. Freeze them pending the owner's explicit decision; do not extend, run, merge, deploy or revert them automatically.
+3. The current branch head `3df56191` has no GitHub status checks or check runs attached. The parent code baseline `96bc06b1` also has no attached checks in the queried GitHub status/check-run endpoints. Historical successful workflow runs remain useful evidence for their stated commits, but do not prove this branch head is green.
+4. Several checkpoints closed at source-audit level while explicitly leaving implementation gates. Those gates must remain visible in the implementation roadmap and must not be represented as completed product capabilities.
+
+## 2. Phase A checkpoint reconciliation
+
+| Checkpoint | Audit disposition | Evidence and scope | Residual limitation |
+|---|---|---|---|
+| A1 — Engineering foundations | Closed | Phase 1A closure records native PostgreSQL/SQLx migration CI, locked Rust workspace checks/tests, frontend typecheck and Vitest. Historical runs: Rust 47674276296; frontend 47659930440. | Branch-level engineering foundation only; not production readiness. |
+| A2 — Test database isolation | Closed | Sections 76–80 of the Phase A register record the unsafe test URL helper scan, required test-DB mode, isolated PostgreSQL CI execution and backup/restore verification. | Must be rechecked on any later code change; current branch head has no attached CI checks. |
+| A3 — Legacy/frontend reconciliation | Closed at audit level | The A3 addendum committed as `3df56191` records direct legacy API consumers, BFF routing, legacy test groups and the preserve/replace/defer/unsupported matrix. The original audit sections 81–99 add detailed workflow and call-site crosswalks. | No broad UI/API cutover is approved. Legacy tests are not Rust parity tests. A3 documentation commit was not accompanied by CI, and the legacy Vitest suite was not executed as part of the addendum. |
+| A4 — API/BFF/DTO migration audit | Closed at audit level | Original audit sections 100–119 map Rust routes, legacy clients, DTO and response-envelope differences, BFF routing, wallet contract gaps and narrow route fixes. The register cites Rust run 48720552161 and browser run 48720552128 for the wallet path correction. | Wallet is still not migrated end-to-end. Most contractor, contract, machinery, fuel, inventory and operational-asset consumers remain on legacy `/api` routes. Route-prefix presence is not endpoint parity. |
+| A5 — Tenant/project/record/action authorization audit | Closed at source-audit level | Original audit section 120 records review of all 17 Rust route modules, permission/scope patterns, SQL predicates and composite tenant-safe FK candidates. | The audit itself says closure does not mean defects are fixed. Composite same-company relationship enforcement and the full adversarial implementation matrix remain release gates. |
+| A6 — Posting/accounting/reconciliation audit | Closed at audit level | Original audit sections 121–122 record source-flow review, COA role conflicts, reconciliation gaps and required posting acceptance cases. | Closure is not accounting implementation sign-off. Missing supply accounting roles, COA mapping decisions and cross-domain posting/reversal/replay/concurrency tests remain gates. Historical `as_of` reconciliation is explicitly unsupported; current-state snapshots must not be described as historical reconstruction. |
+| A7 — User requirements crosswalk | Closed at crosswalk level | Original audit sections 123–125 record confirmed requirements, cross-cutting rules, the generic main-contractor/subcontractor allocation scenario and acceptance IDs. | A requirement having a target disposition/test ID does not mean the feature or every acceptance test has been implemented and passed. |
+| A8 — Final architecture review | **Pending fresh owner approval** | This package consolidates the evidence and unresolved gates. | No Phase B authority until the owner explicitly approves this package after reviewing the discrepancies and holds. |
+
+## 3. Supporting phase evidence and limits
+
+### 3.1 Security and tenancy — Phase 1B
+
+The Phase 1B closure report records successful Rust/PostgreSQL and frontend workflows for JWT hardening, refresh-token rotation/replay, canonical identity, permissions, user lifecycle, BFF token separation and Rust project-scope controls. It also explicitly says full-system company/project isolation is not certified: key legacy Prisma financial models lack company/project dimensions, project-scoped users are deliberately denied from selected company-wide modules, and cross-store writes are compensating rather than distributed-atomic.
+
+**A8 interpretation:** retain the fail-closed restrictions. Do not treat the Phase 1B workflow pass as proof that every legacy route or project-scoped business module is enabled safely.
+
+### 3.2 Financial integrity — Phase 1C
+
+The Phase 1C.1 report records implementation and CI verification for checked claim arithmetic, retention release/reversal integrity, contractor-advance FIFO concurrency, the AFN 1,000 receivable adjustment threshold, attendance policy, employee-advance FIFO/payroll dimensions and money/database bounds. It also explicitly preserves Prisma payroll until Rust salary-history parity is verified.
+
+**A8 interpretation:** the named Rust financial invariants have meaningful test evidence, but payroll UI/data-source cutover and historical reconciliation remain separate gates. The `NOT VALID` amount-bound constraints require historical-row review before validation.
+
+### 3.3 Backup/recovery/deployment — Phase 1D
+
+The Phase 1D report records PostgreSQL backup/restore scripts, scratch-database restore validation, SQLite restore hardening and successful CI drills. It also lists operational gates not completed by CI: encrypted offsite backup storage and key recovery, agreed measurable RPO/RTO, installation of reviewed systemd templates in an approved window, and representative production-sized recovery drills.
+
+**A8 interpretation:** source and CI restore validation is not operational disaster-recovery readiness. No production deployment or restore is authorized.
+
+### 3.4 Company/projects/permissions/budgets — Phase 2
+
+The Phase 2 report records substantial work in company settings import, project/member management, cost centers, budget versioning/approval/immutability, expense STOP/WARN/IGNORE controls, reversal and variance reporting. The Phase 2.5 report records successful integrated browser, Rust and frontend workflows on its cited code head, including 12 Playwright scenarios.
+
+The Phase 2 report still identifies:
+- an isolated-copy end-to-end AppSettings importer rehearsal as outstanding;
+- the exhaustive permission/project-scope matrix as outstanding;
+- protected read-only legacy project-string profiling and finance review as outstanding;
+- project-ID backfill/dual-read as blocked until profiling is reviewed;
+- budget create/approve UI work as incomplete in the recorded report.
+
+**Evidence freshness limitation:** the Phase 2 reports cite code head `b6186a2d` and workflow runs 48381097808, 48381121917, 48381121782 and 48381121901. This A8 audit branch currently resolves to `3df56191` with parent `96bc06b1`; the cited Phase 2 runs are not checks attached to the current A8 branch head. Reconfirm the intended integration/base branch and current code head before using those runs as current-head acceptance.
+
+## 4. Pre-existing Phase B artifacts — freeze and disposition
+
+The branch tree at `3df56191` contains 38 SQLx migrations, ending with `0038_business_partner_foundation.sql`. It also contains:
+- `backend/crates/api/tests/business_partner_foundation.rs`;
+- workflow changes that rehearse migrations 0001–0037 on a disposable database, seed contractor/supplier rows, apply 0038 and assert identity/source-link behavior;
+- `docs/contract-management/phase-b-business-partner-foundation.md`, which marks B1 as in progress and says CI verification is pending.
+
+The B1 design itself contains important safeguards: no automatic merging by name/tax/phone/address, one unclassified partner per legacy profile, preserved contractor/supplier profile UUIDs and child FKs, role/source links, and same-company composite profile references. However, the migration changes the schema and backfills existing contractor/supplier rows when applied. It must not be treated as harmless documentation.
+
+**Required handling now:**
+1. Freeze the migration, test, workflow changes and B1 document exactly as found.
+2. Do not run migration 0038 against any database, including a local or shared non-disposable database, as part of A8 review.
+3. Do not add B2–B7 work, new APIs, UI, migration changes or B1 fixes.
+4. Do not delete or revert the pre-existing artifacts automatically; record their origin and let the owner decide whether to retain, isolate or revert them after review.
+5. Before any future B1 execution, require explicit approval, fresh branch-specific CI, a clean pre-0038 disposable PostgreSQL rehearsal, rollback/restore proof, and preservation checks for all profile IDs and child-FK counts.
+
+This package does not retroactively authorize the prior B1 artifacts.
+
+## 5. Consolidated A8 blockers and conditions
+
+| ID | Area | Required evidence/decision before approval or later release | Severity |
+|---|---|---|---|
+| A8-01 | Approval authority | Owner explicitly resolves the historical Section 127 approval statement and approves or rejects this fresh A8 package. | **Approval blocker** |
+| A8-02 | Phase B freeze | Record the disposition of pre-existing B1 migration/test/workflow artifacts; keep all B work frozen until explicit approval. | **Approval blocker** |
+| A8-03 | Branch/CI provenance | Establish the authoritative branch and code head. Run required Rust/PostgreSQL, frontend and browser workflows on the same intended head; capture check-run IDs and results. | **Approval blocker** |
+| A8-04 | Tenant integrity | Convert A5 composite-FK candidates and parent/child same-company rules into a reviewed implementation/test plan. Keep project-scoped users fail-closed where project filtering is not implemented. | Security/release gate |
+| A8-05 | Accounting policy | Resolve account roles for contractor receivables/advances, recoverable supplies, inventory/fuel consumption, accumulated depreciation and shared AP/payable control accounts. Test posting, partial/full settlement, reversal, replay and concurrent duplicates against both subledger and GL. | Financial release gate |
+| A8-06 | Historical reconciliation | Keep historical `as_of` unsupported until event history can reconstruct it. Review historical rows under NOT VALID constraints before validating them. | Financial release gate |
+| A8-07 | Legacy parity | Preserve legacy Prisma/UI behavior until method-level Rust DTO, permission, scope, idempotency and browser acceptance evidence exists. Wallet, inventory, machinery, fuel, supplies, operational assets and uploads remain blocked for broad cutover. | Migration gate |
+| A8-08 | Project/settings migration | Complete isolated-copy AppSettings preview/apply/conflict rehearsal; complete protected read-only project-string profiling and finance review before any project-ID backfill. | Migration gate |
+| A8-09 | Permission matrix | Complete the exhaustive company/project/record/action/workflow matrix, including nested child resources and negative cross-tenant/project tests. | Security/release gate |
+| A8-10 | Disaster recovery | Approve offsite encryption/key recovery, RPO/RTO, systemd deployment window and production-sized recovery drill before production readiness is claimed. | Operations gate |
+| A8-11 | AI assistant | Keep as a separate workstream: bottom-right dialog, read-only permission-gated access, audit, bounded results and injection/tenant-scope tests; no AI writes or approvals. | Separate product/security gate |
+| A8-12 | Legacy source data | Treat `custom.db` only as a possible selective legacy source, never as the final schema or runtime database. No source mutation or production importer run without a separate approved rehearsal and migration plan. | Migration gate |
+
+## 6. Architecture baseline proposed for owner confirmation
+
+The Phase A records consistently support the following target boundaries:
+
+1. YakLedger / YakLedger + NextErp remains independent from YakAssist.
+2. Next.js remains the frontend; Rust/Axum and PostgreSQL/SQLx are the target backend/data platform; Prisma remains a compatibility path until feature parity and cutover evidence exist.
+3. `custom.db` is a legacy source only, not the final ERP database/schema.
+4. Company ownership, project scope, record authority, action permission and workflow authority are distinct authorization dimensions.
+5. Financial and stock postings are immutable, idempotent and reversible only through linked compensating records.
+6. Business Partner identity may support independent contractor and supplier roles; no automatic identity merge is allowed.
+7. Contract participation/share, measured work, certification, claim posting, payable and payment are separate concepts with explicit share bases.
+8. Consumables, fuel-container stock, durable fixed assets and returnable custody are distinct linked domains.
+9. Wallet instrument, custody/ownership, holder, user/employee grants and opening-balance accounting are separate dimensions.
+10. Dari/RTL and English/LTR output, including the required formal PDF/report set, remain release acceptance requirements.
+11. AI assistance is a permission-gated read-only bottom-right dialog, not a separate unrestricted data path.
+12. Native PostgreSQL/isolated tests remain the validation approach; no Docker requirement is introduced.
+
+These are proposed as the architecture baseline for review. They do not authorize implementation.
+
+## 7. A8 approval checklist
+
+A8 should be approved only after the owner has reviewed and explicitly resolved:
+- [ ] the historical Section 127 approval versus the current hold instruction;
+- [ ] the pre-existing B1 artifacts and their freeze/disposition;
+- [ ] the authoritative branch/head and same-head CI evidence;
+- [ ] the residual security, accounting, migration and operational gates in Section 5;
+- [ ] the architecture baseline in Section 6.
+
+**Current recommendation: HOLD A8 — NOT APPROVED.** This is not a rejection of the architecture. It is a decision not to grant Phase B authority while the historical approval conflict, pre-existing B1 work and current-head verification remain unresolved.
+
+## 8. Explicit authorization boundary
+
+Until the owner sends a new, explicit approval of A8:
+- Phase B remains frozen.
+- Do not apply migration 0038 or any later migration for this workstream.
+- Do not add or modify Phase B schema, API, tests, UI or import logic.
+- Do not merge PR #1, deploy, import production data, modify `custom.db`, or switch legacy frontend consumers to Rust.
+- Continue only with Phase A review corrections and documentation that do not implement Phase B.
+
+**This document is an approval package, not an approval.**
