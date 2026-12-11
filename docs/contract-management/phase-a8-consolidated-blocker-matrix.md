@@ -516,3 +516,17 @@ Evidence: [A8 assets and asset-log security review](./phase-a8-assets-asset-logs
 | P1 | Master-data references | Item category/UOM and category parent references are ID-only and not tenant-bound. | Add same-company composite FKs and scoped reference validation. |
 
 Evidence: [A8 inventory tenant-scope review](./phase-a8-inventory-tenant-scope-security-review.md). Tests were inventoried by name, not run.
+
+
+## 35. Expense and wallet-reference findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Single expense create/update | Employee, contractor and wallet references accepted without caller scope/access validation. | Validate every reference and wallet authorization before and inside transaction. |
+| P1 | Bulk expense references | paidByContractorId omitted from contractor scope checks; access prechecks not transaction-bound. | Validate both contractor directions and revalidate at write boundary. |
+| P1 | Purchase-expense helper | Shared helper can deduct caller-supplied company wallet without hasUserAccess. | Enforce wallet access/active status in shared helper transaction. |
+| P1 | Expense attachments | Upload writes public original bytes, trusts declared MIME/extension and is not bound to an expense. | Private content-validated storage linked to scoped draft/record. |
+| P1 | Employee wallet projection | Reconciliation after expense commit is best-effort and has no durable retry. | Durable projection rebuild/outbox and observable failure state. |
+| P2 | Expense dates | Date parsing accepts invalid strings. | Strict ISO/date validation. |
+
+Evidence: [A8 expense wallet-reference security review](./phase-a8-expense-wallet-reference-security-review.md). Tests were inspected by name, not run.
