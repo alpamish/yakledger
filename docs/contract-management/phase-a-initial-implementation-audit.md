@@ -3834,3 +3834,53 @@ The service-client base URLs were checked, not inferred from BFF prefix configur
 - Employee and payroll Rust paths require explicit adapters; simply changing the base URL would not work because the path and DTO contracts differ.
 
 **A4 next action:** maintain a migration register at the method level, not just module/prefix level. Each method must state legacy path, Rust path, request DTO conversion, response DTO conversion, permission, scope, idempotency/posting behavior, consuming components and acceptance test.
+
+
+## 104. A4 wallet BFF migration contract failure
+
+The wallet UI is the clearest currently migrated domain client because `src/services/wallet-api.ts` uses `API_BASE = "/api/bff"`. The client comment describes a legacy-to-Rust adapter, but the actual DTO/path conversion is incomplete.
+
+### 104.1 Request and route mismatches
+
+| UI/client operation | Current client request | Rust contract | Resulting gap |
+|---|---|---|---|
+| List wallets | `GET /wallets` | Matches `GET /wallets` | Response still needs DTO conversion. |
+| List for employee | `GET /wallets?employeeId=...` | Rust query expects `holder_type` and `holder_id` | Filter is ignored; it does not select employee wallets. |
+| List transactions | `GET /wallets/transactions?walletId=...` | Rust route is `GET /wallets/{wallet_id}/transactions` | Path mismatch; current Rust route cannot provide the legacy all-wallet filtered/paginated list. |
+| Create wallet | Sends `name,type,currency,initialBalance,employeeIds,userIds` | Rust requires `name,wallet_type,holder_type,holder_name`, optional single `holder_id`/`holder_user_id` | Required fields are missing and type semantics differ; create request is not adapted. |
+| Update wallet | Sends `name,type,currency,employeeIds,userIds` | Rust accepts `name,notes,status` | Type and membership changes are not applied; update DTO is incompatible. |
+| Fund wallet | Sends `amount_minor,description` to `/wallets/{id}/fund` | Rust `FundWallet` body requires `wallet_id`; handler reads the ID from the body and does not extract the route ID | Request omits a required field; route/handler contract is internally inconsistent. |
+| Adjust wallet | Sends `amount_minor,description` | Rust accepts those fields plus optional date/cost center/idempotency | Core request shape is compatible; add idempotency and verify response mapping. |
+| Transfer wallet | Sends `from_wallet_id,to_wallet_id,amount_minor,description` | Rust expects the same core fields | Core request shape is compatible; add idempotency and verify cross-wallet business rules. |
+| Deactivate wallet | `DELETE /wallets/{id}` | Matches Rust route | Response and status mapping still need verification. |
+
+### 104.2 Wallet model semantics do not match
+
+The legacy wallet UI's `type` is one of `CASH`, `BANK`, `MOBILE`, `OTHER`. It supports:
+- multiple assigned employee IDs;
+- multiple restricted user IDs;
+- initial balance at creation;
+- employee/user membership lists on read;
+- `isActive`, `balance`, and legacy currency display fields.
+
+The Rust wallet model's `wallet_type` is `CUSTODIAL` or `PERSONAL`, with one `holder_type` (`PARTNER`, `EMPLOYEE`, `OTHER`), one optional holder ID/user ID and one holder name. It does not represent the legacy cash/bank/mobile classification or multiple employee/user access grants. Rust creates a wallet GL account and derives its balance from the ledger; initial funding is a separate accounting transaction.
+
+These are different dimensions of the wallet domain, not simple field-name differences. Do not map legacy `CASH` to Rust `CUSTODIAL` or `BANK` to `PERSONAL`; that would change accounting meaning.
+
+### 104.3 Response mismatch and missing tests
+
+- Rust returns snake_case fields such as `wallet_type`, `holder_type`, `holder_id`, `balance_minor` and `status`.
+- The UI reads legacy camelCase fields such as `type`, `employees`, `users`, `balance` and `isActive`.
+- `wallet-api.ts` only wraps the bare Rust response in `{ success, data }`; it does not convert field names, money units or holder/access relations.
+- Existing `tests/api/wallet-transactions.test.ts` tests the legacy Next.js `/api/wallets/transactions` route, not the BFF/Rust wallet client. No corresponding wallet-client BFF contract test was found in the enumerated test tree.
+
+### 104.4 Required remediation before wallet migration is considered complete
+
+1. Decide and model separate wallet dimensions: account medium (cash/bank/mobile/other), custodial/personal ownership/funding semantics, and multi-user/employee access grants.
+2. Decide whether initial balance is an opening-balance posting and make creation plus opening posting atomic or idempotently linked.
+3. Correct the Rust fund handler to use the route wallet ID or change the route contract consistently; do not require duplicate IDs without a reason.
+4. Add an all-wallet transaction query route or explicitly redesign the UI around per-wallet transactions and pagination.
+5. Build a typed adapter for wallet list/detail/create/update/fund/adjust/transfer/transactions; convert minor units and response fields explicitly.
+6. Add BFF integration tests for every method and the wallet UI browser workflow, including multi-holder access, opening balance, transaction filters, replay and cross-company denial.
+
+**A4 finding:** wallet is not yet a proven successful end-to-end migration despite its BFF base URL. Treat this as a blocking parity defect for the wallet workflow; do not use it as the template for migrating contractor/inventory clients until the contract is corrected and tested.
