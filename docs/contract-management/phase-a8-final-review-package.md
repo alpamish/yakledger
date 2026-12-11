@@ -816,3 +816,8 @@ A new [A8 employee financial nested-write review](./phase-a8-employee-financial-
 ## 82. Employee financial nested-write adversarial tests
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign employee reimbursement, unauthorized/inactive reimbursement wallet, foreign salary-history create, contract/document upload with foreign employee ID, and leave URL/child mismatch tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 83. Payroll route-tree and service-boundary revalidation
+
+The [A8 payroll lifecycle and export review](./phase-a8-payroll-lifecycle-and-export-scope-review.md) now records all twelve current payroll route handlers and the test inventory. Positive controls: payroll list/create/export/summary/adjustment list scope employees; payment chronology, partial payments and approval/payment separation are tested. Residuals: nested line edit/delete, allocations, audit, payment history/payment, adjustment create/delete, bulk approval, period-expenses and global reconciliation lack consistent payroll/employee scope; line PATCH ignores URL payroll ID. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
