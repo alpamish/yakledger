@@ -530,3 +530,16 @@ Evidence: [A8 inventory tenant-scope review](./phase-a8-inventory-tenant-scope-s
 | P2 | Expense dates | Date parsing accepts invalid strings. | Strict ISO/date validation. |
 
 Evidence: [A8 expense wallet-reference security review](./phase-a8-expense-wallet-reference-security-review.md). Tests were inspected by name, not run.
+
+
+## 36. Contract lifecycle and approval findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Contract status authorization | PUT accepts ACTIVE/SUSPENDED/COMPLETED/TERMINATED via contracts:edit without contracts:approve. | Separate lifecycle actions and enforce explicit permission/transition matrix. |
+| P0 | Variation exactly-once | Approval pre-reads PENDING then updates by ID without conditional state transition; concurrent decisions can double-apply effects. | Conditional transactional PENDING claim, unique posting guard and concurrency tests. |
+| P1 | Closed-contract variation | Pending variation may be approved after contract becomes COMPLETED/TERMINATED. | Recheck eligible parent status inside approval transaction. |
+| P1 | Rate delete race | Timesheet count check is outside delete transaction. | Lock/recheck and rely on FK restrict as final guard. |
+| P2 | Project relation | Contract projectName is free-form text. | Relational company-scoped projectId for final ERP. |
+
+Evidence: [A8 contract lifecycle approval review](./phase-a8-contract-lifecycle-approval-security-review.md). Tests were inspected by name, not run.
