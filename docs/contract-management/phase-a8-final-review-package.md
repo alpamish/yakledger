@@ -731,3 +731,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 65. Contractor detail, compliance, ledger and lifecycle service-boundary review
 
 A new [A8 contractor detail and ledger service review](./phase-a8-contractor-detail-ledger-service-review.md) records current route/service/test SHAs. Positive controls include scoped contractor detail and related aggregates, transactional archive/lifecycle audit, signed-ledger balance derivation, compliance payment gate and financial lifecycle/concurrency tests. Residuals: contractor PUT and audit are separate writes; compliance/ledger/outstanding services accept contractorId without actor scope; lifecycle service checks prior status before transaction and does not conditionally revalidate it inside the transaction. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 66. Contractor detail and lifecycle adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds direct contractor service boundary, contractor profile audit rollback, concurrent suspend/blacklist/reactivate, and lifecycle/payment/archive race tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
