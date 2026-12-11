@@ -329,3 +329,13 @@ Positive controls: payroll list/create/export/summary/adjustment list scope empl
 | P1 | Logo upload | Accepts SVG, trusts client MIME/extension and stores original bytes in public uploads. | Restrict to safe raster formats or sanitize/encode server-side; server-generated extension; lifecycle/cleanup; test content sniffing. |
 
 Evidence: [A8 payment-authorizations and settings security review](./phase-a8-payment-authorizations-and-settings-security-review.md), Section 8. No dedicated settings API tests found.
+
+
+## 32. Legacy sync worker current-source findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Sync fail-closed semantics | Per-row errors still yield table status done and overall success true; lastSyncTimestamp advances despite failures, potentially skipping failed rows. | Fail closed or persist row-level retry cursor; advance watermark only when every row is accounted for. |
+| P1 | Sync lock/tenant policy | Process-local lock only; full-table fallback on updatedAt query failure; whole-table primary-key upserts without tenant mapping/conflict/source-of-truth policy; identity/permission/audit tables included. | Durable distributed lock; no silent full-table fallback; dry-run diff, explicit tenant mapping and conflict policy; separate identity/permission reconciliation. |
+
+Evidence: [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup-security-review.md), Section 7. Sync was not executed.
