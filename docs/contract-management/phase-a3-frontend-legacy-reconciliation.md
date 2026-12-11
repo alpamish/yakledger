@@ -328,3 +328,8 @@ See A8 frontend evidence §34. Source/test-file inspection only; no tests were e
 | Fuel summary PDF | Preserve server-side fuel/machinery aggregation and date filters. | Require the intended fuel data permission in addition to any PDF-generation permission; verify browser Blob completion. | Async report generation. | reports:generatePdf alone authorizing GET /api/fuel-transactions/financial-summary. | Route requires fuelUsage:view and applies fuel transaction/machinery scopes; FuelPage button checks reports:generatePdf and revokes Blob URL immediately. |
 
 See A8 frontend evidence §35. Source/test-file inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 22. Employee report picker pagination clarification
+
+The employee report picker uses an unpaginated `GET /api/employees/list` query with no server-side result cap, in addition to the missing visible employee row scope. Preserve only the minimum picker fields, enforce employee scope, and define a bounded or paginated response contract. Existing salary-visibility tests do not establish either row scope or collection-size behavior. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
