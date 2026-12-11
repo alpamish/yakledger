@@ -367,3 +367,8 @@ Current Next backup source is SQLite-only and explicitly rejects PostgreSQL; Pos
 | P0 | BFF legacy fallback | BFF strips Cookie and forwards legacy JWT as Authorization Bearer; production getAuthenticatedUser reads only legacy cookie and only parses Authorization in test-only branch. Legacy fallback requests therefore appear unauthenticated. | Align trusted BFF-to-legacy auth transport while preserving canonical Rust session, identity mapping, designated company and company-wide project checks; add end-to-end proxy tests. |
 
 This is source-level evidence, not runtime reproduction. Do not weaken auth by accepting arbitrary bearer tokens without Rust session validation.
+
+
+## 37. Expense update reference-scope extension
+
+The single-expense employee/contractor/wallet reference-scope gap also applies to `PUT /expenses/[id]`: the existing expense is scoped and update/audit/wallet ledger changes are transactional, but replacement paidById/paidToId/contractor IDs/walletId are not visibly scope-checked. Apply identical reference validation to both POST and PUT. Expense dashboard aggregate/list scope is a positive control.
