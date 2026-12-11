@@ -147,3 +147,15 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-PC-03 | Compare root project-cost report and summary across the same scope. | Every expense/fuel/machinery/salary dimension reconciles to the same authorized company/project population. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 12. Contractor detail and lifecycle service tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-CTR-03 | Directly invoke user-facing compliance/ledger/outstanding service methods with contractor ID outside actor scope. | Deny or require trusted internal context; no contractor data returned. |
+| TX-CTR-01 | Force audit insert failure after contractor profile update. | Contractor update rolls back with audit. |
+| TX-CTR-02 | Race suspend, blacklist and reactivate against the same contractor. | Exactly one valid state transition from the expected prior status; no stale overwrite; audit matches final transition. |
+| TX-CTR-03 | Race contractor detail update/delete/archive with lifecycle/payment action. | Revalidate status/scope inside transaction; financial/history guards remain intact. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
