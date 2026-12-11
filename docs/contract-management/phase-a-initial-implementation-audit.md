@@ -3352,3 +3352,45 @@ A3 closure checklist:
 5. Reconcile unresolved findings with A4–A7; then submit A8 for review.
 
 **Phase B remains blocked pending A3–A7 completion and A8 approval.**
+
+
+## 90. A3 extended frontend call sites and API-client contract inventory
+
+The next component pass expanded the user-workflow map beyond the inventory screens:
+
+| UI component | API client / direct call | Behavior to preserve and target API requirement |
+|---|---|---|
+| `src/components/contractor/contractor-profile-view.tsx` | `contractor-compliance-api` | Compliance overview and lifecycle state must be scoped to the partner/contractor record and payment gate. |
+| `src/components/contractor/contractor-profile.tsx` | Direct `POST /api/contractors/upload` | Replace direct upload path with a private, parent-linked attachment endpoint; validate actor, contractor, file content and download scope. |
+| `src/components/contractor/contractor-contracts-tab.tsx` | `contract-api` | Contract CRUD, rates, rate approval/deletion and variation decisions. Target must separate contract editing from rate/variation approval and preserve effective-dated history. |
+| `src/components/machinery/machinery-page.tsx` and `machinery-table.tsx` | `contractor-api` machinery and contractor selectors/details | Machinery CRUD and contractor assignment selectors must validate same-company partner/machinery relationships and retain assignment history. |
+| `src/components/machinery/machinery-supplies-tab.tsx` | `inventory-api`, `contractor-api`, `contractor-financials-api` | Full supply workflow: issue, reverse, installations, pending settlements, claim application and consumption reporting. Keep all these transitions in one authoritative service lifecycle. |
+| `src/components/machinery/timesheets-tab.tsx` | `contractor-api` timesheets | Timesheet list and approval state must be tied to the selected machine, contractor, contract and project scope. |
+| `src/components/reports/contractor-finance-reports-tab.tsx` | `contractor-api`, `contractor-reports-api` | Contractor statement, payable aging, retention, advance recovery, deductions, claims/payments, contract summary, utilization, downtime and project cost. All report populations must reconcile and share identical scope. |
+| PDF components for machinery and contractor contract summaries | Server-provided report/contract data | PDFs are presentation outputs; calculation and authorization remain server-side and should consume the same versioned DTO as the UI. |
+
+### 90.1 Service-client method families confirmed
+
+The following method families are present in the inspected service clients:
+
+- `contract-api`: contract list/detail/create/update/remove; rates list/create/update/delete/approve; variations list/create/decide.
+- `contractor-compliance-api`: compliance and lifecycle; contacts; bank accounts and verification; documents; payment authorizations and revocation.
+- `contractor-financials-api`: claims and claim actions/deductions; advances and write-off; payments, allocations and reversal; contractor ledger/outstanding.
+- `contractor-reports-api`: statement, payable aging, retention, advance recovery, deductions, claims/payments, contract summary, utilization, downtime and project cost.
+- `contractor-api`: contractor CRUD/bulk/dashboard; timesheets and bulk operations; fuel usage; machinery and rate tiers; machinery work-hours/fuel/contractor summaries; financial reports and uploads.
+- `inventory-api`: item/category/unit/warehouse masters; stock transactions/actions/adjustments/balances/stock cards/reconciliation; machinery supplies, installations, settlements and claim application; valuation/alerts.
+- `asset-api`: asset CRUD/upload/dashboard; fuel transactions, stock, containers, financial summary and average price; maintenance and asset-log methods.
+
+### 90.2 Target contract rules
+
+1. Replace client-specific ad hoc response assumptions with shared versioned DTOs and a consistent error envelope.
+2. Keep report and PDF data calculations on the server; clients should not recompute money, rate, stock valuation or settlement totals.
+3. Make every route action independently permission-checked. UI hiding/disabled controls are not security controls.
+4. Every child action must validate the full parent chain: company → project → partner/contract → machine/asset/warehouse → child transaction, as applicable.
+5. Uploads must return opaque attachment IDs, not trusted public filesystem paths.
+6. Claim settlement actions must use settlement IDs and enforce contractor, project, amount, status and one-time application in the service transaction.
+7. Keep direct Next.js `/api` clients operational until the corresponding Rust route, DTO, permissions and browser tests have proven parity. The BFF route alone is not proof of migration.
+
+### 90.3 A3 closure status
+
+This pass covers the principal contract, compliance, financial, machinery, timesheet, supplies and reporting UI consumers. It materially improves the frontend inventory, but a repository-wide call-site search is still needed to prove there are no additional consumers in less-used pages, dialogs, exports or admin screens. A3 remains open pending that final search and the target acceptance-test register.
