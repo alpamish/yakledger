@@ -4537,3 +4537,66 @@ The following remain implementation work and are not declared complete:
 <badge color="success">Closed</badge> **A6 — Posting, accounting and reconciliation audit complete.**
 
 A6 closure means source flows, account-role conflicts, reconciliation gaps and required posting treatments are documented. It does not mean the COA decisions, missing workflows, reconciliation fixes or cross-domain tests have been implemented. Those remain Phase B implementation gates. Phase B remains blocked until A7 and A8 review are complete.
+
+
+## 123. A7 final user-confirmed business requirements crosswalk
+
+The 19 confirmed requirements are carried forward as product acceptance requirements. “Current evidence” describes the legacy/Rust state; it does not reduce the target requirement.
+
+| # | Confirmed requirement | Current implementation evidence | Target model/API capability | Planned phase | Acceptance coverage |
+|---:|---|---|---|---|---|
+| 1 | Unified identity for individuals and companies | Legacy contractor and supplier identity is fragmented; Rust has separate contractor/supplier records | Shared `BusinessPartner` identity with person/company subtype, contacts and immutable source references | B | BP-001, BP-002 |
+| 2 | One party may be both contractor and supplier | Legacy supplier/vendor fields are often free text; Rust has separate supplier and contractor tables | Independent party roles over one partner; role-specific status, compliance and permissions | B | BP-001 |
+| 3 | Eight contractor categories: construction, machinery, materials, plants, transport, property, services, other | Legacy categories are not a unified typed catalogue; Rust contract does not carry this category model | Versioned category catalogue and typed contractor role classification | B | CTR-004 |
+| 4 | Multi-level subcontract hierarchy | Legacy contract has one contractor and free-text project; Rust contract has one contractor/project | Parent/child contract links, parent party, subcontractor party, scope and effective dates; cycle prevention | C/D | CTR-001 |
+| 5 | Fixed price, unit rate, hourly/daily/monthly, milestone and mixed contracts | Legacy has selected types/rates/schedules; Rust has a basic contract record without full rate/variation endpoints | Contract type + multiple typed contract lines, rate schedules, milestones, mixed pricing and immutable approved snapshots | C | CTR-002, CTR-003 |
+| 6 | Labor-only execution where the company supplies resources | Existing timesheet/manual claim flows provide partial work evidence; no complete responsibility matrix | Contract line execution mode (labor-only/company-supplied/contractor-supplied) and responsibility allocation | C/D | CTR-002, INV-002 |
+| 7 | Units m³, m², ton, meter, day, hour and fixed | Legacy has UOM catalogue; Rust item unit is a plain string | Relational UOM catalogue with precision, dimension and conversion policy; contract measurement lines reference UOM IDs | C/F | CTR-002, INV-001 |
+| 8 | Material issue, return, consumption, waste and reconciliation | Legacy inventory has receipt/issue/return/consumption/transfer/adjustment; Rust has partial movement/issue/adjustment | Immutable stock ledger with explicit movement types, source links, waste reason, return lineage and valuation | F | INV-002, INV-003 |
+| 9 | Multiple parties per contract | Legacy `contractorId` is singular; Rust `CreateContract` also has one contractor | Contract-party relation with party role, responsibility, scope and effective dates | C | CTR-001 |
+| 10 | Responsibility allocation per contract line | Not represented as a complete relational model in the legacy or current Rust contract DTO | Contract line party/responsibility assignments with measurable quantities and allocation basis | C/D | CTR-002 |
+| 11 | Configurable guarantees | No complete guarantee lifecycle is evidenced in current routes | Guarantee type, amount/percentage, beneficiary, issuer, validity, claim/expiry/release and accounting treatment | C/G | CTR-003 |
+| 12 | JV/consortium | No unified JV/consortium contract-party model in legacy/Rust routes | JV entity/participation relation with members, lead party, share basis and responsibility; advanced distribution rules later | C/I | CTR-001 |
+| 13 | Multiple machinery per contractor; optional machine attribution | Legacy allows multiple machine rows assigned to a contractor but only one current contractor pointer per machine; Rust has no machinery routes | Temporal many-to-many contractor/machinery assignments, contract/project context and optional machine attribution per work/supply record | E | MCH-001, MCH-002 |
+| 14 | Fuel from fuel stock; oils/materials from warehouse | Legacy has separate fuel transactions and inventory; cross-domain linkage is incomplete; Rust has inventory but no fuel routes | Separate fuel-container stock and warehouse stock, shared movement/valuation controls, machine/contractor source linkage | E/F | FUEL-001, INV-002 |
+| 15 | Free and chargeable/recoverable issues | Legacy supports free/deductible supply paths and fuel settlements; Rust has no contractor-supply API | Explicit treatment enum and settlement lifecycle per issue | F/G | SUP-001 |
+| 16 | Oils/materials can be sold, deducted later or issued free | Legacy has selected billable/free inventory and machinery-supply behavior; no unified accounting policy | Direct cash sale, credit sale, recoverable issue, work deduction, free issue and return as distinct commands | F/G | SUP-001, FIN-001 |
+| 17 | Fuel/oils/materials/assets may be provided to subcontractor with optional deduction | Legacy supports some fuel/material settlement and asset assignment, but no unified subcontractor custody/supply lifecycle | Supply issue/settlement relation to subcontract party and contract; returnable asset custody separate from consumable stock | E/F/G | SUP-001, AST-001 |
+| 18 | Direct sale, recoverable supply, work deduction, free issue and returnable asset are distinct | Legacy stores overlapping billing/settlement flags; Rust has no general supply treatment model | Distinct transaction types, journal mapping, source links, status transitions and reversal rules | F/G | SUP-001, FIN-001, AST-001 |
+| 19 | No Qaisar-Laman hardcoding; advanced project allocation later | Current project example is business context only | Generic project/contract/party/share model; project-specific allocations are configuration/data, never code branches | C/I | CTR-001, ARCH-001 |
+
+### 123.1 Generic Qaisar-Laman allocation validation scenario
+
+Use the following only as a generic acceptance fixture, never as a hardcoded project rule:
+- Main contractor: Aria Khan.
+- User's company participation in the whole project: 50%.
+- Subcontractor B receives 5% of the whole project, equivalent to 10% of the user's 50% participation.
+- User's company retains 45% of the whole project.
+
+Expected model:
+- Store the main contractor relationship and the user's company participation at the project/contract level.
+- Store subcontractor B as a child contract party with a 10% share of the parent company's 50% scope (effective project share 5%).
+- Retain 45% as the user's company's un-subcontracted scope.
+- Keep the share basis explicit: project total, parent participation or contract-line quantity/value.
+- Do not automatically turn a scope share into earned revenue, a certified quantity, a claim or a payment. Measurement, approval, claim posting and payment remain separate financial events.
+
+Acceptance test: create a different project with different parties and shares and prove the same model works without code changes.
+
+### 123.2 Cross-cutting business rules
+
+These confirmed rules sit alongside the 19-item crosswalk:
+
+| Rule | Required behavior | Acceptance test |
+|---|---|---|
+| Contractor receivable adjustment | If the calculated receivable is below AFN 1,000, including a negative result, adjusted amount is 0; at AFN 1,000 or above, preserve the calculated amount unchanged | FIN-002: test negative, 0, 999, 1,000 and above-boundary values |
+| Payroll attendance | Sick/half-day attendance counts as 50%; holiday/off counts as 100%; monthly salary calculation uses a 31-day divisor | PAY-001: full month, 30/31-day month, sick, half-day, holiday and off cases; no double deduction |
+| Currency | AFN is the default company currency; all stored/posting amounts use integer minor units or explicitly defined decimal scale | FIN-003: conversion, rounding, overflow and report totals |
+| Localization | Formal Dari, RTL/Vazirmatn and English/LTR; all operational PDFs and reports must preserve layout and numeric formatting | UX-002: 42 required Dari/RTL PDF outputs plus screen/browser snapshots |
+| AI assistant | Bottom-right chatbot dialog/icon, not a separate page; read-only data queries only for authorized users; no write action from AI | UX-003/SEC-001: role-gated query, read-only enforcement and audit trail |
+
+### 123.3 Deferred complexity without blocking the foundation
+
+- Advanced multi-tier project allocation, certification and settlement waterfall are sequenced to Phase I.
+- The foundational model in Phase C must already support multiple parties, parent/child contracts, share basis and line responsibility so Phase I does not require destructive schema redesign.
+- Simple contract creation, measurement, claim and payment workflows should remain usable without configuring advanced JV/subcontract allocations.
+- The example project and named parties must exist only as test fixtures or imported business data, not application constants.
