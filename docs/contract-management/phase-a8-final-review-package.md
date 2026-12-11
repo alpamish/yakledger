@@ -991,3 +991,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 94. Expense, wallet-reference and attachment revalidation
 
 A new [A8 expense wallet-reference security review](./phase-a8-expense-wallet-reference-security-review.md) records expense CRUD/bulk/dashboard/upload and purchase-expense helper. Positive controls: scoped expense reads, transactional expense/audit/company-wallet mutations, payroll-generated expense protection, bulk reference checks and dashboard scopes. Residuals: single create and update accept employee/contractor/wallet references without access validation; bulk omits paidByContractorId validation and needs transaction-bound revalidation; shared purchase-expense helper deducts from caller-supplied wallet without user-access authorization; attachments are public, unbound and trust declared MIME/extension; employee wallet projection reconciliation is best-effort; date parsing is permissive. Tests were inspected by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 95. Expense adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes single/bulk foreign employee and contractor references, unauthorized/inactive wallet use, purchase-helper wallet access, private attachment/MIME validation, durable employee-wallet projection retry and strict expense-date validation. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
