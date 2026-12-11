@@ -473,3 +473,18 @@ Evidence: [A8 fuel usage and container scope review](./phase-a8-fuel-usage-conta
 | P2 | Date filters | Raw date strings and reversed windows are not uniformly validated. | Shared strict date-window validation. |
 
 Evidence: [A8 contractor reports and dashboard scope review](./phase-a8-contractor-reports-dashboard-scope-review.md). Test bodies were not inspected or executed.
+
+
+## 32. Machinery lifecycle and assignment findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Machinery contractor assignment | Create/edit/transfer accept contractorId without contractor scope. | Scope-check contractor and enforce company/project relation in transaction. |
+| P0 | Assignment contract | Assignment edit accepts contractId without verifying it belongs to assignment contractor/machinery. | Validate contract ownership/scope on assignment create/edit. |
+| P1 | Daily-log contract | Create checks contract existence only; update does not validate contractId. | Enforce machine-contract/contractor relationship in create/update. |
+| P1 | Service boundaries | Assignment/log/downtime services load and mutate by child ID without actor scope. | Scope-aware service entry points and transactional parent-child revalidation. |
+| P1 | Operational audit | Assignment/log/downtime mutations lack visible audit; bulk machinery status audit is non-atomic. | Transactional audit or durable outbox. |
+| P0 | Driver-ID upload | Machinery upload lacks scoped parent lookup and stores sensitive images under public uploads. | Parent authorization and private authenticated document storage. |
+| P1 | Rate content permission | content:machinery-rates bypass semantics need explicit proof of approved-reference-only scope. | Define permission contract and adversarially test. |
+
+Evidence: [A8 machinery lifecycle and assignment review](./phase-a8-machinery-lifecycle-assignment-security-review.md). Tests were not opened or executed in this pass.
