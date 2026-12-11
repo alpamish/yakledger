@@ -278,3 +278,16 @@ See A8 frontend evidence §30. This is source/test inspection only; no tests wer
 | Download lifecycle | Preserve PDF download behavior. | Use a verified Blob URL lifecycle that waits until browser consumption is complete. | Browser-specific optimizations. | Assume anchor.click() means download bytes are safely consumed before immediate revoke. | Employee and fuel direct PDF handlers revoke immediately after click; browser completion unverified. |
 
 See A8 frontend evidence §31. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 18. Asset, machinery and fuel export disposition (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Asset list PDF | Preserve current asset filters and inventory presentation. | Separate report permission from asset-create UI nesting if reporting is intended independently. | New asset valuation analytics. | Hide permitted report actions solely because actor cannot create assets. | PDF action checks reports:generatePdf but is nested inside canCreate('assets'). |
+| Asset usage log PDF | Preserve current filters, log statuses and summary meaning. | Ensure store pagination yields complete filtered dataset. | Advanced utilization analytics. | Presenting a partial loaded page as a complete audit report. | PDF consumes currently loaded assetLogs/logStats; full pagination parity remains open. |
+| Machinery report PDFs | Preserve contractor, fuel, work-hours and machinery financial report meanings. | Align report permission with underlying contractor/machinery report endpoint policies and use explicit pagination. | Portfolio comparisons. | Silent truncation at fixed pageSize 1000 or broad contractor financial data through unintended policy. | Four active renderers; three summary endpoints use pageSize 1000; machinery summary calls contractor financial report. |
+| Fuel report exports | Preserve purchase/issue/usage filters and formats. | Gate export actions with intended reports:generatePdf policy and implement explicit complete pagination. | Large asynchronous export jobs until required. | Treat fixed pageSize 100000 as proof of full export or omit report permission unintentionally. | FuelReportsTab receives but does not use hasPermission; requests pageSize 100000; server API remains independently authoritative. |
+| Blank machinery timesheet form | Preserve configurable period, locale and company identity template. | Keep separate from posted/approved timesheet records. | Template variants. | Treat a generated blank form as an approved operational record. | Template is generated client-side and gated by reports:generatePdf. |
+
+See A8 frontend evidence §32. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
