@@ -1226,3 +1226,10 @@ Existing tests: `tests/api/fuel.test.ts` covers selected transaction/usage stock
 Acceptance: add focused tests for asset dashboard and maintenance/list route scopes; verify each nested asset detail endpoint independently rejects cross-scope parent IDs; define the FuelPage PDF permission combination and browser-test its download lifecycle. Do not treat pageSize 20/50 detail panels as complete asset histories.
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 36. Employee report picker pagination clarification
+
+The employee picker route finding in §34 also has no pagination parameters or result cap: `GET /api/employees/list` calls an unbounded `db.employee.findMany` for the requested ACTIVE/ALL status. The EmployeeReportsTab invokes it twice and receives the full matching employee projection. Therefore this is both a row-scope/privacy issue and an unbounded collection-load issue. Add a bounded, scoped picker DTO (prefer the existing lite projection where appropriate) and explicit paging or a deliberate capped roster contract; do not merely add salary sanitization and call the route safe.
+
+No tests or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
