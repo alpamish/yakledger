@@ -306,3 +306,54 @@ Shared `src/lib/uploads.ts` (`4dc6e9bb53887f54bfe47e2f021504672e8ad5cd`) applies
 8. Does backup GET expose only admin-authorized data and ensure downloads cannot be fetched by an unauthenticated static path?
 
 The above are Phase A evidence gaps and test requirements; no code changes or tests were made. The full dynamic fetch scan and endpoint-to-test/DTO crosswalk remain open.
+
+
+## 16. Method-level service-client ↔ legacy route DTO/permission crosswalk (initial domains)
+
+This crosswalk compares the inspected frontend client method signatures and HTTP verbs with the matching legacy Next.js route handlers. It is an initial domain slice, not yet a complete endpoint inventory. These clients use `API_BASE = "/api"` and legacy Bearer-token handling; they do not become Rust BFF clients merely because equivalent Rust route prefixes exist.
+
+### Contractor reports (GET-only report DTOs)
+
+| Client method | Route / query | Handler authorization and response | Evidence |
+|---|---|---|---|
+| `getStatement({contractorId, from, to})` | GET `/contractors/reports/statement`; requires `contractorId`, optional `from/to`. | `reports:view`; route checks contractor visibility through scoped report service; response `{success,data:report}`. | client `e8d5a42af891dd6abd85fd9e3f7c886a3e7c251a`; route `b5c6fb85c41f6f81d42b85aa8a7677a8d2605fd1` |
+| `getPayableAging(asOf)` | GET `/contractors/reports/payable-aging`; optional `asOf`. | `reports:view`; response `{success,data:report}`. | client above; route `e061e39ed8e0748cdd2724248ce60e70e533188c` |
+| `getRetention/getAdvanceRecovery/getDeductions/getClaimsPayments/getContractSummary({from,to})` | GET corresponding `/contractors/reports/{retention,advance-recovery,deductions,claims-payments,contract-summary}`; optional date window. | Each handler requires `reports:view`; returns `{success,data:report}`; report service is passed contractor access scope. | routes `858672b1cfc059493260dc3fb5262ec11156a1f1`, `e0d716e77bc12703eef33b72e9604e0c580ce680`, `ccb6df85db714a2888731db96fdf5df7d7ff688b`, `96ea3128622d7c23a9d1d4430f040ab073b86074`, `64311effcad07b251b71c807c1653079410b1ba2` |
+| `getUtilization/getDowntime/getProjectCost({from,to})` | GET `/contractor-ops-reports/{utilization,downtime,project-cost}`; optional date window. | `reports:view`; response `{success,data:report}`; service handlers apply machinery or contractor scope as appropriate. | routes `81546d1386e815c5798b0dda78b6aad3c276cab5`, `d6776db7ec2de26995c0c3281cfb4669c525f19b`, `b346fc86c83f50b8779d6b8ce4023ec6848e8eaf`; service `e6446be28962bc2236b1585650969d10087183bb` |
+
+The report client unwraps `response.data` and throws `ApiError` on non-2xx responses. Handlers return a `success/data/error` envelope. A complete DTO parity review must still compare each report's field names, nullability, date/time basis, aggregation and numeric precision—not only the envelope.
+
+### Contractor claims, advances, payments and ledger
+
+| Client operation | HTTP route | Handler behavior observed | DTO/side-effect acceptance focus |
+|---|---|---|---|
+| Claims list/detail | GET `/contractor-claims`, GET `/contractor-claims/:id` | `contractors:claims:view`; list accepts contractor/contract/status/search/page/pageSize filters and returns nested page data; detail returns claim in `data`. | Pagination envelope, filter semantics, out-of-scope IDs, stable status/line DTOs. |
+| Create/update/void claim | POST collection; PUT/DELETE `/contractor-claims/:id` | Create uses `contractors:claims:create`; update/void use `contractors:claims:edit`; create validates input and rejects simultaneous `timesheetIds` and `lines`. | Claim draft schema, totals, duplicate source lines, no unintended posting/ledger side effects on validation failure. |
+| Claim workflow action | POST `/contractor-claims/:id` with action DTO | Action schema validates workflow action; permission is selected more strongly for approve/reverse/release-retention and reject than ordinary transitions. | Per-action authorization, allowed state transitions, exactly-once posting, reversal and retention invariants. |
+| Add/remove deduction | POST `/contractor-claims/:id/deductions`; DELETE same path with `deductionId` query | `contractors:claims:edit`; claim is loaded within contractor scope; POST validates deduction; DELETE requires deductionId. | Deduction type/amount validation, scoped child ownership, totals and ledger effects. |
+| Advances list/create | GET/POST `/contractor-advances` | View/create permissions; list response is nested page data; create validates and checks contractor access scope. | Response pagination shape, recovery percent and advance accounting invariants. |
+| Advance update/write-off | PUT `/contractor-advances/:id`; POST `/:id/write-off` | Separate update and write-off paths; write-off carries reason and should be treated as a financial side effect. | Recovery percent bounds, immutable posted amounts, write-off authorization and audit. |
+| Payments list/create | GET/POST `/contractor-payments` | View/create permissions; list is nested page data; create validates contractor scope and forwards `Idempotency-Key`; duplicate request can return HTTP 200 with original payment. | Idempotency replay, duplicate-key conflict behavior, response status distinction, AFN precision and atomic ledger posting. |
+| Allocate/remove allocation | POST/DELETE `/contractor-payments/:id/allocations`; DELETE uses `allocationId` query | Payment scope checked; POST validates allocations; both operations require payment-create permission in inspected handler. | Allocation total cannot exceed payment/claim balances; cross-contractor IDs rejected; reversal/reallocation preserves ledger. |
+| Reverse payment | POST `/contractor-payments/:id/reverse` with reason | Dedicated reverse route and financial action. | Reversal is append-only/traceable, no destructive rewrite, no duplicate reversal. |
+| Contractor ledger/outstanding | GET `/contractors/:id/ledger`, GET `/contractors/:id/outstanding` | Scoped contractor lookup; ledger uses `contractors:view`; outstanding uses `contractors:claims:view`; responses include statement/outstanding aggregates. | Sign convention, date-window semantics, paging, scope and reconciliation to posted claims/payments/advances. |
+
+Source evidence: `contractor-financials-api.ts` `afaa1df57eafb0d78cc710a341fd8469d84ff360`; handlers: claims collection `ac5645ecb04639c9c3530c8b080256bfcdebb249`, claim item `e7155d511deee033556f448c71b03fb606d7436f`, deductions `50592be30e5f121da23ed0feb7fa3b239cd12818`, advances `24bb8eff599b793a035161b37d8cc79ddb8ab045`, payments `262f9deab4e6c666084169f6422e7a47faf68c19`, allocations `8898897cf00fe8afca8cd534f859156f54f82264`, ledger `3cbfaaa97146191bbab9faf5ef622db5a04b7c5e`, outstanding `1f888b72ef20268f58fd8b94fb9ae89267981340`.
+
+### Machinery operations client ↔ route shape
+
+| Client operation | Route / verb | Request/response contract observed |
+|---|---|---|
+| List/transfer assignments | GET/POST `/machinery/:id/assignments` | Transfer body includes contractorId, startDate and optional contract/project/operator metadata; response expects assignment plus assignment list. |
+| Update assignment | PUT `/machinery/:id/assignments/:assignmentId` | Partial assignment fields; must verify child belongs to the specified machinery and actor scope. |
+| List/create/update/delete daily logs | GET/POST `/machinery/:id/daily-logs`, PUT/DELETE `/.../:logId` | Daily log body carries date, contract, opening/closing meter, normal/overtime/idle/breakdown hours and operator metadata; list expects pagination wrapper. |
+| List/create/update/delete downtime | GET/POST `/machinery/:id/downtime`, PUT/DELETE `/.../:recordId` | Start/end, reason, chargeable, notes; child record must remain bound to machinery and project. |
+| Fuel variance | GET `/machinery/fuel-variance` | Query object returned as rows plus summary. |
+
+Source evidence: client `machinery-ops-api.ts` `222419d858c34bf71fe7c20be6ee2b5fbf323642`. Matching route files exist for assignments, daily logs and downtime under `src/app/api/machinery/:id/*`, and fuel variance under `src/app/api/machinery/fuel-variance`. Full method-by-method handler DTO validation and response comparisons remain pending; this table is route-shape mapping, not parity certification.
+
+### Client wrapper contract caveat
+
+The report, contractor financial and machinery operations wrappers use a shared pattern: legacy Bearer token from `getToken()`, JSON request headers, parse JSON response, throw `ApiError` on non-2xx, and return `data.data`. Some list methods then unwrap an additional nested `data` property. This is an intentional response-shape distinction that must be preserved explicitly; a generic Rust/BFF adapter that flattens all envelopes could silently break pagination consumers.
+
+No runtime/test code changed and no tests were executed. This crosswalk does not yet cover all methods in employee, asset/fuel, payroll, inventory, reimbursement, settings, backup, sync, loans and generic API clients. A8 remains blocked on those domains plus Rust DTO parity and negative/zero-side-effect test evidence.
