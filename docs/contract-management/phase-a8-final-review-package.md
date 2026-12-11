@@ -1359,3 +1359,12 @@ The deeper route review also found that employee/machinery ID upload handlers ac
 Payroll export is scoped to employee access and existing tests cover filter and permission cases, but CSV escaping does not visibly neutralize spreadsheet formula prefixes. Existing upload tests cover MIME/size, basic permission and path traversal, but not cross-tenant upload binding or anonymous private-file access. Tests were inspected only; none were executed.
 
 Additional A8 acceptance requirements now cover private file serving, upload-parent binding, upload/metadata compensation, content-signature validation, SVG/active-content policy, CSV formula injection, export dataset parity and Blob URL cleanup. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 123. Endpoint-to-test evidence reconciliation
+
+The current tree contains 203 Next.js API route handlers and 61 API integration test files. The frontend evidence artifact now compares selected high-risk employee, payroll, inventory, fuel, machinery supply, reimbursement, loan, wallet, upload, backup, approval and record-access route families with their existing test coverage.
+
+Existing suites provide meaningful baseline coverage for stock receipt/adjustment/reversal, fuel no-negative-stock rules, machinery assignment/log/downtime flows, payroll filters and bulk approval, loan overpayment, reimbursement employee scope, upload MIME/size, and backup password gates. The review also identifies untested or unproven adversarial cases, including employee bulk-delete permission/scope parity, cross-parent leave IDs, out-of-scope payroll IDs for bulk approval/reconciliation, concurrent financial/stock replay, private-file anonymous access, upload-parent binding/compensation, CSV formula injection and record-access grant boundaries.
+
+The 203/61 counts are inventory counts, not a coverage ratio or proof of missing tests for every individual route. The selected endpoint-to-test matrix is not yet exhaustive. All test files were inspected as source only; none were executed in this continuation. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
