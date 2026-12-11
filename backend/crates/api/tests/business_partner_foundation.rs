@@ -230,6 +230,70 @@ async fn business_partner_supports_multiple_roles_without_cross_company_links_or
     .await
     .expect("insert source links");
 
+    // A source record may be linked only once per source system/type/ID.
+    sqlx::query("SAVEPOINT duplicate_source_link")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint duplicate source link");
+    let duplicate_source = sqlx::query(
+        r#"
+        INSERT INTO core.business_partner_source_link
+            (company_id, business_partner_id, source_system, source_type, source_id)
+        VALUES ($1, $2, 'TEST', 'CONTRACTOR', $3)
+        "#,
+    )
+    .bind(company_a)
+    .bind(partner_id)
+    .bind(contractor_id.to_string())
+    .execute(&mut *tx)
+    .await;
+    assert!(
+        is_constraint_error(&duplicate_source, "23505"),
+        "source system/type/ID must be unique within a company"
+    );
+    sqlx::query("ROLLBACK TO SAVEPOINT duplicate_source_link")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback duplicate source link attempt");
+
+    // Audit actors must belong to the same company as the partner.
+    let foreign_user_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO core.app_user (company_id, email, password_hash, full_name)
+        VALUES ($1, $2, 'test-hash-not-for-login', 'Foreign Company User')
+        RETURNING id
+        "#,
+    )
+    .bind(company_b)
+    .bind(format!("foreign-{suffix}@example.test"))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert company-B audit actor");
+
+    sqlx::query("SAVEPOINT cross_company_audit_actor")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint cross-company audit actor");
+    let cross_company_actor = sqlx::query(
+        r#"
+        INSERT INTO core.business_partner
+            (company_id, party_type, display_name, created_by)
+        VALUES ($1, 'PERSON', 'Invalid Audit Actor Partner', $2)
+        "#,
+    )
+    .bind(company_a)
+    .bind(foreign_user_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(
+        is_constraint_error(&cross_company_actor, "23503"),
+        "composite audit actor FK must reject a user from another company"
+    );
+    sqlx::query("ROLLBACK TO SAVEPOINT cross_company_audit_actor")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback cross-company audit actor attempt");
+
     let linked_sources: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM core.business_partner_source_link WHERE company_id = $1 AND business_partner_id = $2",
     )
