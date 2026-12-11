@@ -896,3 +896,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 98. Expense dashboard and update-reference revalidation
 
 The [A8 expense and asset reference review](./phase-a8-expense-asset-reference-security-review.md) now records dashboard, upload and expense detail route SHAs. Dashboard aggregates use expense scopes. Expense PUT correctly scopes the existing row and transactionally couples update, audit and wallet ledger changes, but accepts replacement employee/contractor/wallet IDs without scope/access validation. This extends the previously identified single-create gap to update. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 99. Expense update adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds foreign employee/contractor reference updates, unauthorized/inactive wallet replacement on approved expenses, and wallet reversal/deduction/audit rollback tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
