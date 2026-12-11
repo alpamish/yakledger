@@ -788,3 +788,14 @@ Evidence: A8 frontend consumer/transport reconciliation §38. Source inspection 
 | P0 | Bulk employee salary disclosure | POST /api/employees/financial-summary requires employees:view and scopes employee/expense/cash/attendance rows, but selects employee.salary and returns salary-derived metrics without visible employees:salary:view check or sanitizer. | Enforce salary permission at route boundary or omit salary fields/derived values; test allowed/denied/mixed-scope selections. |
 
 Evidence: A8 frontend consumer/transport reconciliation §39. Source inspection only; no tests were executed.
+
+
+## 57. Per-machinery financial PDF large-history and relation-scope gaps
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Per-machine unbounded report query | GET /api/machinery/:id/financial-report scopes machine/timesheet/fuel rows but loads all matching timesheets and fuel usages without pagination. | Define a volume guard or streaming/export job and test large histories. |
+| P1 | Machinery-rate relation scope | Rate tiers are queried by machineryId after scoped parent load, with no explicit machineryRate scope predicate. | Confirm parent-child ownership is the approved policy and test cross-project/rate substitution. |
+| P1 | PDF/data permission composition | Dialog UI uses reports:generatePdf; data route requires machinery:view. | Define and test both permissions at UI and route boundaries. |
+
+Evidence: A8 frontend consumer/transport reconciliation §40. Source inspection only; no tests were executed.
