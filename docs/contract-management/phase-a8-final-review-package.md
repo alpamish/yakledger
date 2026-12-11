@@ -507,3 +507,12 @@ A new artifact is recorded: [A8 record access and user administration security r
 Positive controls: legacy user create/update/delete routes are disabled; permission overrides require users:managePermissions and synchronize to canonical Rust with compensating rollback intent; grant creation validates supported entity types and calls the access-control helper.
 
 Residual findings: grant GET exposes grant metadata for arbitrary entity IDs with only expenses:view and no record-scope check; grant creation does not validate grantee tenant/project membership and may allow delegated re-sharing through edit grants; grant DELETE can revoke any grant by ID with expenses:edit and no owner check; grant/revoke plus audit are separate writes. User directory GET returns all users and permission overrides under users:view; permission override dual-store compensation lacks durable recovery state and visible audit. Exact source SHAs and remediation/test requirements are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 36. Sync, authentication and backup endpoint review
+
+A new artifact is recorded: [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup-security-review.md).
+
+Positive controls: legacy sync requires settings:edit and skips when using the direct remote DB; backup endpoint is admin-only with password reauthentication for restore; SQLite backup verifies integrity/checksum and restore validates archive/manifest containment, creates a guard backup and attempts rollback; login/session compatibility requires explicit identity mapping and live Rust session, and legacy middleware fails closed and restricts production legacy routes to the configured company-wide scope.
+
+Residual findings: legacy sync uses process-local locking and whole-table local-to-Neon upserts without tenant mapping/conflict policy; it marks tables done despite row errors and advances lastSyncTimestamp after partial failure. Next backup API is SQLite-only and offsite uploader is local-only, so PostgreSQL relies on separate native scripts. Logout returns success even if Rust session revocation failed. Exact source/test SHAs and test gaps are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows, databases or backups changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
