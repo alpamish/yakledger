@@ -226,3 +226,17 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-EW-02 | Concurrent employee-to-employee transfers against same balance. | Conditional balance update prevents overdraft and duplicate transfer. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 18. Fuel-transaction reference and settlement tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-FUEL-03 | Create purchase/transfer/issue using foreign asset, source container, destination container, contractor or machinery IDs. | Reject before stock, fuel transaction, usage, settlement, expense or audit mutation. |
+| SEC-FUEL-04 | Update in-scope fuel transaction to foreign container/contractor/machinery/asset. | Reject; transaction, usage and settlement snapshots remain unchanged. |
+| SEC-FUEL-05 | Query stock with foreign containerId. | 404/403; no foreign container metadata or stock balance. |
+| SEC-FUEL-06 | Create purchase expense with walletId the caller cannot access or wallet inactive. | Reject before purchase expense/wallet mutation. |
+| TX-FUEL-01 | Fail settlement sync after source transaction/usage update. | Source, usage and settlement remain consistent; atomic rollback or durable retry state. |
+| TX-FUEL-02 | Fail audit after fuel purchase/issue/transfer transaction. | Mutation and audit are atomic or durable outbox records audit obligation. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
