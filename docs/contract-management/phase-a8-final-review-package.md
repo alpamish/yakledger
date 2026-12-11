@@ -741,3 +741,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 67. Contract, rate and variation route-tree revalidation
 
 The [A8 contracts, claims and supply-settlement review](./phase-a8-contracts-claims-supply-settlement-scope-review.md) now records all seven contract root/rate/variation route handlers and the contract API test SHA. Positive controls: scoped contract and contractor resolution; nested child-to-parent binding; transactional audit for rate and variation changes; effective-dated rate snapshots; completed/terminated guards; no deletion after timesheets. No material cross-tenant bypass was found in these fetched handlers. Residual hardening: revalidate scope/status inside mutation transactions to close TOCTOU. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 68. Timesheet route-tree and service-reference revalidation
+
+The [A8 attendance, timesheets and leave-types review](./phase-a8-attendance-timesheets-leave-types-security-review.md) now records all five timesheet route handlers and test SHAs. Positive controls: list/monthly summary scopes, approved-record admin edit/delete guard, transactional row creation, effective-dated rate snapshots. Residuals: single/bulk create accept contractor/machinery/contract IDs without scope; approve handler loads and updates any timesheet by ID without scope; update accepts foreign replacement references; bulk audit is after commit; update/delete audit and mutation are separate writes. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
