@@ -1498,3 +1498,12 @@ Frontend evidence §31 confirms employeesApi.getAll maps to GET /api/employees, 
 The FuelPage PDF action uses reports:generatePdf, but its financial-summary endpoint requires fuelUsage:view and applies fuel transaction and machinery scopes. Define and test the intended permission composition; a report-generation permission alone must not expose fuel financial data.
 
 Both employee and fuel direct-download handlers revoke Blob URLs immediately after anchor click. Browser completion remains unverified. No tests, builds or browser workflows were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 134. Asset, machinery and fuel export caller continuation
+
+Frontend evidence §32 maps the asset list PDF, asset usage-log PDF, four machinery report renderers, the blank machinery timesheet form and the fuel purchase/issue/usage export controls.
+
+New gates include: asset PDF visibility is nested under asset-create permission; asset-log PDF consumes the current store dataset; machinery summary PDFs use fixed pageSize 1000 and one calls the broad contractor financial-report endpoint; FuelReportsTab receives but does not use hasPermission and requests pageSize 100000; the blank timesheet PDF is a template rather than an approved timesheet record. The server APIs remain the authorization boundary, and the export callers must not imply complete results without pagination evidence.
+
+Several direct-download paths revoke Blob URLs immediately after click. No browser acceptance, API tests, builds or runtime checks were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
