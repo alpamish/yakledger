@@ -489,3 +489,12 @@ Residual findings: salary-history POST does not scope-check employee before serv
 The existing [upload and nested-resource security review](./phase-a8-upload-and-nested-resource-security-review.md) now includes a current-source revalidation of employee assignment, contract, leave and document routes. Their GET routes scope the parent employee; their write routes do not consistently do so. Assignment, contract, leave and document metadata POST handlers use the URL employee ID directly. Leave PATCH updates a leave by leaveId without proving it belongs to the URL employee. Contract/document create and leave update have transaction-wrapped audit behavior worth preserving, but need scoped parent and relationship validation.
 
 The supporting artifact records exact blob SHAs and the absence of foreign employee/child-parent mismatch tests in the inspected API test inventory. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 34. Payment authorizations and company settings review
+
+A new artifact is recorded: [A8 payment authorizations and company settings security review](./phase-a8-payment-authorizations-and-settings-security-review.md).
+
+Payment authorizations have positive contractor-scoped list/create/update/revoke checks and compliance tests for receiver, amount, snapshots, idempotency, expiry and scoped visibility. Remaining issues are revoke/audit non-atomicity, missing visible audit on update, and mutation-after-precheck TOCTOU.
+
+Company settings PUT and logo upload require settings:edit, but GET returns the full AppSettings row without authentication. Logo upload accepts SVG, trusts declared MIME and client filename extension, writes to public uploads, and does not update AppSettings in this handler. The supporting artifact records exact SHAs, test gaps and required remediation. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
