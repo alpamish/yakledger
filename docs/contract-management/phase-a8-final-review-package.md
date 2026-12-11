@@ -756,3 +756,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 70. Attendance route-tree and employee scope revalidation
 
 The [A8 attendance, timesheets and leave-types review](./phase-a8-attendance-timesheets-leave-types-security-review.md) now records all five attendance route handlers and test SHAs. Positive controls include scoped list and per-ID update/delete, bulk denial for an existing out-of-scope row, pending roster records and payroll recalculation. Residuals: single and bulk create can create attendance for a foreign employee when no existing row exists; day roster returns global employee names/job/department/schedule data and counts foreign employees as unmarked. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 71. Attendance adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign employee single/bulk attendance creation with no pre-existing row, roster isolation across companies/projects, and mixed-scope bulk policy tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
