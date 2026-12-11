@@ -387,3 +387,18 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-CP-05 | Invoke contractor ledger/outstanding/compliance service from internal caller without route precheck. | Service boundary enforces scope or is inaccessible to untrusted callers. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 21. Fuel usage and container authorization tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-FU-01 | Create single fuel usage with foreign contractor, machinery, container or linkedExpense ID. | Reject before stock, fuel transaction, usage or settlement writes. |
+| SEC-FU-02 | Bulk create with a foreign contractor/machinery ID or container outside asset scope. | Reject entire batch; no stock or usage mutation. |
+| SEC-FU-03 | Caller with only content:fuel-containers requests fuel containers. | Return only approved static metadata, never global live stock balances or transaction totals. |
+| SEC-FU-04 | Update in-scope usage to foreign contractor/machinery/expense reference. | Reject; usage, fuel transaction and settlement remain unchanged. |
+| SEC-FU-05 | Summary usage rows include a machinery ID outside caller machinery scope. | Exclude foreign machinery metadata and grouped type totals. |
+| TX-FU-01 | Inject audit failure during single create/update, bulk create or delete. | Mutation and audit are atomic or durable outbox records obligation; no false delete audit. |
+| SEC-FU-06 | Bulk issue request attempts billable treatment if unsupported. | Explicitly reject or document non-billable behavior; never create inconsistent claimable stock issue. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
