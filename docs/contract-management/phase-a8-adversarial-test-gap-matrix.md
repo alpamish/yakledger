@@ -527,3 +527,20 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-PR-03 | Inject failure during payroll adjustment audit/recalculation. | Adjustment + employee audit + payroll audit/recalc state atomic or durable retry. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 30. Employee directory, salary permission and HR action tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-EMP-01 | content:employees-only caller requests lite/full employee list with employees across companies/projects. | Only explicitly visible employee IDs returned; full PII restricted to authorized HR roles. |
+| SEC-EMP-02 | Caller with employees:edit but without employees:salary:manage creates/updates employee salary. | Reject salary field while allowing other permitted profile fields. |
+| SEC-EMP-03 | Bulk activate/deactivate/delete includes employee outside caller scope or financially linked employee. | Reject/skip foreign IDs and preserve financial-link deletion guard. |
+| SEC-EMP-04 | Employee URL /A payroll POST supplies payrollId for employee /B. | Reject; no approval/revert of payroll B. |
+| SEC-EMP-05 | Reimburse foreign employee or use wallet caller cannot access. | Deny before cash, wallet, expense, accounting or audit mutation. |
+| SEC-EMP-06 | Create salary history or project assignment for employee outside caller scope. | Reject before salary/assignment/audit writes. |
+| SEC-EMP-07 | User with employees:view but no employees:salary:view requests dashboard. | Salary totals/averages omitted or denied. |
+| SEC-EMP-08 | Upload ID image to foreign employeeId or retrieve another employee's ID URL. | Deny before write; sensitive document retrieval is private and authorized. |
+| TX-EMP-01 | Inject audit failure during employee profile update or bulk action. | Mutation and audit atomic or durable outbox captures audit obligation. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
