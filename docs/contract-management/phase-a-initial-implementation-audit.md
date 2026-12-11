@@ -4617,3 +4617,23 @@ The following acceptance IDs complete the crosswalk references in Section 123:
 | UX-003 | AI assistant dialog | Bottom-right chatbot icon/dialog; only authorized users can read permitted company/project data; no write tools; no access to out-of-scope records; query and result are audited. |
 
 These IDs are part of the release acceptance register and must be added to CI/browser or document-rendering suites before release.
+
+
+## 125. A7 exit review and checkpoint closure
+
+### A7 exit evidence
+
+- All 19 confirmed requirements are mapped to target entities/capabilities, implementation phases and acceptance IDs.
+- The Qaisar-Laman/Aria Khan example is explicitly a test fixture and data configuration, not a code constant.
+- The subcontract share calculation distinguishes whole-project share from parent-relative share and separates scope from earned/certified/payment amounts.
+- Cross-cutting contractor receivable, payroll attendance, AFN precision, Dari/RTL PDFs and AI assistant requirements have dedicated acceptance IDs.
+- Advanced project allocation is deferred to Phase I without preventing the foundational contract model from supporting multi-party/JV/subcontract relationships.
+- The current legacy/Rust evidence is distinguished from target behavior; no missing feature is marked implemented simply because it appears in the target plan.
+
+### A7 remaining implementation work
+
+The requirements are approved as the planning baseline, but the actual schema, API, UI, reports, PDFs and tests must be implemented in the assigned phases. The acceptance IDs in Sections 97 and 124 are mandatory release gates.
+
+<badge color="success">Closed</badge> **A7 — User requirements crosswalk complete.**
+
+A7 closure means every confirmed requirement has a target disposition and test. It does not mean the features are implemented. A8 final architecture review and approval is the remaining Phase A checkpoint; Phase B remains blocked until A8 passes.
