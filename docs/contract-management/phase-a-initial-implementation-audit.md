@@ -4180,3 +4180,27 @@ No contractor financial client should be switched to Rust until the canonical DT
 - workflow state, actor, approval note, posting/reversal journal and audit history.
 
 **A4 remains in progress.** The current Rust finance engine provides strong posting foundations, but its API DTOs do not yet preserve the full legacy contractor workflow.
+
+
+## 113. A4 BFF routing change CI verification
+
+The branch-specific frontend workflow filter correction is now verified:
+
+- **Frontend validation run 48719723159 — PASS.**
+  - Bun dependency installation passed.
+  - Prisma client generation passed.
+  - Application TypeScript typecheck passed.
+  - Test TypeScript typecheck passed.
+  - Full Vitest suite passed.
+  - Run: https://github.com/alpamish/yakledger/actions/runs/48719723159
+
+- **Browser acceptance run 48719730390 — IN PROGRESS at last check.**
+  - Native PostgreSQL installation and disposable E2E database creation passed.
+  - SQLx migrations passed.
+  - Isolated fixture seeding and boundary verification completed.
+  - Rust API and Next.js services started and health checks passed.
+  - Playwright dependencies/Chromium installation and Playwright test typecheck passed.
+  - Real browser acceptance tests were running; no final result is claimed yet.
+  - Run: https://github.com/alpamish/yakledger/actions/runs/48719730390
+
+The BFF route-prefix change and test suite are therefore covered by a successful frontend CI run. Full browser acceptance remains pending.
