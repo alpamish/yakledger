@@ -440,3 +440,64 @@ Client: `src/services/inventory-api.ts` (`45dfaf60cfe3c79ed918cd2946a69e94420d68
 - The generic inventory client has typed query serialization, but all endpoint-specific response nesting and minor-unit monetary semantics must be preserved.
 
 No runtime or test code changed; no tests were executed. Rust/BFF parity remains unverified. A8 is still blocked on the remaining generic API/settings/sync/backup/loans/reimbursements methods, complete route-to-test evidence, and the full consumer graph.
+
+
+## 18. Reimbursements, loans, settings, sync, backup and shared API route reconciliation
+
+### Reimbursement and loan clients
+
+| Client method | Route / verb | Handler evidence and parity risk |
+|---|---|---|
+| `reimbursementApi.list(employeeId, filters)` | GET `/employees/:id/reimbursements` | Requires expenses:view; handler first checks employee through employee access scope, then filters reimbursement status/date and returns `{success,data}`. |
+| `reimbursementApi.pay(employeeId, id, body)` | POST `/employees/:id/reimbursements` | Requires expenses:approve; schema validates payload. Verify reimbursement child belongs to the path employee, approval/payment cannot be replayed, and expense/wallet/ledger side effects are exactly once. |
+| `loansApi.list` | GET `/loans` | cashAdvance:view; buildListScope + withScope; optional employeeId/status filters; returns array under data. |
+| `loansApi.create` | POST `/loans` | cashAdvance:create; Zod create schema. Verify employee and wallet/project scope, amount precision and initial debt/ledger effects. |
+| `loansApi.update` | PATCH `/loans/:id` | cashAdvance:edit; existing record lookup and update schema; verify scoped lookup and posted/partially repaid immutability. |
+| `loansApi.recordRepayment` | POST `/loans/:id/repayment` | cashAdvance:create; repayment schema; verify loan ownership/scope, repayment <= outstanding principal, duplicate submission protection and atomic wallet/expense/loan balance effects. |
+
+Client source: reimbursement `dd5d2ac9c6e1867419a1d504e1512b311d5aebf4`; loans `703f3582804f5c51497c77bff5a1862426808983`. Route evidence: reimbursement `3c24e90b35a02c4604c84339075e4fe22ccf7927`; loans collection `63bc0e8bb11b347dc541336c4158948e616db4b6`, item `ce91ff184bef2152e87065ea3cedfb60a3a31688`, repayment `37e72c9b94dba931b1403070df7723f7ccebb45f`.
+
+### Settings, sync and backup
+
+| Client | Route / verb | Authorization and behavior |
+|---|---|---|
+| `settingsApi.get` | GET `/settings` | Settings read path; route must be reviewed alongside company settings BFF path and Settings Center raw BFF calls to determine authoritative source, data ownership and mixed transport behavior. |
+| `settingsApi.update` (via route caller) | PUT `/settings` | settings:edit; Zod update schema and update handler. Verify sensitive settings are not exposed by GET and that secrets are write-only/masked. |
+| `syncApi.getStatus` | GET `/sync` | settings:edit permission; returns sync state. Read-only status currently requires edit-level permission; confirm whether this is intentional. |
+| `syncApi.triggerSync` | POST `/sync?force=...` | settings:edit; force flag controls sync behavior; verify force is restricted to intended admin roles and repeated requests are safe. |
+| `backupApi.list/create/restore` | GET/POST `/backup` | Authenticated admin guard; POST distinguishes backup creation and restore actions and re-authenticates password for restore. Verify export response is not exposed through public static path, restore is CSRF/replay protected, backup files are isolated, and audit/rollback behavior is clear. |
+
+Client source: settings `5ea730e7c95412ca9894d1abdd5eec12216615b4`; sync `edf99d0e93117972843eb1eb791cad8b89146ab0`; backup `aa74f4002273363f335212208206d84fe6d20382`. Handler source: settings `acfac2bd4e7326043e85d2e93db3de7ac224e11a`; sync `e520c99481efee27a35e39f2384af3c299431d7f`; backup `a145d80923e58a75eb4c8398a0caf1eeea3ce2af`.
+
+### Generic API client transport split
+
+The large `src/services/api.ts` wrapper (`40448bc3c5750a870e1bc0a53bba7f7553eafce5`) is not one transport. It contains:
+- Legacy direct `/api/*` calls for expenses, cash transactions, attendance, approvals and related older domains.
+- Explicit Rust BFF calls for auth refresh/logout, admin identity mappings/users/permissions, projects, cost centers and selected project expenses.
+- A generic request path with cache behavior, retry/refresh handling, and a separate `mutate` path that invalidates selected caches.
+- Expense attachment upload has a dedicated FormData path and a retry after token refresh; this path needs explicit content-type, CSRF/session and response parity checks.
+
+This split must be preserved in the route matrix at method granularity. A service-level name such as `employeesApi` or `expensesApi` is not enough to identify its backend; exact endpoint path and request helper are required.
+
+### Expenses, cash transactions, attendance and approvals
+
+| Client domain | Routes | Handler scope/permission evidence and acceptance focus |
+|---|---|---|
+| Expenses list/create/detail/update/delete/bulk | `/expenses`, `/expenses/:id`, `/expenses/bulk`, `/expenses/bulk-delete`, `/expenses/dashboard`, `/expenses/upload` | List/detail use expense access scopes; create/edit/delete permissions; create and update may create/reverse linked financial records; bulk delete applies scoped IDs and reverses linked transactions inside transaction; bulk create validates referenced employees/contractors under scopes. Dashboard uses aggregate scope. Preserve sign convention, approval, linked accounting and no-side-effect-on-invalid-input. |
+| Cash transactions | `/cash-transactions`, `/cash-transactions/:id` | cashAdvance view/create/edit/delete; list/detail/update/delete use cash-transaction scope; create delegates to wallet service for advance/return/adjustment; deletion recomputes wallet and records audit. Verify legacy wallet + BFF wallet consistency and failure recovery. |
+| Attendance | `/attendance`, `/attendance/:id`, plus day/bulk/summary routes | Uses any-of permission groups for view/write/edit/delete; list applies attendance list scope; create supports idempotent/upsert-like date+employee behavior; update/delete scope the record. Preserve half-day/overtime/holiday semantics and payroll recomputation. |
+| Approvals | `/approvals`, `/approvals/:entity/:id`, `/approvals/bulk` | List requires any approval permission group; action route resolves entity-specific permission and performs transactional state change; bulk route resolves permission per entity config and updates multiple records transactionally. Verify mixed-entity authorization, duplicate actions, stale status, exactly-once posting and audit atomicity. |
+
+Route evidence: expenses collection `4ceddfb96cf523e7d9e749b0c53c9078958d34dd`, item `540e0bb2470e88f40a6da8cb9fa963f5941a28e2`, bulk delete `9b895e84ec37c6d1fb7f9f11814dd6f2e9f607b1`, bulk create `f394ebc3dfcbb3d3d4c995bbf66534855188ee94`, dashboard `3f596f40bfb666c3301b3e7615f40ca99a4e6cfe`; cash transactions `290a8c35c0abddb34d6f947d6f8f7e08c30e0757` and `2cf9bc77a26b55ddd2ead510b73dba9a8b7a0744`; attendance `cd3923b75bd315df4e86efbd3b444498c37eb5b1` and `3a68bd62b71f28b9241e373eda1051d353935dc2`; approvals `b4931c37827b772b82c559a8b318b678d1de5847`, `4c57b2cef901f840f632c64d063b99501c3ca217`, `ac182bcf262e08977d540bde8a3c2194fea5f8b5`.
+
+### Additional source-level test requirements
+
+- Reimbursement POST must bind the target reimbursement and employee path together; test cross-employee IDs and duplicate payment attempts.
+- Loan repayment must reject overpayment, cross-scope IDs and replay; verify no duplicate cash/expense/ledger effects.
+- Sync status should have a deliberate read permission; force-sync should have stronger explicit authorization and idempotent concurrency behavior.
+- Backup restore must require recent re-authentication, strict admin authorization, CSRF protection, safe archive validation and atomic restore/rollback. Backup export must be access-controlled as a file.
+- Settings GET must not disclose secret values; updates must not silently clear omitted secrets or expose credentials in error logs.
+- Expense bulk-create/delete, cash transaction mutation, attendance upsert and approval bulk action require zero-side-effect assertions for invalid, unauthorized, duplicate and stale-state requests.
+- Every generic `api.ts` operation must be tagged legacy or BFF in the endpoint matrix, including its exact auth/session mechanism and cache invalidation behavior.
+
+No runtime/test code changed and no tests were executed. Remaining gaps: complete method extraction from the generic API wrapper, dynamic fetch/upload/download call graph, full Rust/BFF DTO parity and test crosswalk, and final A8 evidence reconciliation.
