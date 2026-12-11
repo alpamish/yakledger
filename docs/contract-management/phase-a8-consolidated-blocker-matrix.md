@@ -255,3 +255,15 @@ Evidence: [A8 attendance, timesheets and leave-types review](./phase-a8-attendan
 | P1 | Loan audit | Pending loan creation has no visible audit; approved loan audit and wallet recompute occur after transaction. | Define and atomically audit pending/approved loan lifecycle; make wallet recompute durable/observable. |
 
 Evidence: [A8 attendance, payroll, loans and wallet review](./phase-a8-attendance-payroll-loans-wallet-security-review.md), Section 10. Existing tests cover basic repayment and approval behavior, not foreign IDs or failure injection.
+
+
+## 25. Company-wallet assignment and tenant findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Wallet employee selector | `GET /wallets?employeeId` returns active wallets for arbitrary employeeId without employee scope. | Scope-check employee and ensure wallet results match caller's employee visibility. |
+| P0 | Wallet assignment access | listForUser/hasUserAccess ignore walletEmployee assignments; no user assignment means universal access even when employee assignment list is restricted. | Define employee vs user assignment semantics and enforce consistently across all wallet endpoints. |
+| P1 | Wallet create/update | employeeIds/userIds assignments are created/replaced without company/tenant membership validation. | Validate each assigned employee/user under wallet manager's company scope. |
+| P1 | Wallet tenant model | Global wallet queries and transfer have no explicit company ownership/same-company transfer rule. | Define wallet company ownership and prevent implicit cross-company transfers. |
+
+Evidence: [A8 company-wallet assignment scope review](./phase-a8-company-wallet-assignment-scope-review.md). Existing tests cover ledger and balance behavior, not assignment authorization.
