@@ -996,3 +996,30 @@ A new [A8 expense wallet-reference security review](./phase-a8-expense-wallet-re
 ## 95. Expense adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes single/bulk foreign employee and contractor references, unauthorized/inactive wallet use, purchase-helper wallet access, private attachment/MIME validation, durable employee-wallet projection retry and strict expense-date validation. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 21. Approval, asset-log, cash/contractor finance, fuel-container and maintenance review
+
+A further targeted Phase A source-review artifact is recorded: [A8 financial operations, fuel containers, approvals and maintenance security review](./phase-a8-financial-fuel-approval-maintenance-security-review.md).
+
+The pass records:
+- combined approval-queue queries without visible entity-specific record scope, and single/bulk approval actions without visible per-record scope validation at the action boundary;
+- asset-log creation requiring same-scope validation of both asset and operator;
+- cash-advance creation requiring joint employee/wallet scope validation;
+- contractor advance/payment paths requiring stronger contract, contractor, project, wallet and payment-target relationship validation;
+- single/bulk fuel-usage creation requiring scoped contractor, machinery and container validation;
+- the global fuel-container permission requiring an explicit least-privilege policy;
+- maintenance mutation/audit atomicity gaps and missing visible audit events for payment-authorization creation/update;
+- user-directory and permission-administration route families included in the review and mapped to the A8 evidence register.
+
+The artifact adds adversarial acceptance cases for cross-tenant/project approval, asset/operator mismatch, employee/wallet mismatch, contractor financial relationship mismatch, fuel reference mismatch, global-container-permission misuse, maintenance/audit transaction failure and unauthorized permission administration.
+
+**Evidence boundary:** this is a record of the completed targeted source review. It does not claim runtime reproduction or test execution, nor does the top-level route-family mapping prove every nested handler/service has been exhaustively reviewed. No runtime code, test, migration, workflow or database was changed or executed.
+
+The review artifact is documentation-only, committed as `c977cd498d1ba62bd259336864d823a7f80dcd6c`. It provides no same-head code CI evidence.
+
+### Updated security evidence status
+
+The source-review documentation now includes approval/asset-log, cash and contractor financial operations, fuel usage/containers, maintenance/payment authorizations, and user-directory/permission-administration route families. Remaining gates include exact handler/service/test crosswalk completion, explicit global fuel-container permission policy, adversarial runtime tests, transactional audit remediation, broader report/export and route-family completeness checks, and same-code-head CI.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.** The pre-existing Phase B B1 artifacts and subsequent Phase B documentation commit remain outside the authority of this Phase A review; do not extend, execute, merge, deploy or revert them automatically.
