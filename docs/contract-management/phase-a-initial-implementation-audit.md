@@ -3502,3 +3502,22 @@ The route tree confirms the principal resource families and child endpoints docu
 The recursive route inventory confirms path discovery, not correctness. Each route still requires service-level authorization and parent-reference review; a route existing in the tree is not proof that its security or business rules are adequate.
 
 **A3 remains open** for final service-client/component call-site reconciliation and the named target acceptance-test register. This tree inventory closes route-file discovery for the current branch snapshot.
+
+
+## 95. A3 final focused UI consumers: contractor reports, rates and batch operations
+
+Additional call sites close several remaining workflow gaps:
+
+- `reports/contractor-reports-tab.tsx` loads contractor detail, timesheets, fuel usage, assigned machinery and contractor financial reports. It also loads per-machine timesheets and fuel. These are legacy row-list consumers; target report DTOs should replace client-side assembly while retaining approved-only financial populations.
+- `machinery/machinery-form.tsx` loads contractor selectors and machinery rate tiers, supports rate create/update/delete, driver ID image upload and machinery update. Rate mutations must be permission-separated and effective-dated; driver documents must use private attachments.
+- `timesheet/timesheet-form.tsx` resolves contractors, machines and rate tiers before create/update. Server validation must repeat the contractor-machine-contract-project relationship check; client filtering is not sufficient.
+- `timesheet/batch-timesheet-form.tsx` submits bulk timesheets and loads machinery/rates. Preserve all-or-nothing semantics only if the target service validates every row and the full relationship tuple before any write.
+- `fuel-usage/fuel-usage-form.tsx` resolves contractor, fuel container, machinery and average fuel price. Server must validate fuel type, container stock, machine/contractor assignment and project; bulk and single-use flows must share the same rules.
+- `contractor-advances-tab.tsx`, `contractor-payments-tab.tsx`, `contractor-ledger-tab.tsx` and `contractor-compliance-tab.tsx` together cover the contractor financial lifecycle and payment gate; target permissions must distinguish advance create/edit/write-off, payment create/allocate/reverse, and compliance/bank verification.
+- `reports/contractor-reports-tab.tsx` and `reports/contractor-finance-reports-tab.tsx` both present contractor reporting but use different client methods. Consolidate overlapping calculations behind a shared server report contract to avoid divergent totals.
+
+### 95.1 A3 frontend coverage status
+
+The focused UI review now includes the main page/tab/form consumers for inventory, stock, contractor master/compliance/contracts/claims/advances/payments/ledger, machinery/rates/assignments/logs/downtime/fuel/supplies/timesheets, assets/maintenance/logs, fuel purchase/issue/transfer/usage, and contractor/machinery/fuel reports.
+
+The remaining uncertainty is not the existence of these workflows; it is exhaustive discovery of every indirect consumer and verifying each API method's exact request/response DTO against every consuming component. The recursive tree lists 253 component files, many of which are presentation-only or nested child components. A3 should close after the remaining API-client-to-component cross-reference is reconciled and the target acceptance-test register is produced.
