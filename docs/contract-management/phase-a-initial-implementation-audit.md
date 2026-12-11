@@ -4917,3 +4917,18 @@ Further inspection of the legacy child routes and tests refines the inventory di
 The inventory service tests are substantive: category hierarchy/cycle, UOM immutability, item default inheritance, warehouse generation, invalid/inactive reference rejection and safe deactivation are covered. The API tests cover permission gating and master flows. Existing billing integration tests cover supply settlement semantics. This coverage should be ported to Rust and expanded with company/project scope, replay, concurrency, reversal and GL reconciliation tests before cutover.
 
 **Disposition:** preserve the domain model and workflow, replace Prisma persistence with Rust/PostgreSQL services, and keep the frontend on legacy APIs until each corresponding Rust resource and test suite exists. No inventory UI migration is approved.
+
+
+## 119. A3 upload implementation verification
+
+The shared legacy `src/lib/uploads.ts` implementation was inspected after reviewing the asset upload route and tests.
+
+- It checks the browser-supplied `file.type` against an allow-list and enforces a 10 MB limit.
+- It does **not** inspect file magic bytes or parse/validate PDF content before saving. The current PDF test uses a header-only fake PDF and therefore confirms only that the declared MIME type is accepted.
+- Asset files are written under `public/uploads/assets` and returned as public URL paths; there is no asset ID argument or database attachment record in `saveAssetUpload`.
+- Image processing uses Sharp for JPEG/PNG/WebP, but GIF and PDF are kept as uploaded bytes.
+- The upload route requires `assets:create`, but does not first validate an existing asset parent because no parent asset ID is supplied.
+
+**Target requirement:** upload to private/object storage using an opaque server-generated key; inspect actual file signatures and safely decode images; parse PDFs under resource limits; enforce size/type limits independent of client metadata; link each attachment to a scoped parent record; require authorization on every download; retain uploader, timestamp, version and integrity hash. Publicly addressable unlinked files are not acceptable for sensitive company records.
+
+This is an implementation finding, not merely a missing Rust route. The legacy upload flow itself needs remediation during migration.
