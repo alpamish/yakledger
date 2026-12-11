@@ -4600,3 +4600,20 @@ These confirmed rules sit alongside the 19-item crosswalk:
 - The foundational model in Phase C must already support multiple parties, parent/child contracts, share basis and line responsibility so Phase I does not require destructive schema redesign.
 - Simple contract creation, measurement, claim and payment workflows should remain usable without configuring advanced JV/subcontract allocations.
 - The example project and named parties must exist only as test fixtures or imported business data, not application constants.
+
+
+## 124. A7 additional acceptance IDs for cross-cutting requirements
+
+The following acceptance IDs complete the crosswalk references in Section 123:
+
+| ID | Requirement | Minimum acceptance |
+|---|---|---|
+| CTR-004 | Contractor category catalogue | Exactly the eight required categories are available as typed catalogue entries; category can be extended by configuration; no category-specific code branch; individual/company partners may hold multiple roles. |
+| ARCH-001 | Generic project and subcontract share allocation | Reproduce the Qaisar-Laman example as data; then create a second unrelated project with different shares and parties and get correct parent-relative/effective project shares; scope share never auto-posts earned revenue or payment. |
+| FIN-002 | Contractor receivable threshold | Calculated result -1, 0, 999 → adjusted 0; 1,000 → 1,000; values above 1,000 remain unchanged; AFN minor-unit rounding is explicit. |
+| PAY-001 | Payroll attendance policy | Sick/half-day = 50%; holiday/off = 100%; 31-day divisor; test 30-day/31-day month, absence, half-day, holiday/off, overtime and no double deduction. |
+| FIN-003 | AFN monetary precision | Integer minor-unit storage/posting; explicit AFN currency; conversion round-trip, rounding, large values, negative values and report aggregation are deterministic. |
+| UX-002 | Dari/RTL PDF/report outputs | All 42 required PDF/report outputs render in formal Dari with Vazirmatn, correct RTL ordering, tables, totals, page breaks, AFN values and selectable text; English/LTR counterpart remains correct. |
+| UX-003 | AI assistant dialog | Bottom-right chatbot icon/dialog; only authorized users can read permitted company/project data; no write tools; no access to out-of-scope records; query and result are audited. |
+
+These IDs are part of the release acceptance register and must be added to CI/browser or document-rendering suites before release.
