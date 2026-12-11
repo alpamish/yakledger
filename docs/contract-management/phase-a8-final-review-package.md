@@ -525,3 +525,14 @@ The sync/auth/backup artifact now includes the BFF catch-all, route-prefix allow
 **Critical finding:** BFF refresh includes the legacy JWT in the JSON response as `token: legacyToken`, exposing it to browser JavaScript despite the HttpOnly-only session design. Remove it from the response body and retain only the HttpOnly cookie; add a non-disclosure regression test. Additional open items include Origin-absent refresh CSRF policy, trusted proxy-header review and durable legacy/Rust compensation reconciliation.
 
 BFF logout returns upstream failure status/502 while clearing cookies; the legacy auth logout route remains best-effort and reports success even if Rust is unreachable. Prefer BFF semantics. Exact blob SHAs and required tests are in the supporting artifact. No tests were executed; no code, tests, migrations, workflows or databases changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 38. Attendance, timesheets and leave-type revalidation
+
+A new artifact is recorded: [A8 attendance, timesheets and leave-types security review](./phase-a8-attendance-timesheets-leave-types-security-review.md).
+
+Positive controls: timesheet list/monthly summary and attendance list/detail/summary apply their respective scopes; attendance bulk refuses to overwrite an out-of-scope existing row; approved-state and payroll recalculation behavior is documented; hours/rate snapshots and bulk transaction behavior are preserved.
+
+Residual findings: timesheet single/bulk create accept contractor/machinery/contract/rate IDs without visible company/project validation; timesheet approval loads and updates by ID without timesheet scope; timesheet update does not validate replacement relationships; attendance single/bulk create does not employee-scope-check new target employees; attendance day roster returns all active employees without employee scope; attendance summary should validate employee ID; leave-type reference data has no company/project scope and needs explicit global-vs-company policy. Existing attendance tests cover an out-of-scope update, but not foreign employee create or roster privacy; timesheet cross-scope CRUD/approval and leave-type scope tests were not found in the inspected API test inventory.
+
+Exact source/test blob SHAs and remediation are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
