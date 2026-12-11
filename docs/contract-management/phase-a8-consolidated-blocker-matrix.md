@@ -587,3 +587,20 @@ Evidence: [A8 payroll security review](./phase-a8-payroll-employee-scope-payment
 | P1 | Profile update/upload | Update + audit separate; ID upload public and no scoped parent lookup. | Atomic audit; private authenticated ID documents. |
 
 Evidence: [A8 employee directory/profile security review](./phase-a8-employee-directory-profile-security-review.md). Tests were inspected by name, not run.
+
+
+## 40. Record-access, payroll payment, fuel-bulk and supply-reversal revalidation
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Record-access grant listing | GET grants by caller-supplied entity/entityId after only a broad expenses:view permission; no visible parent-record scope check. | Resolve and authorize the parent record before listing grants; test cross-record, cross-project and cross-company enumeration denial. |
+| P0 | Record-access revocation | DELETE loads a grant by ID and deletes it with expenses:edit; no visible owner/admin check against the parent record. | Re-authorize the grantor against the parent record and target grant; assert denied revoke has zero mutation. |
+| P1 | Record-access grant target | Grant creation checks the grantor against record creator but does not visibly validate target user company/project membership; audit write is separate from grant upsert. | Validate target user and record relationship in the same transaction; make grant + audit atomic. |
+| P0 | Payroll payment exactly-once | Payment amount and employee-wide allocation queue are precomputed before the transaction; no visible conditional state claim/idempotency key in the inspected service path. | Lock/conditionally claim affected payroll rows, re-read balances in transaction, add replay protection and concurrent double-payment tests across wallet, cash, expense and payment ledgers. |
+| P0 | Payroll allocation scope | Allocation route delegates caller-supplied payroll ID to service after permission only; cross-employee/project parent binding is not demonstrated. | Scope payroll and every allocation project at service transaction boundary; test cross-scope IDs and concurrent set operations. |
+| P0 | Bulk fuel parent scope | Batch inserts fuel usage and issue transactions after stock/container checks; contractorId and machineryId scope validation is not visible in route. | Validate each contractor/machinery relationship and active project access inside the transaction before any stock mutation. |
+| P1 | Bulk fuel audit atomicity | Bulk fuel records commit before the separate audit-log write. | Include audit in the transaction or use a durable outbox; inject audit failure and assert no unaudited committed batch. |
+| P0 | Machinery supply reversal | Stock-ledger reversal commits in a separate transaction before supply/settlement/claim finalization. | Design recoverable saga/outbox or one atomic transaction where feasible; inject post-stock finalization failure and prove safe replay/reconciliation. |
+| P1 | Coverage | No dedicated access API test file found in inspected test tree; payroll allocation/fuel/machinery-supply tests do not visibly cover the newly identified cross-scope, concurrency, replay and failure-injection cases. | Add focused API/service tests and zero-side-effect assertions after implementation approval; execute only on isolated test DB. |
+
+Evidence: [A8 frontend consumer and transport reconciliation §§22–23](./phase-a8-frontend-consumer-transport-reconciliation.md). This is source inspection only; tests were not run and findings have not been dynamically reproduced.
