@@ -73,6 +73,112 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
         run: cargo run -p yl-db --bin migrate --locked
 
+      - name: Rehearse Business Partner backfill with existing profiles
+        env:
+          MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_partner_migration_test
+        run: |
+          set -euo pipefail
+          sudo -u postgres createdb yakledger_partner_migration_test
+          trap 'sudo -u postgres dropdb --if-exists yakledger_partner_migration_test' EXIT
+
+          # Apply the schema that existed immediately before migration 0038.
+          for migration in migrations/*.sql; do
+            if [[ "$(basename "$migration")" == "0038_business_partner_foundation.sql" ]]; then
+              break
+            fi
+            psql "$MIGRATION_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
+          done
+
+          # Seed two separate role profiles with the same identity hints.
+          # The migration must not merge them automatically.
+          psql "$MIGRATION_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $
+          DECLARE
+              test_company UUID;
+          BEGIN
+              INSERT INTO core.company (code, name)
+              VALUES ('BPMIGTEST', 'Business Partner Migration Test')
+              RETURNING id INTO test_company;
+
+              INSERT INTO contractors.contractor
+                  (company_id, code, name, tax_id, status)
+              VALUES
+                  (test_company, 'BPMIG-CTR', 'Same Legacy Party', 'TAX-SAME', 'SUSPENDED');
+
+              INSERT INTO procurement.supplier
+                  (company_id, code, name, tax_id, status)
+              VALUES
+                  (test_company, 'BPMIG-SUP', 'Same Legacy Party', 'TAX-SAME', 'BLOCKED');
+          END $;
+          SQL
+
+          psql "$MIGRATION_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
+            -f migrations/0038_business_partner_foundation.sql
+
+          # Assert separate identities, UNCLASSIFIED legacy type, role-state
+          # preservation and source traceability after the backfill.
+          psql "$MIGRATION_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $
+          DECLARE
+              test_company UUID;
+              contractor_partner UUID;
+              supplier_partner UUID;
+          BEGIN
+              SELECT id INTO test_company
+              FROM core.company
+              WHERE code = 'BPMIGTEST';
+
+              SELECT business_partner_id INTO contractor_partner
+              FROM contractors.contractor
+              WHERE company_id = test_company AND code = 'BPMIG-CTR';
+
+              SELECT business_partner_id INTO supplier_partner
+              FROM procurement.supplier
+              WHERE company_id = test_company AND code = 'BPMIG-SUP';
+
+              IF contractor_partner IS NULL OR supplier_partner IS NULL THEN
+                  RAISE EXCEPTION 'contractor/supplier profile was not backfilled';
+              END IF;
+              IF contractor_partner = supplier_partner THEN
+                  RAISE EXCEPTION 'same-name/same-tax profiles were automatically merged';
+              END IF;
+              IF (
+                  SELECT count(*) FROM core.business_partner
+                  WHERE company_id = test_company
+                    AND tax_id = 'TAX-SAME'
+                    AND party_type = 'UNCLASSIFIED'
+              ) <> 2 THEN
+                  RAISE EXCEPTION 'legacy identities were not preserved as two unclassified partners';
+              END IF;
+              IF NOT EXISTS (
+                  SELECT 1 FROM core.business_partner_role
+                  WHERE company_id = test_company
+                    AND business_partner_id = contractor_partner
+                    AND role_code = 'CONTRACTOR'
+                    AND status = 'SUSPENDED'
+              ) THEN
+                  RAISE EXCEPTION 'contractor role status was not preserved';
+              END IF;
+              IF NOT EXISTS (
+                  SELECT 1 FROM core.business_partner_role
+                  WHERE company_id = test_company
+                    AND business_partner_id = supplier_partner
+                    AND role_code = 'SUPPLIER'
+                    AND status = 'BLOCKED'
+              ) THEN
+                  RAISE EXCEPTION 'supplier role status was not preserved';
+              END IF;
+              IF (
+                  SELECT count(*) FROM core.business_partner_source_link
+                  WHERE company_id = test_company
+                    AND source_system = 'YAKLEDGER_RUST'
+                    AND link_status = 'LINKED'
+              ) <> 2 THEN
+                  RAISE EXCEPTION 'source links were not preserved';
+              END IF;
+          END $;
+          SQL
+
       - name: Test workspace
         env:
           YL_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
