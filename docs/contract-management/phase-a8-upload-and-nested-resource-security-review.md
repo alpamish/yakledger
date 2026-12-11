@@ -130,3 +130,59 @@ This order is a future remediation plan, not permission to execute it under the 
 - Phase B: **FROZEN**.
 
 No migration 0038 or later migration was applied. No Phase B code, test, workflow or UI was changed. No production/legacy data was read or modified for this review.
+
+
+## 9. Current-branch source revalidation — 2026-12-11
+
+The following source files were fetched from the branch at documentation commit `d87c878b76a3c9cd19f80aae3cae5ac449c095b8`. This is a targeted source revalidation, not an exhaustive audit of every route in the repository. Blob SHAs are recorded so the evidence can be fetched again.
+
+### 9.1 Confirmed route/helper observations
+
+| Surface | Source evidence | Current finding |
+|---|---|---|
+| Employee leave create | `src/app/api/employees/[id]/leave/route.ts` (blob `909321a0db9a1e217cfdac24ba9504bb47e40758`) | GET resolves the employee with `buildAccessScope/withScope`; POST does not. POST creates `employeeLeave` directly using the URL `id`. |
+| Employee leave approval | `src/app/api/employees/[id]/leave/[leaveId]/route.ts` (blob `e13ff884e628fc9fe863e5b2a64090c421311a3f`) | PATCH updates by `leaveId` alone, then writes an audit event against the URL employee `id`. It does not prove that the leave belongs to that employee or that the employee is in caller scope. |
+| Employee contract create | `src/app/api/employees/[id]/contracts/route.ts` (blob `15fa3cf8886d4244572dcfbc61f437ba2c378fc6`) | GET scopes the employee before listing contracts; POST creates the child using URL employee ID without a scoped parent lookup. |
+| Employee document metadata create | `src/app/api/employees/[id]/documents/route.ts` (blob `05d6916f027f528419acfd5401e424232729bfa6`) | GET scopes the employee; POST creates document metadata and audit event against URL employee ID without a scoped parent lookup. |
+| Employee document binary upload | `src/app/api/employees/[id]/documents/upload/route.ts` (blob `f48b19803a608ac0a42c961958f2ae0690413c63`) and `src/lib/uploads.ts` (blob `4dc6e9bb53887f54bfe47e2f021504672e8ad5cd`) | Route checks `employees:documents:manage` but does not resolve the employee. Helper writes under `public/uploads/employees/{employeeId}` and returns a public URL. |
+| Contractor ID image upload | `src/app/api/contractors/upload/route.ts` (blob `c4f5f68ad4c09c65004b7a7fe742a892d47a7d2c`) | Correctly chooses create vs edit permission based on whether contractorId is supplied, but does not visibly resolve that contractor under caller scope. The ID is used in a public filesystem path. |
+| Machinery ID image upload | `src/app/api/machinery/upload/route.ts` (blob `deaafab70cbb48fd2e0514e550853b2062b02f65`) | Always requires `machinery:create`, including when machineryId is supplied. No scoped machinery lookup is visible. The supplied ID is used in a public filesystem path. |
+| Employee ID image upload | `src/app/api/employees/upload/route.ts` (blob `ebd49e638bcd25f6ecf75bb4fae4a18743d3acb5`) | Always requires `employees:create`, including when employeeId is supplied. No scoped employee lookup is visible. The supplied ID is used in a public filesystem path. |
+| Expense attachment upload | `src/app/api/expenses/upload/route.ts` (blob `25c1277395b9c93494c3496e5b4a43c8fcd2c5cd`) | Requires `expenses:create`, but accepts no expense ID and does not bind the uploaded file to a specific expense/draft. It trusts declared MIME, derives extension from client filename, writes original bytes to public uploads and returns a public URL. |
+| Shared employee/asset upload helper | `src/lib/uploads.ts` (blob `4dc6e9bb53887f54bfe47e2f021504672e8ad5cd`) | Enforces byte-size and declared-MIME allowlists; does not visibly inspect PDF signature or verify MIME against decoded content. Employee IDs are path segments. Files are public. |
+| Upload-serving catch-all | `src/app/uploads/[...path]/route.ts` (blob `3dec8a4f2468b1133cbaca8519a6d431dcd1ec0c`) | Has a lexical resolved-path containment check and blocks the tested traversal pattern, but serves files without authentication/parent authorization and sets public immutable caching. This is a public-file serving route, not private attachment authorization. |
+
+### 9.2 Confirmed nested machinery-child controls and residual TOCTOU
+
+Two previously broad audit statements need precision:
+
+- `src/app/api/machinery/[id]/assignments/[assignmentId]/route.ts` (blob `7451b8536fe2c551357e37b3e36dc748b8c85033`) first scopes the machine and checks that the assignment's `machineryId` equals the URL machine ID.
+- `src/app/api/machinery/[id]/daily-logs/[logId]/route.ts` (blob `3676c2393000fefcc1cd150eb9c830effdbe11a0`) uses a helper that scopes the machine and checks the daily log's `machineryId` against the URL ID.
+
+These are positive parent-binding controls at the route pre-check. However, the subsequent service calls are made using only the child ID:
+- `machinery-assignment.service.ts` (blob `28c74fde498b4c7fd835f118513ea8208fa62a78`) re-reads and updates assignment by assignment ID, with no parent ID or actor scope in the service signature.
+- `machinery-log.service.ts` (blob `88de872db340c06f1b9c84906f30a2b0a0bb4649`) re-reads/updates/deletes the log by log ID; the service methods do not receive the scoped machine ID or actor scope.
+
+The route pre-check makes simple child-ID substitution less likely to succeed, but the check and mutation are not one parent-qualified operation. A concurrent relationship change or a future caller that bypasses the route check could invalidate the assumption. The remediation target is to carry the authorized parent identity into the transactional service operation and bind the mutation predicate to both IDs (or lock/validate the parent-child relationship within the same transaction).
+
+### 9.3 Test evidence and gaps
+
+| Test file | What it actually proves | What it does not prove |
+|---|---|---|
+| `tests/api/assets-upload.test.ts` (blob `3676196f9766e5a0601c99ae6431870353c5d7d1`) | Image resize output, size limit, declared-type rejection, authentication; PDF test only checks that a string beginning with `%PDF` is saved. | It does not prove real PDF parsing/signature validity, spoofed MIME rejection, private storage, scoped parent association or authorized download. |
+| `tests/api/employee-uploads.test.ts` (blob `3c722f1ff845b8729ecdbad4aef4e883f9f6c6fc`) | Employee document/contract upload happy paths, image resize, declared-type/size rejection and a role-permission denial. Its PDF fixture is also a fake header string. | It does not test cross-employee/company/project IDs, private downloads, actual PDF validity, MIME/signature mismatch or path traversal. |
+| `tests/api/uploads-catchall.test.ts` (blob `6e30853678f33dca00779f570cc3cbd585b6c57d`) | Existing file response, missing file, empty path and one traversal-shaped request returning 404. | It does not test authenticated access, parent authorization, symlink escapes, encoded/double-encoded paths, cache policy or access to another user's file. |
+
+The source and tests were inspected, not executed in this review. Do not describe these test cases as newly passing CI evidence.
+
+### 9.4 Corrected evidence disposition
+
+- The earlier summary that machinery assignment/daily-log routes simply failed to bind child IDs to the URL parent was too broad. The current route handlers perform a scoped parent lookup and child-parent comparison. The remaining concern is service-level revalidation/atomicity after that pre-check.
+- The employee leave, employee contract and employee document metadata POST/PATCH paths do contain the parent-scope gaps described above in the fetched source.
+- Contractor image upload does distinguish create/edit permissions, but lacks a visible scoped parent lookup.
+- Machinery and employee ID image uploads use create permission even when attaching to an existing ID.
+- The upload-serving route does block one tested traversal pattern, but it is unauthenticated and publicly cacheable; that does not satisfy private attachment authorization.
+- Existing upload tests are useful baseline tests, but their fake PDF fixtures and missing cross-tenant/private-download cases leave significant assurance gaps.
+
+This targeted revalidation does not establish that the entire legacy API surface has been audited. Attendance, payroll, loans, cash/wallet transfers, asset assignment, contractor contacts/bank accounts, machinery downtime, supplies/settlements and aggregate exports still need their own exact-source pass.
+
