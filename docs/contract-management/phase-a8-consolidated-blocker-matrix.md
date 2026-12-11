@@ -217,3 +217,8 @@ Evidence: [A8 reporting/dashboard scope reconciliation](./phase-a8-reporting-das
 | P1 | Contractor lifecycle | Prior status check occurs before transaction; concurrent lifecycle requests can pass stale checks and overwrite. | Conditional transition/in-transaction status compare and audit atomicity; add concurrency test. |
 
 Evidence: [A8 contractor detail and ledger service review](./phase-a8-contractor-detail-ledger-service-review.md). Existing tests cover financial lifecycle and some concurrency, but not these specific boundary/race cases.
+
+
+## 21. Contract/rate/variation route-tree disposition
+
+The contract root, detail, rates, rate approval and variation routes were all fetched and inspected. Positive controls: contract/contractor scope, nested child-to-parent binding, transactional audit for rate/variation operations, effective-dated rate history and timesheet snapshot preservation; contract API tests cover approval and deletion guards. No material cross-tenant bypass was found in these handlers. Remaining P2 hardening is in-transaction scope/status revalidation for concurrent permission or lifecycle changes. See Section 9 of the contracts/claims review. This is positive evidence, not a new P0/P1 blocker.
