@@ -1322,3 +1322,45 @@ Static source/test-file inspection only. No tests, builds, browser workflows or 
 Acceptance: retain complete per-machine date-filter semantics, but define a bounded/streamed strategy or explicit volume guard for very large histories; add large-history and related-rate-scope tests; explicitly compose reports:generatePdf with machinery:view for the data load and download action.
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 41. Source fingerprint index for the 2026-12-11 caller reconciliation
+
+The following Git blob SHAs identify the exact frontend callers, loaders and route handlers inspected for §§33–40 on branch `phase2a/contractor-contract-management`. They are source fingerprints, not test results. Re-fetch the path at the current branch head before relying on any fingerprint after further code changes.
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/payroll/payroll-page.tsx` | `fee903bdb8aa5028597e6f9ba5f0867c43cb56a0` |
+| `src/components/payroll/payroll-export-dropdown.tsx` | `047d55439e24f5e17732e6e04892e43beb6265a1` |
+| `src/app/api/payroll/route.ts` | `17401a541f12b6e9f6eb2b52930cc12a69e8a131` |
+| `src/app/api/payroll/export/route.ts` | `3f9ca6366cb6a0aedf973613a6205a856553f5fe` |
+| `src/components/assets/assets-list-page.tsx` | `3278de2526acedd81ba2cc027ef22e2ce075f39e` |
+| `src/components/asset-logs/asset-logs-page.tsx` | `85167a695634bd70a42c611d62195711c86707c5` |
+| `src/hooks/use-asset-store.ts` | `9a9d43d7e016cbafe4796b4952b0217b3e5ea913` |
+| `src/app/api/assets/route.ts` | `01d738bb21b1e23b936ed29f3b9aff5911bd6acb` |
+| `src/app/api/asset-logs/route.ts` | `ebb428f18db2648988be23acc67d8a79d036bc0d` |
+| `src/components/reports/machinery-reports-tab.tsx` | `31543de88179e7d625642a4cc115b3d7bf3e9ecd` |
+| `src/app/api/machinery/contractor-summary/route.ts` | `3776b44ce2471d49674ea85e5b1a2ac6ca54097e` |
+| `src/app/api/machinery/fuel-summary/route.ts` | `a7b69f837d2f50f356a9b53d61eaf0d8edb2b290` |
+| `src/app/api/machinery/work-hours-summary/route.ts` | `01dfc3738f149b12caf084d071a32266492d6566` |
+| `src/components/reports/fuel-reports-tab.tsx` | `add4ac420802482fd8c05ea211f36a500e2a2817` |
+| `src/app/api/fuel-transactions/route.ts` | `1ddf6e8ca4abbe6ee6921ab5559346c6b3e9cc10` |
+| `src/app/api/fuel-usage/route.ts` | `395de3a3b1b39f5953393d6ba02dc7060ad135d9` |
+| `src/components/reports/employee-reports-tab.tsx` | `44b25b3795709eae15f6fd45d7847b6750e380fa` |
+| `src/app/api/employees/list/route.ts` | `d471bed94468e0bd66ab6316a3167e3101e48373` |
+| `src/app/api/employees/financial-summary/route.ts` | `ed426c8ad9fc9a49972d06a614033b0fbb8aa94d` |
+| `src/components/employee/employee-page.tsx` | `d40a4e9c7a5e2ce9cddc91ecfc765a1fc20486e1` |
+| `src/app/api/employees/route.ts` | `cc736b467b2e84f4f4a135215e82e855f251efe6` |
+| `src/app/api/employees/[id]/route.ts` | `82f8c64aa5626d6519a3953115251fb29f6c7012` |
+| `src/app/api/employee-wallet/route.ts` | `d91ddcc9981c1048c9d3a3d743b98cbb1fc99dff` |
+| `src/components/reports/contractor-reports-tab.tsx` | `f0cb9fc52ff4edce596e02b9370b372939c6df5c` |
+| `src/hooks/use-contractor-store.ts` | `cda2f53e5a766d3981beb73847a8fb5307696d24` |
+| `src/app/api/timesheets/route.ts` | `74aa16ad34ad2896ef292e2ed0c3718bc110f85c` |
+| `src/components/expense/expense-page.tsx` | `75257494dc2bf3e0ce69886066586cdff5dcf4f7` |
+| `src/app/api/expenses/route.ts` | `4ceddfb96cf523e7d9e749b0c53c9078958d34dd` |
+| `src/app/api/machinery/[id]/financial-report/route.ts` | `627dd786ddebe8261e8c1f2969718f61df63c058` |
+| `src/app/api/employees/[id]/statement/route.ts` | `99aafae92e814fbbbecbf587b2b7486a9d15387a` |
+| `src/app/api/contractors/reports/statement/route.ts` | `b5c6fb85c41f6f81d42b85aa8a7677a8d2605fd1` |
+| `src/app/api/contractors/financial-report/route.ts` | `2ac3614f2f329e91acf9827165b8934ddc00b2db` |
+
+These fingerprints support the targeted findings in §§33–40. They do not prove that every frontend consumer in the repository has been exhaustively enumerated; the component/import graph is targeted and the remaining Phase A completeness audit must reconcile all remaining non-PDF consumers and every dynamic import edge.
