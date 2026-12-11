@@ -306,3 +306,16 @@ The current-source pass records both positive controls and residual concerns acr
 ### Updated security evidence status
 
 The current-source review now covers selected upload/nested-resource, attendance, payroll, loan, cash-advance and wallet paths. Remaining Phase A evidence includes loan repayment/transfer routes, generic approval endpoints, aggregate/report/export reads, other employee financial routes and exact associated test coverage. Runtime adversarial tests, legacy remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 16. Generic approvals, employee transfers and financial reads
+
+A further targeted Phase A artifact is recorded: [A8 approvals, transfers and financial reads review](./phase-a8-approvals-transfers-and-financial-reads-review.md).
+
+This pass found that the generic approval queue queries several entity types after any one approval permission succeeds, without visible per-record scope in those model queries. Single and bulk approval actions do check entity-specific permission but do not visibly scope the target record. Employee-wallet reads/ledger and employee financial summary/statement have positive scope controls; employee transfer creation, employee-to-company-wallet transfer, loan repayment, nested employee payroll actions and reimbursement creation need additional caller-scope and parent-child binding. The supporting artifact also records positive transactionality in company-wallet transfer legs.
+
+**Evidence boundary:** source handlers and selected service files were fetched and inspected with exact blob SHAs. This is not exhaustive approval-entity, report or test coverage. Tests were not executed. No application code, tests, migrations, workflows or databases were changed. Documentation only; no CI result.
+
+### Updated security evidence status
+
+Targeted current-source evidence now covers uploads/nested resources, attendance/payroll/loans/wallets, generic approvals, employee transfers and selected financial summary/statement paths. Remaining Phase A work includes broader approval/entity configuration review, reports/exports and other domains, test inventory/review, and completion of the endpoint-by-endpoint matrix. Runtime adversarial tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
