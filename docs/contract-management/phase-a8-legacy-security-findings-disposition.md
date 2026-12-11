@@ -170,3 +170,28 @@ Current source files inspected:
 - No dedicated BFF route test file was found in the inspected `tests/api` directory.
 
 Tests were not executed. No authentication or admin operations were invoked.
+
+
+## 8. Legacy BFF fallback authentication contract revalidation
+
+Additional source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/lib/auth-middleware.ts` | `98077b0c1006d7135388be757a09b853a773f876` |
+| `src/lib/auth.ts` | `c34ec8799603193e55123b9339fb54d300279332` |
+| `src/lib/bff-routing.ts` | `4d6b825b580004005e95b28f88ec9f64a7a2a010` |
+| `src/app/api/bff/[...path]/route.ts` | `42a1e693687ccca83f2d8b175a2cc4a5987732bd` |
+
+Positive controls:
+- Legacy Next middleware requires both a legacy JWT and a live canonical Rust session; it checks explicit legacy identity mapping, company, role, status, authVersion and email.
+- In production, legacy routes fail closed unless canonical company matches YL_LEGACY_COMPANY_ID and projects_all is true; project-limited users must use Rust routes.
+- Auth helper supports Authorization Bearer parsing for legacy tokens, but the production middleware currently reads the legacy token from request.cookies.
+
+Confirmed BFF fallback contract mismatch:
+- BFF catch-all strips the incoming Cookie header before proxying to legacy Next APIs and forwards the legacy JWT as Authorization: Bearer.
+- `getAuthenticatedUser` uses `request.cookies.get(LEGACY_TOKEN_COOKIE)` in production and only calls `getTokenFromHeaders` in a test-only no-cookie-jar branch.
+- A real NextRequest has a cookie jar even when no cookies were forwarded, so the production middleware does not read the forwarded Authorization header. Legacy fallback requests routed through BFF therefore appear unauthenticated and fail closed. This is a source-level routing/auth contract mismatch; it was not runtime-reproduced.
+- Align the BFF and middleware contract without weakening live Rust-session validation (e.g. explicitly forward the legacy HttpOnly cookie to the trusted same-origin legacy upstream, or consume a validated Authorization header in production while still requiring Rust session + identity mapping).
+
+This is a P0 functional migration blocker for any legacy endpoint that relies on getAuthenticatedUser through BFF fallback. Do not solve by accepting arbitrary Bearer tokens without canonical Rust validation.
