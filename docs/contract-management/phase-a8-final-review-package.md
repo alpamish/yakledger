@@ -956,3 +956,8 @@ A new [A8 contractor reports and dashboard scope review](./phase-a8-contractor-r
 ## 87. Contractor reports adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes dashboard top-contractor scope, machinery-to-contractor report visibility, direct service scope, invalid/reversed date windows and dashboard aggregate scope alignment. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 88. Machinery lifecycle and assignment scope revalidation
+
+A new [A8 machinery lifecycle and assignment review](./phase-a8-machinery-lifecycle-assignment-security-review.md) records machinery root, assignment, daily-log, downtime, rate, upload and summary routes plus service SHAs. Positive controls: scoped machinery parent lookups, child-parent checks, transactional assignment transfer and machinery/rate audit. Residuals: machinery create/edit/assignment transfer accept contractor references without contractor scope; assignment contract replacement is not relationship-validated; daily-log contract IDs are existence-only or unvalidated on update; assignment/log/downtime services trust route prechecks and lack actor scope; no visible audit for assignment/log/downtime mutations; driver-ID upload lacks parent scope and stores public files; bulk status audit is outside transaction. Tests were not opened or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
