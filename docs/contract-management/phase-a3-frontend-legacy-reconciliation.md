@@ -214,3 +214,12 @@ These are acceptance constraints for a later approved remediation phase. No impl
 | Identity/contract/document files | Preserve parent record, document type, upload metadata and audit history. | Replace separately staged upload + metadata writes with parent-authorized, private object references and cleanup/retry semantics. | OCR, automated classification and advanced retention. | Anonymous access to identity documents, arbitrary fileUrl references, cross-parent attachment or orphaned files without recovery. | Employee ID and employee record consumers perform separate upload/metadata requests; contractor ID upload path requires parent-binding proof. |
 
 This overlay adds acceptance requirements only. It does not authorize implementation or transport cutover. See A8 frontend evidence §25 for the inspected components and exact observations. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 12. PDF renderer and caller boundary disposition (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| PDF document renderers | Preserve report meaning, Dari/RTL layout, formatting, totals and selected fields. | Replace only after caller-to-dataset and DTO parity is established; keep renderers free of transport and authorization responsibilities. | Unreferenced legacy renderers pending reachability and product decision. | Treating a renderer or hidden UI button as an authorization boundary; removing a renderer solely because its own file has no API calls. | Static scan covered all 44 files under src/components/pdf/; no direct API/auth/storage transport was found in renderer files. Caller/import reachability and upstream row/field scope remain incomplete. |
+
+The renderer directory scan closes one bounded source-inventory item; it does not close the broader component/hook/import graph. See A8 frontend evidence §26. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
