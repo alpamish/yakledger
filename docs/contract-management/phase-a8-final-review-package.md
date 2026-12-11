@@ -1532,3 +1532,8 @@ The active ReportsPage tab visibility rules are UI composition only; every under
 A8 frontend evidence §35 traces the remaining asset-store loaders: dashboard, maintenance, nested asset-detail histories, fuel stock and fuel financial summary. The dashboard and maintenance routes show explicit permissions/scopes; however, dedicated asset dashboard, maintenance and asset-log route tests were not found in the inspected tree. Asset detail panels request bounded 50/20/20-row histories and must not be represented as complete exports. FuelPage's summary PDF continues to expose the permission mismatch between its reports:generatePdf UI gate and the route's fuelUsage:view requirement, plus immediate Blob URL revocation.
 
 No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 139. Employee report picker pagination correction
+
+The EmployeeReportsTab's `GET /api/employees/list` dependency is also unpaginated and uncapped: the route performs a full `findMany` for ACTIVE and ALL collections. The final blocker package now records this separately from the missing employee row scope and salary projection policy. Require a scoped minimal picker payload and a bounded/paginated contract. No tests or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
