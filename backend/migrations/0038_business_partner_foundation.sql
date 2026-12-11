@@ -4,6 +4,9 @@
 -- No automatic matching or merging is performed. Legacy profile UUIDs and all
 -- child foreign keys remain unchanged.
 
+ALTER TABLE core.app_user
+    ADD CONSTRAINT uq_app_user_company_id UNIQUE (company_id, id);
+
 CREATE TABLE core.business_partner (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     company_id      UUID NOT NULL REFERENCES core.company(id) ON DELETE RESTRICT,
@@ -16,13 +19,19 @@ CREATE TABLE core.business_partner (
     national_id     TEXT,
     status          TEXT NOT NULL DEFAULT 'ACTIVE'
                     CHECK (status IN ('ACTIVE','ARCHIVED')),
-    created_by      UUID REFERENCES core.app_user(id) ON DELETE SET NULL,
-    updated_by      UUID REFERENCES core.app_user(id) ON DELETE SET NULL,
+    created_by      UUID,
+    updated_by      UUID,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     version         INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     CONSTRAINT uq_business_partner_company_id UNIQUE (company_id, id),
-    CONSTRAINT uq_business_partner_company_code UNIQUE (company_id, code)
+    CONSTRAINT uq_business_partner_company_code UNIQUE (company_id, code),
+    CONSTRAINT fk_business_partner_created_by
+        FOREIGN KEY (company_id, created_by)
+        REFERENCES core.app_user(company_id, id) ON DELETE RESTRICT,
+    CONSTRAINT fk_business_partner_updated_by
+        FOREIGN KEY (company_id, updated_by)
+        REFERENCES core.app_user(company_id, id) ON DELETE RESTRICT
 );
 
 CREATE INDEX idx_business_partner_company_name
@@ -41,7 +50,7 @@ CREATE TABLE core.business_partner_role (
                         CHECK (status IN (
                             'ACTIVE','INACTIVE','SUSPENDED','BLACKLISTED','BLOCKED','ARCHIVED'
                         )),
-    created_by          UUID REFERENCES core.app_user(id) ON DELETE SET NULL,
+    created_by          UUID,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     version             INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
@@ -50,7 +59,10 @@ CREATE TABLE core.business_partner_role (
         REFERENCES core.business_partner(company_id, id)
         ON DELETE RESTRICT,
     CONSTRAINT uq_business_partner_role
-        UNIQUE (company_id, business_partner_id, role_code)
+        UNIQUE (company_id, business_partner_id, role_code),
+    CONSTRAINT fk_business_partner_role_created_by
+        FOREIGN KEY (company_id, created_by)
+        REFERENCES core.app_user(company_id, id) ON DELETE RESTRICT
 );
 
 CREATE INDEX idx_business_partner_role_lookup
@@ -65,14 +77,17 @@ CREATE TABLE core.business_partner_source_link (
     source_id           TEXT NOT NULL CHECK (btrim(source_id) <> ''),
     link_status         TEXT NOT NULL DEFAULT 'LINKED'
                         CHECK (link_status IN ('LINKED','PENDING_REVIEW','REJECTED')),
-    linked_by           UUID REFERENCES core.app_user(id) ON DELETE SET NULL,
+    linked_by           UUID,
     linked_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT fk_business_partner_source_partner
         FOREIGN KEY (company_id, business_partner_id)
         REFERENCES core.business_partner(company_id, id)
         ON DELETE RESTRICT,
     CONSTRAINT uq_business_partner_source
-        UNIQUE (company_id, source_system, source_type, source_id)
+        UNIQUE (company_id, source_system, source_type, source_id),
+    CONSTRAINT fk_business_partner_source_linked_by
+        FOREIGN KEY (company_id, linked_by)
+        REFERENCES core.app_user(company_id, id) ON DELETE RESTRICT
 );
 
 CREATE INDEX idx_business_partner_source_partner
