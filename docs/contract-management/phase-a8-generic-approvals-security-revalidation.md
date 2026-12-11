@@ -61,3 +61,13 @@ The configuration/side-effect layer does not supply a caller scope contract. The
 - The existing contractor financial test includes claim queue/approval lifecycle and concurrent exactly-once claim posting, but the inspected source does not establish adversarial scope tests for generic approval queue/mutation across all nine entities.
 - No code, tests, migration, workflow or database was modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Approval test inventory follow-up
+
+The current API test directory includes:
+- `tests/api/approvals-list.test.ts` (blob `76c52096b0a7f66b67d6619bb224807705d790bf`): pagination, page clamping and unauthenticated/no-approval-permission rejection; no scope-negative or entity-permission isolation case in the inspected test names.
+- `tests/api/approvals-bulk.test.ts` (blob `1d314adef47aaf25c2cce221e830fa7c3e0c6f4b`): empty payload, multi-record approval counts, already-approved skip and per-record audit; no foreign-company/project ID or per-entity permission-mix test in the inspected test names.
+- `tests/api/contractor-financials.test.ts` includes claim queue/approval lifecycle and concurrent exactly-once claim posting, but does not close the generic nine-entity queue/mutation scope gap.
+
+These test files were inspected, not executed. Add the per-entity permission and row-scope cases listed in Section 5 before treating generic approvals as tenant-safe.
