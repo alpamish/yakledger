@@ -114,3 +114,21 @@ The following are external operational inputs and cannot be completed by reposit
 - No Docker/container dependency was introduced.
 
 **Disposition:** technical backup/restore implementation and historical CI evidence are recorded; production disaster-recovery readiness remains **OPEN / NOT APPROVED**. Keep A8 on HOLD until the operational decisions and representative drills are completed. Phase B remains FROZEN pending explicit owner approval.
+
+
+## 8. Backup route and engine current-source revalidation
+
+Current source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/backup/route.ts` | `a145d80923e58a75eb4c8398a0caf1eeea3ce2af` |
+| `src/lib/backup.ts` | `d590cebd8c4dad8549afb6d931fef68ac92f724a` |
+
+Positive controls confirmed:
+- Backup endpoints are ADMIN-only; restore requires password re-authentication.
+- SQLite backup uses online backup API, private backup directory/file modes, gzip compression, SHA-256 manifest, pre-publish integrity/foreign-key verification, atomic temp-to-final rename and retention rotation.
+- Restore requires a manifest, validates the archive/manifest path stays inside backup directory (including symlink realpath), checks manifest metadata and checksum before live swap, creates a guard backup and verifies restored DB before/after swap.
+- PostgreSQL is explicitly rejected by the Next backup engine; PostgreSQL uses native Rust backup scripts. Do not represent SQLite backups as PostgreSQL backups.
+
+Remaining operational gaps unchanged: offsite encrypted storage and key recovery are not implemented in this engine; RPO/RTO, installation/service recovery, representative production-sized PostgreSQL restore and independent recovery verification remain open. No backup or restore was executed during this source pass.
