@@ -678,3 +678,15 @@ Evidence: A8 frontend consumer/transport reconciliation §29. Source review only
 | P1 | Employee salary projection | Employee list/detail handlers sanitize salary-derived fields unless employees:salary:view is granted; existing test source covers ADMIN, USER and MANAGER cases. | Preserve this control and verify it remains consistent across alternate list routes and exports. |
 
 Evidence: A8 frontend consumer/transport reconciliation §30; tests/api/employee-salary-visibility.test.ts and tests/api/contractors-financial-report.test.ts source. No tests were executed.
+
+
+## 47. Employee/fuel export binding and permission composition
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Employee list PDF binding | employeesApi.getAll maps to GET /api/employees, whose route applies employee row scope and employees:salary:view sanitization. Export uses pageSize 5000; completeness and unique pagination are untested. | Preserve server controls; test large export paging, filters, cross-scope denial and salary omission. |
+| P0 | Fuel PDF permission mismatch | FuelPage shows PDF action for reports:generatePdf, while financial-summary API requires fuelUsage:view and scopes the data. | Explicitly require both or define an equivalent permission policy; test all permission combinations and zero disclosure without fuelUsage:view. |
+| P1 | Employee/fuel Blob lifecycle | Both direct-download handlers revoke object URLs immediately after anchor click. | Browser-test actual file completion before revocation and standardize cleanup behavior. |
+| P0 | Settings read dependency | Employee export obtains companyName through settingsApi.get(); GET /api/settings full-row anonymous exposure is independently recorded in §44. | Resolve the settings route privacy policy separately; do not infer employee/fuel collection scope from settings client behavior. |
+
+Evidence: A8 frontend consumer/transport reconciliation §31. Static source inspection only; no tests or browser workflows were executed.
