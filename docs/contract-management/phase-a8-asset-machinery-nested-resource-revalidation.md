@@ -91,3 +91,10 @@ The inspected machinery tests do not establish cross-company/project target-cont
 - This is a targeted nested-resource review, not a complete audit of every asset/machinery endpoint or associated service/test.
 - No application code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Test inventory reconciliation follow-up
+
+The complete current `tests/api` directory listing was inspected. There is no dedicated `asset-logs.test.ts` or `maintenance.test.ts` file under that directory. `tests/api/visibility-scoping.test.ts` (blob `348779093bfbbf4bc040a265ecf8f6d9a5512a51`) covers timesheet, fuel-usage and employee financial visibility, but its inspected test names do not include asset logs or maintenance. `tests/api/machinery-ops.test.ts` is the principal nested machinery test file and does include a restricted watcher case; `tests/api/machinery-work-hours-summary.test.ts` (blob `550d2a53af96d006a21e5afb8bd288e577fea6d4`) covers report cost arithmetic, not explicit foreign contractor/rate scope.
+
+This narrows the earlier uncertainty: no dedicated asset-log/maintenance API test files are present in the listed `tests/api` directory. It does not prove no tests exist elsewhere in the repository; repository-wide test inventory remains required. Tests were not run.
