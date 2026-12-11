@@ -236,3 +236,14 @@ Confirmed observations:
 This is targeted source evidence; tests were not executed and no application code was changed. Positive controls and exact blob SHAs are recorded in the supporting artifact.
 
 **Disposition:** selected operational report and construction operations paths are reviewed. Additional report/export routes and service-level claim predicates remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 14. Targeted current-source review — inventory master data, stock ledger and valuation (2026-12-11)
+
+A separate evidence artifact records exact files and blob SHAs: [A8 inventory master data, stock ledger and valuation review](./phase-a8-inventory-master-stock-ledger-security-review.md).
+
+The reviewed inventory routes/services do not carry visible caller company/project scope across item and warehouse master data, stock balances/cards, stock transaction reads, adjustments, reconciliation or valuation. The stock service contains important positive financial controls—append-only posted ledger, linked reversals, atomic balance/audit updates, negative-stock prevention, moving-average costing, paired transfers and idempotency—but these are not tenant authorization. The valuation service aggregates inventory balances and supply settlement recoverability globally. An explicit policy is needed for which catalog records may be global and which operational records must be company/project scoped.
+
+The exact source and schema SHAs, relationship invariants and required tests are in the supporting artifact. Tests were not executed; no code or database was changed.
+
+**Disposition:** inventory source evidence is documented. Machinery supplies/settlements, fuel transactions/containers and contractor payment paths remain for later passes. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
