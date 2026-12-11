@@ -1072,3 +1072,22 @@ This pass inspected the employee list/detail GET handlers, the broad contractor 
 - Do not describe employee list/detail salary projection as wholly unprotected; retain the narrower project-cost salary query as a separate P0 issue.
 
 Static source/test inspection only. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 31. Export service binding and permission-composition refinement
+
+A further check traced the employee list export service method to its exact route and confirmed the fuel summary route's independent data permission.
+
+- `employeesApi.getAll` serializes its filters/page/pageSize and requests `GET /api/employees`; it does not call the names-only `/api/employees/list` picker endpoint. This confirms the employee PDF list export uses the employee collection handler that requires `employees:view`, applies employee access scope, and sanitizes salary-derived fields according to `employees:salary:view`. This is positive source evidence, not a claim that the 5,000-row export has been dynamically tested.
+- The employee list export also calls `settingsApi.get()` to obtain companyName. The legacy `GET /api/settings` full-row unauthenticated response remains a distinct P0 privacy blocker already recorded in §28; do not misattribute this risk to the employee collection route.
+- `fuelApi.getFinancialSummary` maps to `GET /api/fuel-transactions/financial-summary`. That route requires `fuelUsage:view`, scopes fuel transactions using the fuel-transaction access scope, and separately scopes machinery aggregation. The FuelPage PDF button checks `reports:generatePdf`; the two permission checks are not equivalent. This is a concrete UI/data permission composition mismatch to resolve at the policy level, not evidence that the endpoint itself is unscoped.
+- The FuelPage PDF handler revokes the Blob URL immediately after `link.click()`. The employee list export follows the same create/click/remove/revoke sequence. Neither sequence proves that the browser has completed reading the Blob before revocation.
+
+### Acceptance refinements
+
+- Exercise employee list PDF with reports:generatePdf + employees:view, with and without employees:salary:view, and verify the server response and PDF field set. Test all filters and the 5,000-row paging cap for complete, unique, scoped output.
+- Exercise fuel PDF with reports:generatePdf only, fuelUsage:view only, both and neither. Define the intended product permission composition and ensure no data is disclosed without fuelUsage:view.
+- Treat settings data access as its own route-level blocker; do not use the presence of settingsApi.get() in an export as proof that employee/fuel endpoints are unscoped.
+- Browser-test both direct-download flows for completed file bytes before object URL revocation.
+
+Static source inspection only. No tests, builds or browser workflows were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
