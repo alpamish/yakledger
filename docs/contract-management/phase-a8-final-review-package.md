@@ -293,3 +293,16 @@ The source review update was committed as `de3c5db69a8fad58674ff61e48f59ef6ee0cb
 ### Updated security evidence status
 
 A8-09 now has targeted current-source evidence for selected employee, machinery and upload paths, including both negative findings and positive parent-binding controls. The exhaustive route matrix, additional domain source passes, adversarial runtime tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 15. Attendance, payroll, loans and wallet source review
+
+A further targeted Phase A artifact is now recorded: [A8 attendance, payroll, loans and wallet security review](./phase-a8-attendance-payroll-loans-wallet-security-review.md).
+
+The current-source pass records both positive controls and residual concerns across attendance creation/bulk writes, payroll list/approval/payment/adjustment/reconciliation, employee loans and cash advances, and company wallets. Notable findings include unscoped employee IDs in attendance and financial create paths; payroll service methods that load records by ID without a caller-scope contract; payment, audit, allocation and reconciliation routes without consistent per-record scope; and wallet assignment arrays requiring same-company validation. Existing scoped list/read/update paths and the two-wallet transfer access check are also recorded for preservation.
+
+**Evidence boundary:** exact handlers and selected service files were fetched and inspected, with blob SHAs in the supporting artifact. This is not an exhaustive loan repayment/transfer, report or test audit. Tests were not executed. No application code, tests, migration, workflow or database was changed. The artifact is documentation-only and provides no CI result.
+
+### Updated security evidence status
+
+The current-source review now covers selected upload/nested-resource, attendance, payroll, loan, cash-advance and wallet paths. Remaining Phase A evidence includes loan repayment/transfer routes, generic approval endpoints, aggregate/report/export reads, other employee financial routes and exact associated test coverage. Runtime adversarial tests, legacy remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
