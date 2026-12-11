@@ -135,7 +135,7 @@ Until the owner sends a new, explicit approval of A8:
 - Phase B remains frozen.
 - Do not apply migration 0038 or any later migration for this workstream.
 - Do not add or modify Phase B schema, API, tests, UI or import logic.
-- Do not merge PR #1, deploy, import production data, modify `custom.db`, or switch legacy frontend consumers to Rust.
+- Do not deploy, import production data, modify `custom.db`, or switch legacy frontend consumers to Rust. PR #1 is a separate Phase 1C pull request and is not part of this A8 approval boundary; see the CI/provenance addendum.
 - Continue only with Phase A review corrections and documentation that do not implement Phase B.
 
 **This document is an approval package, not an approval.**
