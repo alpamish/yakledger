@@ -1150,3 +1150,8 @@ The scan also confirms the remaining negative-test gaps: entity-permission isola
 This is a test-source inspection only. No tests were executed. The crosswalk update is documentation-only, committed as `6a9c03bf58f2d39f686f751c390a8f37af253994`.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 102. Employee directory, profile and HR action revalidation
+
+A new [A8 employee directory/profile security review](./phase-a8-employee-directory-profile-security-review.md) records employee root/profile, assignments, payroll, reimbursements, salary history, alerts, dashboard, list and upload routes. Positive controls: main employee list/profile and financial summaries use employee scope; salary history create and reimbursement financial writes have transactionally grouped ledger/audit operations. Critical residuals: /employees/list bypasses employee scope for both lite/full payloads and exposes broad PII via content:employees; bulk actions mutate arbitrary employee IDs; salary create/update bypasses employees:salary:manage; employee payroll subroute is not bound to URL employee ID or scope; reimbursement POST lacks employee scope and wallet access; salary-history/assignment POST lack scoped parent lookup; dashboard returns payroll salary aggregates to employees:view; employee ID upload remains public and unscoped. Tests were inspected by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
