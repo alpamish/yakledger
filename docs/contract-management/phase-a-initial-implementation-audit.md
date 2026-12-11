@@ -4049,3 +4049,34 @@ A4 closes only when:
 - no client is declared migrated based solely on a base URL or route prefix.
 
 A4 is **in progress**. The wallet contract mismatch is a known blocker, not an approved migration.
+
+
+## 110. A4 existing BFF client test coverage
+
+The service-client tests were checked to distinguish canonical Rust BFF coverage from legacy service coverage.
+
+| Test file | Client/workflow tested | Coverage result |
+|---|---|---|
+| `tests/services/projects-api.test.ts` | Rust `projectsApi` | Covers list filters, create DTO, nullable PATCH fields, validation errors and project-member routes. |
+| `tests/services/cost-centers-api.test.ts` | Rust `costCentersApi` | Covers list/create, optimistic version on update/archive, stale-version and archive-blocker errors. |
+| `tests/services/project-expenses-api.test.ts` | Rust `projectExpensesApi` | Covers integer minor-unit payload, STOP rejection and encoded project budget-variance path. |
+| `tests/api/project-expense-panel.test.ts` | Project expense UI | Covers default cost-center submission, WARN display, variance refresh and STOP rejection without false success. |
+| `tests/components/projects-page.test.tsx` | Projects page | Covers permission-gated cost-center catalogue loading. |
+| `tests/api/wallet-transactions.test.ts` | Legacy Next.js `/api/wallets/transactions` | Does not test the BFF/Rust wallet client. |
+| `tests/services/company-wallet.test.ts` | Legacy Prisma `companyWalletService` | Tests initial balance, ledger-derived balance and transfers in the legacy service, not Rust wallet BFF. |
+| `tests/services/wallet.service.test.ts` | Legacy employee wallet service | Tests employee advance/return/transfer/deduction, not Rust wallet BFF. |
+
+This confirms the migration test pattern for projects, cost centers and project expenses is sound and should be reused. It also confirms the wallet mismatch in Section 104 is not currently caught by the wallet test suites.
+
+### 110.1 A4 required wallet contract test cases
+
+A new BFF client suite should cover:
+- wallet list response mapping to the fields consumed by `WalletsPage`;
+- create mapping of account medium, ownership type, opening balance and employee/user access grants;
+- update membership replacement/add/remove and version conflict behavior;
+- funding request path/body consistency and idempotent replay;
+- all-wallet transaction pagination/filtering and per-wallet authorization;
+- adjustment and transfer amount conversion, cross-wallet restrictions and replay;
+- deactivation/closed-state behavior and no access after membership revocation.
+
+**A4 remains in progress.** Project, cost-center and project-expense BFF clients have meaningful contract tests; wallet is the outstanding migrated-client parity defect.
