@@ -608,3 +608,61 @@ The employee and contractor identity-document tabs perform direct browser `fetch
 6. Project-cost PDF must be reconciled to each scoped source query and test cross-project isolation across all contributing domains.
 
 No runtime or test code changed; no tests were executed. The public upload route finding is a source-confirmed unauthenticated file-serving behavior; whether that is an exploitable confidentiality defect depends on which classes of documents are stored there, but the inspected UI explicitly stores identity documents in this upload tree.
+
+
+## 19. Shared `src/services/api.ts`: complete exported-method transport and route map
+
+This pass enumerated the exported API groups in `src/services/api.ts` and followed their exact endpoint construction into the legacy route tree or BFF proxy. The wrapper is a mixed transport facade, not a unified Rust client.
+
+### Transport/session layer
+
+- `request<T>` attaches a localStorage legacy JWT as Bearer when present, uses JSON content type by default, retries a 401 through `/api/bff/auth/refresh` when a legacy token or canonical cookie session is present, then clears the legacy token and may redirect to `/` after a failed refresh.
+- The refresh flow coordinates tabs with Web Locks when available, rotates the canonical Rust HttpOnly session and refreshes the short-lived legacy JWT. The wrapper tracks an in-tab generation to avoid a stale 401 rotating a newer session.
+- `mutate` calls `request` and invalidates in-memory GET cache keys whose endpoint includes a supplied module prefix. GET TTL is 15 seconds for dashboard/summary/stats, 30 seconds for list/types/stock, otherwise 10 seconds; cache key is method + exact endpoint.
+- `expensesApi.uploadAttachment` is a separate FormData upload path with explicit Bearer token, refresh retry and expense cache invalidation. It does not use `request`/generic JSON handling.
+- The BFF catch-all at `/api/bff/[...path]` sends paths registered in `RUST_ROUTE_PREFIXES` to the Rust API using the HttpOnly cookie; non-Rust paths beneath `/api/bff/*` go to the legacy upstream using Bearer auth. It filters hop-by-hop headers and forwards refresh credentials only for Rust refresh/logout. This catch-all does not intercept arbitrary direct `/api/<legacy-route>` requests.
+
+### Exported method inventory
+
+| API group / methods | Exact endpoint and verb | Transport and response contract |
+|---|---|---|
+| `usersApi.getAll/create` | GET/POST `/api/bff/admin/users` | Rust BFF; GET returns company-scoped user list; POST sends email, full_name, password, role_code and optional project_ids/project_role. |
+| `usersApi.update` | PATCH `/api/bff/admin/users/:userId` | Rust BFF route plus compatibility synchronization to the legacy user record; sends full_name/role_code/status. Verify consistency/compensation on partial failure. |
+| `usersApi.getLegacyCandidates/linkLegacyIdentity` | GET/POST `/api/bff/admin/identity-mappings` | Rust super-admin only; maps legacy identity to canonical Rust identity and migrates permission overrides. |
+| `usersApi.getPermissions/setPermission/clearPermission` | GET/PUT/DELETE either `/api/users/:legacyUserId/permissions` or `/api/bff/admin/users/:userId/permissions` | Conditional dual path. Legacy-ID route requires `users:managePermissions`, a canonical Rust session and proxies the permission override to Rust while mirroring Prisma state with compensation on failure. Canonical route proxies directly to Rust and validates UUID, request origin and DTO. Payload casing differs by path: `permissionName` vs `permission_code`. |
+| `costCentersApi.list/create/update/archive` | GET/POST `/api/bff/cost-centers`; PUT `/api/bff/cost-centers/:id`; POST `/api/bff/cost-centers/:id/archive` | Rust BFF. Update/archive use optimistic `expected_version`; archive body carries expected_version. |
+| `projectsApi.list/create/update/listMembers/upsertMember/removeMember` | GET/POST `/api/bff/projects`; PATCH `/api/bff/projects/:id`; GET/PUT `/api/bff/projects/:id/members`; DELETE `/api/bff/projects/:id/members/:userId` | Rust BFF. List query supports status/search; create/update uses snake_case project DTO and minor-unit contract value; member writes carry user_id and role. |
+| `projectExpensesApi.listAccounts/listCostCenters/create/budgetVariance` | GET `/api/bff/accounts`, GET `/api/bff/cost-centers`, POST `/api/bff/expenses`, GET `/api/bff/projects/:id/budget-variance` | Rust BFF. Expense request uses expense_date/account_id/amount_minor/currency/project_id/cost_center_id/description; response is Rust project-expense DTO including optional budget warnings. |
+| `authApi.register/login/me/refresh/logout` | POST `/api/auth/register`, POST `/api/auth/login`, GET `/api/auth/me`, POST `/api/bff/auth/refresh`, POST `/api/bff/auth/logout` | Mixed compatibility facade. Register route deliberately returns 410 Gone; login/me proxy Rust and shape compatibility data; refresh/logout use static BFF handlers and cookie session. The register method remains present in client code but cannot successfully register. |
+| `expensesApi.getAll/getById/create/update/delete/bulkDelete/bulkCreate/getDashboard/uploadAttachment` | GET/POST `/api/expenses`; GET/PUT/DELETE `/api/expenses/:id`; POST `/api/expenses/bulk-delete`, `/api/expenses/bulk`, `/api/expenses/upload`; GET `/api/expenses/dashboard` | Direct legacy handlers, not Rust BFF. GET filters serialize repeated category/paymentMethod values, dates, amount bounds, payer/payee IDs, tags, pagination and sort. Create/update/delete can affect linked finance records; bulk delete reverses linked transactions; bulk create validates referenced employee/contractor scopes. Upload is FormData and public upload path behavior is covered in §15. |
+| `employeesApi.list` | GET `/api/employees/list?status&lite` | Direct legacy employee list handler; response `ApiResponse<EmployeeListItem[]>`. |
+| `cashAdvanceApi.createTransaction/getTransactions/deleteTransaction/updateTransaction` | POST/GET `/api/cash-transactions`; DELETE/PATCH `/api/cash-transactions/:id` | Direct legacy cash transaction routes; permission and scope described in §18. |
+| `cashAdvanceApi.createTransfer/getTransfers` | POST/GET `/api/employee-wallet/transfer` | Direct legacy employee wallet transfer. Create validates transfer DTO and invokes wallet transfer service; verify source/destination employee scope, balance and paired ledger entries atomically. |
+| `cashAdvanceApi.transferToWallet` | POST `/api/employee-wallet/transfer-to-wallet` | Direct legacy handler requires both cashAdvance:create and wallets:manage; sends employeeId, walletId, amount, note and force. Verify employee/wallet company/project scope, force authorization, and balanced ledger effects. |
+| `cashAdvanceApi.getEmployeeWallets/getEmployeeWallet/getEmployeeLedger` | GET `/api/employee-wallet`; GET `/api/employee-wallet?employeeId&dateFrom&dateTo&page&pageSize`; GET `/api/employee-wallet/ledger/:employeeId` | Direct legacy routes; employee ID is checked against employee access scope before wallet/ledger read. |
+| `attendanceApi.getAll/create/getDay/update/delete/getSummary/bulkCreate` | GET/POST `/api/attendance`; GET `/api/attendance/day`, `/summary`; PUT/DELETE `/api/attendance/:id`; POST `/api/attendance/bulk` | Direct legacy attendance handlers; query DTOs include employee/search/date/status/page/pageSize; bulk sends `{records}`. Preserve attendance rules and payroll recomputation; see §18. |
+| `approvalsApi.getAll/approve/approveMany/reject` | GET `/api/approvals`; POST `/api/approvals/:entity/:id`; POST `/api/approvals/bulk` | Direct legacy approval routes. Single action body action/note; bulk body items[{entity,id}]. Per-entity permission and transactional state transitions; see §18. |
+| `accessApi.getGrants/grant/revoke` | GET/POST `/api/access?entity&entityId` / `/api/access`; DELETE `/api/access/:id` | Direct legacy record-access routes. Read requires expenses:view; grant/revoke require expenses:edit; entity names are validated against supported models and grant target/record authorization must be checked. |
+
+### Cross-cutting gaps from this method inventory
+
+1. `authApi.register` still advertises an operation whose handler is explicitly retired (410). The UI must not present it as an available self-registration path.
+2. `usersApi` conditionally switches between a legacy compatibility endpoint and canonical Rust endpoint based on whether a legacyUserId is supplied. The DTO field naming, response envelope, permission authority and cache invalidation differ.
+3. The `request` cache key includes the full endpoint string but does not include user/session identity. Session changes do not visibly clear all cached GET data. Verify logout/login account switching cannot expose stale prior-user responses; this is a high-priority browser acceptance case.
+4. `mutate` invalidates only keys containing its caller-supplied module prefix. Confirm every mutation invalidates all dependent dashboards, summaries, wallet balances, payroll and reports; under-invalidation can leave stale finance data.
+5. Several mutation methods interpolate IDs directly rather than consistently applying `encodeURIComponent` (for example expense, cash transaction, attendance and access IDs). Verify IDs are canonical UUIDs or encode them consistently.
+6. The BFF client types use Rust snake_case and minor-unit monetary DTOs, while legacy clients use camelCase and major-unit numeric amounts. Adapters must explicitly convert and test rounding/sign conventions; no silent shape normalization is evidenced here.
+7. Record-access grant/revoke is still legacy transport even though canonical project membership and permission overrides are Rust BFF. Do not assume the Rust membership model replaces record-level legacy grants without an explicit preserve/replace decision.
+8. Direct `/api/expenses/*`, `/api/attendance/*`, `/api/employee-wallet/*` and `/api/access/*` requests are not redirected by the BFF prefix registry. A Rust prefix registration elsewhere does not prove these UI methods have migrated.
+
+### Route and source anchors
+
+- Generic client: `src/services/api.ts` SHA `40448bc3c5750a870e1bc0a53bba7f7553eafce5`.
+- BFF catch-all: `src/app/api/bff/[...path]/route.ts` SHA `42a1e693687ccca83f2d8b175a2cc4a5987732bd`; registry `src/lib/bff-routing.ts` SHA `4d6b825b580004005e95b28f88ec9f64a7a2a010`.
+- Auth route anchors: login `410c51e79190ec0e43462db7c03f026e16074f94`, register `640a8318a26839b85246f5223e7fda56de978837`, me `0e25db4b02d5e1ee2f435001dd009a8e50a9495a`, refresh `468e9603cf0f0b254fe11dda16e7737912fa5126`, logout `c32c94874768cbb3c5c469b58ddd9d66c1dfdf8c`.
+- Permission compatibility route `src/app/api/users/[userId]/permissions/route.ts` SHA `f900ce0802a97bc10f2140ee71fe0e815ca9ed10`; canonical user permissions BFF `aa85676207aacf805ffd974ca3a1f5b86b5e1946`; identity mapping BFF `9af6462c0fc9fe2b19e864ac6d5de8fc37bb17aa`.
+- Employee wallet routes: `d91ddcc9981c1048c9d3a3d743b98cbb1fc99dff`, `c0a2c66598092b049c993567d2f9e1a44d33db85`, `bc8ed8418b8341a1d63ff373b8106b060c70cf6`, `0ecc933b0d0203836d15ac93989ecd9ff9b83dd8`.
+- Wallet management routes: `dbd5e601a4cfad2e3ad690a5ac681a75dcd3e674`, `11d114900c9fda2dcd1505bb594ebac800270c22`, `43a71240705a79021bc8c689b8ea7516fa8d2719`, `885a9e417fced262c66dc0bbb97db55c201139fd`, `80a774a101da9fd483ce43e387da63fcda67ceec`, `ca313ea38a5313bed61d3d496221fc1606a9d46f`.
+- Record access routes: `926b70c2b766fdb5770cedcdc1f7188af3a04606`, `3d6122aeb4bc0c8bcc696abac0b4a4f202a35c88`.
+
+This is a method inventory and source crosswalk, not a complete DTO proof. Rust handler schemas, all failure envelopes, tenant/project scope and exact browser consumers still need to be reconciled before any API is declared parity-complete. No code or test files changed and no tests were executed.
