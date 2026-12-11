@@ -277,3 +277,15 @@ Evidence: [A8 company-wallet assignment scope review](./phase-a8-company-wallet-
 | P0 | Employee-to-company wallet bridge | No employee scope or wallet hasUserAccess/active check; service loads both IDs directly; force flag can overdraw; audit after commit. | Scope employee, validate wallet access and active state, restrict force permission, atomically audit. |
 
 Evidence: [A8 employee-wallet transfer scope review](./phase-a8-employee-wallet-transfer-scope-review.md). Existing tests cover normal and force transfers but not foreign employee/wallet access.
+
+
+## 27. Fuel-transaction route-tree findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Fuel transaction create/update | Create accepts asset/container/destination/contractor/machinery IDs without caller scope; update accepts replacement IDs without scope or relationship validation. | Scope-check all references and enforce same-company/project relationship in transaction. |
+| P0 | Fuel stock single-container lookup | `/fuel-transactions/stock?containerId` loads asset by ID only. | Apply asset scope before returning container metadata or stock. |
+| P1 | Fuel settlement synchronization | Update commits transaction/FuelUsage, then synchronizes settlement after commit; failure can leave inconsistent state. | Atomically coordinate source, usage and settlement or durable retry/outbox state. |
+| P1 | Fuel create audit/wallet | Create audit is after commit; optional purchase walletId needs wallet access validation. | Atomic audit and explicit wallet authorization/active-state check. |
+
+Evidence: [A8 fuel, supplies, settlements and contractor payment review](./phase-a8-fuel-supplies-settlements-security-review.md), Section 10. Existing tests cover stock and billing invariants, not foreign references or settlement-sync failure.
