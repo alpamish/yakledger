@@ -157,3 +157,59 @@ These store-level dependencies show that page-level imports alone understate the
 The project-cost reports tab confirms at least one additional raw legacy fetch outside the service modules. PDF generation is spread across feature-specific documents and preview/download components; the actual data source, permission check and export scope must be traced per PDF rather than assuming the PDF component itself is the authorization boundary.
 
 The combined targeted spot-check now covers 41 selected UI/hook/report/PDF-adjacent files plus the service clients and selected pages listed above. It is not a full 172-file import/use graph and does not exhaustively inspect all dialogs, PDF document components, upload/download handlers or dynamic fetch construction. No tests were executed.
+
+
+## 13. Additional nested workflow consumer evidence (continued Phase A scan)
+
+The follow-on inspection expanded the selected nested consumer set beyond the earlier 41-file sample. It remains a targeted source inspection, not an exhaustive import graph or runtime verification.
+
+### Asset and attendance workflows
+
+| Consumer | Evidence observed | Blob SHA |
+|---|---|---|
+| `src/components/asset-logs/asset-logs-page.tsx` | Reads and mutates through `useAssetStore`; also imports legacy `assetsApi`, settings metadata, and client-generated PDF export. | `85167a695634bd70a42c611d62195711c86707c5` |
+| `src/components/assets/asset-form-page.tsx`, `asset-table.tsx`, `assets-list-page.tsx`, `assets-page.tsx` | Form/list/table/page composition is store-mediated; list exports PDF client-side. | `8b643badc7c04ae7c9f0cc6324fbf93f704620de`; `581873e1bc7f61c007b641e99b7f7356322e1f28`; `3278de2526acedd81ba2cc027ef22e2ce075f39e`; `e02f6b59a76baee1324e396294f698f45ea5be4a` |
+| `src/components/attendance/attendance-day-editor.tsx`, `attendance-roster.tsx` | Direct `attendanceApi` from legacy `services/api`; these nested editor/roster paths add to the previously inspected attendance panel/records/dialog consumers. | `ddb6e8d4a4c87319669b96eef5addc94c3916bee`; `ea0547180be68c0c3696dd1d96e7d85baba77a36` |
+| `src/components/attendance/attendance-calendar.tsx`, `attendance-status-control.tsx` | Presentational/date/status controls; no service client import observed in these files. | `6ece3ccede3ddfe64cdb4cf671ffd5aa462c48dd`; `68500ea6620853d7b3cad9ed4973968e8d52d2db` |
+
+### Cash advance and employee wallet workflows
+
+| Consumer | Evidence observed | Blob SHA |
+|---|---|---|
+| `advance-form.tsx` | Mixed legacy cash-advance/employee API and BFF wallet API. | `ec30c942c6a168bb5fcdbad793b58ec2e2f5b174` |
+| `advance-edit-dialog.tsx` | Mixed legacy cash-advance and BFF wallet clients. | `fa2ebf96a4144bccb00954187aa7d363631b570e` |
+| `employee-wallet-detail.tsx`, `ledger-view.tsx`, `wallet-cards.tsx`, `transactions-list.tsx` | Direct legacy cash-advance reads remain in wallet detail, ledger, cards and transaction views. | `0c841bf6afefa6d2f9beeb168ced8122c069ac3e`; `05f321bd8af97bf8c4e4c048f0c4917270485023`; `bf2c91fb6ae65562543e232cf7aa34df28b192b5`; `7b01ced15e1e4b13ee32deb8ee475d344895d71f` |
+| `return-form.tsx`, `transfer-form.tsx` | Direct legacy cash-advance and employee API mutations. | `8d3c035d1b7ba4a81e5ad1135548b309ff2c0a59`; `55e9964e694a6e7533d61c0bc77945894d293866` |
+| `transfer-to-wallet-dialog.tsx` | Explicitly mixes legacy cash-advance and BFF wallet clients. | `6d3506161ab8851ca1f5735553effa51b87fb0f4` |
+| `cash-advance-page.tsx` | Composes the above nested workflow surfaces; it does not itself establish a transport migration. | `6abb879baa36f5f57e5bc20f89d20a4b54db86cd` |
+
+### Contractor, claims, compliance and document workflows
+
+| Consumer | Evidence observed | Blob SHA |
+|---|---|---|
+| `contractor-claims-tab.tsx` | Combines contractor-financials, contract, timesheet and inventory/machinery-supplies clients; a single user workflow crosses multiple legacy API modules. | `5620ab2306afaf669fc33689bb6ce979b9758799` |
+| `contractor-advances-tab.tsx`, `contractor-ledger-tab.tsx`, `contractor-payments-tab.tsx` | Contractor financial mutations/reads use the legacy contractor-financials client; payments additionally use legacy compliance client. | `bcf11cbcec9b4a45ffddd9505f9f2f6de8504f68`; `771a04bee08ee1482f1827ecda976242dcc864e7`; `55b9f7c58d690d4561612c09a9e193af44c4e669` |
+| `contractor-compliance-tab.tsx`, `contractor-profile-view.tsx` | Legacy contractor-compliance client and nested tabs are composed into the profile workflow. | `371ceb832e320ee1dfa161239b74a520a067c04b`; `62019d364624b9e59ddcba18e8ae0b221c5ed09a` |
+| `contractor-id-documents-tab.tsx` | Direct raw `fetch('/api/contractors/upload')` for ID image upload, plus browser download links; bypasses a shared service-client abstraction. | `9a58d4b66f5b66feb056b81683bfc1a42ff49577` |
+| `contractor-supplies-tab.tsx` | Legacy inventory API client for supplies/settlement operations. | `a17ab5df2785c851e606346af5faf56aba934319` |
+| `contractor-financial-tab.tsx`, `contractor-profile.tsx` | Client-side PDF generation is embedded in financial/profile workflows and consumes store-loaded contractor/timesheet/fuel data. | `79e7198dc63fc6ca12ece746e3c8644b50626fd0`; `c2f1c4949638bb68bd769102fa761d2d10350c14` |
+| `contractor-dashboard.tsx`, `contractor-form.tsx`, `contractor-ops-tabs.tsx` | Read/write operations are mediated by the legacy-backed contractor store; profile and operations tabs share that store. | `27430ae6f6c3ca9a0106905f5207d593df18d15e`; `4af5c4a7215f35b2dddfbaabd34b9b4b3074200e`; `1c5e60dbe8795f86687a70231e9384076bad2e55` |
+
+### Machinery operations workflows
+
+| Consumer | Evidence observed | Blob SHA |
+|---|---|---|
+| `assignments-tab.tsx` | Uses legacy machinery-ops, contractor and contract clients. | `79833ab1fd1fe2fbba9e0d020e982b53105a2c18` |
+| `daily-logs-tab.tsx`, `downtime-tab.tsx`, `fuel-variance-tab.tsx` | Machinery operations are served by the legacy machinery-ops API client. | `43d115ba19a7c24e7d289f363ced6e5677511d73`; `6f70dd7c0394340523eccafd95cc9a3b73754a2a`; `94effa42206c1a379edf38b4ebb208f9d776870f` |
+| `machinery-detail-modal.tsx` | Composes assignments, daily logs, downtime, fuel variance and timesheets nested panels. | `70c8dbddcdb29093ccb7a8d0ee5f3bae91463262` |
+| `machinery-financial-report-dialog.tsx` | Imports legacy machinery/settings clients and generates a client-side PDF report. | `f84d486424335586ec433d9107beb7cd1688337c` |
+| `machinery-form.tsx` | Uses legacy machinery/contractor APIs and store; uploads driver-ID images through the machinery API. | `214a6f4745bdd9d9f066551905b381b965ab7851` |
+| `machinery-summary.tsx` | Reads summary data through the legacy machinery client. | `c7aa44b3a27f407e1ec4b60a788ee5645a445a06` |
+
+### Reconciliation implications
+
+1. Cash advance is not a wallet-only BFF feature: the page composes legacy cash-advance reads and mutations with Rust wallet calls. Any eventual cutover must preserve transaction ordering, idempotency, balance/ledger consistency, approval semantics and failure recovery across both sides.
+2. Contractor claims can span contracts, timesheets, supplies/inventory and contractor financials. Compatibility must be tested as a workflow, not as isolated route prefixes.
+3. Contractor and machinery ID uploads include direct raw requests or service-specific upload methods. They require explicit authentication, ownership/project scope, MIME/size validation, storage authorization and safe download checks.
+4. PDF exports are often generated client-side from data loaded elsewhere. Export authorization and row scoping must be established at the data retrieval boundary and verified in browser tests; hiding a download control is not sufficient.
+5. The additional inspection identifies concrete consumers and dependencies, but it still does not exhaust all 172 non-UI/PDF candidates or all PDF document modules. The full graph, dynamic fetch construction, all upload/download endpoints and DTO-level parity remain open evidence tasks. No code changed and no tests were executed.
