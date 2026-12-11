@@ -411,3 +411,14 @@ A further Phase A artifact is recorded: [A8 reporting and dashboard scope reconc
 Positive controls: the seven contractor portfolio reports pass contractor scope into their shared service; contractor financial report, contractor dashboard, machinery summary and expense dashboard apply the appropriate row/aggregate scopes. Their existing restricted-WATCHER and report reconciliation tests are recorded for preservation.
 
 Residual findings: project-cost summary still reads all employees without visible employee scope for salary details/accrual; contractor dashboard and machinery contractor-summary use unscoped contractor enrichment lookups after deriving IDs from scoped datasets; machinery-supply consumption remains unscoped at service level. The supporting artifact includes exact source/test blob SHAs and test coverage. Tests were not executed; export/CSV/PDF routes remain outside this targeted pass. No runtime code, tests, migrations, workflows or databases were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 26. Asset/machinery nested-resource revalidation
+
+A separate targeted artifact is recorded: [A8 asset and machinery nested-resource revalidation](./phase-a8-asset-machinery-nested-resource-revalidation.md).
+
+Positive controls include scoped machinery parent lookups, child-to-parent binding in assignment/daily-log/downtime routes, scoped machinery rates, scoped asset-log reads/updates/deletes, scoped maintenance reads and asset-parent validation on maintenance create, and scoped asset/machinery dashboards. Existing machinery-ops tests cover assignment/log/downtime lifecycle and a restricted watcher.
+
+Residual gaps: assignment and daily-log create/edit accept contractor/contract references resolved by ID without visible caller scope or complete same-company/project binding; child services re-read by ID after route checks; asset-log create does not visibly scope-check asset/operator references; maintenance record/status/audit writes are separate; work-hours report enrichment has unscoped contractor/rate lookups. The supporting artifact records exact source/test blob SHAs and required tests.
+
+**Evidence boundary:** source/test files were inspected, not executed. The complete asset-log/maintenance test inventory remains open. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
