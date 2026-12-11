@@ -1443,3 +1443,16 @@ The 44 TypeScript/TSX files under src/components/pdf/ were all fetched and scann
 The download and preview components in that directory separately manage browser state and Blob URLs, as recorded in §25. The machinery timesheet form references a supplied company-logo image prop but does not fetch the logo in the inspected source. A comment in the machinery financial renderer describes its expected API response shape; it is not an API call.
 
 This closes the bounded renderer-directory transport scan only. It does not close the active caller/import graph, upstream query scoping, or row/field parity between on-screen reports and exports. No tests, builds or browser checks were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 129. Report preview loader and settings importer continuation
+
+Frontend evidence §27 adds source review of report preview loaders and the legacy settings import workflow.
+
+- Contractor finance and operations report tabs actively compose multiple report-service datasets; each source endpoint requires independent contractor/project/company scope and consistent filters/permissions.
+- Employee PDF preview loads employee wallet data in addition to report data. Permission to view the employee profile must not implicitly grant access to wallet/payroll financial fields.
+- Several report preview modals use effect/ref-based Blob URL cleanup, while the shared downloadPdfBlob helper revokes immediately after anchor click. Browser download, print, stale generation and unmount behavior remain unverified.
+- The settings importer has a separate read-only preview and explicit apply action. The client re-reads the legacy source and compares it with the preview snapshot before applying, which is positive stale-source protection. It still needs server-enforced actor/company scope, atomic version checks, replay-safe idempotency, concurrent apply handling and durable audit proof.
+- Sanitized legacy AppSettings rehearsal remains outstanding.
+
+No tests or browser workflows were executed. No runtime code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
