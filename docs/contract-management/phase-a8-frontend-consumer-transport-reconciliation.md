@@ -1364,3 +1364,22 @@ The following Git blob SHAs identify the exact frontend callers, loaders and rou
 | `src/app/api/contractors/financial-report/route.ts` | `2ac3614f2f329e91acf9827165b8934ddc00b2db` |
 
 These fingerprints support the targeted findings in §§33–40. They do not prove that every frontend consumer in the repository has been exhaustively enumerated; the component/import graph is targeted and the remaining Phase A completeness audit must reconcile all remaining non-PDF consumers and every dynamic import edge.
+
+
+## 42. Machinery operational tab and picker loader reconciliation (2026-12-11)
+
+The machinery detail tabs and table filter-option loaders were traced beyond the report-only callers.
+
+- Main machinery table: `useMachineryStore.fetchMachinery` → `machineryApi.getAll` → `GET /api/machinery`. The route accepts either `machinery:view` or `content:machinery`, applies machinery access scope, and caps pageSize at 1000. The store defaults to 20 rows and the table uses server pagination. This is not the unpaginated `/api/machinery/list` picker route.
+- Machinery type filter: `machineryApi.getTypes` → `GET /api/machinery/types`; requires `machinery:view` and derives distinct types from scoped machinery rows.
+- Machinery dropdown/list: `machineryApi.getList(status)` → `GET /api/machinery/list`; accepts either `machinery:view` or `content:machinery`, applies machinery scope, but returns the full matching list without pagination. It is used by report and machinery-supplies callers; this is an unbounded dropdown/list payload, separate from the paginated main table.
+- Assignments tab: `machineryOpsApi.listAssignments(id)` → `GET /api/machinery/:id/assignments`; requires `machinery:view`, first verifies the parent machine through machinery scope, then returns all assignments without pagination. The tab loads this full history.
+- Daily logs tab: `listDailyLogs(id, {page,pageSize:50})` → `GET /api/machinery/:id/daily-logs`; requires `machinery:view`, verifies parent machinery scope, and caps pageSize at 200. The tab uses page 50.
+- Downtime tab: `listDowntime(id,{pageSize:100})` → `GET /api/machinery/:id/downtime`; requires `machinery:view`, verifies parent machinery scope, and caps pageSize at 200.
+- Fuel variance tab: `machineryOpsApi.fuelVariance` → `GET /api/machinery/fuel-variance`; requires `machinery:view` and applies machinery access scope.
+- Timesheets tab: `timesheetsApi.getAll` → `GET /api/timesheets`; requires `timesheets:view`, applies timesheet list scope, and caps pageSize at 100. The tab uses its fixed page size. This route's 100-row cap is already cross-referenced in §§37 and 40 for PDF consumers.
+- Existing `tests/api/machinery-ops.test.ts` covers assignment history, daily logs, downtime and fuel variance including watcher scope. It does not establish assignment-history volume limits or large daily-log/downtime pagination. Machinery list/picker scope and pagination are not proven by the operations tests. No tests were executed.
+
+Acceptance: add pagination or a deliberate cap to the assignment-history and machinery-list dropdown endpoints; test 201+ daily logs/downtime rows and cross-project parent IDs; add direct route tests for machinery list/types and content:machinery access. Keep machinery:view, content:machinery and timesheets:view as distinct route policies.
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
