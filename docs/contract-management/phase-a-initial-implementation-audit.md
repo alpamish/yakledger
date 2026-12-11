@@ -4718,3 +4718,21 @@ The following defaults are adopted for design, with finance/security review requ
 <badge color="success">Approved</badge> **A8 — Final architecture review complete. Phase B is approved with the gates in Sections 127.3–127.5.**
 
 This approval authorizes the Phase B foundation work only. It does not authorize production migration, PR #1 merge, broad legacy client cutover or financial posting before the relevant acceptance gates pass.
+
+
+## 114. Wallet funding/reimbursement route contract correction and CI verification
+
+The Rust wallet route contract was corrected on this branch in commit `fc089ac9742a8f782d35fe12a59a4a576f8cef07`.
+
+- `FundWallet.wallet_id` and `ReimburseWallet.wallet_id` are now optional for compatibility; clients no longer need to duplicate the wallet ID already present in the URL.
+- Both handlers extract `Path(path_wallet_id)` and use that route ID as the authoritative wallet identifier.
+- A shared resolver rejects a body `wallet_id` that conflicts with the route ID, preventing a body/path mismatch from redirecting the operation to another wallet.
+- Added unit tests for body omission, matching IDs and mismatched IDs.
+
+**Verification — both workflows passed on the wallet fix commit:**
+- Rust validation run **48720552161 — PASS**: workspace metadata, `cargo check --workspace --locked`, isolated PostgreSQL creation, SQLx migrations, `cargo test --workspace --locked`, and PostgreSQL backup/restore drill all passed.
+- Browser acceptance run **48720552128 — PASS**: disposable PostgreSQL and SQLx migrations, isolated Argon2 fixtures and tenant-boundary checks, Rust API/Next.js startup and health checks, Playwright typecheck/Chromium, and real browser acceptance tests all passed.
+- Rust run: https://github.com/alpamish/yakledger/actions/runs/48720552161
+- Browser run: https://github.com/alpamish/yakledger/actions/runs/48720552128
+
+This closes the narrow wallet funding/reimbursement path/body mismatch. It does **not** close wallet migration as a whole: create/update, transaction-list mapping, funding account semantics, access grants, adjustment/transfer behavior and complete UI DTO parity remain to be reconciled and covered by BFF contract tests.
