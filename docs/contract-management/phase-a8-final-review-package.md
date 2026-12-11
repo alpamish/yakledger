@@ -536,3 +536,12 @@ Positive controls: timesheet list/monthly summary and attendance list/detail/sum
 Residual findings: timesheet single/bulk create accept contractor/machinery/contract/rate IDs without visible company/project validation; timesheet approval loads and updates by ID without timesheet scope; timesheet update does not validate replacement relationships; attendance single/bulk create does not employee-scope-check new target employees; attendance day roster returns all active employees without employee scope; attendance summary should validate employee ID; leave-type reference data has no company/project scope and needs explicit global-vs-company policy. Existing attendance tests cover an out-of-scope update, but not foreign employee create or roster privacy; timesheet cross-scope CRUD/approval and leave-type scope tests were not found in the inspected API test inventory.
 
 Exact source/test blob SHAs and remediation are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 39. Contract, contractor claim and supply-settlement relationship review
+
+A new artifact is recorded: [A8 contracts, claims and supply-settlement scope review](./phase-a8-contracts-claims-supply-settlement-scope-review.md).
+
+Positive controls: contract CRUD and nested rates/variations apply contract/contractor scope; draft/completed/deletion guards, effective-dated rate snapshots, schedule sync and transaction-wrapped audit are preserved. Claim list/detail/workflow routes scope claims; deduction removal binds child to claim; claim posting/reversal/advance recovery/retention use transactions and exactly-once controls with watcher 404 tests.
+
+Residual findings: claim creation accepts contractId and timesheet/schedule IDs without caller contract/contractor scope; claim service methods re-read claims by ID without a scope contract; supply settlement apply validates contractor equality but not same company/project/source scope; supply settlement DELETE does not pass expected URL claim ID to the service, so settlement can be detached from its own claim rather than the claim in the URL. The supporting artifact includes exact source/test SHAs and required adversarial tests. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
