@@ -240,3 +240,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-FUEL-02 | Fail audit after fuel purchase/issue/transfer transaction. | Mutation and audit are atomic or durable outbox records audit obligation. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 19. Employee financial nested-write tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-EMP-08 | Reimburse approved expenses for employee outside caller scope. | 404/403; no reimbursement cash transaction, expense marker, accounting or wallet mutation. |
+| SEC-EMP-09 | Reimburse in-scope employee expense from wallet outside caller access or inactive wallet. | Deny; no wallet deduction or reimbursement record. |
+| SEC-EMP-10 | Create salary-history change for foreign employeeId. | Deny before salary history, base salary or employee audit mutation. |
+| SEC-EMP-11 | Upload employee contract/document using foreign employeeId. | Deny before file write; no public file URL. |
+| SEC-EMP-12 | Approve leaveId belonging to employee B through employee A URL. | Reject; leave state and audit remain unchanged. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
