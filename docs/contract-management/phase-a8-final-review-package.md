@@ -1544,3 +1544,10 @@ The EmployeeReportsTab's `GET /api/employees/list` dependency is also unpaginate
 A8 frontend evidence §37 maps the remaining legacy contractor and expense PDF consumers. Contractor profile PDFs use timesheet and fuel-usage data loaded once with pageSize=100; the older ContractorReportsTab requests 500 but both API routes clamp at 100. Neither caller iterates pages. In addition, the store's child fetch actions swallow failures, allowing ensureProfileData to mark the profile loaded when a timesheet or fuel-usage request failed. Expense PDFs use the currently loaded expense-store page (default 50; API cap 100), not a proven all-filtered export. PDF preview components are presentation-only and do not supply authorization; the underlying API routes remain responsible for scope.
 
 The final blocker matrix now records pagination, false-complete profile state, expense current-page semantics and direct-download URL lifecycle separately. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 141. Employee and contractor profile PDF completeness reconciliation
+
+A8 frontend evidence §38 completes the remaining employee and contractor profile PDF paths. Employee register PDF requests 5000 employees once, but GET /api/employees caps each page at 100. Employee profile PDF combines a scoped employee detail response (only 20 paid-by and 20 paid-to expenses) with the wallet route's full, unpaginated ledger. The employee statement dialog is a separate endpoint requiring employees:payroll:view and employee scope; its existing statement test does not establish the profile PDF's completeness. Contractor profile PDFs remain subject to the 100-row timesheet/fuel pagination and loaded-state issues in §37.
+
+No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
