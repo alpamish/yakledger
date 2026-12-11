@@ -1404,3 +1404,18 @@ Positive evidence retained: bulk fuel batch inserts themselves are transactional
 The source blob SHAs, test files inspected, and acceptance details are recorded in frontend evidence §23. This is source review only. No test was run, no runtime code was changed, and no dynamic defect reproduction is claimed.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 126. Focused test-name reconciliation for newly recorded mutation blockers
+
+Frontend evidence §24 now maps the focused test files to the record-access, payroll payment/allocation, bulk fuel, machinery supply reversal and contract paths. It confirms useful existing coverage—partial payroll payments, insufficient-balance rejection, fuel no-negative-stock checks, machinery supply issue/reversal/settlement workflows and contract lifecycle tests—but also records what those test names do not establish.
+
+Outstanding acceptance remains:
+
+- Concurrent/replayed payroll payments with exact-once payment, wallet, cash and expense effects.
+- Payroll allocation cross-employee/project scope and concurrent update behavior.
+- Bulk fuel parent-scope, replay, stock contention and audit failure handling.
+- Machinery supply reversal failure injection between stock-ledger reversal and finalization, plus safe recovery.
+- Dedicated record-access grant/list/revoke tests proving cross-record/project/company denial and zero mutation on denied requests.
+
+This is a test-source inventory only. No tests were executed, and test names do not prove assertions beyond those inspected. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
