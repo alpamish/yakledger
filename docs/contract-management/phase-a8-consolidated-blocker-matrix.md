@@ -419,3 +419,17 @@ This summary incorporates all later source revalidations through Section 37. Sup
 - Positive controls are listed in the supporting artifacts and must be preserved during any future remediation.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 28. Contractor advance, claim, payment and authorization findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Claim creation | Contract, timesheet and schedule-item IDs are loaded by ID without caller contract/employee scope; matching contract IDs alone do not establish caller visibility. | Scope every referenced row and enforce same contractor/company/project relationships inside transaction. |
+| P0 | Advance/payment references | Contract IDs are not checked against selected contractor; wallet IDs are not checked against caller access at route/service boundary. | Validate contract ownership and wallet access/active state before financial writes. |
+| P0 | Payment idempotency | Global Idempotency-Key lookup returns an existing payment before verifying it belongs to requested contractor or caller scope. | Bind key to safe replay principal + tenant + contractor + payload fingerprint and reauthorize existing result. |
+| P1 | Claim service boundary | Mutating service functions reload claim by ID only and do not accept actor scope; route prechecks are not a service boundary. | Add actor/scope-aware service entry points and transactional revalidation. |
+| P1 | Authorization/audit | Authorization create/update lack visible audit; revoke audit occurs after mutation; deduction removal has no visible audit. | Audit every lifecycle mutation atomically or via durable outbox. |
+| P1 | Contractor profile | Contractor update and audit are separate writes. | Commit update and audit atomically. |
+
+Evidence: [A8 contractor finance security review](./phase-a8-contractor-advance-claim-payment-security-review.md). Tests were not fully inspected or executed in this pass.
