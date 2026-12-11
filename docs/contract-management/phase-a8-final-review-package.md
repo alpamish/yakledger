@@ -976,3 +976,8 @@ A new [A8 assets and asset-log security review](./phase-a8-assets-asset-logs-sec
 ## 91. Assets adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign asset/operator log creation, unscoped assignee changes, nested relation scope, stats asset-name scope, existing-asset upload authorization, audit-failure rollback and stats error-reporting tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 92. Inventory tenant and stock-ledger revalidation
+
+A new [A8 inventory tenant-scope review](./phase-a8-inventory-tenant-scope-security-review.md) records inventory routes, stock services, valuation/alerts and PostgreSQL schema. Positive controls: transactional movements, conditional no-negative-stock decrement, transfer pair atomicity, adjustment approval, immutable reversal and integer-minor-unit valuation. Critical blocker: inventory master and stock tables have no company/tenant ownership; project references are free-form; routes/services have no company/project access predicates; stock card, alerts, valuation and reconciliation are global; idempotency replay is global and returns existing movements without tenant/request reauthorization. This subsystem is presently global/single-ledger and is not multi-company-ready. Tests were inventoried by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
