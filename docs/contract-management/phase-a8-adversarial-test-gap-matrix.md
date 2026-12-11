@@ -508,3 +508,22 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | VAL-PC-02 | Project-cost summary salary accrual is displayed. | Clearly labeled cumulative-to-date basis or filtered by explicit reporting window. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 29. Payroll employee scope, wallet and concurrency tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-PR-01 | Generate payroll with explicit employeeIds including employee outside caller scope. | Reject foreign employee before payroll/loan/advance/audit mutation. |
+| SEC-PR-02 | PATCH payroll URL /A with lineId belonging to payroll /B. | Reject; no payroll B mutation. |
+| SEC-PR-03 | Delete payroll, view audit/payments/allocations or record payment for foreign employee payroll ID. | 404/403; no foreign payroll or payment metadata disclosed. |
+| SEC-PR-04 | Bulk approve caller-supplied draft payroll ID outside employee scope. | Skip/deny; no approval/accounting/loan allocation. |
+| SEC-PR-05 | Reconcile payroll payments with no IDs while caller has limited employee scope. | Reconcile only authorized employee payrolls; never global mutation. |
+| SEC-PR-06 | Create/delete adjustment or request period expenses for foreign employee/adjustment. | Deny before financial read/write. |
+| SEC-PR-07 | Generate/edit/pay payroll using company wallet outside caller access or inactive wallet. | Deny; no wallet deduction or payroll payment. |
+| SEC-PR-08 | Set PayrollPayment evidenceUrl to arbitrary external URL or another employee's private file. | Reject; only authorized private evidence references accepted. |
+| TX-PR-01 | Two concurrent approvals of same DRAFT payroll. | Exactly one approval/accounting accrual/advance and loan allocation. |
+| TX-PR-02 | Two concurrent payments against same remaining payroll balance. | Conditional balance update prevents overpayment/duplicate cash, expense and accounting entries. |
+| TX-PR-03 | Inject failure during payroll adjustment audit/recalculation. | Adjustment + employee audit + payroll audit/recalc state atomic or durable retry. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
