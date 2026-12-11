@@ -667,3 +667,14 @@ Evidence: A8 frontend consumer/transport reconciliation §28; project-cost tests
 | P1 | Contractor report route families | Statement and related finance routes require reports:view and build contractor scope; full service joins and linked-record scope across every report remain to be reconciled. | Review each report service's related-record queries and test date filters, linked entity scope and no cross-project leakage. |
 
 Evidence: A8 frontend consumer/transport reconciliation §29. Source review only; no tests or runtime checks were executed.
+
+
+## 46. Refined employee salary and all-contractor report findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Project-cost employee salary query | Employee list/detail endpoints do apply employee row scope and employees:salary:view sanitization, with focused test source. The separate GET /api/project-cost/summary still enumerates employees without a visible employee scope or salary permission check. | Keep this blocker narrowly scoped to project-cost summary; enforce approved employee scope/salary policy and add endpoint-specific restricted-role tests. |
+| P1 | All-contractor financial report policy | POST /api/contractors/financial-report requires contractors:view and scopes machinery, machinery rates, timesheets and expenses using linked machinery/contractor IDs. Existing focused tests cover rate resolution and receivable threshold, not restricted-role or cross-project denial. | Confirm contractors:view is the intended financial-data permission; add restricted actor, cross-project linked rows and no-scoped-machinery tests. |
+| P1 | Employee salary projection | Employee list/detail handlers sanitize salary-derived fields unless employees:salary:view is granted; existing test source covers ADMIN, USER and MANAGER cases. | Preserve this control and verify it remains consistent across alternate list routes and exports. |
+
+Evidence: A8 frontend consumer/transport reconciliation §30; tests/api/employee-salary-visibility.test.ts and tests/api/contractors-financial-report.test.ts source. No tests were executed.
