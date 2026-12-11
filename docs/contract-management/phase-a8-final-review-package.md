@@ -1581,4 +1581,4 @@ No tests, builds, browser workflows or runtime checks were executed. No runtime 
 
 ## 146. Machinery operational source fingerprint note
 
-A8 frontend evidence §43 indexes the machinery operational tab, store and route fingerprints. The service file SHA remains uncaptured, so the evidence package explicitly records that omission rather than inventing a hash. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+A8 frontend evidence §43 indexes the machinery operational tab, store and route fingerprints. The service file SHA is now recorded in the §43 index. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
