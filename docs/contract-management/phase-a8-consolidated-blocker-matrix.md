@@ -543,3 +543,15 @@ Evidence: [A8 expense wallet-reference security review](./phase-a8-expense-walle
 | P2 | Project relation | Contract projectName is free-form text. | Relational company-scoped projectId for final ERP. |
 
 Evidence: [A8 contract lifecycle approval review](./phase-a8-contract-lifecycle-approval-security-review.md). Tests were inspected by name, not run.
+
+
+## 37. Project-cost report scope findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Project-cost summary salary privacy | Loads all employees without employee scope and returns names/status/accrued salary details. | Scope employees and salary aggregates to caller-visible employee IDs. |
+| P1 | Project-cost contractor names | Timesheet scope is used, but related contractor names are returned without contractor scope. | Intersect contractor IDs with contractor visibility or enforce same-company relationship. |
+| P1 | Main project-cost relation scope | Expense scope rows include employee/contractor names; cash/transfer aggregates join employee data. | Prove/intersect child entity visibility before returning names and per-entity details. |
+| P2 | Project-cost date semantics | Main endpoint accepts invalid/reversed dates; summary salary accrual is cumulative to now. | Validate date windows and label cumulative salary basis. |
+
+Evidence: [A8 project-cost report scope review](./phase-a8-project-cost-report-scope-security-review.md). Tests were inspected by name, not run.
