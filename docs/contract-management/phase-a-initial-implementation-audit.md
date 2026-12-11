@@ -4293,3 +4293,15 @@ Legacy asset/fuel DTOs combine fixed assets, operational machinery/container det
 | Depreciation | No legacy depreciation model/API; Rust has straight-line depreciation runs, reversals and disposal posting | Retain Rust depreciation as a new capability; confirm method/useful-life/residual policy and test period close/reversal. |
 
 **A4 decision:** the Rust fixed-asset accounting module should be the accounting source of truth, while the target asset domain must add custody, maintenance, operational logs and fuel links as separate but related workflows. Do not force legacy operational asset fields into the fixed-asset accounting record.
+
+
+## 117. A4 wallet client idempotency and retry safety
+
+The Rust wallet funding, adjustment and transfer DTOs accept optional idempotency keys, but the current `wallet-api.ts` methods do not send them:
+- `fund(id, { amount_minor, description })`;
+- `adjust(id, { amount_minor, description })`;
+- `transfer({ from_wallet_id, to_wallet_id, amount_minor, description })`.
+
+The wallet UI can therefore retry a request after a timeout without a stable client idempotency key. The backend's optional key does not protect a caller that never supplies one. The transfer service creates distinct keys for its two ledger legs only when a request key is provided.
+
+**Required A4 remediation:** generate one stable operation key per user action, send it in the canonical JSON DTO (or standardize header parsing), preserve it across retries, and test concurrent duplicate requests. For a transfer, derive deterministic distinct leg keys from the same operation key so both legs are idempotent as a pair. Do not generate a new key for each retry.
