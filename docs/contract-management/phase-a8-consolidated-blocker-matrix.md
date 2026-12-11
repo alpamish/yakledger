@@ -289,3 +289,8 @@ Evidence: [A8 employee-wallet transfer scope review](./phase-a8-employee-wallet-
 | P1 | Fuel create audit/wallet | Create audit is after commit; optional purchase walletId needs wallet access validation. | Atomic audit and explicit wallet authorization/active-state check. |
 
 Evidence: [A8 fuel, supplies, settlements and contractor payment review](./phase-a8-fuel-supplies-settlements-security-review.md), Section 10. Existing tests cover stock and billing invariants, not foreign references or settlement-sync failure.
+
+
+## 28. Asset dashboard positive-scope confirmation
+
+The current asset dashboard source independently applies asset, maintenance and fuel-transaction scopes to its counts and aggregates. Asset detail resolves its parent under asset scope. Preserve these positive controls; child maintenance/log/fuel relation integrity remains a schema-level tenant invariant. Existing assignedToId and asset audit-atomicity blockers remain unchanged.
