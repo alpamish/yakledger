@@ -92,7 +92,7 @@ jobs:
           # Seed two separate role profiles with the same identity hints.
           # The migration must not merge them automatically.
           psql "$MIGRATION_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
+          DO $bp$
           DECLARE
               test_company UUID;
           BEGIN
@@ -118,7 +118,7 @@ jobs:
           # Assert separate identities, UNCLASSIFIED legacy type, role-state
           # preservation and source traceability after the backfill.
           psql "$MIGRATION_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
+          DO $bp$
           DECLARE
               test_company UUID;
               contractor_partner UUID;
