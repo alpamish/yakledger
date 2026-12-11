@@ -358,3 +358,12 @@ Positive controls: login delegates to Rust, legacy compatibility JWT stays HttpO
 ## 35. Backup engine positive-control confirmation
 
 Current Next backup source is SQLite-only and explicitly rejects PostgreSQL; PostgreSQL uses native Rust backup scripts. SQLite path has ADMIN-only controls, password re-authentication for restore, online snapshot, checksum manifest, integrity/FK verification, atomic publication and symlink-safe restore validation. Preserve this separation. Offsite encrypted storage/key recovery, RPO/RTO and representative production-sized PostgreSQL restore remain open operational blockers.
+
+
+## 36. BFF legacy-fallback authentication mismatch
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | BFF legacy fallback | BFF strips Cookie and forwards legacy JWT as Authorization Bearer; production getAuthenticatedUser reads only legacy cookie and only parses Authorization in test-only branch. Legacy fallback requests therefore appear unauthenticated. | Align trusted BFF-to-legacy auth transport while preserving canonical Rust session, identity mapping, designated company and company-wide project checks; add end-to-end proxy tests. |
+
+This is source-level evidence, not runtime reproduction. Do not weaken auth by accepting arbitrary bearer tokens without Rust session validation.
