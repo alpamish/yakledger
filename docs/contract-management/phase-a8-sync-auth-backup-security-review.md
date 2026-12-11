@@ -92,3 +92,44 @@ The inspected backup tests do not cover path traversal/symlink, tampered checksu
 - Listed source files and backup tests were fetched and inspected; tests were not executed.
 - No runtime code, tests, migrations, workflows, databases or backups were changed; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 8. BFF routing, refresh and admin proxy follow-up
+
+Additional exact source evidence:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/bff/[...path]/route.ts` | `42a1e693687ccca83f2d8b175a2cc4a5987732bd` |
+| `src/lib/bff-routing.ts` | `4d6b825b580004005e95b28f88ec9f64a7a2a010` |
+| `src/app/api/bff/auth/refresh/route.ts` | `468e9603cf0f0b254fe11dda16e7737912fa5126` |
+| `src/app/api/bff/auth/logout/route.ts` | `c32c94874768cbb3c5c469b58ddd9d66c1dfdf8c` |
+| `src/app/api/bff/admin/identity-mappings/route.ts` | `9af6462c0fc9fe2b19e864ac6d5de8fc37bb17aa` |
+| `src/app/api/bff/admin/users/route.ts` | `ca5ae731fab84b4f9237ad87fff405905b585368` |
+| `src/app/api/bff/admin/users/[userId]/route.ts` | `03a65b8769fa81cc201ec162c3416d888bac0819` |
+
+### Positive controls
+
+- BFF catch-all uses an explicit Rust route-prefix allowlist with boundary-aware prefix matching; other routes go to the legacy Next API.
+- Access cookie is forwarded only to Rust; refresh cookie is forwarded only to Rust refresh/logout. Legacy JWT is sent only to legacy routes.
+- BFF forwards upstream Set-Cookie headers separately and uses manual redirect handling.
+- Identity mapping administration requires a live Rust session and super-admin status. POST requires same-origin, explicit IDs, matching email, active users and role compatibility; no automatic email linking.
+- Canonical BFF user create/update routes forward to Rust admin endpoints, validate same-origin for mutations and use strict input schemas. Legacy profile mutations are disabled.
+- BFF logout returns upstream failure status (or 502) while clearing browser cookies. This is stronger than the legacy `/api/auth/logout` route, which always returns success after best-effort revocation; prefer the BFF behavior.
+
+### Critical refresh response finding
+
+- BFF refresh correctly rotates Rust cookies and conditionally mints a legacy compatibility JWT only after validating the Rust session and explicit legacy identity mapping.
+- However, the JSON response includes `token: legacyToken`. This exposes the legacy JWT to browser JavaScript despite the stated HttpOnly-only token model and despite login keeping the token out of JSON. Remove the token field from JSON; keep the compatibility token only in its HttpOnly cookie. Add a regression test that asserts no token/JWT appears in refresh response bodies.
+- When Rust refresh succeeds but legacy compatibility lookup fails, the response correctly keeps Rust session valid and clears legacy cookie. Preserve this behavior.
+
+### Remaining questions
+
+- The BFF catch-all forwards most request headers after filtering hop-by-hop/cookie/host/content-length headers. Review trusted forwarded headers and ensure upstream authorization/routing does not trust caller-supplied proxy metadata.
+- Refresh rejects a mismatched Origin only when an Origin header is present; require explicit same-origin for browser cookie mutation or document a robust CSRF alternative.
+- Admin user update performs legacy-first mutation then Rust update with compensation. If compensation fails it returns an explicit reconciliation-required error, but no durable reconciliation queue/status is written.
+- BFF admin users GET relies on Rust admin endpoint authorization; retain Rust-side super-admin/company enforcement and test it rather than relying on proxy hiding.
+
+### Test inventory
+
+No dedicated BFF refresh/catch-all/admin proxy test file was identified in the inspected `tests/api` listing. Add refresh token non-disclosure, cookie forwarding, origin/CSRF, wrong-company admin user and legacy/Rust compensation failure tests.
