@@ -1399,7 +1399,7 @@ Supplement to §41; exact Git blob SHAs for the operational machinery caller pat
 | `src/components/machinery/downtime-tab.tsx` | `6f70dd7c0394340523eccafd95cc9a3b73754a2a` |
 | `src/components/machinery/fuel-variance-tab.tsx` | `94effa42206c1a379edf38b4ebb208f9d776870f` |
 | `src/components/machinery/timesheets-tab.tsx` | `921971b5d7afd32492864154e49db1496b504720` |
-| `src/services/machinery-ops-api.ts` | `<sha-not-captured>` |
+| `src/services/machinery-ops-api.ts` | `222419d858c34bf71fe7c20be6ee2b5fbf323642` |
 | `src/app/api/machinery/[id]/assignments/route.ts` | `91d657a5bd4b3fa20f5ae1a7dbb218c22718d26f` |
 | `src/app/api/machinery/[id]/daily-logs/route.ts` | `36f713c78b40299dbc93cddb963b32de81b2fcfa` |
 | `src/app/api/machinery/[id]/downtime/route.ts` | `3fa6c34a39780b11dd1bcc65aa7319c2b6abc2b7` |
