@@ -1346,3 +1346,16 @@ The review confirms that the shared client is a mixed facade: Rust BFF calls use
 New A8 concerns include the retired register endpoint still exposed by the client (410), conditional legacy-versus-canonical permission APIs with different DTO casing, in-memory GET cache not visibly keyed or cleared by session identity, mutation invalidation limited to caller-provided prefixes, inconsistent ID encoding, and the unresolved record-level access-grant model alongside Rust project membership. These require source/service tests and browser acceptance; no exploit or parity claim is made.
 
 No runtime or test code changed; no tests were executed. The shared API method inventory is not yet a full Rust handler schema/DTO parity proof. The remaining work is dynamic fetch/upload/download consumer tracing, component/hook/PDF import-use completion, endpoint-to-test mapping and final evidence reconciliation. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 122. Dynamic upload/download, document privacy and export-path evidence
+
+The frontend evidence artifact now traces dynamic client-side PDF generation, payroll CSV/JSON-to-XLSX/PDF export, employee/contractor ID capture and upload, and the runtime `/uploads/[...path]` file-serving route.
+
+A significant A8 decision is unresolved: the upload catch-all serves files without authentication or record-level authorization and marks them publicly cacheable for one year. This may be intentional for some assets, but identity documents, employee contracts and expense attachments require an explicit privacy decision. If private, the current public URL pattern cannot satisfy record-level access control.
+
+The deeper route review also found that employee/machinery ID upload handlers accept optional record IDs without visible record-scope validation; employee document/contract upload handlers do not visibly check parent employee scope; contractor ID upload chooses create/edit permission based on contractorId but does not visibly resolve that ID under actor scope. The employee ID upload route always requires create permission even when used by an existing-record UI. These are source-level authorization and workflow findings, not confirmed exploitation claims.
+
+Payroll export is scoped to employee access and existing tests cover filter and permission cases, but CSV escaping does not visibly neutralize spreadsheet formula prefixes. Existing upload tests cover MIME/size, basic permission and path traversal, but not cross-tenant upload binding or anonymous private-file access. Tests were inspected only; none were executed.
+
+Additional A8 acceptance requirements now cover private file serving, upload-parent binding, upload/metadata compensation, content-signature validation, SVG/active-content policy, CSV formula injection, export dataset parity and Blob URL cleanup. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
