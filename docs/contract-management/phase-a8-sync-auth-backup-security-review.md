@@ -133,3 +133,25 @@ Additional exact source evidence:
 ### Test inventory
 
 No dedicated BFF refresh/catch-all/admin proxy test file was identified in the inspected `tests/api` listing. Add refresh token non-disclosure, cookie forwarding, origin/CSRF, wrong-company admin user and legacy/Rust compensation failure tests.
+
+
+## 7. Sync route and worker current-source revalidation
+
+Current source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/sync/route.ts` | `e520c99481efee27a35e39f2384af3c299431d7f` |
+| `src/lib/sync.ts` | `6b3b3809fa7585db77fffb4c3bdb90f167f161d7` |
+
+Confirmed details:
+- GET/POST require settings:edit, but the concurrency guard is a process-local boolean; it does not coordinate multiple server instances/restarts.
+- Worker reads each table from local DB and upserts to Neon by primary key; no company/tenant mapping, conflict policy, source-of-truth direction or dry-run diff is applied.
+- If a table query using updatedAt fails, worker falls back to an unfiltered findMany(), syncing the entire table.
+- Individual row errors are accumulated, but table status is still "done"; overall SyncResult.success is always true after loop even when totalErrors > 0.
+- lastSyncTimestamp advances after the loop even when row-level errors occurred, which can permanently skip failed rows on the next incremental run.
+- skipped remains zero; row failures are reported as errors but the sync result is still successful.
+- User, permission, role-permission, user-permission and audit-log tables are included in the bulk copy; no identity/permission conflict reconciliation is visible.
+- No dedicated sync route/worker test file was found in the inspected API test directory.
+
+This confirms the earlier P1 sync finding. No sync was executed and no DB was touched.
