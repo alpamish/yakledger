@@ -1245,3 +1245,10 @@ The frontend evidence artifact now contains 41 selected UI/hook/report/PDF-adjac
 The A8 adversarial matrix now includes SEC-FE-01 through SEC-FE-08, TX-FE-01 and WF-FE-01. These require proof of the mounted screen's actual request path, method/DTO/response/error compatibility, secure BFF legacy fallback authentication, HttpOnly-only refresh tokens, safe mixed legacy/Rust financial operations, scoped PDF/export/upload/download paths, method-level permissions, no false cutover based on route-prefix existence, and real browser workflow coverage.
 
 These are acceptance gates only; no tests were implemented or executed. The frontend evidence still shows mixed direct-legacy and BFF clients. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 114. Preserve/replace/defer/unsupported matrix refreshed against current A8 evidence
+
+The A3 disposition document now includes a current A8 status overlay for contractor/business identity, contracts and contractor finance, machinery, fuel, inventory, operational assets/files, wallets/cash, employees/payroll, expenses/reports, settings/sync/backup, permissions/audit, AI and generic main/subcontractor participation. It keeps business behavior preservation separate from legacy implementation preservation, and distinguishes replace (tested Rust/BFF parity), defer (later approved scope) and unsupported (prohibited target behavior).
+
+The overlay makes the current mixed adoption explicit: wallet and selected project/finance/settings slices use Rust BFF, while many employee, contractor, machinery, fuel, asset, inventory, payroll, report, backup and sync consumers remain direct legacy paths. The existence of a Rust prefix or test is not cutover proof. The full nested import graph, method-level DTO/security/side-effect parity, comprehensive adversarial test execution and same-head CI evidence remain open. No tests or runtime code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
