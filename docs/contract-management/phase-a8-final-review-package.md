@@ -801,3 +801,8 @@ The [A8 fuel, supplies, settlements and contractor payment review](./phase-a8-fu
 ## 79. Fuel-transaction adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds foreign source/destination containers, assets, contractors and machinery on create/update, foreign container stock lookup, unauthorized/inactive purchase wallet, settlement-sync failure and audit rollback tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 80. Asset dashboard scope confirmation
+
+The [A8 expense and asset reference security review](./phase-a8-expense-asset-reference-security-review.md) now records the asset dashboard route. Positive evidence: asset counts/category/status/value, maintenance aggregates and fuel aggregates each use their relevant scopes; asset detail resolves the parent asset under asset scope. The detail response includes child maintenance/log/fuel rows through the asset relation, so same-company/project child-parent integrity must remain a schema invariant. Existing assignedToId and audit-atomicity findings remain. No tests or CI were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
