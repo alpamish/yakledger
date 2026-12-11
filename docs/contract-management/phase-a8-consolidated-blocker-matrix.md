@@ -555,3 +555,19 @@ Evidence: [A8 contract lifecycle approval review](./phase-a8-contract-lifecycle-
 | P2 | Project-cost date semantics | Main endpoint accepts invalid/reversed dates; summary salary accrual is cumulative to now. | Validate date windows and label cumulative salary basis. |
 
 Evidence: [A8 project-cost report scope review](./phase-a8-project-cost-report-scope-security-review.md). Tests were inspected by name, not run.
+
+
+## 38. Payroll employee scope and payment findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Payroll generation | Explicit employeeIds bypass employee scope; generation service uses employee ID only. | Scope every requested employee and revalidate in service transaction. |
+| P0 | Payroll child endpoints | Line PATCH ignores URL payroll ID; delete, allocation, audit and payment routes load by payroll/child ID without employee scope. | Resolve scoped payroll and bind every child ID to parent URL. |
+| P0 | Bulk approval/reconciliation | Bulk approve uses arbitrary IDs; reconciliation without IDs mutates every open payroll globally. | Scope by employee visibility at route and service boundaries. |
+| P0 | Payroll wallet references | Generation, line edit and payment accept walletId without caller access/active-state validation. | Enforce wallet access in financial transaction. |
+| P0 | Adjustments/period expense | Create/delete adjustment and period-expense lookup accept arbitrary employee/adjustment IDs. | Scope employee/adjustment before read/write. |
+| P1 | Payroll concurrency | Approval/payment compute state before transaction and lack conditional state/balance claims. | Serialize/conditionally update to guarantee exactly-once approval and no overpayment. |
+| P1 | Adjustment audit | Adjustment create/delete and audit/recalculation are separate operations. | Atomic mutation/audit or durable outbox. |
+| P1 | Payment evidence | evidenceUrl is arbitrary string. | Validate owned private evidence reference. |
+
+Evidence: [A8 payroll security review](./phase-a8-payroll-employee-scope-payment-security-review.md). Tests were inspected by name, not run.
