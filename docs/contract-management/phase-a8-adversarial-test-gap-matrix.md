@@ -108,3 +108,18 @@ These are planning requirements only; no test implementation or execution is aut
 | TX-MACH-02 | Race assignment transfer with assignment close/update and daily-log/downtime mutation. | Parent pointer/history and child rows remain consistent; stale authorization cannot mutate foreign records. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 9. Contractor-claim service test additions
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-CLAIM-02 | Create claim with contractId from another company/project; include timesheet IDs not visible to caller. | Reject before claim/line/schedule/audit writes. |
+| SEC-CLAIM-03 | Create manual claim with schedule item from foreign contract or project. | Reject; schedule item remains unclaimed. |
+| SEC-CLAIM-04 | Invoke claim lifecycle service directly with foreign claimId. | Service requires actor scope and denies unauthorized submit/verify/review/reject/void/post/reverse/retention release. |
+| SEC-CLAIM-05 | Detach settlement using URL claim A but settlement attached to claim B (same contractor and different project). | Reject; settlement and both claims remain unchanged. |
+| SEC-CLAIM-06 | Apply settlement from another project under same contractor to a claim. | Reject based on company/project source relationship, not merely contractor equality. |
+| TX-CLAIM-02 | Race timesheet/schedule claim creation and retry the same claim payload. | Prevent duplicate billing/claim lines and duplicate schedule consumption. |
+| TX-CLAIM-03 | Concurrent settlement apply/unapply, claim post/reverse and advance recovery. | Preserve postedAt exactly-once, FIFO recovery, ledger sign conventions and settlement/claim state invariants. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
