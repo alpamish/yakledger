@@ -804,3 +804,53 @@ The following source blob SHAs were inspected in this continuation:
 6. Exercise legacy settings import preview/apply using a sanitized export, including repeated apply, partial failure, audit trail and permission denial.
 
 This continuation inspected only the named source files and selected call paths. It does not close the complete component/hook/PDF import-use graph, and it does not establish route/DTO parity. No code or test files changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 23. Route/service revalidation: record access, payroll payment, fuel bulk and supply reversal
+
+This pass inspects the active server routes and service implementations for several high-impact consumers identified in §§21–22. Findings below are source-observed; no request was executed and no defect was reproduced dynamically.
+
+### Record-level access grant/list/revoke
+
+- `GET /api/access` requires `expenses:view`, validates entity type and then queries grants by caller-supplied `entity` + `entityId`. The inspected handler does not visibly load the parent record, apply `buildAccessScope`, or check that the caller may view that record before returning grant recipients. A user with the broad permission may therefore be able to enumerate grant metadata for a record outside their ordinary scope, subject to other unseen middleware/global guards.
+- `POST /api/access` requires `expenses:edit`, loads the target record by ID, and calls `canManageRecord` using its creator. The handler does not visibly load or validate the target user or prove that the target user belongs to the same company/project scope as the record. Grant upsert and audit insertion are separate database operations rather than one transaction.
+- `DELETE /api/access/[id]` requires `expenses:edit`, loads the grant by ID and deletes it. The inspected handler does not visibly resolve the parent record or check that the caller is its owner/admin before revocation. Delete and audit insertion are also separate operations.
+- The tree contains no dedicated `tests/api/access*.test.ts` file. The record-access dialog consumer is confirmed in §22, but dedicated grant/list/revoke authorization and zero-side-effect tests were not found in the inspected API test set.
+
+### Payroll project allocation and payment
+
+- `GET/POST /api/payroll/[id]/allocations` delegate to `getProjectAllocations(id)` and `setProjectAllocations(id,...)` after permission checks. The route itself does not visibly scope the payroll by employee/project before calling those service methods. Existing `tests/api/payroll-allocations.test.ts` exercises normal set/get, clearing, audit shape, approved payroll behavior and permission denial; it does not visibly exercise cross-employee/cross-project payroll IDs, a mismatched URL parent, or concurrent writes.
+- `recordPayrollPayment` in `hr.service.ts` reads the selected payroll, computes its outstanding amount and builds an employee-wide open-payroll allocation queue before entering the write transaction. The transaction writes wallet deduction, payment rows, cash transactions and expenses for the precomputed allocations. The inspected path does not visibly claim payroll/payment state with a conditional update or request idempotency key before those writes. Treat concurrent/replayed payment and exactly-once ledger/cash/expense effects as a P0 verification gate; source inspection alone does not prove overpayment will occur.
+- The payment route accepts `walletId` and `evidenceUrl`; service-level wallet authorization and evidence ownership must be proven at the transaction boundary, not inferred from the UI or the caller's payroll permission.
+
+### Bulk fuel usage
+
+- `POST /api/fuel-usage/bulk` validates record shape and runs stock checks plus fuel-transaction/fuel-usage inserts inside one database transaction. This is a useful atomicity baseline for the batch itself.
+- The inspected route does not visibly scope or resolve each supplied `contractorId` and `machineryId` against the caller's company/project access before inserting the linked records. It checks container fuel type and available stock, but those checks do not establish parent entity scope.
+- The bulk audit log is inserted after the stock/usage transaction commits. If audit insertion fails, the operational writes may already be committed without their corresponding bulk audit event.
+- Existing `tests/api/fuel.test.ts` cover single usage container type and insufficient stock, purchase/transfer balances and transaction cost recomputation. The inspected tests do not visibly cover bulk cross-scope parent IDs, duplicate/replay submissions, concurrent same-container contention, or audit failure after commit.
+
+### Machinery supply reversal
+
+- Machinery supply issue has an idempotency-key replay lookup before its transaction, and the creation transaction checks the referenced machinery, contractor, item, warehouse and stock balance. Preserve this positive behavior in the target acceptance baseline.
+- Reversal is a multi-stage workflow: it reads the active supply and claim guards, calls stock-ledger reversal in a separate transaction, then finalizes the supply/settlement/claim-deduction changes in another transaction. The finalization transaction rechecks that the supply is still ACTIVE and writes its audit event atomically with finalization.
+- If stock reversal commits but finalization later fails for a reason other than the unique reversal guard, the stock ledger and supply/settlement state may temporarily or permanently diverge. Acceptance must inject a finalization failure after the stock reversal and prove safe recovery/replay/repair without duplicate stock restoration or claim deductions.
+- Existing `tests/api/machinery-supplies.test.ts` cover issue, installation, reversal, settlement attach/detach and several status guards. The inspected test names do not establish failure injection across the two reversal transactions, concurrent duplicate reversal, or cross-project parent substitution.
+
+### Inspected source blobs
+
+- `src/app/api/access/route.ts`: `926b70c2b766fdb5770cedcdc1f7188af3a04606`.
+- `src/app/api/access/[id]/route.ts`: `3d6122aeb4bc0c8bcc696abac0b4a4f202a35c88`.
+- `src/app/api/payroll/[id]/allocations/route.ts`: `cfebb1ea656792194a8813bf2ea1d50745d3b53a`.
+- `src/app/api/payroll/[id]/payments/route.ts`: `a93cec43378f7726fe4ce87edf640d670ba4f003`.
+- `src/services/hr.service.ts`: `da4cc7de684826a9a8b8227d315dae37ecf2534d`.
+- `src/app/api/fuel-usage/bulk/route.ts`: `36112d93e3a572be19c72fafeb64f2142fae7cea`.
+- `src/app/api/inventory/transactions/[id]/actions/route.ts`: `e1eca7214a5cfb78b4cac86ecf30bc2f18286718`.
+- `src/app/api/machinery-supplies/[id]/actions/route.ts`: `93cc0a78c4b89c65667deedc5cbbb6535ef315ac`.
+- `src/services/machinery-supply.service.ts`: `2066dd3d74c2f9c0a1c8c57b146ff14ea25165d8`.
+- `tests/api/payroll-allocations.test.ts`: `ecc3df2d139796c15435d1f04b771d5c4ef8318f`.
+- `tests/api/machinery-supplies.test.ts`: `7f9ad670c68f3f88ab5a0271f6d2f4efb1d2f368`.
+- `tests/api/fuel.test.ts`: `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa`.
+- `tests/api/inventory.test.ts`: `92310a66bac248096eed72ec7dfb3ce4b109314a`.
+
+No code or test files changed; no tests were executed. This section is a source-level revalidation, not a dynamic security or concurrency result. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
