@@ -1282,3 +1282,10 @@ The frontend transport artifact now inventories eight active upload handlers (co
 The acceptance matrix must resolve whether supplied record IDs are scoped to the actor's authorized employee/contractor/machinery/project, whether create permissions are correct for uploads to existing records, whether static identity-document paths are intentionally public, and whether file content, cleanup, replacement and record deletion are safe. The source pass also requires server-side export row/column scoping, CSV formula-injection checks, safe HTML output and admin-only backup retrieval.
 
 These are adversarial evidence gaps, not confirmed exploit claims. Dynamic fetch construction across all consumers and method-level DTO/error/side-effect parity remain open. No runtime/test code changed and no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 118. Initial method-level DTO/permission crosswalk
+
+The frontend transport artifact now compares the contractor reporting client, contractor financial client and machinery operations client against their legacy route handlers. It records verbs, paths, query/body shapes, permission gates, nested list envelopes, report response envelopes, and critical financial mutation semantics including claim state actions, payment idempotency, allocations and reversals.
+
+This is an initial slice, not a completed all-domain DTO parity review. Employee, asset/fuel, payroll, inventory, reimbursement, settings, backup, sync, loans and generic API methods remain to be reconciled; the machinery operation rows still need full handler-level DTO validation comparison. Rust DTO compatibility and negative/zero-side-effect execution evidence remain open. No runtime/test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
