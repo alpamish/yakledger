@@ -1115,3 +1115,19 @@ The crosswalk update is documentation-only, committed as `590101ff1576bc452b2975
 ## 101. Payroll adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign employee payroll generation, cross-payroll line ID substitution, foreign payroll delete/audit/payment/allocation access, bulk approval and global reconciliation scope, foreign adjustment/period expense, unauthorized wallet/evidence references, concurrent approval/payment and adjustment audit-failure tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 103. User directory, record-grant and payment-authorization route/test revalidation
+
+The A8 endpoint-to-test crosswalk now includes exact current-source evidence for:
+- `src/app/api/users/route.ts` and `src/app/api/users/[userId]/route.ts`: legacy user create/update/delete paths are disabled and direct provisioning to canonical Rust/PostgreSQL administration; the users list includes permission assignments and requires tenant-bound visibility review.
+- `src/app/api/access/route.ts`: record-grant GET is not visibly bound to caller authority over the exact record; POST does call `canManageRecord`, but grant and audit writes are separate.
+- `src/app/api/access/[id]/route.ts`: revoke loads/deletes a grant by ID and writes audit afterward, without a visible exact-record owner/manage check.
+- `src/app/api/payment-authorizations/route.ts`: create resolves contractor through caller scope and uses a transaction, a positive control; no audit write was visible.
+- `src/app/api/payment-authorizations/[id]/route.ts`: update performs a scoped pre-read but then updates by bare ID; no audit write was visible.
+
+The crosswalk adds acceptance cases for directory tenant boundaries, exact-record grant visibility/revocation, grant audit atomicity, payment-authorization stale-pre-read races and lifecycle audit attribution. The inspected `tests/api` directory contains no dedicated user-directory, record-grant or payment-authorization test files.
+
+The crosswalk update was committed as `975c765952885123991333696911ddcabc5e3abe`. Documentation only; no test execution or runtime remediation.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
