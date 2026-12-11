@@ -926,3 +926,8 @@ A new [A8 contractor finance security review](./phase-a8-contractor-advance-clai
 ## 81. Contractor finance adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign contract/timesheet/schedule claim creation, cross-contractor contract references, unauthorized wallet use, cross-contractor idempotency replay, service-direct-call scope, cross-contract allocation policy, audit-failure rollback and concurrent exactly-once claim posting. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 82. Contractor profile and nested-resource revalidation
+
+A new [A8 contractor profile and nested-resource review](./phase-a8-contractor-profile-nested-resource-security-review.md) records contractor root, bank-account, contact, document, lifecycle, ledger, compliance, outstanding and upload handlers. Positive controls: scoped parent lookups, nested child-parent ID checks, separately authorized bank verification, scoped related aggregates and transactional archive/bulk lifecycle actions. Residuals: contractor ID upload accepts arbitrary contractorId without scoped parent lookup and writes to a public path; contractor profile update + audit is non-atomic; contact/document/bank CRUD lacks visible audit; bank verification audit is non-atomic; document fileUrl is client-supplied; service methods rely on route prechecks. Tests were not opened or executed in this pass. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
