@@ -256,3 +256,14 @@ See A8 frontend evidence §28. These are source-evidence dispositions, not imple
 | Contractor report families | Preserve report meanings and contractor/date filters. | Replace mixed ad hoc client composition with consistent server-authorized dataset contracts and related-row scope. | Advanced cross-project contractor analytics. | Trust a contractorId query parameter or PDF renderer to authorize related machinery/timesheet/fuel data. | Dedicated report routes inspected require reports:view and build contractor scope; selected contractor tab also combines four direct service clients. Full service-join scope remains open. |
 
 See A8 frontend evidence §29. This refines, rather than closes, earlier report privacy blockers. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 16. Employee salary and contractor financial report scope refinement (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Employee list/detail salary | Preserve employees:salary:view field-level policy and employee row scope. | Replace no behavior unless parity review finds a concrete mismatch; keep sanitization centralized server-side. | Broader salary analytics. | Treating client salary toggles as authorization or weakening existing sanitizer. | Employee list/detail GET routes scope employee rows and sanitize salary-derived fields; existing salary visibility test source covers admin/user/manager cases. Not executed. |
+| Project-cost salary aggregate | Preserve valid salary accrual/paid totals for authorized project-cost viewers. | Replace all-employee salary enumeration with explicit employee scope and employees:salary:view enforcement or an approved project aggregate that discloses no employee-level details. | Portfolio-wide salary totals. | ProjectCost:view silently granting employee salary details outside employee scope. | Separate GET /api/project-cost/summary path still has no visible employee scope or salary permission check. |
+| All-contractor financial report | Preserve rate-tier calculations, date filters and receivable adjustment behavior. | Replace permission only if policy review confirms contractors:view is too broad; keep linked machinery/timesheet/expense scopes consistent. | Cross-portfolio financial report without dedicated approval. | Treating a client-selected contractorId as the authorization boundary. | POST /api/contractors/financial-report anchors contractor IDs in scoped machinery and scopes related timesheets, expenses and rates; existing tests cover calculation/threshold, not restricted roles or cross-project access. |
+
+See A8 frontend evidence §30. This is source/test inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
