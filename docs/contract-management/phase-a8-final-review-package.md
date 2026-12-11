@@ -462,3 +462,12 @@ Positive controls: payroll list/generation/export/summary use employee scope; ad
 Residual findings: payroll line PATCH ignores URL payroll ID and edits by body lineId without binding it to the scoped payroll; payroll detail delete, employee-nested payroll GET/approve/revert, adjustment delete, bulk approval, reconciliation, period-expenses, allocations, audit and payment-history/payment mutation routes do not visibly apply employee/payroll scope. Payroll service methods need a separate full review and actor-scope contract. Exact route/test blob SHAs and test gaps are in the supporting artifact.
 
 **Evidence boundary:** routes/tests were inspected, not executed; the HR service and reconciliation service inventory remains incomplete. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 31. Payroll HR-service and reconciliation service verification
+
+The payroll artifact now includes the full service-level review for `hr.service.ts` and `payroll-reconcile.service.ts`. It confirms that payroll delete, approval, revert and payment services have important financial safeguards and transaction boundaries (including compensating journal reversals, preservation of payment history, chronological partial-payment allocation, wallet deduction and cash/expense/accounting writes). Those must be preserved.
+
+It also confirms that these service methods load payroll, line, adjustment, allocation and employee records by ID without a caller employee-scope contract. Period-expense aggregation and payroll reconciliation likewise accept arbitrary employee/payroll IDs or operate globally. Adjustment deletion has a multi-step delete/audit/recalculation sequence that is not one transaction. Reconciliation is idempotent and dry-run capable, but currently has no actor scope and can run across all candidates.
+
+Exact service blob SHAs and method-by-method evidence are in the supporting artifact. No tests were executed; other HR service functions remain outside the current pass. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
