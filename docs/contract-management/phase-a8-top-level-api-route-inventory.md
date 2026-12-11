@@ -78,3 +78,11 @@ The following additional source revalidations are now linked to their route fami
 - Expense dashboard/update references and asset dashboard: `phase-a8-expense-asset-reference-security-review.md`.
 
 This inventory remains a route-family index, not an assertion that every imported service or frontend consumer is closed.
+
+
+## 6. Employee and reporting review links added during final reconciliation
+
+- Employee directory/profile/root and HR action review: `phase-a8-employee-directory-profile-security-review.md` (employee list, profile, bulk actions, payroll, reimbursements, salary history, assignments, dashboard, uploads and related services).
+- Reporting/dashboard aggregate scope review: `phase-a8-reporting-dashboard-scope-reconciliation.md` (project-cost salary and machinery/timesheet intersection, contractor enrichment and machinery-supply consumption report).
+
+These additions close the route-family-to-artifact index for the newly consolidated reviews only. Nested handler, imported service, frontend consumer and test execution evidence remain separate requirements. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
