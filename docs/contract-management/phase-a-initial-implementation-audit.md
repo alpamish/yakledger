@@ -3803,3 +3803,34 @@ Before any client is switched:
 3. implement BFF path mapping and compatibility conversion where required;
 4. add contract tests proving request/response shape and authorization parity;
 5. only then migrate one UI workflow at a time with browser acceptance and a rollback path.
+
+
+## 103. A4 actual frontend migration state by service client
+
+The service-client base URLs were checked, not inferred from BFF prefix configuration.
+
+| Client | Base/path behavior | Current migration state |
+|---|---|---|
+| `src/services/api.ts` | Legacy helper uses `/api`, with selected methods explicitly calling `/api/bff/*` | Partial Rust migration for selected auth/admin, projects, cost centers, accounts, expenses and related flows |
+| `src/services/wallet-api.ts` | `API_BASE = "/api/bff"` | Wallet operations use Rust BFF paths; Rust has corresponding `/wallets` routes |
+| `src/services/contract-api.ts` | `API_BASE = "/api"` | Legacy Next.js contracts/rates/variations, not Rust |
+| `src/services/contractor-api.ts` | `API_BASE = "/api"` | Legacy contractor, machinery, timesheet and fuel-usage routes |
+| `src/services/contractor-compliance-api.ts` | `API_BASE = "/api"` | Legacy compliance, contacts, banks, documents and authorizations |
+| `src/services/contractor-financials-api.ts` | `API_BASE = "/api"` | Legacy claims, advances, contractor payments, allocations and ledger |
+| `src/services/contractor-reports-api.ts` | `API_BASE = "/api"` | Legacy contractor/operations report endpoints |
+| `src/services/inventory-api.ts` | `API_BASE = "/api"` | Legacy inventory and machinery-supply routes |
+| `src/services/asset-api.ts` | `API_BASE = "/api"` | Legacy assets, maintenance, asset logs and fuel transactions |
+| `src/services/machinery-ops-api.ts` | `API_BASE = "/api"` | Legacy machinery assignment/log/downtime/rate operations |
+| `src/services/employee-api.ts` | `API_BASE = "/api"` | Legacy `/employees/*` endpoints; Rust employee routes are currently under `/payroll/employees` |
+| `src/services/payroll-api.ts` | `API_BASE = "/api"` | Legacy payroll endpoints; Rust uses a different `/payroll/runs`, attendance, advances, loans and payments route structure |
+| `src/services/settings-api.ts` | Direct `/api/settings` | Legacy settings route; Rust settings are under `/company/settings` and are not yet wired through this client |
+
+### 103.1 Migration conclusion
+
+- Rust route existence does not imply a frontend workflow has migrated. For the principal contractor, contract, machinery, fuel, inventory and asset clients, the observed base URL is still the legacy Next.js `/api`.
+- The BFF prefix list is a routing capability, not a migration record. Only clients explicitly using `/api/bff` are sent through the BFF.
+- Wallets are a clear example of a migrated client path. Inventory, assets, contractors, contracts and machinery are not yet migrated merely because matching BFF prefixes exist.
+- Procurement has Rust routes but no dedicated service client was found in the inspected service-client inventory; a typed Rust procurement client and UI workflow are still needed.
+- Employee and payroll Rust paths require explicit adapters; simply changing the base URL would not work because the path and DTO contracts differ.
+
+**A4 next action:** maintain a migration register at the method level, not just module/prefix level. Each method must state legacy path, Rust path, request DTO conversion, response DTO conversion, permission, scope, idempotency/posting behavior, consuming components and acceptance test.
