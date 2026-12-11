@@ -92,3 +92,12 @@ Evidence: [A8 approvals and asset-log security review](./phase-a8-approvals-asse
 | P1 | Cash allocation query | Payroll advance allocation aggregation is global, although response maps only scoped transaction IDs. | Restrict groupBy to scoped advance IDs. |
 
 Evidence: [A8 cash and contractor financial reference review](./phase-a8-cash-contractor-financial-reference-review.md). Tests were inspected, not executed; no runtime changes or CI occurred. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 8. Maintenance lifecycle findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Maintenance | Create, asset status update and audit are separate writes; update/delete and audit are separate after a scoped precheck; service-type edits do not visibly synchronize asset status. No dedicated API tests found in inspected directory. | Transactionally bind maintenance record, asset status and audit; revalidate scope in transaction; define status transitions and add adversarial tests. |
+
+Evidence: [A8 maintenance lifecycle review](./phase-a8-maintenance-lifecycle-review.md). Source inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
