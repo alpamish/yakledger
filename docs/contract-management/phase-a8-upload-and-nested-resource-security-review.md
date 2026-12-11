@@ -202,3 +202,20 @@ The targeted pass confirmed:
 The detailed artifact distinguishes route-visible gaps from service-level questions and records the exact source blob SHAs. It is not an exhaustive review of loan repayment/transfer routes, all reports, or every test. Tests were not executed. No code, test, migration, workflow or database was changed.
 
 **Disposition:** selected HR/finance source evidence is advanced; adversarial tests, complete endpoint inventory, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 11. Targeted current-source review — approvals, transfers and financial reads (2026-12-11)
+
+A separate evidence artifact records the exact current-source files and blob SHAs: [A8 approvals, transfers and financial reads review](./phase-a8-approvals-transfers-and-financial-reads-review.md).
+
+Confirmed observations:
+- the generic approval queue queries multiple entity types after a user passes any one permission from the approval permission list; the model queries do not visibly add caller company/project scope;
+- single and bulk generic approval actions check entity-specific permission, but load/update records by ID without visible per-record scope;
+- employee-wallet reads and ledger reads do resolve employees through caller scope (positive controls). Employee transfer creation and employee-to-company-wallet transfer do not visibly resolve both parties/records through scope before invoking services;
+- loan repayment delegates a loan ID to the service without a scoped loan lookup. The service reads loan by ID and its immediate-approval repayment effects are not visibly one atomic transaction;
+- bulk employee financial summary, individual financial summary and statement routes have positive employee/aggregate scope controls;
+- employee payroll nested route does not visibly scope-check URL employee or bind the body payrollId to that employee; reimbursement creation checks employee existence but not caller scope.
+
+The artifact also records positive transactional company-wallet transfer legs and the required service/database invariants. This is targeted evidence, not an exhaustive approval-entity or report/test audit. Tests were not executed and no runtime files were changed.
+
+**Disposition:** generic approval, employee transfer and selected financial-read evidence is advanced. Adversarial tests, remaining domain coverage, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
