@@ -92,3 +92,20 @@ Additional source evidence:
 | `src/services/contractor-ops-report.service.ts` | `e6446be28962bc2236b1585650969d10087183bb` |
 
 All three routes require reports:view and pass a typed machinery scope to downtime/utilization services or contractor scope to project-cost service. The service applies the supplied scope to the machinery parent query and through the machinery relation on daily logs/downtime; contractor project-cost queries constrain contracts by contractor scope. This is positive source evidence and resolves the route/service scope question for these three reports. Existing contractor-ops report tests cover restricted watcher scope. Tests were not executed.
+
+
+## 9. Project-cost summary current-source revalidation
+
+Current files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/project-cost/summary/route.ts` | `a021a9f596d4016d96f4759b86a71204a74ce20a` |
+| `tests/api/project-cost.test.ts` | `fcb562ab2a705950e10dea82d5cc32c0b423b4d2` |
+
+The summary route applies scopes to expenses, fuel transactions, machinery, machinery rates and timesheets in several sections. Two specific residuals are confirmed:
+
+1. Employee salary section loads `db.employee.findMany()` with no employee scope, selecting IDs, names, salary, status and hire date for every employee. It then derives active accrued salary and inactive paid salary details. This is a direct cross-company/project employee salary disclosure/aggregation risk even though the expense side of paid salary uses expense scope.
+2. Machinery cost section builds a scoped machinery list and rate map, but queries approved timesheets with only timesheet scope and `machineryId: { not: null }`; it does not restrict machineryId to the scoped machinery IDs. Timesheets visible under a broader timesheet scope but whose machinery is outside the caller's machinery scope can still contribute contractor-level cost totals and names. Filter the timesheet query by scoped machinery IDs as well as timesheet scope.
+
+Positive controls: expense aggregates and breakdowns use expense scope; fuel purchase/type aggregates use fuel transaction scope; machinery list and rate queries are scoped; paid salary expense groupBy uses expense scope. Existing tests cover arithmetic/rate reconciliation and authentication but no cross-company/project employee salary or machinery/timesheet mismatch. Tests were inspected, not executed.
