@@ -1305,3 +1305,18 @@ The crosswalk also captures stock movement/transfer, adjustment approval/reversa
 The frontend transport artifact now maps reimbursement and loan service methods to legacy handlers; settings, sync and backup clients to their handlers; and the generic API wrapper's mixed direct-legacy versus explicit Rust-BFF transport paths. It also records the expense, cash-transaction, attendance and approval route families, including their scoped reads, linked financial side effects and transactional approval behavior.
 
 The method-level review adds adversarial requirements for cross-employee reimbursement IDs, duplicate/overpaid loan repayments, sync force authorization, backup export/restore security, write-only settings secrets, expense bulk mutations, attendance upsert and multi-entity approval idempotency. The generic API wrapper still needs complete method extraction and exact route/auth/cache tagging. No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 121. Shared API method inventory, wallet/access and BFF proxy evidence
+
+The shared `src/services/api.ts` wrapper has now been reconciled method-by-method: Rust BFF users/admin, identity mapping, projects, project membership, cost centers and project expenses; conditional legacy/Rust user-permission management; legacy expenses, employee list, cash transactions, wallets/transfers, attendance, approvals and record-access grants; and the auth/session split. The dedicated expense upload path is recorded separately because it bypasses the ordinary JSON request helper and performs its own refresh/retry.
+
+The corresponding route pass records wallet read scopes, transfer permission gates and service-delegated mutations; record-access grant/list/revoke handlers; and the BFF catch-all's distinct Rust-cookie versus legacy-Bearer forwarding behavior.
+
+High-priority source-level concerns added to the acceptance matrix:
+- Record-access grant listing is permission-gated but does not visibly verify access to the target record; revocation is by grant ID after expenses:edit without a visible record-owner/admin check.
+- Wallet transfer handlers delegate employee/wallet scope checks to the service layer; both transfer endpoints need explicit service inspection and cross-scope tests.
+- Cache keys are in-memory endpoint/method keys and do not include user/company/session identity; test user switching and tenant switching to rule out cross-session cache reuse.
+- BFF proxy tests must prove Rust opaque cookies never reach legacy services, legacy JWTs never reach Rust, and refresh credentials are forwarded only to auth refresh/logout.
+
+The repository-wide raw fetch/import consumer graph is not yet exhaustive; GitHub code search returned no usable results for broad fetch/URLSearchParams searches, so further targeted tree/path inspection remains. No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
