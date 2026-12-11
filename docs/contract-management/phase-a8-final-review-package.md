@@ -183,3 +183,22 @@ The source-level evidence reconciliation has advanced, but the remaining items a
 - the owner must explicitly approve A8 before Phase B.
 
 No Phase B migration, implementation, production import, deployment, PR merge, or frontend cutover is authorized by this update.
+
+
+## 10. B1 artifact and CI provenance review
+
+The B1 schema/migration/test/workflow artifacts have now been reviewed without executing migration 0038 or changing any Phase B files.
+
+Detailed evidence: [A8 B1 artifact and CI review](./phase-a8-b1-artifact-ci-review.md).
+
+Findings:
+- The pre-0038 Business Partner backfill rehearsal passed on code commit `6887aa5582cac6ac5701a0c495bc8efa33dad4a8` (Rust validation run `48723180779`, step 11).
+- Workspace metadata, `cargo check`, native PostgreSQL setup and SQLx migrations passed on that code commit.
+- The Rust workspace test step failed: 42 passed, 2 failed. Both failures are claims tests whose contractor fixtures omit the now-required `business_partner_id`, causing PostgreSQL SQLSTATE `23502` before the intended test assertions execute.
+- The browser acceptance workflow passed on the same code commit (run `48723180786`).
+- The backup/restore drill was skipped because the Rust workspace test step failed.
+- The documentation-only B1 review commit `54064b724d9921a7c3c4009124ea818a9c6848ef` has no CI run; it is not a code verification.
+
+**Disposition:** B1 remains open. The narrow proposed remediation is to make the two claims test fixtures create valid same-company Business Partner, CONTRACTOR role and source-link records, then rerun targeted tests and full same-head Rust/browser/backup verification. This remediation has NOT been applied and requires separate authorization because Phase B remains frozen.
+
+Do not weaken migration 0038's NOT NULL or same-company constraints to make incomplete fixtures pass. Do not rerun the B1 migration rehearsal until the freeze is explicitly lifted.
