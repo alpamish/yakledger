@@ -1385,3 +1385,22 @@ Key additions to the A8 evidence:
 This is a targeted source inspection, not a complete import/use graph or a test execution. The frontend artifact records the inspected source blob SHAs and exact acceptance additions. No runtime or test code changed and no tests were executed.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 125. Route/service revalidation: access grants, payroll payment, bulk fuel and supply reversal
+
+The A8 frontend evidence artifact now includes §23, a targeted source revalidation of active routes and service-level mutation boundaries. The consolidated blocker matrix records the findings in §40.
+
+New high-priority blockers:
+
+- Record-access GET does not visibly scope the requested parent record; DELETE does not visibly re-authorize the caller against the grant's parent record. Grant target-user scope and atomic grant/audit behavior also remain unresolved. No dedicated access API test file was found in the inspected test tree.
+- Payroll payment computes outstanding amounts and the employee-wide allocation queue before entering its transaction. Exactly-once behavior under concurrent/replayed payment requests is not demonstrated; wallet, payment, cash transaction and expense effects must be asserted together.
+- Payroll allocation endpoints pass the URL payroll ID into service methods after permission checks, without visible route-level parent scope. Cross-employee/project ID tests remain required.
+- Bulk fuel usage does stock validation and record inserts in a transaction, but contractor/machinery parent scope is not visible in the handler and the bulk audit insert occurs after commit.
+- Machinery supply reversal commits stock-ledger reversal before the separate supply/settlement/claim finalization transaction. Failure injection and safe recovery are required to prove the two ledgers cannot remain divergent.
+
+Positive evidence retained: bulk fuel batch inserts themselves are transactional; inventory stock transaction services implement idempotency-key handling and transactional ledger/balance/audit paths; machinery supply issue checks an idempotency key and creates the issue within a transaction. These positive paths still need adversarial tests for their relevant concurrency and failure boundaries.
+
+The source blob SHAs, test files inspected, and acceptance details are recorded in frontend evidence §23. This is source review only. No test was run, no runtime code was changed, and no dynamic defect reproduction is claimed.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
