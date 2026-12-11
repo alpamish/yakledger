@@ -331,3 +331,15 @@ Planning only; no tests were implemented or executed.
 | AUTH-03 | Compare BFF logout and legacy logout failure behavior. | Both routes have documented, consistent revocation semantics; local cookie clearing does not mask server-side failure. |
 
 Planning only; no tests were implemented or executed.
+
+
+## 26. BFF legacy-fallback end-to-end auth tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| AUTH-BFF-01 | Send valid Rust access cookie + legacy compatibility cookie to BFF path classified as legacy. | BFF-to-legacy request authenticates successfully while canonical Rust session, identity mapping, company and project constraints are enforced. |
+| AUTH-BFF-02 | Send Authorization Bearer only through BFF fallback with missing/expired Rust access session. | Deny; bearer token alone never authenticates. |
+| AUTH-BFF-03 | Project-limited Rust user calls legacy fallback path. | Deny by explicit legacy company-wide/project policy or route to Rust; never bypass scope. |
+| AUTH-BFF-04 | Missing legacy cookie but valid Authorization Bearer and live Rust session. | Behavior follows one explicit trusted contract; no accidental cookie/header mismatch. |
+
+Planning only; no tests were implemented or executed.
