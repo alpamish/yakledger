@@ -631,3 +631,16 @@ Evidence: [A8 frontend consumer and transport reconciliation §25](./phase-a8-fr
 | P0 | Export parity | Renderer source scan cannot prove parity of rows, fields, totals or filters against screen/CSV/XLSX. | Build caller-to-dataset matrix and acceptance assertions for row/field parity, salary confidentiality and project scope. |
 
 Evidence: A8 frontend consumer/transport reconciliation §26. Static scan only; no tests or runtime checks were executed.
+
+
+## 43. Report preview data scope and settings-import concurrency
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Employee PDF wallet data | Employee PDF preview additionally loads employee wallet information; whether the preview/report endpoint and permission gate restrict those values is not established by the component. | Prove employee-self versus employee-view/payroll/financial permission boundaries; assert wallet values are absent for unauthorized users. |
+| P0 | Contractor finance/operations reports | Active tabs compose statement, aging, retention, advances, deductions, claims, contract summary, utilization, downtime, fuel variance and project-cost datasets through multiple service clients. | Scope each endpoint by contractor/project/company and reconcile consistent filters, totals and permissions across report families. |
+| P1 | Preview Blob lifecycle | Several preview modals manage URLs through effects/refs, while shared downloadPdfBlob revokes immediately after click. Stale async generation and browser download completion remain unverified. | Browser-test close/reopen/unmount/rapid-generation and print/download; standardize cancellation and URL cleanup. |
+| P0 | Legacy settings import | Client separates dry-run and apply and re-reads source to detect staleness, but server-side company authorization, concurrent version check, atomicity, idempotency and audit are not proven by this client source. | Enforce actor/company scope and source/company version checks in the import transaction; prove replay-safe single apply and durable audit with concurrent/fault tests. |
+| P1 | Import rehearsal | Sanitized legacy AppSettings source rehearsal remains outstanding. | Rehearse only against a sanitized export and isolated disposable company; record source hash, conflicts, expected changes and rollback evidence. |
+
+Evidence: A8 frontend consumer/transport reconciliation §27. Source review only; no tests or runtime checks were executed.
