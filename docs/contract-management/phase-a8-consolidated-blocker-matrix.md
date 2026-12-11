@@ -734,3 +734,15 @@ Evidence: A8 frontend consumer/transport reconciliation §33. Source/test-file i
 | P1 | Contractor finance linked-record scope | Seven report routes require reports:view and contractor scope; full joins and linked record substitutions need continued acceptance coverage. | Keep related machinery/timesheet/fuel/expense/contract rows constrained to the same scoped contractor/project. |
 
 Evidence: A8 frontend consumer/transport reconciliation §34; employee salary visibility test source SHA 9fae765573fef323c5e17740a7f2b40e1e96b7f8; contractor reports test source SHA b40eb6f6ebee1350914c79ed76f0432e25f35f15; contractor ops reports test source SHA c016bb6cf71589046b3a01f1f6332e14b9eb7df4. Source inspection only; no tests were executed.
+
+
+## 52. Asset dashboard, maintenance and fuel summary acceptance gaps
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Asset dashboard and maintenance tests | Dashboard and maintenance routes show scoped queries, but dedicated route tests were not found in the inspected test tree. | Add permission, parent scope and aggregate-scope tests for assets/dashboard and maintenance. |
+| P1 | Asset detail nested history | Asset detail intentionally requests only 50 maintenance, 20 log and 20 fuel issue rows. | Label as bounded recent history; test cross-scope parent IDs on each child route; do not use as complete export. |
+| P0 | Fuel summary PDF permission mismatch | FuelPage PDF button checks reports:generatePdf; financial-summary route requires fuelUsage:view. | Enforce approved permission composition before data retrieval and test all permission combinations. |
+| P1 | Fuel summary Blob lifecycle | FuelPage revokes object URL immediately after anchor click. | Browser-test download completion and standardize URL cleanup. |
+
+Evidence: A8 frontend consumer/transport reconciliation §35. Source/test-file inspection only; no tests were executed.
