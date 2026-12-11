@@ -746,3 +746,8 @@ The [A8 contracts, claims and supply-settlement review](./phase-a8-contracts-cla
 ## 68. Timesheet route-tree and service-reference revalidation
 
 The [A8 attendance, timesheets and leave-types review](./phase-a8-attendance-timesheets-leave-types-security-review.md) now records all five timesheet route handlers and test SHAs. Positive controls: list/monthly summary scopes, approved-record admin edit/delete guard, transactional row creation, effective-dated rate snapshots. Residuals: single/bulk create accept contractor/machinery/contract IDs without scope; approve handler loads and updates any timesheet by ID without scope; update accepts foreign replacement references; bulk audit is after commit; update/delete audit and mutation are separate writes. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 69. Timesheet adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign timesheet approval, single/bulk create and update with foreign contractor/machinery/contract IDs, audit-failure rollback, and approval/edit/delete/claim concurrency tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
