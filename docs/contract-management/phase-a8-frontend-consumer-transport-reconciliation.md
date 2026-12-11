@@ -213,3 +213,47 @@ The follow-on inspection expanded the selected nested consumer set beyond the ea
 3. Contractor and machinery ID uploads include direct raw requests or service-specific upload methods. They require explicit authentication, ownership/project scope, MIME/size validation, storage authorization and safe download checks.
 4. PDF exports are often generated client-side from data loaded elsewhere. Export authorization and row scoping must be established at the data retrieval boundary and verified in browser tests; hiding a download control is not sufficient.
 5. The additional inspection identifies concrete consumers and dependencies, but it still does not exhaust all 172 non-UI/PDF candidates or all PDF document modules. The full graph, dynamic fetch construction, all upload/download endpoints and DTO-level parity remain open evidence tasks. No code changed and no tests were executed.
+
+
+## 14. PDF document data-source and export workflow reconciliation
+
+The PDF component pass inspected the feature-specific document modules and their report-tab/preview callers. PDF document components generally receive typed report/domain objects as props and render them; they do not independently fetch the records. Consequently, the relevant authorization, tenant/project scoping, filtering and freshness boundary is the caller's data-loading path, not the renderer.
+
+### Report workflow → source API/store → PDF/export
+
+| User-facing export workflow | Data source observed in caller | Output / document modules | Source evidence |
+|---|---|---|---|
+| Contractor operational report | Legacy `contractorsApi`, `timesheetsApi`, `fuelUsageApi`, `machineryApi` from `contractor-api.ts`; local date filtering before render. | Contractor and machinery PDF documents; preview/download modal. | `contractor-reports-tab.tsx` `f0cb9fc52ff4edce596e02b9370b372939c6df5c`; `contractor-pdf-preview-modal.tsx` `d5564eed71fea075af7905b8aa2b995b1faa5557`; `machinery-pdf-preview-modal.tsx` `aa100b347eabcec4ddebd36a5ffd515a738793cd` |
+| Contractor financial reports | Legacy contractor lookup plus `contractor-reports-api.ts` report endpoints; caller builds report objects for preview. | Statement, payable aging, retention, advance recovery, deductions, claims/payments and contract summary PDFs. | `contractor-finance-reports-tab.tsx` `51920a6409b77fe43e6796c1dce1c2e0bf4c4694`; preview `contractor-finance-reports-preview-modal.tsx` `902509e5e9f8d06f8b72bf32c9f5abd0258c50a1` |
+| Contractor operations reports | Legacy `contractor-reports-api.ts` and `machinery-ops-api.ts`. | Utilization, downtime, fuel variance and contractor project-cost PDFs. | `contractor-ops-reports-tab.tsx` `79272c355a37dc419e5a68774cc5d0e612b8d312` |
+| Employee report and list/summary exports | Legacy `employeesApi` and `cashAdvanceApi`; selected employee expense/ledger data filtered in the caller. XLSX exports are also generated client-side. | Employee, employee expense, employee financial and employee summary PDFs. | `employee-reports-tab.tsx` `44b25b3795709eae15f6fd45d7847b6750e380fa`; `employee-pdf-preview-modal.tsx` `59de7498c37e02637a50e32fbc63fd926cd03ff7` |
+| Fuel reports | Legacy `fuelApi` from `asset-api.ts` plus `fuelUsageApi` from `contractor-api.ts`; client-side XLSX and PDF generation. | Fuel transaction, usage, stock, analysis and financial summary PDFs. | `fuel-reports-tab.tsx` `add4ac420802482fd8c05ea211f36a500e2a2817` |
+| Machinery reports | Legacy `contractorsApi` and `machineryApi` from `contractor-api.ts`; client-side XLSX/PDF exports. | Machinery summary, contractor summary, fuel-per-machinery and work-hours PDFs. | `machinery-reports-tab.tsx` `31543de88179e7d625642a4cc115b3d7bf3e9ecd` |
+| Project cost report | Direct raw `fetch('/api/project-cost/summary')` for load and refresh, outside a shared service client. | Project cost summary PDF. | `project-cost-reports-tab.tsx` `6c963de11f54500a2cdba8ad601b442964f76870` |
+| Asset log/list exports | Asset page/store context supplies asset/log rows; the PDF modules are prop-driven. | Asset logs and asset list PDFs. | `asset-logs-page.tsx` `85167a695634bd70a42c611d62195711c86707c5`; PDF modules `asset-logs-pdf-document.tsx` `355dba4681367e9d84314db9ec02ec271b17ad47`, `assets-list-pdf-document.tsx` `119a8ec83173a149f72ff2d0706ac6a9fca60669` |
+| Contractor profile financial summary | `useContractorStore` data (including contractor/timesheet/fuel usage) is used to assemble client-side financial PDFs. | Contractor report and English/Farsi financial summary PDFs. | `contractor-financial-tab.tsx` `79e7198dc63fc6ca12ece746e3c8644b50626fd0`; `contractor-profile.tsx` `c2f1c4949638bb68bd769102fa761d2d10350c14` |
+| Expense report generic preview/download | Expense props plus settings metadata from legacy `settings` service; permission hook gates download UI. | Expense PDF document, preview and download components. | `pdf-download-button.tsx` `a664a7f7955ae6decb073ec1104a02c5c9e7e3f8`; `pdf-preview-modal.tsx` `30841e57bf04be4d088a649f98499b1957b4392e` |
+
+### PDF renderer inventory (source files inspected)
+
+The following renderer modules were inspected for imports and data-fetch behavior. They are presentation modules with typed props/domain types; no independent service-client or direct-fetch import was observed in the inspected files:
+
+- Contractor: `contractor-pdf-document`, `contractor-financial-report-pdf-document`, `contractor-financial-summary-pdf-document`, `contractor-financial-summary-farsi-pdf-document`, `contractor-statement-pdf-document`, `contractor-contract-summary-pdf-document`, `contractor-project-cost-pdf-document`, `claims-payments-report-pdf-document`, `payable-aging-pdf-document`, `retention-report-pdf-document`, `advance-recovery-report-pdf-document`, `deductions-report-pdf-document`.
+- Employee and expense: `employee-pdf-document`, `employee-expense-pdf-document`, `employee-financial-pdf-document`, `employee-list-pdf-document`, `employee-summary-pdf-document`, `expense-pdf-document`, `expense-detail-pdf-document`, `financial-summary-pdf-document`.
+- Asset and fuel: `asset-logs-pdf-document`, `assets-list-pdf-document`, `fuel-analysis-pdf-document`, `fuel-financial-pdf-document`, `fuel-stock-pdf-document`, `fuel-summary-pdf-document`, `fuel-transactions-pdf-document`, `fuel-usage-list-pdf-document`, `fuel-variance-pdf-document`.
+- Machinery and payroll: `machinery-pdf-document`, `machinery-summary-pdf-document`, `machinery-contractor-summary-pdf-document`, `machinery-downtime-pdf-document`, `machinery-financial-report-pdf-document`, `machinery-fuel-per-machinery-pdf-document`, `machinery-utilization-pdf-document`, `machinery-work-hours-pdf-document`, `payroll-pdf-document`, `payroll-summary-pdf-document`.
+- Shared presentation: `finance-report-shared`, `pdf-download-button`, `pdf-preview-modal`.
+
+A source-level renderer inspection does not prove the caller's data is correctly scoped, that download permission is enforced server-side, or that generated documents contain only authorized rows. Payroll and some specialized document callers still need their full page-level export path traced. XLSX generation is a separate client-side export surface and must be included in export-scope acceptance.
+
+### Required A8 adversarial checks for PDF/export paths
+
+- Verify the exact API/store request feeding each export, including company, project and actor scope.
+- Verify the export caller cannot widen a report by manipulating IDs, date ranges, filters or pagination.
+- Verify server authorization independently of hidden/disabled client download controls.
+- Verify report aggregates reconcile with their underlying scoped rows and ledger values.
+- Verify PDF and XLSX exports apply the same row scope and field-level restrictions.
+- Verify stale, revoked or unauthorized sessions cannot continue using already-open preview/download flows to retrieve fresh protected data.
+- Verify upload/download file ownership, MIME/size limits, storage keys and content authorization separately from PDF rendering.
+
+This pass maps the principal report/PDF data sources but does not yet claim exhaustive coverage of every PDF caller, payroll export, all dynamic fetch construction, or every file endpoint. No code changed and no tests were executed.
