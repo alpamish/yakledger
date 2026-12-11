@@ -172,3 +172,15 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-TS-02 | Race timesheet approval with edit/delete and claim creation. | Approved snapshot and claim eligibility remain consistent; no duplicate or stale posting. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 14. Attendance employee roster and create tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-ATT-02 | Create attendance for foreign employee with no attendance row for that date. | Reject before attendance row or payroll recalculation. |
+| SEC-ATT-03 | Bulk create attendance for foreign employee with no existing attendance row. | Reject the unauthorized row/batch according to atomicity policy; no foreign attendance created. |
+| SEC-ATT-04 | Call day roster as a project-limited user while other companies have active/inactive employees. | Only authorized employees, schedules and attendance states appear; totals exclude foreign employees. |
+| SEC-ATT-05 | Bulk attendance contains a mix of in-scope new rows and foreign new rows. | Enforce explicit all-or-nothing or partial-result policy; never create out-of-scope rows. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
