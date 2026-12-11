@@ -916,3 +916,8 @@ The [A8 consolidated blocker matrix](./phase-a8-consolidated-blocker-matrix.md),
 ## 79. Fuel-transaction adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign asset/container/destination/contractor/machinery references, foreign container stock lookup, unauthorized/inactive purchase wallet, settlement-sync failure and audit failure rollback cases. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 80. Contractor advance, claim, payment and authorization revalidation
+
+A new [A8 contractor finance security review](./phase-a8-contractor-advance-claim-payment-security-review.md) records the current route/service source SHAs. Positive controls: scoped contractor/claim/payment reads, transactional advance and payment posting, claim postedAt guard and transactional payment allocation/reversal. Critical residuals: claim creation does not scope-check contract/timesheet/schedule IDs; advances and payments accept contract/wallet references without full relationship/authorization checks; global payment idempotency lookup can return a payment for a different contractor before reauthorizing the existing row; claim service mutations trust route prechecks rather than actor scope. Authorization create/update lack visible audit and revoke audit is non-atomic; deduction removal lacks visible audit. Tests were not executed or fully inspected in this pass. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
