@@ -1233,3 +1233,36 @@ Static source/test-file inspection only. No tests, builds, browser workflows or 
 The employee picker route finding in §34 also has no pagination parameters or result cap: `GET /api/employees/list` calls an unbounded `db.employee.findMany` for the requested ACTIVE/ALL status. The EmployeeReportsTab invokes it twice and receives the full matching employee projection. Therefore this is both a row-scope/privacy issue and an unbounded collection-load issue. Add a bounded, scoped picker DTO (prefer the existing lite projection where appropriate) and explicit paging or a deliberate capped roster contract; do not merely add salary sanitization and call the route safe.
 
 No tests or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 37. Legacy contractor profile and expense PDF caller reconciliation (2026-12-11)
+
+The remaining legacy report consumers and PDF preview/download wrappers were traced to their loaders and API contracts.
+
+### Contractor profile and financial PDFs
+
+- `useContractorStore.ensureProfileData` loads `GET /api/timesheets?contractorId=...&pageSize=100` and `GET /api/fuel-usage?contractorId=...&pageSize=100`. Both routes require their respective `timesheets:view` and `fuelUsage:view` permissions, apply `buildListScope` for timesheet/fuelUsage, and cap pageSize at 100. The profile's financial PDF uses these arrays; it is not a full-history export when either collection exceeds 100 rows.
+- `ContractorReportsTab` separately requests `pageSize=500` for both collections, but the same route caps each response at 100. It also requests assigned machinery at pageSize 100. Its contractor and machinery PDFs filter only these returned arrays in memory; no next-page iteration is present in the inspected handlers. The apparent 500/100 request size therefore does not increase the effective dataset beyond 100 per collection.
+- The profile-store failure path is independently unsafe for completeness signaling: `fetchTimesheets` and `fetchFuelUsages` each catch errors and set store error state without rethrowing. `ensureProfileData` awaits both actions with `Promise.all` and then sets `profileDataLoadedFor=id` even if one child request failed. Consumers can therefore see the profile as loaded while one or both datasets are absent/partial. The PDF hook reads the store arrays after this flag and has no explicit completeness check.
+- Existing tests include `tests/api/timesheets-hours.test.ts`, `tests/api/fuel.test.ts`, `tests/api/contractor-financials.test.ts` and report tests. They cover selected create/calculation/report behavior, not GET pagination above 100, all-page PDF completeness, or injected request failure preserving an incomplete state. No tests were executed.
+
+### Expense PDF and export data source
+
+- `ExpensePage` fetches expenses into `useExpenseStore` on mount and live refresh. Store default pageSize is 50; `GET /api/expenses` requires `expenses:view`, applies expense access scope and caps pageSize at 100. The PDF preview/download components render the currently loaded store array, not an all-pages export. The current PDF may therefore represent only the selected/current page (default 50) even though the report UI shows aggregate dashboard statistics from a separate loader.
+- The expense PDF preview/download controls check `reports:generatePdf`; expense data retrieval separately requires `expenses:view`. CSV/Excel actions in `ExpenseReportsTab` are passed callbacks from ExpensePage and are also gated by `reports:generatePdf` in this tab. The server-side expense list permission remains authoritative for the rows used by client exports.
+- Existing `tests/api/expense-get.test.ts` is primarily a single-record GET test (including permission denial), not a complete list-pagination/export parity test. Other expense tests cover bulk and financial behaviors, not PDF current-page completeness or Blob download completion.
+
+### Preview/download wrappers
+
+- `ContractorFinanceReportsPreviewModal` receives a prebuilt PDF document element and generates a Blob URL; it does not fetch report data. It revokes prior URLs on replacement/cleanup and gates the Download button with `reports:generatePdf`.
+- `ContractorPdfPreviewModal` and the shared expense `PdfPreviewModal` similarly render supplied data; they do not enforce row-level authorization. The expense preview loads company name separately via `settingsApi.get()`, preserving the independent settings privacy blocker in §28.
+- `PdfDownloadButton` also renders the supplied expense array and gates on `reports:generatePdf`; its download handler revokes the Blob URL immediately after anchor click. The contractor profile direct download handlers also revoke immediately. Browser completion remains unverified.
+
+### Acceptance requirements
+
+- Make timesheet and fuel-usage PDF loaders fetch all filtered pages (or use dedicated bounded export endpoints) and compare exported row counts with server totals. Do not rely on caller pageSize=500 when the server cap is 100.
+- Make `fetchTimesheets` and `fetchFuelUsages` propagate failure (or return explicit success results); only mark profile data loaded after both required collections have succeeded and their completeness is known. Add deterministic failure-injection tests.
+- Decide whether expense PDF is a current-page export or a full filtered report. If full report, fetch all pages; if current page, label the scope clearly and avoid presenting aggregate totals as matching the PDF row set.
+- Browser-test Blob URL lifetime and byte completion for all direct download wrappers. Keep PDF rendering components presentation-only; route handlers must enforce data permissions and row scope.
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
