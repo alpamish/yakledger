@@ -498,3 +498,12 @@ A new artifact is recorded: [A8 payment authorizations and company settings secu
 Payment authorizations have positive contractor-scoped list/create/update/revoke checks and compliance tests for receiver, amount, snapshots, idempotency, expiry and scoped visibility. Remaining issues are revoke/audit non-atomicity, missing visible audit on update, and mutation-after-precheck TOCTOU.
 
 Company settings PUT and logo upload require settings:edit, but GET returns the full AppSettings row without authentication. Logo upload accepts SVG, trusts declared MIME and client filename extension, writes to public uploads, and does not update AppSettings in this handler. The supporting artifact records exact SHAs, test gaps and required remediation. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 35. Record-access grants and user administration review
+
+A new artifact is recorded: [A8 record access and user administration security review](./phase-a8-record-access-and-user-admin-security-review.md).
+
+Positive controls: legacy user create/update/delete routes are disabled; permission overrides require users:managePermissions and synchronize to canonical Rust with compensating rollback intent; grant creation validates supported entity types and calls the access-control helper.
+
+Residual findings: grant GET exposes grant metadata for arbitrary entity IDs with only expenses:view and no record-scope check; grant creation does not validate grantee tenant/project membership and may allow delegated re-sharing through edit grants; grant DELETE can revoke any grant by ID with expenses:edit and no owner check; grant/revoke plus audit are separate writes. User directory GET returns all users and permission overrides under users:view; permission override dual-store compensation lacks durable recovery state and visible audit. Exact source SHAs and remediation/test requirements are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
