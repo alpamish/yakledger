@@ -1175,3 +1175,36 @@ This continuation traced active module callers through their service methods to 
 - Browser-test all affected direct-download handlers for completed file bytes before Blob URL revocation.
 
 Static source and test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 34. Report-tab loader and employee picker scope reconciliation (2026-12-11)
+
+The top-level ReportsPage and the remaining employee, contractor-finance, contractor-operations and project-cost tabs were traced to their data loaders and route handlers.
+
+### Employee report tab: unscoped list route
+
+- `EmployeeReportsTab` loads both ACTIVE and ALL employee collections through `employeesApi.getList`, which maps to `GET /api/employees/list`. The call does not request the route's `lite=1` projection.
+- The list route requires either `employees:view` or `content:employees`, but the inspected handler does not call `buildAccessScope` or otherwise constrain employee rows to the caller's employee scope. It returns a broad employee projection including contact, identity, employment and salary fields; salary-derived fields are conditionally sanitized with `employees:salary:view`. Salary sanitization does not replace row-level employee scope.
+- The subsequent selected-profile call uses `employeesApi.getById` → `GET /api/employees/:id`, which has its own route authorization/scope policy. That later check does not undo disclosure of the initial unscoped list payload.
+- Existing `tests/api/employee-salary-visibility.test.ts` exercises salary inclusion/omission on the list/detail paths, but does not establish that the list route excludes employees outside caller scope. No dedicated employee-list scope test was found. This is a new P0/P1 row-scope blocker for the employee report picker and any other consumer of the non-lite list endpoint.
+
+### Contractor finance and operations report tabs
+
+- `ContractorFinanceReportsTab` loads the contractor picker through `contractorsApi.getList` → `GET /api/contractors/list`, which requires `contractors:view` or `content:contractors` and applies contractor access scope. Its seven report methods map to `GET /api/contractors/reports/statement`, `payable-aging`, `retention`, `advance-recovery`, `deductions`, `claims-payments` and `contract-summary`. Each route requires `reports:view` and builds contractor access scope; statement additionally resolves the requested contractor ID inside that scope. No pagination parameter is exposed by this report client; these are server-aggregated report responses.
+- `ContractorOpsReportsTab` maps utilization and downtime to `GET /api/contractor-ops-reports/utilization` and `/downtime`, each requiring `reports:view` and machinery access scope. Project-cost maps to `GET /api/contractor-ops-reports/project-cost`, requiring `reports:view` and contractor scope. Its fuel-variance card instead calls `machineryOpsApi.fuelVariance` → `GET /api/machinery/fuel-variance`, which requires `machinery:view` and machinery scope. The tab's ReportsPage visibility condition is `canView('machinery') && reports:view`; the fuel-variance subrequest has an additional independent machinery:view API requirement.
+- Existing `tests/api/contractor-reports.test.ts` covers the seven finance report families and restricted WATCHER behavior. `tests/api/contractor-ops-reports.test.ts` covers utilization, downtime, project-cost calculations and a restricted WATCHER. `tests/api/machinery-ops.test.ts` covers fuel-variance calculations and machinery:view denial. These tests were inspected only; no execution is claimed.
+
+### Project-cost summary tab and top-level permission composition
+
+- `ProjectCostReportsTab` loads `GET /api/project-cost/summary` directly using a legacy Bearer token from localStorage; the route requires `projectCost:view`. The PDF button separately checks `reports:generatePdf`. The route's employee salary query remains unscoped and has no visible `employees:salary:view` check, as recorded in §§28–30 and blocker matrix §44. The UI report gate does not correct this server-side query.
+- `ReportsPage` itself requires `canView('reports')`; individual tabs are then conditionally mounted under module permissions. Contractor Finance and Contractor Ops additionally require `reports:view`; Employee Reports requires employee module view; Machinery Report requires machinery module view; Fuel Usage Reports requires fuelUsage module view; Cost Summary requires projectCost module view. Their internal PDF controls commonly add `reports:generatePdf`. These are visibility rules, not substitutes for each route's own data permission.
+
+### Acceptance requirements
+
+- Add `buildAccessScope(user, "employee")` (or an approved equivalent) to `GET /api/employees/list`, including the non-lite employee report payload; prove cross-user/project/company employees are excluded for both employees:view and content:employees paths.
+- Keep `employees:salary:view` sanitization in addition to row scope. Extend tests to assert both dimensions independently; do not treat salary-only tests as list-scope evidence.
+- Verify all contractor finance report related-record joins preserve contractor scope; retain existing restricted WATCHER tests and add explicit cross-project relationship substitution where missing.
+- Define the intended permission combination for Contractor Ops fuel variance (reports:view and/or machinery:view) and test both the UI route composition and direct endpoint denial.
+- Keep project-cost salary scope as a separate blocker; test employee scope and salary permission at the API boundary before allowing this tab to disclose salary accrual/paid data.
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
