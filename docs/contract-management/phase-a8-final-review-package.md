@@ -716,3 +716,8 @@ A new [A8 employee payroll and assignment nested-route review](./phase-a8-employ
 ## 62. Employee nested payroll and assignment adversarial tests
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds foreign employee payroll reads, URL/body payroll ID mismatch, direct HR approve/revert service calls, foreign employee/project assignment creation, and direct financial-summary/statement service isolation. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 63. Project-cost summary current-source revalidation
+
+The [A8 reporting/dashboard scope reconciliation](./phase-a8-reporting-dashboard-scope-reconciliation.md) now records the current `project-cost/summary` source and test SHAs. In addition to the unscoped global employee salary query, the route scopes machinery and timesheet datasets separately but does not restrict timesheets to the already scoped machinery IDs, allowing unauthorized machinery work to influence contractor-level totals. Positive controls for scoped expenses, fuel, machinery, rates and paid salary expenses are retained. Existing tests cover arithmetic/reconciliation, not cross-company/project isolation. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
