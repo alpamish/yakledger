@@ -4305,3 +4305,17 @@ The Rust wallet funding, adjustment and transfer DTOs accept optional idempotenc
 The wallet UI can therefore retry a request after a timeout without a stable client idempotency key. The backend's optional key does not protect a caller that never supplies one. The transfer service creates distinct keys for its two ledger legs only when a request key is provided.
 
 **Required A4 remediation:** generate one stable operation key per user action, send it in the canonical JSON DTO (or standardize header parsing), preserve it across retries, and test concurrent duplicate requests. For a transfer, derive deterministic distinct leg keys from the same operation key so both legs are idempotent as a pair. Do not generate a new key for each retry.
+
+
+## 118. Wallet route-ID fix Rust CI result
+
+**Rust validation run 48720552161 — PASS.**
+- Workspace metadata validation passed.
+- `cargo check --workspace --locked` passed.
+- Native PostgreSQL and isolated `yakledger_test` creation passed.
+- SQLx migrations passed.
+- `cargo test --workspace --locked` passed, including the new wallet path/body contract unit tests.
+- PostgreSQL backup/restore drill passed.
+- Run: https://github.com/alpamish/yakledger/actions/runs/48720552161
+
+This verifies the `FundWallet`/`ReimburseWallet` route-ID correction compiles and the Rust workspace suite passes against isolated PostgreSQL. Browser acceptance for this backend change and the latest frontend route-prefix parity test are still running.
