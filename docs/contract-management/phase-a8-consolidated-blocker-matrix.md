@@ -705,3 +705,20 @@ Evidence: A8 frontend consumer/transport reconciliation §31. Static source insp
 | P1 | Blank timesheet template semantics | Client-generated blank timesheet PDF is a form template, not a posted timesheet. | Keep separate from operational record exports and approvals. |
 
 Evidence: A8 frontend consumer/transport reconciliation §32. Static source review only; no tests or browser workflows were executed.
+
+
+## 49. Payroll, asset, machinery and fuel export completeness blockers
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Payroll export unbounded query | GET /api/payroll/export requires employees:payroll:view and applies employee scope, but has no pageSize/limit and loads every matching payroll with lines in one query. | Add bounded/streamed or explicit pagination, stable ordering and large-volume acceptance; test employee scope and parity with the paginated list. |
+| P1 | Payroll CSV formula injection | CSV escaping handles comma/quote/newline but does not neutralize formula-leading user text. | Sanitize spreadsheet formula prefixes and test all user-controlled exported text fields. |
+| P1 | Asset list PDF partial data | Store defaults to 10 rows; AssetsListPage PDF renders only currently loaded assets although the API supports pages up to 100. | Implement all-page export or label current-page scope; test filters, totals and cross-scope exclusion. |
+| P1 | Asset-log PDF partial data | Store defaults to 10 rows and the API caps at 100; PDF uses currently loaded logs. No dedicated asset-log API test file was found in the inspected tree. | Add dedicated list/stats scope and pagination tests; implement all-page export and compare row totals. |
+| P1 | Machinery report 1000-row cap | Three machinery report callers request pageSize=1000; their endpoints clamp at 1000. | Paginate through all pages or explicitly signal truncation; test datasets exceeding 1000 rows. |
+| P1 | Machinery work-hours related-rate scope | Work-hours summary scopes machinery and timesheets, but machineryRate enrichment query is filtered by scoped machinery IDs without an explicit machinery-rate access-scope predicate. | Verify relation-level scope and add restricted cross-project rate tests. |
+| P0 | Fuel report hard truncation | FuelReportsTab asks for pageSize=100000, but /api/fuel-transactions and /api/fuel-usage both clamp to 100; export handlers do not iterate subsequent pages. | Implement all-page export or dedicated export routes; test 101+ rows and exact filters/scope. |
+| P1 | Export permission composition | Machinery summary uses contractors:view while report tab visibility uses reports:view; other machinery summaries require machinery:view. Fuel export buttons receive but do not use hasPermission. | Approve and enforce a consistent policy per dataset; retain server authorization and test every permission combination. |
+| P1 | Blob URL completion | Payroll, asset and machinery download handlers revoke URLs immediately after anchor click. | Browser-test byte completion and use managed URL cleanup. |
+
+Evidence: A8 frontend consumer/transport reconciliation §33. Source/test-file inspection only; no tests, builds or browser workflows were executed.
