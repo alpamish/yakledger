@@ -676,3 +676,8 @@ This section clarifies the chronology so earlier section snapshots are not mista
 - The top-level route inventory in Section 52 maps route families only. It does not assert that every nested handler, imported service, test file or frontend consumer has been exhausted.
 
 The package's earlier sections are historical checkpoints; the latest consolidated blocker matrix and linked source artifacts govern the current evidence status. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 55. Machinery-supply route and service full-path revalidation
+
+The [A8 fuel, supplies, settlements and contractor payment review](./phase-a8-fuel-supplies-settlements-security-review.md) now records the full machinery-supplies route family and shared service with exact source/test SHAs. The issue path has positive transactionality, stock idempotency and settlement/audit controls; installation and settlement apply/unapply are transactional. Residuals: every route calls service methods without actor scope; supply list/detail/installations/settlements/consumption report are globally queried; issue accepts item/warehouse/machinery/contractor/project IDs without same-tenant validation; reversal splits stock reversal and finalization into separate transactions; settlement application checks contractor equality but not company/project equality. Existing tests lack cross-tenant/project cases. Tests were inspected, not run. No runtime changes or CI occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
