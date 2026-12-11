@@ -3606,3 +3606,36 @@ Every relevant acceptance group must include:
 - No test should read process `DATABASE_URL` or `backend/.env` as a fallback for its isolated test database.
 
 **A3 status:** the target acceptance register is now drafted. A3 can close after the final route/client/component cross-reference is reconciled against this register and the unresolved security/accounting findings are assigned to A4–A7 workstreams.
+
+
+## 98. A3 route-to-client-to-component cross-reference
+
+The principal route families are now linked to their service clients and UI consumers:
+
+| Route family | Service client(s) | Principal UI consumers |
+|---|---|---|
+| `/api/contracts/*` (contracts, rates, variations) | `contract-api` | Contractor contracts tab |
+| `/api/contractors/*` (master, dashboard, list, financial report, upload) | `contractor-api`; contractor upload also called directly | Contractor page/profile/form/table and contractor reports |
+| `/api/contractors/:id/{compliance,lifecycle,contacts,bank-accounts,documents}`, `/api/payment-authorizations/*` | `contractor-compliance-api` | Contractor compliance/profile tabs and payment tab |
+| `/api/contractor-claims/*`, `/api/contractor-advances/*`, `/api/contractor-payments/*`, contractor ledger/outstanding | `contractor-financials-api` | Contractor claims, advances, payments and ledger tabs |
+| `/api/contractors/reports/*`, `/api/contractor-ops-reports/*` | `contractor-reports-api` | Contractor finance, contractor reports and contractor operations reports tabs |
+| `/api/machinery/*` (master, rates, summaries, financial report, fuel variance, uploads) | `contractor-api`; `machinery-ops-api` for operations | Machinery page/table/form/summary, financial report dialog and machinery reports |
+| `/api/machinery/:id/{assignments,daily-logs,downtime}` | `machinery-ops-api` | Machinery assignments, daily logs and downtime tabs |
+| `/api/timesheets/*` | `contractor-api` | Timesheet page/form/batch form, machinery timesheets tab and contractor claims/reports |
+| `/api/fuel-usage/*` | `contractor-api` | Fuel usage page/forms, batch fuel usage and contractor/machinery reports |
+| `/api/inventory/*` | `inventory-api` | Inventory page, item profile, movement dialog, stock tab and valuation tab |
+| `/api/machinery-supplies/*` | `inventory-api` | Inventory movement dialog, machinery supplies tab, contractor supplies and claims tabs |
+| `/api/assets/*`, `/api/maintenance/*`, `/api/asset-logs/*` | `asset-api` | Asset list/detail/form/dashboard, asset logs and maintenance panels |
+| `/api/fuel-transactions/*`, `/api/fuel-containers/*` | `asset-api` | Fuel page, purchase/issue/transfer forms, asset detail, fuel and contractor reports |
+
+### 98.1 Route families with shared/indirect consumers
+
+- Machinery supply and contractor claim routes are consumed by both inventory/machinery screens and contractor claim screens. Their service boundary must remain one domain workflow, not duplicate settlement logic in two clients.
+- Fuel transactions and fuel usage are separate route families and DTOs. The UI combines them in reports, but the target must preserve the distinction between container stock movement and machine/contractor usage.
+- Machinery summaries are consumed by both machinery dashboard and report tabs; their aggregate definitions and filters must be shared.
+- Contractor finance reports and contractor operational reports are separate report families; the target should expose one consistent permission/scope contract without conflating payable accounting with operational productivity.
+- Asset detail combines maintenance, asset logs and fuel issue records. Parent-asset scope must constrain every nested collection and mutation.
+
+### 98.2 Remaining reconciliation boundary
+
+The route-to-client map covers all principal audited business domains. Some low-level routes are invoked indirectly by generic API helpers, shared hooks, dialogs, export actions or server components rather than the named primary tabs. Those remaining consumers must be checked before declaring the frontend inventory exhaustive. A route not found in the inspected primary components must be marked “indirect/unused—verify”, not assumed unused.
