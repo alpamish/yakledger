@@ -395,4 +395,4 @@ See A8 frontend evidence §42. Source inspection only; no tests were executed. *
 
 ## 29. Machinery operational source fingerprint cross-reference
 
-The additional machinery operational caller and route blob fingerprints are indexed in A8 frontend evidence §43. One service SHA is explicitly marked uncaptured; no fingerprint should be inferred. The graph remains targeted, not exhaustive.
+The additional machinery operational caller and route blob fingerprints are indexed in A8 frontend evidence §43. The service SHA is recorded in the §43 index. The graph remains targeted, not exhaustive.
