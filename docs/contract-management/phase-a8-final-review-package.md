@@ -776,3 +776,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 74. Company-wallet route and assignment-scope revalidation
 
 A new [A8 company-wallet assignment scope review](./phase-a8-company-wallet-assignment-scope-review.md) records all six wallet route handlers, service and test SHAs. Positive controls: wallet ID routes check user access; transactions restrict by wallet IDs; transfers check both wallets; financial mutations use ledger transactions. Residuals: employeeId-filtered wallet list has no employee scope; listForUser/hasUserAccess ignore walletEmployee restrictions; create/update accept unscoped employeeIds/userIds; company ownership and cross-company transfer policy are not explicit. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 75. Company-wallet adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign employeeId wallet enumeration, employee-restricted wallet access without user assignments, cross-company employee/user assignment, wallet transaction/transfer access, assignment replacement rollback and cross-company transfer policy tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
