@@ -876,3 +876,8 @@ The [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup-secur
 ## 94. Legacy logout adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes Rust logout failure, post-logout session reuse and BFF-vs-legacy logout consistency tests. Planning only; no auth tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 95. Backup route and engine current-source revalidation
+
+The [A8 disaster-recovery readiness assessment](./phase-a8-disaster-recovery-readiness-assessment.md) now records the backup route/engine SHAs. Positive controls: ADMIN-only operations, password re-authentication for restore, SQLite online snapshot, private files, gzip/SHA-256 manifest, integrity/FK verification, atomic publish, symlink-safe restore path, manifest/checksum validation and guard backup. PostgreSQL is explicitly unsupported by the Next engine and uses native Rust scripts. Offsite encryption/key recovery, RPO/RTO and representative production-sized recovery remain open. No backup/restore was executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
