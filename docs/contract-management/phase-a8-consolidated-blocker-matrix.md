@@ -433,3 +433,16 @@ This summary incorporates all later source revalidations through Section 37. Sup
 | P1 | Contractor profile | Contractor update and audit are separate writes. | Commit update and audit atomically. |
 
 Evidence: [A8 contractor finance security review](./phase-a8-contractor-advance-claim-payment-security-review.md). Tests were not fully inspected or executed in this pass.
+
+
+## 29. Contractor profile and nested-resource findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Contractor ID upload | Supplied contractorId is not resolved under contractor scope before writing to public contractor path. | Scope-check parent before file write, bind upload to parent record and use protected retrieval for sensitive IDs. |
+| P1 | Profile and nested audit | Contractor update + audit are separate; contact/document/bank CRUD have no visible audit; bank verification audit is separate. | Define and atomically persist audit events or use durable outbox. |
+| P1 | Document URL | Document PUT accepts arbitrary fileUrl. | Accept only validated owned upload references/private document IDs. |
+| P1 | Nested resource TOCTOU | Parent and child-parent relationship are prechecked then child mutated by ID separately. | Revalidate parent-child relation in same transaction/write predicate. |
+| P1 | Service boundary / PII | Ledger/outstanding/compliance services rely on route prechecks; contractor detail returns PII to contractors:view. | Scope-aware service entry points and role-based PII minimization. |
+
+Evidence: [A8 contractor profile and nested-resource review](./phase-a8-contractor-profile-nested-resource-security-review.md). Tests were not opened or executed in this pass.
