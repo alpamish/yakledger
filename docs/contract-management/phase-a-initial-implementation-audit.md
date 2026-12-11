@@ -4273,3 +4273,23 @@ The current Rust route set does not register category or UOM endpoints. Its item
 7. Convert the legacy paginated envelope and camelCase fields only in an explicit compatibility client; do not mutate the canonical Rust DTO.
 
 **A4 finding:** Rust inventory has a sounder ledger foundation but is not a field- or workflow-compatible replacement for the legacy inventory client. The full item and warehouse semantics must be preserved in Inventory 2.0.
+
+
+## 116. A4 fixed-asset and fuel DTO compatibility
+
+Legacy asset/fuel DTOs combine fixed assets, operational machinery/container details, maintenance, usage and employee custody in one client family. Rust separates fixed-asset accounting from inventory/fuel and uses a different lifecycle.
+
+| Legacy concept | Rust representation | Required target mapping |
+|---|---|---|
+| Asset category enum (vehicle, fuel, furniture, laptop, electronics, machinery, office equipment, other) | Relational asset category with useful life, salvage percent and depreciation method | Map category codes through a reviewed catalogue; preserve operational subtype separately from depreciation class. |
+| Purchase date/price/current value | Acquisition date, cost minor, salvage minor, accumulated depreciation and derived net book value | Convert money to minor units; current value becomes derived carrying value, not a mutable client field. |
+| Quantity, serial/plate, assigned employee | Serial number and project/cost center; no employee custody/plate relation in FixedAsset DTO | Add custody/assignment history and vehicle/machinery registration fields where required. |
+| Fuel type/capacity/location/main container | No corresponding FixedAsset fields; fuel container belongs to separate inventory/fuel domain | Keep fuel container stock separate from capitalized fixed assets and validate any asset/container relationship. |
+| Create expense/pay now/wallet | Funding type, cash account or supplier, acquisition journal | Map to one acquisition posting transaction; do not create a second expense if the fixed-asset acquisition journal already records the cost. |
+| Maintenance records and costs | No Rust maintenance route/model in the inspected API | Add maintenance work order/history with expense-versus-capitalization policy and atomic asset status update. |
+| Asset logs, operator, odometer, engine hours, fuel consumed | No Rust asset-log route/model | Add operational log/custody records, scoped operator and project validation, and immutable approval history. |
+| Fuel purchase/transfer/issue and machinery attribution | No Rust fuel transaction/usage route family | Add separate fuel container movement and usage APIs; link usage to machine/contractor and stock source. |
+| Asset status ACTIVE/IN_USE/UNDER_REPAIR/SOLD/LOST | Rust fixed-asset lifecycle includes active/disposed accounting state | Preserve operational status separately from accounting disposal status; use sale/loss/disposal events, not hard delete. |
+| Depreciation | No legacy depreciation model/API; Rust has straight-line depreciation runs, reversals and disposal posting | Retain Rust depreciation as a new capability; confirm method/useful-life/residual policy and test period close/reversal. |
+
+**A4 decision:** the Rust fixed-asset accounting module should be the accounting source of truth, while the target asset domain must add custody, maintenance, operational logs and fuel links as separate but related workflows. Do not force legacy operational asset fields into the fixed-asset accounting record.
