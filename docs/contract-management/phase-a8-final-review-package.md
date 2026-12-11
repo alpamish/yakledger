@@ -836,3 +836,8 @@ The [A8 record-access and user-admin review](./phase-a8-record-access-and-user-a
 ## 86. Record-access grant adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign grant-list reads, cross-company/project recipient grants, unauthorized grant revocation and grant/audit failure rollback. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 87. Settings and logo-upload current-source revalidation
+
+The [A8 payment-authorizations and settings security review](./phase-a8-payment-authorizations-and-settings-security-review.md) now records exact settings route SHAs. Settings GET is unauthenticated and returns the full AppSettings row; PUT lacks a visible audit event; logo upload accepts SVG and trusts client MIME/extension while writing original bytes to public uploads. Size and declared MIME allowlist controls are positive but insufficient for safe public SVG storage. No dedicated settings API tests were found. Tests were not executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
