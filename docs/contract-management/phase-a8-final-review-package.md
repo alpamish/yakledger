@@ -1273,3 +1273,12 @@ The frontend evidence artifact now maps the principal PDF/report workflows to th
 The map covers contractor operational and financial reports, contractor operations reports, employee reports, fuel reports, machinery reports, project-cost summary, asset log/list exports, contractor profile financial summaries and generic expense preview/download. It identifies the direct raw `/api/project-cost/summary` request, mixed legacy fuel/machinery/employee/contractor clients, and client-generated PDF/XLSX exports. Payroll and specialized PDF callers still need complete caller tracing; all dynamic fetch construction, upload/download route handlers, method-level DTO parity and the endpoint-to-test crosswalk remain open.
 
 No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 117. Upload, file-serving and server-export handler evidence
+
+The frontend transport artifact now inventories eight active upload handlers (contractor ID, employee ID, machinery driver ID, employee contracts/documents, assets, expenses and company logo), shared upload helpers, contractor document metadata handlers, and the inspected machinery financial report, monthly fuel HTML/PDF, payroll CSV and backup endpoints. The source findings distinguish POST authorization from later static-file retrieval: the inspected upload handlers return paths under the public uploads directory, and this review did not identify an authenticated file-download proxy for those paths.
+
+The acceptance matrix must resolve whether supplied record IDs are scoped to the actor's authorized employee/contractor/machinery/project, whether create permissions are correct for uploads to existing records, whether static identity-document paths are intentionally public, and whether file content, cleanup, replacement and record deletion are safe. The source pass also requires server-side export row/column scoping, CSV formula-injection checks, safe HTML output and admin-only backup retrieval.
+
+These are adversarial evidence gaps, not confirmed exploit claims. Dynamic fetch construction across all consumers and method-level DTO/error/side-effect parity remain open. No runtime/test code changed and no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
