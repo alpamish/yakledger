@@ -432,3 +432,19 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-MA-02 | Race assignment child mutation with parent reassignment/authorization revocation. | Parent-child and tenant relationship revalidated in transaction. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 24. Asset and asset-log authorization tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-AS-01 | Create asset log with assetId outside caller asset scope. | Reject before log/audit write. |
+| SEC-AS-02 | Create asset log with operatorId outside caller employee/user scope. | Reject; no foreign operator reference. |
+| SEC-AS-03 | Create/update asset with assignedToId outside caller scope/company. | Reject; existing assignee remains unchanged. |
+| SEC-AS-04 | Read scoped asset whose nested maintenance/log/fuel or expense rows include records outside caller child scopes. | Return only independently authorized child rows and expense fields. |
+| SEC-AS-05 | Asset-log stats aggregate includes asset ID outside caller asset scope. | Exclude foreign asset name and totals. |
+| SEC-AS-06 | Upload document to existing asset without asset edit permission or parent scope. | Deny before file write; sensitive file not public. |
+| TX-AS-01 | Inject audit failure during asset update/delete or asset-log create/update/approve/delete. | Mutation and audit atomic or durable outbox captures audit obligation. |
+| OBS-AS-01 | Fail one asset-log stats query. | Endpoint reports failure/partial status; does not silently report false zero. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
