@@ -4900,3 +4900,20 @@ Existing tests include:
 No focused tests were found for maintenance lifecycle, asset-log meter invariants/approval, asset employee assignment scope, asset hard-delete protection, fuel container tenant tuple, or attachment parent authorization. These are explicit target test requirements.
 
 **A3 remains open.** The most important asset migration requirement is to preserve the useful legacy operations while replacing weak write scoping, hard deletion, and mixed operational/accounting state with scoped, auditable Rust workflows.
+
+
+## 118. A3 inventory master and stock workflow preservation details
+
+Further inspection of the legacy child routes and tests refines the inventory disposition:
+
+- **Categories:** hierarchical parent/child tree, inherited defaults (nature, tracking method, accounting treatment), active/inactive state, generated immutable code and item/child counts. Service tests reject missing parents and cycles; deactivation preserves references. Rust's current free-text category cannot preserve this.
+- **Units of measure:** distinct UOM master with precision and immutable code; item references a UOM and can inherit category defaults. Rust's free-text `unit` does not preserve conversion/precision identity.
+- **Warehouses:** distinct master with type and project/cost-center dimensions; update service exists in legacy. Rust only registers list/create.
+- **Items:** category/UOM references, nature, tracking method, accounting treatment, billability, default settlement method, use area and machinery compatibility. Legacy item detail includes compatible machinery; Rust current item DTO is narrower.
+- **Stock balances/card:** legacy stock service computes item+warehouse balances and detailed stock card; reconciliation can recompute balances from ledger. Rust `/inventory/on-hand` is a useful balance query but does not provide the same paginated card or reconciliation endpoint.
+- **Movements:** legacy single transaction endpoint posts RECEIPT, ISSUE, RETURN, CONSUMPTION and TRANSFER using kind-specific permission checks. Adjustment is a separate DRAFT request, then `APPROVE_ADJUSTMENT` posts it. Posted transaction reversal is a separate action.
+- **Billing:** existing integration tests verify billable supply requires cost/sale prices, sale price is snapshotted at issue, free issues do not create contractor settlement, issued/posted supply prices cannot be rewritten, and valuation splits recoverable from company-borne cost. These rules must remain separate from ordinary stock expense and generic direct sales.
+
+The inventory service tests are substantive: category hierarchy/cycle, UOM immutability, item default inheritance, warehouse generation, invalid/inactive reference rejection and safe deactivation are covered. The API tests cover permission gating and master flows. Existing billing integration tests cover supply settlement semantics. This coverage should be ported to Rust and expanded with company/project scope, replay, concurrency, reversal and GL reconciliation tests before cutover.
+
+**Disposition:** preserve the domain model and workflow, replace Prisma persistence with Rust/PostgreSQL services, and keep the frontend on legacy APIs until each corresponding Rust resource and test suite exists. No inventory UI migration is approved.
