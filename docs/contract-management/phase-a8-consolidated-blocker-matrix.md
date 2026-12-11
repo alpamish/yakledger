@@ -488,3 +488,18 @@ Evidence: [A8 contractor reports and dashboard scope review](./phase-a8-contract
 | P1 | Rate content permission | content:machinery-rates bypass semantics need explicit proof of approved-reference-only scope. | Define permission contract and adversarially test. |
 
 Evidence: [A8 machinery lifecycle and assignment review](./phase-a8-machinery-lifecycle-assignment-security-review.md). Tests were not opened or executed in this pass.
+
+
+## 33. Assets and asset-log findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Asset-log create | assetId/operatorId are accepted without asset/operator scope checks. | Scope-check both references and tenant/project relationship inside create transaction. |
+| P0 | Asset assignee | Asset create/update accepts assignedToId without employee/user scope. | Validate assignee membership and authorization. |
+| P1 | Asset detail/list relations | Nested maintenance/log/fuel and linked expense rows lack their own scopes. | Apply child-specific and expense list scopes; minimize wallet fields. |
+| P1 | Asset-log stats | Asset names are resolved from scoped log IDs without asset scope. | Intersect asset IDs with asset visibility. |
+| P1 | Asset/asset-log audit | Several update/delete/create mutations and audit writes are separate operations. | Atomic audit or durable outbox. |
+| P1 | Asset upload | Existing-asset upload authorization and private retrieval policy remain unclear. | Define create-vs-edit upload flow and protect documents. |
+| P2 | Asset-log stats errors | Failed aggregates are silently replaced by zero/empty while success is returned. | Surface failure or explicit partial status. |
+
+Evidence: [A8 assets and asset-log security review](./phase-a8-assets-asset-logs-security-review.md). Tests were not executed.
