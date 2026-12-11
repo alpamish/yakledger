@@ -1289,3 +1289,12 @@ These are adversarial evidence gaps, not confirmed exploit claims. Dynamic fetch
 The frontend transport artifact now compares the contractor reporting client, contractor financial client and machinery operations client against their legacy route handlers. It records verbs, paths, query/body shapes, permission gates, nested list envelopes, report response envelopes, and critical financial mutation semantics including claim state actions, payment idempotency, allocations and reversals.
 
 This is an initial slice, not a completed all-domain DTO parity review. Employee, asset/fuel, payroll, inventory, reimbursement, settings, backup, sync, loans and generic API methods remain to be reconciled; the machinery operation rows still need full handler-level DTO validation comparison. Rust DTO compatibility and negative/zero-side-effect execution evidence remain open. No runtime/test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 119. Employee, payroll, asset/fuel and inventory method-level crosswalk
+
+The frontend evidence artifact now maps the employee, payroll, asset/fuel/maintenance/asset-log and inventory/machinery-supply service clients to their corresponding legacy routes, verbs, request/query shapes, permission gates, response envelopes and principal side effects.
+
+The source pass surfaced high-priority authorization/scope acceptance gaps: employee bulk delete shares the edit permission and its bulk mutations do not visibly apply employee access scope; leave approval updates by leave ID without visibly binding it to the URL employee; payroll bulk approval accepts IDs without a visible employee-scope predicate; payroll line update must prove the supplied line belongs to the path payroll; and payroll reconciliation/period expense preview must scope supplied identifiers. These are source-level findings requiring security tests and service-level inspection, not claims of confirmed exploitation.
+
+The crosswalk also captures stock movement/transfer, adjustment approval/reversal, machinery supply issue/install/reversal, contractor settlement application/removal, payroll payment/approval/reconciliation and asset/fuel linked-expense side effects. Remaining generic API/settings/sync/backup/loans/reimbursements methods, full dynamic request construction, Rust/BFF DTO parity and complete route-to-test evidence are still open. No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
