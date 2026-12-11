@@ -779,3 +779,12 @@ Evidence: A8 frontend consumer/transport reconciliation §37. Source inspection 
 | P1 | Employee profile multi-source permission | PDF joins employee detail (employees:view) and wallet ledger (cashAdvance:view); PDF UI permission does not grant either data permission. | Test each endpoint's permission independently and ensure partial failure does not produce a misleading complete PDF. |
 
 Evidence: A8 frontend consumer/transport reconciliation §38. Source inspection only; no tests were executed.
+
+
+## 56. Bulk employee financial-summary salary permission gap
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Bulk employee salary disclosure | POST /api/employees/financial-summary requires employees:view and scopes employee/expense/cash/attendance rows, but selects employee.salary and returns salary-derived metrics without visible employees:salary:view check or sanitizer. | Enforce salary permission at route boundary or omit salary fields/derived values; test allowed/denied/mixed-scope selections. |
+
+Evidence: A8 frontend consumer/transport reconciliation §39. Source inspection only; no tests were executed.
