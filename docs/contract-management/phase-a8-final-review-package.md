@@ -422,3 +422,12 @@ Positive controls include scoped machinery parent lookups, child-to-parent bindi
 Residual gaps: assignment and daily-log create/edit accept contractor/contract references resolved by ID without visible caller scope or complete same-company/project binding; child services re-read by ID after route checks; asset-log create does not visibly scope-check asset/operator references; maintenance record/status/audit writes are separate; work-hours report enrichment has unscoped contractor/rate lookups. The supporting artifact records exact source/test blob SHAs and required tests.
 
 **Evidence boundary:** source/test files were inspected, not executed. The complete asset-log/maintenance test inventory remains open. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 27. Generic approvals and asset/machinery test inventory reconciliation
+
+The generic approvals artifact now includes the current approvals test inventory: list tests cover pagination/authentication; bulk tests cover payload, counts, already-approved skips and audit rows; neither inspected file provides entity-permission isolation or cross-company/project scope cases. Contractor financials tests cover specialized claim approval and exactly-once posting but do not close generic approval scope.
+
+The asset/machinery nested-resource artifact now records the complete `tests/api` directory inventory: no dedicated asset-log or maintenance API test file is present in that directory; visibility-scoping tests cover timesheets, fuel usage and employee financial reads, not asset logs/maintenance; machinery-ops is the principal nested machinery suite and includes a restricted watcher case. Repository-wide test inventory remains necessary; these observations do not assert no tests exist outside `tests/api`.
+
+All referenced tests were inspected, not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
