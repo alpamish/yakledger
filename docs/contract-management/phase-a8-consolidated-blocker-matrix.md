@@ -571,3 +571,19 @@ Evidence: [A8 project-cost report scope review](./phase-a8-project-cost-report-s
 | P1 | Payment evidence | evidenceUrl is arbitrary string. | Validate owned private evidence reference. |
 
 Evidence: [A8 payroll security review](./phase-a8-payroll-employee-scope-payment-security-review.md). Tests were inspected by name, not run.
+
+
+## 39. Employee directory and HR action findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Employee list | /employees/list allows employees:view or content:employees but omits employee scope; full mode returns sensitive PII and lite mode lists all employees. | Apply employee scope to both modes; split minimal picker from HR roster and field-level PII. |
+| P0 | Bulk employee action | Caller-supplied IDs are deleted/activated/deactivated without scope; financial-link guard is bypassed; audit separate. | Scope IDs, preserve single-delete guard, transact mutation + audit. |
+| P0 | Salary permissions | Employee create/update accepts salary under employees:create/edit without employees:salary:manage. | Enforce salary-specific permission on create/update. |
+| P0 | Employee payroll subroute | GET uses arbitrary employeeId; POST accepts payrollId without matching URL employee or caller scope. | Scope parent employee/payroll and bind payrollId to URL employee. |
+| P0 | Reimbursement | POST does not scope employee and service does not check wallet access. | Scope employee and authorize wallet inside reimbursement transaction. |
+| P1 | Salary history/assignment | POST operations rely on ID-only service/route references without scoped employee lookup; assignment project free-form. | Scope parent and relational project; audit assignment changes. |
+| P1 | Employee dashboard | Returns total/average salary to employees:view without salary:view. | Gate salary aggregates separately. |
+| P1 | Profile update/upload | Update + audit separate; ID upload public and no scoped parent lookup. | Atomic audit; private authenticated ID documents. |
+
+Evidence: [A8 employee directory/profile security review](./phase-a8-employee-directory-profile-security-review.md). Tests were inspected by name, not run.
