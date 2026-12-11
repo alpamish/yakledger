@@ -1266,3 +1266,35 @@ The remaining legacy report consumers and PDF preview/download wrappers were tra
 - Browser-test Blob URL lifetime and byte completion for all direct download wrappers. Keep PDF rendering components presentation-only; route handlers must enforce data permissions and row scope.
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 38. Employee and contractor profile PDF data completeness (2026-12-11)
+
+The remaining profile-level PDF paths were checked against their exact employee/wallet/contractor routes.
+
+### Employee register PDF
+
+- `EmployeePage` calls `employeesApi.getAll({...filters, pageSize:5000)` → `GET /api/employees` once, then renders `EmployeeListPDFDocument`.
+- The route requires `employees:view`, applies `buildAccessScope(user, "employee")`, and caps pageSize at 100. Thus the 5000 request returns at most 100 matching employees; the employee register PDF is truncated for larger filtered populations. The page does not iterate pages.
+- Existing `tests/api/employee-salary-visibility.test.ts` tests sensitive field sanitization; it does not establish export completeness beyond 100 rows. No dedicated employee list pagination/export test was found in the inspected test tree.
+
+### Employee profile financial PDF and wallet ledger
+
+- `EmployeeProfile.handleDownloadPDF` fetches `GET /api/employee-wallet?employeeId=...` and `GET /api/employees/:id`. The wallet route requires `cashAdvance:view`, checks the employee ID through employee access scope, and when no paging/date parameters are provided returns `walletService.getAccountWithLedger` with the full ledger (no page limit). This means the employee profile PDF's wallet ledger source is unbounded by the route; large employee ledgers need a deliberate export bound/streaming policy.
+- The employee detail route requires `employees:view`, scopes the employee parent record, scopes expense relations, and includes only the latest 20 `expensesPaidBy` and 20 `expensesPaidTo` rows. The profile PDF filters those arrays by date client-side, but the source arrays are capped at 20 each before filtering. A date filter cannot recover older matching expenses beyond those 20.
+- The separate employee statement dialog calls `GET /api/employees/:id/statement`, requires `employees:payroll:view`, checks employee access scope and returns the statement service result. Existing `tests/api/employee-statement.test.ts` covers statement composition and debit/credit totals; it is not the same as the employee profile PDF's capped expense relations.
+- Employee expense PDF action uses the current expense-dialog page data, while the employee financial profile PDF uses employee detail's 20+20 expense relations. These are different data paths and should not be conflated.
+
+### Contractor profile financial PDF
+
+- `ContractorProfile` renders contractor financial/overview PDFs from selected contractor data and the contractor store's current timesheet/fuel arrays. This is subject to the 100-row route caps and swallowed-child-error loaded-state issue documented in §37.
+- The contractor statement and dedicated report APIs remain separate scoped report routes; a client-rendered profile PDF does not inherit the authorization guarantees of those server-side report routes merely because the PDF renderer is shared.
+
+### Acceptance requirements
+
+- Employee register PDF must fetch every page or explicitly declare a maximum of 100 rows; test 101+ employees and stable filtering/order.
+- Employee profile PDF must either use a dedicated scoped export DTO for expenses and wallet ledger or explicitly cap/label its included history. Verify cashAdvance:view and employees:view permissions, cross-employee ID denial, and large-ledger behavior.
+- Replace the employee detail route's fixed 20+20 expense relation cap for full financial exports, or label the PDF as a recent-activity snapshot. Test date filters against records older than the relation cap.
+- Keep the dedicated employee statement route's payroll permission and employee scope independent from profile/PDF UI permissions.
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
