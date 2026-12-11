@@ -767,3 +767,15 @@ Evidence: A8 frontend consumer/transport reconciliation §36. Source inspection 
 | P1 | Direct PDF download lifecycle | Expense and contractor direct-download handlers revoke object URLs immediately after anchor click. | Browser-test byte completion and managed cleanup. |
 
 Evidence: A8 frontend consumer/transport reconciliation §37. Source inspection only; no tests were executed.
+
+
+## 55. Employee profile and register PDF blockers
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Employee register PDF cap | EmployeePage requests pageSize=5000 once; GET /api/employees clamps to 100 and applies employee scope. | Iterate pages or explicitly label the 100-row maximum; test 101+ rows. |
+| P1 | Employee profile PDF expense cap | GET /api/employees/:id scopes expense relations but returns only 20 paid-by and 20 paid-to rows. | Provide a scoped export query for complete filtered expenses or label the PDF as a recent-activity snapshot; test dates outside latest 20. |
+| P1 | Employee profile wallet ledger volume | GET /api/employee-wallet?employeeId=... requires cashAdvance:view and verifies employee scope, but returns the full ledger without pagination when no filters are passed. | Define a bounded/streamed export contract and test large employee ledgers and cross-employee IDs. |
+| P1 | Employee profile multi-source permission | PDF joins employee detail (employees:view) and wallet ledger (cashAdvance:view); PDF UI permission does not grant either data permission. | Test each endpoint's permission independently and ensure partial failure does not produce a misleading complete PDF. |
+
+Evidence: A8 frontend consumer/transport reconciliation §38. Source inspection only; no tests were executed.
