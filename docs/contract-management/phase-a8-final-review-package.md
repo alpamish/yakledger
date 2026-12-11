@@ -1507,3 +1507,14 @@ Frontend evidence §32 maps the asset list PDF, asset usage-log PDF, four machin
 New gates include: asset PDF visibility is nested under asset-create permission; asset-log PDF consumes the current store dataset; machinery summary PDFs use fixed pageSize 1000 and one calls the broad contractor financial-report endpoint; FuelReportsTab receives but does not use hasPermission and requests pageSize 100000; the blank timesheet PDF is a template rather than an approved timesheet record. The server APIs remain the authorization boundary, and the export callers must not imply complete results without pagination evidence.
 
 Several direct-download paths revoke Blob URLs immediately after click. No browser acceptance, API tests, builds or runtime checks were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 135. Payroll, asset, machinery and fuel report loader reconciliation
+
+A8 frontend evidence §33 maps the active payroll, asset, asset-log, machinery and fuel export callers to their legacy API routes, permission policies, pagination limits and existing test files.
+
+The most material new findings are: payroll export is unpaginated and loads all filtered payrolls/lines in one request; payroll CSV escaping does not neutralize spreadsheet formula prefixes; asset and asset-log PDFs render the current store page (default 10 rows); three machinery report endpoints clamp pageSize at 1000; and fuel transaction/usage export endpoints clamp pageSize at 100 even though their callers request 100000 once. Fuel exports therefore truncate any matching set larger than 100 rows unless pagination is added.
+
+The report authorization policies are not interchangeable: payroll routes require employees:payroll:view; asset/log routes require assets:view; machinery summary routes require machinery:view; the machinery summary PDF's contractor financial report requires contractors:view; fuel transaction/usage routes require fuelUsage:view. UI-level reports:view or reports:generatePdf checks do not replace these route policies. Machinery work-hours related-rate enrichment needs explicit scope verification. Existing test files cover selected calculations, filters and watcher behavior, but do not close the new export completeness, formula-injection, cross-scope or browser-download requirements.
+
+No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
