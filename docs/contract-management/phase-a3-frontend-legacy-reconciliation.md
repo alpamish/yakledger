@@ -118,3 +118,24 @@ The following remain explicitly blocked:
 - Any Phase B implementation until A8 review and explicit approval.
 
 **Phase B remains blocked pending A8 approval.** This addendum records audit evidence and target decisions only; it does not authorize production migration, PR merge, runtime changes or data mutation.
+
+
+## 7. A8 current frontend transport evidence addendum (2026-12-11)
+
+The A3 disposition matrix remains the business-behavior baseline. The A8 consumer pass adds current transport evidence and sharpens cutover status:
+
+| Domain | Current inspected frontend transport | Disposition refinement |
+|---|---|---|
+| Wallets | `wallet-api.ts` uses `/api/bff/wallets*` and Rust cookie auth; wallets page and payroll page import it. | Partial BFF/Rust adoption only; complete DTO, grant, opening-balance, transaction, transfer, reconciliation and browser parity still gates cutover. |
+| Contracts | `contract-api.ts` calls direct `/api/contracts*`; BFF registry has Rust `/contracts`. | Keep direct legacy path until client is deliberately switched and contract/rate/variation workflows pass BFF contract and browser tests. |
+| Contractors | contractor and compliance/financial/report clients call direct `/api/contractors*`, `/api/contractor-claims*`, `/api/contractor-payments*`; BFF has `/contractors` but not those separate claim/payment prefixes. | No blanket switch; separate contractor master parity from legacy claims/payments lifecycle. Preserve the multi-party foundation without cutting over unfinished finance workflows. |
+| Employees and HR | employee, reimbursement, loan and payroll clients call direct legacy routes; BFF has payroll prefix but not employees, loans or reimbursement. | No path rewrite; preserve legacy screens until each Rust domain/adapter and nested parent-scope contract exists. |
+| Machinery and operations | contractor client and machinery-ops client call direct machinery/timesheet/fuel routes; BFF has no machinery prefix. | Legacy-only operations; first-class Rust domain and assignment/log/downtime/usage parity required. |
+| Assets, fuel and maintenance | asset client calls direct legacy asset, asset-log, fuel-transaction/container and maintenance routes; BFF has assets prefix only. | Assets prefix is not proof that operational asset logs, fuel custody or maintenance have parity. Keep feature-level boundaries. |
+| Inventory | inventory client calls direct `/api/inventory*`; BFF registry has `/inventory`. | Rust route existence and current direct UI usage coexist; no UI cutover until category/UOM, warehouse, movement, valuation, alert, permissions and stock ledger parity are verified. |
+| Expenses and reports | core `api.ts` uses generic `/api` direct client for legacy expense/approval; selected explicit BFF calls cover projects, cost centers and project expense operations. | Mixed route-by-route state; never change global API base. Keep legacy expense and approval operations until method-level DTO and side-effect parity. |
+| Settings, sync and backup | settings/sync/backup clients call direct legacy paths; AppSettings import panel uses explicit Rust company-settings BFF adapter. | Keep settings read/write, sync and backup separate from the imported company-settings slice; no blanket migration. |
+
+The full targeted page/client/blob mapping is in `phase-a8-frontend-consumer-transport-reconciliation.md`. The current 13-test Playwright suite covers Rust project/finance/settings migration workflows, not all legacy domain screens. The direct service clients and BFF route registry are source evidence; they are not runtime route execution proof.
+
+**A3 disposition matrix remains valid as a preserve/replace/defer/unsupported business matrix.** This addendum does not certify frontend cutover, complete nested import coverage or method-level parity. No tests were run and no runtime/test code changed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
