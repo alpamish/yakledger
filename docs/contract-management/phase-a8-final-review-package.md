@@ -622,3 +622,10 @@ A new artifact is recorded: [A8 cash and contractor financial reference review](
 Positive controls: cash transaction reads/updates/deletes use cash transaction scope; contractor advances/payments are scoped through contractor on list/detail/mutation routes; advance disbursement and payment posting are transactionally coordinated with expense, wallet, ledger and audit; payment creation supports idempotency; payment allocations bind claims to the payment contractor.
 
 Residual findings: cash transaction create accepts employeeId and walletId without visible employee/company-wallet authorization; wallet service audit is written after the financial transaction. Contractor advance/payment create scopes contractorId but not contractId, walletId or authorizedById relationships; services re-read IDs without caller scope. Idempotency replay should be tenant/contractor-bound. Tests were inspected, not run. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 48. Maintenance lifecycle and asset relationship review
+
+A new artifact is recorded: [A8 maintenance lifecycle review](./phase-a8-maintenance-lifecycle-review.md).
+
+Positive controls: maintenance list/detail and mutation prechecks use maintenance scope; create validates asset under asset scope; service types and nonnegative cost are validated. Residual findings: create, asset status update and audit are separate writes; update/delete and audit are separate writes after a scoped precheck; service-type changes do not visibly synchronize asset status. No dedicated maintenance API test file was found in the inspected API test directory. No tests were executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
