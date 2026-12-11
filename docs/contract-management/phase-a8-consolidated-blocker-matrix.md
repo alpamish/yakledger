@@ -122,3 +122,12 @@ Evidence: [A8 fuel usage and container scope review](./phase-a8-fuel-usage-conta
 | P1 | Leave-type catalog | Leave types are global reference data; ownership policy is not explicit. | Confirm global catalog or add company-scoped ownership. |
 
 Evidence: [A8 user directory and permission admin review](./phase-a8-user-directory-permission-admin-review.md). Source inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 11. Payment-authorization audit and mutation-boundary findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Payment authorizations | Create and update lack visible audit events; revoke and audit are separate writes; update/revoke scope checks occur before, not within, the mutation transaction. | Audit create/update/revoke atomically; revalidate contractor scope in transaction; add lifecycle and audit rollback tests. |
+
+Evidence: [A8 payment-authorizations and settings security review](./phase-a8-payment-authorizations-and-settings-security-review.md). Source inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
