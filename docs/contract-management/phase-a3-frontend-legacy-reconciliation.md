@@ -379,3 +379,15 @@ See A8 frontend evidence §40. Source inspection only; no tests were executed. *
 ## 27. Source fingerprint cross-reference
 
 The caller reconciliation source fingerprints are recorded in A8 frontend evidence §41. Preserve the branch/path/blob association and re-fetch current source before implementation. The inventory is targeted to the caller families in §§33–40; it is not an assertion that the entire frontend consumer graph is exhaustive.
+
+
+## 28. Machinery operational loader disposition overlay (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Machinery main table | Preserve search/filter/sort and paginated list. | Keep list route tests for both machinery:view and content:machinery. | Additional fleet filters. | Conflate paginated /api/machinery with unpaginated /api/machinery/list. | GET /api/machinery requires either permission, scopes machinery and caps at 1000; store defaults to 20. |
+| Machinery dropdown and assignment history | Preserve scoped dropdown and complete assignment history semantics. | Add deliberate caps/pagination and large-result tests. | Cached picker options. | Treat unbounded list/history as volume-safe. | /api/machinery/list and /api/machinery/:id/assignments return all scoped rows without pagination. |
+| Daily logs and downtime | Preserve date/flag/chargeable filters and parent machine scope. | Test page traversal and datasets above the 200-row cap. | Long-range archive. | Treat one page of 50/100 as complete history. | Routes require machinery:view, verify parent scope and cap pageSize at 200. |
+| Fuel variance and timesheets | Preserve machinery and timesheet scope. | Keep permission-specific direct route tests. | Combined operational dashboard. | Treat machinery:view as equivalent to timesheets:view. | Fuel variance requires machinery:view; timesheet list requires timesheets:view and caps pageSize at 100. |
+
+See A8 frontend evidence §42. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
