@@ -856,3 +856,8 @@ The [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup-secur
 ## 90. Legacy sync adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes row failure/watermark behavior, no full-table fallback, multi-instance lock, identity/permission conflict and restart/resume tests. These are planning requirements only; sync and DB tests were not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 91. BFF auth and admin-route current-source revalidation
+
+The [A8 legacy security findings disposition](./phase-a8-legacy-security-findings-disposition.md) now records all seven BFF catch-all/auth/admin route SHAs. Positive controls: Rust/legacy token separation, refresh cookie forwarding only to Rust auth operations, HttpOnly cookie handling, super-admin identity mapping, explicit email matching and canonical Rust user lookup before legacy compatibility update. Residuals: refresh returns legacy JWT in JSON despite HttpOnly cookie model; BFF user PATCH compensation is best-effort without durable reconciliation and no visible audit. BFF logout returns non-success on Rust failure, so it is not the legacy logout success-on-failure issue. No BFF tests were found. Tests were not executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
