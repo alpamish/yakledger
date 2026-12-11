@@ -3910,3 +3910,32 @@ The current BFF-connected methods were separated from legacy direct-`/api` metho
 - Service-client base URL must be recorded per method where a single service module contains both legacy and Rust methods.
 
 **A4 next action:** add automated contract tests for every BFF method above, including exact path, request schema, response schema and failure behavior. Do not broaden migration until wallet parity is repaired and the current Rust OpenAPI contract is complete.
+
+
+## 106. A4 wallet persistence-model crosswalk
+
+The database models confirm that the wallet mismatch is structural:
+
+| Legacy Prisma | Rust/PostgreSQL | Compatibility consequence |
+|---|---|---|
+| `Wallet.type` free-text default `CASH` | `wallet_type` constrained to `CUSTODIAL` / `PERSONAL` | Separate account medium from ownership/funding model; do not map one enum onto the other. |
+| `Wallet.balance Float` | Balance derived from wallet GL account and `wallet_transaction.amount_minor` | Preserve ledger-derived balance; convert legacy opening balance through a posted opening journal, never a direct balance write. |
+| `Wallet.isActive Boolean` | `status` ACTIVE/INACTIVE/CLOSED | Map state deliberately; CLOSED must not be collapsed to inactive. |
+| `WalletEmployee` many-to-many | Single `holder_type` and optional `holder_id` | Rust holder identity is not equivalent to legacy wallet access membership. |
+| `WalletUser` many-to-many | Optional single `holder_user_id` | Multi-user restrictions require an explicit wallet access/grant relation and scoped permission checks. |
+| `WalletTransaction.amount Float`, `type`, `note` | `amount_minor BIGINT`, `transaction_type`, journal/source/project/cost-center/idempotency fields | Keep the Rust append-only accounting ledger; provide a compatibility DTO for legacy transaction history and pagination. |
+| Legacy payroll/expense/cash transaction relations | Rust payment, payroll and wallet journal/source references | Reconcile each legacy source relation to canonical journal/source IDs during migration. |
+
+### 106.1 Target wallet model decision required
+
+The target wallet model should support both dimensions independently:
+1. **Account medium:** CASH, BANK, MOBILE, OTHER (or an extensible account-medium catalogue).
+2. **Ownership/funding model:** CUSTODIAL versus PERSONAL, with the existing accounting meaning.
+3. **Holder identity:** optional partner/employee/other legal holder.
+4. **Access membership:** many-to-many employee/user grants with explicit view/use/manage permissions and revocation history.
+5. **Opening balance:** posted opening journal and wallet transaction, with idempotent source linkage.
+6. **Balance:** derived from posted ledger entries, never a mutable Float field.
+
+This preserves the legacy operational use case while retaining the stronger Rust accounting model. The migration must reconcile legacy wallet IDs, employees/users, type, opening/current balances, transaction history, payroll/expense references and access rules before cutover.
+
+**A4 status:** wallet DTO, route and persistence differences are fully identified. Implementation should wait until this target model is approved and the migration/reconciliation plan is included in A6.
