@@ -638,3 +638,12 @@ A new artifact is recorded: [A8 fuel usage and container scope review](./phase-a
 Positive controls: fuel usage read/update/delete and summaries use scopes; stock type/sufficiency checks and issue/usage/settlement creation are transactionally grouped; billing snapshot lifecycle tests cover repricing, voiding and claim locking.
 
 Residual findings: single and bulk fuel usage creation accept contractor, machinery and container IDs without visible caller scope or same-company/project validation; single create also accepts linkedExpenseId without visible expense scope. Audit writes occur after the stock/usage transaction. Bulk route lacks visible billable settlement parity. The content:fuel-containers permission intentionally bypasses asset/fuel transaction scopes and must be explicitly governed as global reference access or scoped. Tests were inspected, not run. No runtime changes or CI occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 50. Legacy user directory and permission override revalidation
+
+A new artifact is recorded: [A8 user directory and permission admin review](./phase-a8-user-directory-permission-admin-review.md).
+
+Positive controls: legacy user create/update/delete are disabled in favor of canonical Rust/PostgreSQL provisioning; permission override routes require users:managePermissions and attempt Rust synchronization with compensation on Prisma failure; leave-type catalog is permission-gated.
+
+Residual findings: users:view returns all legacy users and permission assignments without visible company scope; permission override GET/PUT/DELETE do not visibly scope the target user, have no visible audit record, and rely on best-effort compensation without durable reconciliation. Delegated permission ceilings and self-escalation protections need explicit policy. Global vs company-scoped user and leave-type catalog ownership must be decided. No dedicated user/permission API test file was found in the inspected API directory. No tests were executed. No runtime changes or CI occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
