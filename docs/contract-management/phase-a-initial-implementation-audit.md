@@ -4113,3 +4113,70 @@ Examples of path differences that require explicit mapping rather than base-URL 
 - Do not change `API_BASE` from `/api` to `/api/bff` for any of these clients as a blanket migration.
 - A method can migrate only when its Rust route exists, request DTO is mapped, response DTO is mapped, permission/scope is equivalent, and all side effects (journal, stock, wallet, settlement, audit) are preserved.
 - Where a route is absent, either implement the Rust capability first or explicitly defer the UI method. Never route a legacy endpoint to an unrelated Rust endpoint just because the resource names look similar.
+
+
+## 112. A4 contractor contract, claim, advance and payment DTO incompatibilities
+
+### 112.1 Contract DTO
+
+Legacy `ContractFormData` includes contract type, free-text project name, payment cycle/cycle amount, contract value, fuel/operator/maintenance responsibilities, downtime chargeability and other operating terms. It also supports rate tiers and variations as child resources.
+
+Rust `CreateContract` requires `contractor_id`, relational `project_id`, `base_value_minor`, title and dates, with retention/advance recovery percentages and currency. Rust `Contract` stores one contractor and one project, but the current route surface does not expose update, rate or variation endpoints.
+
+**Required adapter/design:** preserve operational contract terms and all agreed rate bases/units in contract lines and responsibility records. Resolve free-text `projectName` only through a reviewed migration mapping; do not silently guess a project. Multi-party/JV/subcontract hierarchy is not representable by the current single-contractor DTO.
+
+### 112.2 Claim DTO and workflow
+
+Legacy `ClaimFormData` supports timesheet IDs, manual quantity/unit/rate lines, schedule item IDs, period and notes. Legacy claim lines retain source type, timesheet link, quantity, unit, rate and amount. Deductions have a typed reason and may carry `supplySettlementId`.
+
+Rust `CreateClaim` requires contract/project, period, explicit account-coded lines and account-coded deductions, with all monetary values in minor units. Rust `ClaimLineRequest` has only line number, account, description, amount and cost center. `ClaimDeductionRequest` has the same fields and no deduction type or supply settlement ID.
+
+Consequences:
+- Timesheet/schedule evidence and quantity × unit-rate calculation are not represented by the current Rust claim DTO.
+- A legacy claim with no manual lines or deductions may not deserialize because the Rust vectors are required and have no `serde(default)`.
+- A legacy supply deduction cannot be traced to the originating issue/settlement through the current Rust deduction DTO.
+- Legacy action POST carries an action string and optional note/date/amount; Rust uses separate endpoint paths and a narrower action body.
+- Legacy supports reject/void and draft update; the current Rust router does not register those equivalents.
+- Rust submit, verify and finance review use one broad `contractors:claims:approve` permission, so separation of duties is not preserved yet.
+
+**Required adapter/design:** create claim draft lines from approved timesheets, contract schedule items and manual measured work; retain source IDs, quantity, UOM, rate snapshot and account mapping. Add first-class supply settlement linkage and one-time application. Preserve distinct workflow actions and permissions.
+
+### 112.3 Advance DTO
+
+Legacy `AdvanceFormData` contains contractor, optional contract, major-unit amount, date, per-advance recovery percent, optional wallet and notes. The Rust `CreateAdvance` requires contractor, project, cost center, minor-unit amount and exactly one cash account code or wallet; it accepts contract and idempotency key. Rust recovery percentage is stored on the contract, not the advance DTO.
+
+Consequences:
+- Legacy client does not send project or cost center; the adapter must resolve them from a validated contract or an explicit project selection.
+- Per-advance recovery percent has no direct Rust field and must not be silently discarded.
+- The legacy client does not send the Rust idempotency key field.
+- Rust has no advance update/write-off route, while the legacy UI supports recovery-percent update and write-off.
+
+**Required adapter/design:** decide whether recovery policy belongs to contract, advance or both; preserve the effective snapshot on each advance. Require project/cost center explicitly or resolve from a validated contract/default. Add write-off/recovery operations with dedicated permissions and immutable audit.
+
+### 112.4 Payment DTO and idempotency
+
+Legacy `PaymentFormData` contains contractor, optional contract, major-unit amount, date, method, wallet, authorizer and notes. It creates the payment first, then supports separate allocation add/remove operations. The client places an optional idempotency key in the `Idempotency-Key` HTTP header.
+
+Rust `CreatePayment` expects party type/ID, date, total minor units, funding account or wallet, direction, currency/method/reference, project/cost center, an `allocations` array and an optional JSON `idempotency_key`. The Rust handler reads idempotency from the JSON body; it does not extract the legacy header. The Rust allocation array is required by deserialization, while the legacy create DTO does not contain it.
+
+Consequences:
+- The current legacy request cannot be forwarded unchanged to Rust.
+- The client idempotency header does not activate Rust's JSON idempotency behavior.
+- Rust has no separate add/remove allocation endpoints; allocations are created with the payment.
+- Rust supports allocations to claims, expenses, payroll and supplier invoices, while the legacy contractor client only allocates contractor claim IDs.
+- Generic Rust payment party/funding semantics are broader than the legacy contractor-only payment DTO.
+
+**Required adapter/design:** define a two-stage or single-stage target workflow explicitly. If payment-first/unallocated-then-allocate is retained, add transactional allocation endpoints with row locking and immutable posted allocations; otherwise update the UI to create payment plus allocations atomically. Translate idempotency header to the canonical JSON field or support the header in Rust, and test replay under concurrency.
+
+### 112.5 A4 financial DTO gate
+
+No contractor financial client should be switched to Rust until the canonical DTO preserves:
+- contractor, contract, project and cost-center identity;
+- measured work/timesheet/schedule evidence and rate snapshots;
+- typed deductions and supply settlement source linkage;
+- retention, advance recovery and partial release history;
+- payment party, funding source, allocations and idempotency;
+- minor-unit money and AFN currency;
+- workflow state, actor, approval note, posting/reversal journal and audit history.
+
+**A4 remains in progress.** The current Rust finance engine provides strong posting foundations, but its API DTOs do not yet preserve the full legacy contractor workflow.
