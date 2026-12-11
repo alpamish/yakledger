@@ -1091,3 +1091,22 @@ The source-to-test mapping is now more precise for these domains. The next step 
 ## 100. Payroll employee scope, payment and audit revalidation
 
 A new [A8 payroll security review](./phase-a8-payroll-employee-scope-payment-security-review.md) records payroll routes, HR service and reconciliation service. Positive controls: list/summary/export scope employee IDs; payment and approval financial effects are transactionally grouped; payroll-generated expenses are protected. Critical residuals: explicit payroll employeeIds bypass employee scope; payroll line PATCH ignores URL payroll ID and targets body lineId; delete, allocations, audit, payments, adjustments and period-expense routes accept payroll/employee IDs without scope; bulk approval and reconciliation operate on arbitrary/global payroll IDs; wallet references lack caller access checks; approval/payment concurrency needs conditional state/balance claims; adjustment audit is non-atomic; evidenceUrl is arbitrary. Tests were inspected by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 102. Exact cash, contractor finance, fuel-container and payment-authorization route mapping
+
+The A8 endpoint-to-test crosswalk now records exact source route paths and blob SHAs for:
+- cash advances at `src/app/api/cash-transactions/route.ts`;
+- contractor advances at `src/app/api/contractor-advances/route.ts`;
+- contractor payments at `src/app/api/contractor-payments/route.ts`;
+- payment authorizations at `src/app/api/payment-authorizations/route.ts`;
+- bulk fuel usage at `src/app/api/fuel-usage/bulk/route.ts`;
+- fuel-container reads at `src/app/api/fuel-containers/route.ts`.
+
+It also maps adjacent positive tests in `tests/api/visibility-scoping.test.ts` and `tests/api/contractors-scoping.test.ts`. Those tests establish selected list/read scope controls, but do not replace tests for foreign employee/wallet/contract/beneficiary references on create or update.
+
+The fuel-container source allows either `assets:view` or `content:fuel-containers`; the latter follows a different asset/fuel-transaction scope path. The policy must explicitly distinguish static reference metadata from live stock/custody balances and project operations.
+
+The crosswalk update is documentation-only, committed as `590101ff1576bc452b29752f1e36c53ec269102f`. No tests were executed and no runtime/test code was changed.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
