@@ -1577,3 +1577,8 @@ The exact source paths and Git blob SHAs inspected for the targeted payroll, ass
 A8 frontend evidence §42 extends the machinery caller graph beyond reports. The main table uses GET /api/machinery (machinery:view or content:machinery, scoped, paginated, cap 1000; store default 20). The dropdown uses GET /api/machinery/list (same any-permission policy and scope, but unpaginated). Assignments use GET /api/machinery/:id/assignments (machinery:view, scoped parent, unpaginated); daily logs and downtime use their respective scoped routes capped at 200; fuel variance requires machinery:view; timesheets require timesheets:view and cap at 100. Existing machinery-ops tests cover selected operational behavior but not large histories or all picker route policy combinations.
 
 No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 146. Machinery operational source fingerprint note
+
+A8 frontend evidence §43 indexes the machinery operational tab, store and route fingerprints. The service file SHA remains uncaptured, so the evidence package explicitly records that omission rather than inventing a hash. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
