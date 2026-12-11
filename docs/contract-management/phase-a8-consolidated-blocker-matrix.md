@@ -690,3 +690,18 @@ Evidence: A8 frontend consumer/transport reconciliation §30; tests/api/employee
 | P0 | Settings read dependency | Employee export obtains companyName through settingsApi.get(); GET /api/settings full-row anonymous exposure is independently recorded in §44. | Resolve the settings route privacy policy separately; do not infer employee/fuel collection scope from settings client behavior. |
 
 Evidence: A8 frontend consumer/transport reconciliation §31. Static source inspection only; no tests or browser workflows were executed.
+
+
+## 48. Asset, machinery and fuel export policy/pagination
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Asset list PDF visibility | PDF action is gated by reports:generatePdf but nested inside canCreate('assets'). | Decide intended policy and separate report visibility from create permission if appropriate. |
+| P1 | Asset log PDF completeness | PDF consumes currently loaded assetLogs/logStats; full list pagination is not established. | Test complete filtered export across pages and reconcile row totals. |
+| P0 | Machinery report permission | Machinery summary PDF calls broad contractor financial report endpoint; UI checks reports:generatePdf while endpoint requires contractors:view. | Confirm approved permission composition and test direct route and linked entity scope. |
+| P1 | Machinery report pagination | Summary PDF handlers request pageSize 1000. | Verify endpoint maximum and completeness; paginate explicitly or report truncation. |
+| P1 | Fuel report UI permission | FuelReportsTab receives hasPermission but does not use it to gate export controls; parent tab is available to fuelUsage:view users. | Apply intended reports:generatePdf policy while retaining server-side fuel API permission enforcement. |
+| P1 | Fuel report pagination | Purchase/issue/usage exports request pageSize 100000. | Verify server caps, truncation and memory limits; prove complete retrieval above cap. |
+| P1 | Blank timesheet template semantics | Client-generated blank timesheet PDF is a form template, not a posted timesheet. | Keep separate from operational record exports and approvals. |
+
+Evidence: A8 frontend consumer/transport reconciliation §32. Static source review only; no tests or browser workflows were executed.
