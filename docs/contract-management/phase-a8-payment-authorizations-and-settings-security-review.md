@@ -76,3 +76,22 @@ Current source files inspected:
 Positive controls: GET applies contractor scope to both count and rows; POST checks contractor under caller scope before creating; PUT and revoke resolve authorization through contractor scope; revoked authorizations are immutable; payment creation snapshots authorization terms.
 
 Confirmed audit gaps: create commits authorization without a visible audit event; PUT updates terms without a visible audit event; revoke updates revokedAt/revokedById and writes audit as separate operations, so revocation can commit without audit. PUT/revoke scope prechecks are outside the mutation and do not revalidate contractor scope inside a transaction. The inspected `tests/api` listing contained no dedicated payment-authorization API test file. No tests were executed.
+
+
+## 8. Settings root and logo-upload current-source revalidation
+
+Current source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/settings/route.ts` | `acfac2bd4e7326043e85d2e93db3de7ac224e11a` |
+| `src/app/api/settings/upload-logo/route.ts` | `84c1517f4f1d16dda3e0f99c5c86f0aa577e2bb4` |
+
+Confirmed:
+- Settings GET has no authentication or permission check and returns the entire AppSettings row, including company address/contact/tax ID and allowSignup fields. Decide a deliberate public-safe projection versus protected admin endpoint.
+- Settings PUT requires settings:edit but does not write an audit event in the inspected route.
+- Logo upload requires settings:edit and enforces a 5 MB limit plus declared MIME allowlist, but allows SVG, trusts client file.type and file.name extension, and writes original bytes into public/uploads. A malicious SVG or MIME/extension mismatch can be served publicly.
+- Logo upload does not update AppSettings itself; caller receives a public path and must persist it separately. Orphan cleanup/version replacement lifecycle is not visible.
+- No dedicated settings/logo API test file was found in the inspected `tests/api` directory.
+
+Tests were not executed. The earlier AppSettings importer rehearsal remains separate: uploaded `custom.db` contains no AppSettings rows, so populated source-faithful rehearsal remains blocked.
