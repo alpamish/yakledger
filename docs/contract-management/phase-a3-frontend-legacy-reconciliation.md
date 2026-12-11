@@ -365,3 +365,12 @@ See A8 frontend evidence §38. Source/test-file inspection only; no tests were e
 | Selected employee financial summary | Preserve selected-ID filtering, employee row scope and scoped expense/cash/attendance aggregation. | Enforce salary permission or return sanitized salary-free projections for unauthorized callers; add direct route tests. | Portfolio-wide salary analytics only with explicit policy. | Treat employees:view or reports:generatePdf as permission to disclose salary and salary-derived totals. | POST /api/employees/financial-summary requires employees:view and scopes all listed aggregate sources, but selects salary and returns salary-derived values without visible employees:salary:view enforcement. |
 
 See A8 frontend evidence §39. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 26. Per-machinery financial report disposition overlay (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Per-machinery financial PDF | Preserve all matching timesheet/fuel rows, date filters and tier-aware pricing for the selected scoped machine. | Define a bounded/streamed strategy for large histories and test machineryRate relation scope; explicitly compose PDF and data permissions. | Async per-machine report job if large histories require it. | Assume unpaginated query has no operational limit; infer machineryRate scope solely from parent without acceptance evidence. | GET /api/machinery/:id/financial-report requires machinery:view, scopes parent/timesheet/fuel rows, but loads all rows and rate tiers for the machine without pagination; existing tests cover calculation/date filters. |
+
+See A8 frontend evidence §40. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
