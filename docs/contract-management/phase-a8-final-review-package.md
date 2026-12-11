@@ -604,3 +604,12 @@ The matrix separately records positive controls that must be preserved and evide
 - Offsite backup/key recovery, RPO/RTO and production-sized recovery evidence remain open.
 
 **Final current disposition: A8 HOLD / NOT APPROVED. Phase B FROZEN.** This review has not applied fixes, executed tests/CI, run migration 0038, imported legacy data, deployed, merged or cut over any frontend consumers. Only an explicit fresh owner approval can lift the freeze.
+
+
+## 46. Generic approvals queue and asset-log lifecycle review
+
+A new artifact is recorded: [A8 approvals and asset-log security review](./phase-a8-approvals-asset-log-security-review.md).
+
+Positive controls: approval entity allowlist and per-entity permissions; dedicated claim posting flow; generic approval status, audit and wallet effects in one transaction; asset-log list/detail/update/delete and stats scopes; post-approval attendance payroll recalculation is best-effort.
+
+Residual findings: the combined approval queue GET queries all nine entity models by status without entity-specific scope; individual and bulk approval actions load/update records by ID only after checking permission, not record scope. Asset-log create accepts assetId/operatorId without visible asset/employee scope; update accepts operatorId without employee scope; create/update audit is separate from mutation. Existing approval tests cover pagination, permission denial and generic bulk approval but no cross-company/project cases. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
