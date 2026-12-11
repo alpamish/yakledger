@@ -3884,3 +3884,29 @@ These are different dimensions of the wallet domain, not simple field-name diffe
 6. Add BFF integration tests for every method and the wallet UI browser workflow, including multi-holder access, opening balance, transaction filters, replay and cross-company denial.
 
 **A4 finding:** wallet is not yet a proven successful end-to-end migration despite its BFF base URL. Treat this as a blocking parity defect for the wallet workflow; do not use it as the template for migrating contractor/inventory clients until the contract is corrected and tested.
+
+
+## 105. A4 method-level inventory of currently BFF-migrated clients
+
+The current BFF-connected methods were separated from legacy direct-`/api` methods:
+
+| Client workflow | BFF methods currently used | Rust target | Assessment |
+|---|---|---|---|
+| Auth refresh/logout | `POST /bff/auth/refresh`, `POST /bff/auth/logout` | `/auth/refresh`, `/auth/logout` | Cookie rotation and clearing are explicitly proxied; legacy JWT compatibility remains transitional. |
+| Company users | `GET/POST /bff/admin/users`, `PATCH /bff/admin/users/:id`, permission GET/PUT/DELETE, legacy identity mapping | `/admin/users`, `/admin/users/:id`, `/admin/users/:id/permissions`, `/auth/legacy-identity-mappings` | Route mapping exists. PATCH also dual-writes the legacy Prisma user and attempts compensation if Rust update fails; preserve reconciliation and failure tests. |
+| Projects | list/create/update, project member list/upsert/remove | `/projects`, `/projects/:id`, `/projects/:id/members` | Path and snake_case DTOs align; still requires API/browser contract and scope tests. |
+| Cost centers | list/create/update/archive | `/cost-centers`, `/cost-centers/:id`, `/cost-centers/:id/archive` | Path and versioned DTOs align; archive semantics and error contract need integration coverage. |
+| Accounts | list for project-expense selectors | `/accounts` | Read path exists; no complete account-management UI migration established by this client. |
+| Project expenses | create project expense and read budget variance; account/cost-center selectors | `POST /expenses`, `GET /projects/:id/budget-variance`, `GET /accounts`, `GET /cost-centers` | Rust DTO is snake_case/minor-unit and the client sends that shape. General expense CRUD, bulk, upload and dashboard methods still use legacy `expensesApi` direct `/api` routes. |
+| Wallets | list/get/create/update/deactivate/fund/adjust/transfer/transactions | `/wallets` family | BFF-connected but currently contract-incompatible; see Section 104. |
+| Contractor, contract, machinery, inventory, asset and fuel | No BFF migration in the corresponding legacy service clients | Rust routes are partial or absent by domain | Still legacy direct-`/api`; do not classify as migrated based on prefix configuration. |
+
+### 105.1 Important mixed-client behavior
+
+- The application has two expense paths: `projectExpensesApi` uses Rust BFF for project expense creation/budget variance, while `expensesApi` still uses legacy Next.js CRUD, pagination, bulk, dashboard and upload routes.
+- Wallets use Rust BFF, but the current UI request/response contract does not match Rust.
+- Company user updates span Rust canonical identity and legacy Prisma compatibility state. This is an intentional transition bridge, but it is not a distributed transaction; compensation failure is an operational reconciliation case.
+- Projects and cost centers are the strongest examples of a typed Rust client using the canonical snake_case/minor-unit DTOs.
+- Service-client base URL must be recorded per method where a single service module contains both legacy and Rust methods.
+
+**A4 next action:** add automated contract tests for every BFF method above, including exact path, request schema, response schema and failure behavior. Do not broaden migration until wallet parity is repaired and the current Rust OpenAPI contract is complete.
