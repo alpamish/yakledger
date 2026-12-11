@@ -1489,3 +1489,12 @@ The separate GET /api/project-cost/summary salary aggregation remains a P0 issue
 POST /api/contractors/financial-report requires contractors:view and derives contractor IDs from scoped machinery, then scopes related timesheets, expenses and machinery rates. This is positive scope evidence, but the intended breadth of contractors:view for financial report data needs policy confirmation; existing focused tests cover rate resolution and receivable threshold, not restricted roles or cross-project denial.
 
 A8 frontend evidence §30 records the exact route and test-source reconciliation. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 133. Employee/fuel export service binding and permission refinement
+
+Frontend evidence §31 confirms employeesApi.getAll maps to GET /api/employees, which applies employee access scope and salary-field sanitization. This is positive source evidence; the employee export's 5,000-row pagination behavior remains untested. Its separate settingsApi.get() dependency is covered by the independent legacy settings privacy blocker.
+
+The FuelPage PDF action uses reports:generatePdf, but its financial-summary endpoint requires fuelUsage:view and applies fuel transaction and machinery scopes. Define and test the intended permission composition; a report-generation permission alone must not expose fuel financial data.
+
+Both employee and fuel direct-download handlers revoke Blob URLs immediately after anchor click. Browser completion remains unverified. No tests, builds or browser workflows were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
