@@ -141,3 +141,15 @@ The [top-level API route inventory](./phase-a8-top-level-api-route-inventory.md)
 ## 13. Adversarial test-gap matrix
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now defines the required P0 cross-tenant access tests, P1 transaction/audit rollback and lifecycle tests, privacy/policy cases, and evidence requirements. This is test design only; implementation and execution remain unauthorized while Phase B is frozen. A8 remains HOLD / NOT APPROVED.
+
+
+## 14. Residual nested-route and service-caller reconciliation
+
+The top-level route-family map is complete as an index, but nested coverage is not. Explicit remaining items include:
+- Inventory transaction detail handler (the latest pass fetched transaction list and action handler, not every detail handler).
+- Full machinery-supply/install/reversal/settlement service caller graph and report aggregates.
+- Remaining payroll/HR service methods and route callers outside the exact functions recorded in the payroll review.
+- Remaining employee nested resources and all upload-serving/private-download paths.
+- Remaining frontend consumer and legacy-test parity mapping for endpoints that still call direct Next.js APIs.
+
+Earlier fuel transaction financial-summary scope evidence and later fuel-usage summary enrichment findings refer to distinct routes and must not be conflated. See Section 54 of the A8 package for the chronology and distinction. These open items keep A8 on HOLD; no Phase B work is authorized.
