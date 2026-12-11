@@ -758,3 +758,49 @@ The repository tree at the current branch head contains 203 Next.js API route ha
 - **TX-SUPPLY-01:** repeated install/reversal and claim settlement apply/remove cannot duplicate or orphan stock/contractor ledger postings.
 
 This is test-source inspection only. It does not mean any listed test was run in this continuation. The endpoint/test map is still selected rather than exhaustive across all 203 handlers.
+
+
+## 22. Additional nested consumer and raw-request reconciliation
+
+This continuation inspected a targeted set of nested contractor/employee tabs, the record-access dialog, payroll export dropdown, PDF download component, contractor/employee report tabs, the legacy settings-import panel, the contract service client and contractor store. This is a targeted continuation, not a complete repository-wide import/use graph.
+
+| Consumer | Source-observed request or data path | A8 implication |
+|---|---|---|
+| `src/components/contractor/contractor-contracts-tab.tsx` | The mounted contractor contracts tab calls `contractsApi.list/get/create/update/remove`, plus rate and variation operations. The service client uses direct `fetch` against `/api/contracts*`. | Contract UI is an active legacy consumer; contract routes must be reconciled method-by-method, including nested rate/variation authorization and parent-contract binding. |
+| `src/components/employee/employee-records-tabs.tsx` | Employee contract and document forms perform direct multipart `fetch` to `/api/employees/:id/contracts/upload` and `/documents/upload` with legacy Bearer, then separately call `employeesApi.createContract/createDocument` with the returned `fileUrl`. | Confirms two-step upload/metadata persistence in the employee HR tabs. Upload can succeed while metadata creation fails; no compensating delete is visible in these callers. The upload endpoints must bind the parent employee and the returned file to the same authorized record. |
+| `src/components/contractor/contractor-id-documents-tab.tsx` | Direct multipart `fetch('/api/contractors/upload')` with a localStorage Bearer token, then `updateContractor(id, {idImageFront/idImageBack})`. Preview and download use the stored path directly. | Confirms the contractor identity path is a separate upload and metadata mutation and bypasses the shared request/refresh helper. Failure after upload can orphan a public file. |
+| `src/components/common/record-access-dialog.tsx` | On open, loads grants through `accessApi.getGrants(entity, entityId)` and loads users through direct `fetch('/api/users')` with `getToken()`; grant and revoke call `accessApi.grant/revoke`. | Confirms the record-access feature is actively consumed by a dialog, not merely dormant route code. The UI filters ADMIN users from the selectable list, but this is not a server-side authorization boundary. Grantor authority, target-user company/project scope, target-record access, and revoke-by-grant-ID checks remain server acceptance requirements. |
+| `src/components/payroll/payroll-export-dropdown.tsx` | Direct Bearer `fetch` obtains JSON or CSV from `/api/payroll/export`; JSON is transformed client-side into XLSX and full/summary PDF. CSV and PDF paths create Blob URLs and revoke them immediately after triggering the anchor click. | Confirms CSV is server-generated while XLSX/PDF are client-generated from JSON. Validate identical authorized row sets and filter semantics across formats. Exercise download behavior in supported browsers; immediate Blob URL revocation may race download consumption and must be verified rather than assumed safe. |
+| `src/components/pdf/pdf-download-button.tsx` | Expense PDF is generated from caller-provided loaded data, with company name obtained through the legacy settings client; the component creates and immediately revokes a Blob URL after clicking the download anchor. | The PDF permission remains a UI control. The source expense query must enforce row scope, and browser acceptance must verify download completion and URL cleanup behavior. |
+| `src/components/reports/contractor-reports-tab.tsx` | Builds reports from contractor, timesheet, fuel-usage and machinery service queries; generates PDFs in the browser. | Report parity depends on the scope and filters of every source query, not just a report permission or PDF generator. Compare visible report inputs with PDF content and ensure all child queries share the same contractor/project scope. |
+| `src/components/reports/employee-reports-tab.tsx` | Loads employee lists/details, wallet data and financial summaries; generates employee/list/summary PDFs and client-side Excel. | Sensitive employee/salary columns must be authorized at the source and export-column level. Test that permission changes and employee visibility scope apply equally to screen, PDF and Excel. |
+| `src/components/settings/legacy-settings-import-panel.tsx` | The panel calls the legacy settings-import preview and apply client methods. | This is an active consumer of the legacy import workflow. The sanitized-source rehearsal remains a separate acceptance gate; preview/apply must be permissioned, replay-safe and auditable. |
+
+### Hook/store and component graph boundary
+
+The targeted contractor profile path also uses `use-contractor-store`, whose inspected implementation calls contractor, machinery, timesheet and fuel-usage clients. The contractor contracts tab uses a dedicated contract service rather than relying solely on the parent page's service imports. The employee records tab independently invokes employee upload routes and employee metadata methods. These findings demonstrate why page-level import lists alone undercount active API consumers.
+
+The following source blob SHAs were inspected in this continuation:
+
+- Contractor contracts tab: `2447a6c4ff6a658c1f94ccae90deaae5aeab86fd`.
+- Contractor ID documents tab: `9a58d4b66f5b66feb056b81683bfc1a42ff49577`.
+- Employee records tabs: `b5eb01f37eddf555faf3d8d60d28f6d909e57ff7`.
+- Record-access dialog: `54bcc99a1357f76153f4f6d5575bf63b089ec512`.
+- Payroll export dropdown: `047d55439e24f5e17732e6e04892e43beb6265a1`.
+- PDF download button: `a664a7f7955ae6decb073ec1104a02c5c9e7e3f8`.
+- Contractor reports tab: `f0cb9fc52ff4edce596e02b9370b372939c6df5c`.
+- Employee reports tab: `44b25b3795709eae15f6fd45d7847b6750e380fa`.
+- Legacy settings import panel: `58412732f34900a9e9f068a99e8a21343b2a1140`.
+- Contract service client: `97c8621cbc7377fa21bc855748fe411285f14e25`.
+- Contractor store: `cda2f53e5a766d3981beb73847a8fb5307696d24`.
+
+### Additional acceptance requirements
+
+1. Exercise record-access grant/list/revoke through the mounted dialog for owner, authorized manager, unrelated same-company user, cross-project user and cross-company user; assert denied attempts produce no grant or revoke mutation.
+2. Verify employee/contractor multipart upload plus metadata create/update failure handling, including cleanup, retry and duplicate submission.
+3. Verify payroll CSV/XLSX/PDF use the same scoped dataset for the same filters; include salary-field permission changes and out-of-scope employee IDs.
+4. Verify PDF and export Blob downloads complete reliably before object URLs are revoked, and URLs are still cleaned on errors/unmount.
+5. Verify contractor and employee report source queries apply consistent scope and date filters across all composed child datasets and rendered PDF/Excel output.
+6. Exercise legacy settings import preview/apply using a sanitized export, including repeated apply, partial failure, audit trail and permission denial.
+
+This continuation inspected only the named source files and selected call paths. It does not close the complete component/hook/PDF import-use graph, and it does not establish route/DTO parity. No code or test files changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
