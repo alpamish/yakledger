@@ -3394,3 +3394,25 @@ The following method families are present in the inspected service clients:
 ### 90.3 A3 closure status
 
 This pass covers the principal contract, compliance, financial, machinery, timesheet, supplies and reporting UI consumers. It materially improves the frontend inventory, but a repository-wide call-site search is still needed to prove there are no additional consumers in less-used pages, dialogs, exports or admin screens. A3 remains open pending that final search and the target acceptance-test register.
+
+
+## 91. A3 contract, financial and compliance legacy test evidence
+
+Additional test files reviewed:
+
+| Test file | Existing coverage | Target parity and remaining gaps |
+|---|---|---|
+| `tests/api/contract-types-schedule.test.ts` | Construction/lease contract types, schedule generation, one-time billing, manual versus machinery-hire claim rules, quantity × unit-price validation, retention snapshot, duplicate period billing and rejection release | Relational company/project/party scope, multi-party contract lines, multi-level subcontract hierarchy, JV/guarantees, concurrent schedule/claim creation and effective-dated variations |
+| `tests/api/contractor-financials.test.ts` | Approved timesheet claim construction, contract mismatch rejection, deductions, guarded claim lifecycle, exactly-once liability posting including concurrent double-approve, advances/FIFO recovery/write-off, idempotent payments, partial allocations, reversals, statements/outstanding and retention release | Same-tenant composite relationship enforcement, separation-of-duties across all actors, cross-project allocation policy, full journal/subledger reconciliation and Rust/PostgreSQL parity |
+| `tests/api/contractor-compliance.test.ts` | Payment authorization amount/receiver limits, idempotency, revoked/expired authorization, document expiry gate, suspend/blacklist/reactivate, contact/bank/document CRUD, bank verification, archive-only behavior and hard-delete guards | Tenant/project-scoped bank/document reads, private attachment storage, service-level actor scope, sensitive-data masking and atomic audit/transition behavior |
+| `tests/api/expenses-bulk.test.ts` | All-or-nothing batch behavior, wallet funding, audit per row and rejection of out-of-scope employee references | Apply the same validated tuple and per-row idempotency pattern to timesheets, fuel and other bulk operations |
+
+### 91.1 Revised test evidence assessment
+
+- Contract scheduling and claim rules are more mature than the route/model audit alone suggests. Preserve schedule generation, billed-period uniqueness, quantity-price validation, retention snapshots and rejection release.
+- Contractor financial tests explicitly verify concurrent double-approval does not post liability twice. This is an important invariant for the Rust implementation, not merely a UI workflow.
+- Financial tests also cover payment idempotency, partial allocation, reversals, FIFO advance recovery and retention tranches. These should become named acceptance scenarios in the target test register.
+- Compliance tests cover authorization/document expiry and lifecycle payment gates, including archive-only behavior for financially active contractors. Preserve these safeguards while replacing unscoped legacy data access and public document storage.
+- Bulk expense tests provide a strong all-or-nothing reference pattern; do not assume other bulk routes inherit the same behavior without their own tests.
+
+**A3 remains open.** The test inventory now covers major contract, contractor-financial, compliance, inventory, machinery-supply and machinery-report families. A repository-wide test-file enumeration and final mapping to target acceptance tests are still required before closure.
