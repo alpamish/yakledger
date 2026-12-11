@@ -186,3 +186,19 @@ The source and tests were inspected, not executed in this review. Do not describ
 
 This targeted revalidation does not establish that the entire legacy API surface has been audited. Attendance, payroll, loans, cash/wallet transfers, asset assignment, contractor contacts/bank accounts, machinery downtime, supplies/settlements and aggregate exports still need their own exact-source pass.
 
+
+
+## 10. Targeted current-source review — attendance, payroll, loans and wallets (2026-12-11)
+
+A separate evidence artifact now records the exact files, blob SHAs, positive controls and gaps: [A8 attendance, payroll, loans and wallet security review](./phase-a8-attendance-payroll-loans-wallet-security-review.md).
+
+The targeted pass confirmed:
+- single and bulk attendance create paths accept employee IDs without first resolving the employee under caller company/project scope; bulk employee loading is unscoped. Existing attendance record edits/deletes have stronger scoped lookups.
+- payroll list and adjustment list routes have employee-scope controls, but bulk approval, payment history, payment posting, allocations, audit reads, adjustment deletion, period-expense reads and expense reconciliation do not show consistent per-payroll/per-employee scope at the route/service boundary.
+- payroll service methods such as approval, payment, line editing and project allocation load records by IDs without receiving a caller scope object; business-state and financial-integrity checks remain valuable but do not replace authorization.
+- loan listing is scoped, while loan creation and ID-based editing do not visibly resolve the employee/loan under caller scope. Cash-transaction listing and ID-based reads/edits/deletes use scope, but create paths pass employee IDs to services without visible parent authorization.
+- company-wallet transaction listing and two-sided wallet transfer access checks are positive controls. Employee-filtered wallet listing and wallet employee/user assignment arrays need same-company validation.
+
+The detailed artifact distinguishes route-visible gaps from service-level questions and records the exact source blob SHAs. It is not an exhaustive review of loan repayment/transfer routes, all reports, or every test. Tests were not executed. No code, test, migration, workflow or database was changed.
+
+**Disposition:** selected HR/finance source evidence is advanced; adversarial tests, complete endpoint inventory, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
