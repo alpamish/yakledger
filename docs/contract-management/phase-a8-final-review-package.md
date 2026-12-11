@@ -1320,3 +1320,18 @@ High-priority source-level concerns added to the acceptance matrix:
 - BFF proxy tests must prove Rust opaque cookies never reach legacy services, legacy JWTs never reach Rust, and refresh credentials are forwarded only to auth refresh/logout.
 
 The repository-wide raw fetch/import consumer graph is not yet exhaustive; GitHub code search returned no usable results for broad fetch/URLSearchParams searches, so further targeted tree/path inspection remains. No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 122. Document upload/download consumers and export reconciliation
+
+The frontend consumer evidence now traces the employee and contractor identity-document tabs, employee HR contract/document uploads, payroll CSV/JSON/Excel/PDF export, project-cost summary/PDF, Settings Center direct Rust BFF calls, and the explicit legacy settings import workflow.
+
+**Critical source-confirmed behavior:** `src/app/uploads/[...path]/route.ts` serves files under `public/uploads` without authentication, permission or tenant checks and marks responses public/immutable for one year. The route does include a path-containment check, so this is not a finding of path traversal. The employee and contractor ID tabs explicitly upload identity scans into this public upload tree. This is a data-classification/security blocker until the intended public/private split is documented and confidential documents are moved to private storage with authenticated, record-scoped downloads (or the project explicitly accepts and mitigates the exposure).
+
+Additional evidence:
+- Employee and contractor identity uploads are multipart direct fetch calls followed by a separate parent-record update, creating orphan/partial-success risk; they do not use the shared coordinated refresh helper.
+- Employee ID upload handler requires employees:create even for a supplied employeeId; verify whether edit permission is intended for existing employee scans.
+- Payroll export uses employees:payroll:view and employee scope for JSON and CSV; Excel/PDF are client-generated from JSON. Test format parity and CSV formula injection.
+- Project-cost summary uses separate scoped expense/fuel/machinery/rate/timesheet queries; validate cross-domain project isolation and displayed-vs-PDF parity.
+
+No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
