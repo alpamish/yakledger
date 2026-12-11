@@ -4080,3 +4080,36 @@ A new BFF client suite should cover:
 - deactivation/closed-state behavior and no access after membership revocation.
 
 **A4 remains in progress.** Project, cost-center and project-expense BFF clients have meaningful contract tests; wallet is the outstanding migrated-client parity defect.
+
+
+## 111. A4 method-level legacy client to Rust capability register
+
+The eight main domain service clients were parsed method-by-method. Their current base URL is `/api`, so all methods below remain legacy Next.js calls unless a separate BFF client is explicitly named.
+
+| Client and method families | Rust equivalent today | Migration status |
+|---|---|---|
+| `contract-api`: contract list/get/create/update/remove; rate list/create/update/delete/approve; variation list/create/decide | `/contracts` list/create/detail only | **Partial** — contract read/create exists; update/remove, rates, rate approval and variations are not registered. |
+| `contractor-api`: contractor CRUD/bulk/dashboard/list/financial report; timesheet CRUD/approve/bulk/monthly; fuel usage CRUD/bulk/analysis; machinery CRUD/bulk/types/summaries/rates/financial report | Contractor master CRUD; contracts; advances; claims; generic payments | **Partial / mostly legacy** — contractor master is present; machinery, timesheets, fuel usage, rate tiers and operational summaries have no Rust route family. |
+| `contractor-compliance-api`: compliance, lifecycle, contacts CRUD, bank accounts CRUD/verify, documents CRUD, payment authorizations CRUD/revoke | Compliance document add/list/status | **Partial** — no contact, bank, document update/delete, lifecycle or payment authorization parity. |
+| `contractor-financials-api`: claims CRUD/void/actions/deductions; advances CRUD/write-off; payments CRUD/allocate/remove/reverse; contractor ledger/outstanding | Claims create/list/get and lifecycle; advances create/list/get; generic payments create/list/get/reverse; reconciliation reports | **Partial** — no claim update/void/deduction route, advance update/write-off, separate allocation add/remove, or contractor ledger/outstanding API. |
+| `contractor-reports-api`: statement, aging, retention, advance recovery, deductions, claims/payments, contract summary, utilization, downtime, project cost | GL/financial statements, project P&L, generic reconciliation | **Partial** — no direct parity for most contractor and operational report DTOs. |
+| `machinery-ops-api`: assignment list/transfer/update; daily log CRUD; downtime CRUD; fuel variance | No Rust machinery route module | **Not migrated** — no equivalent routes. |
+| `inventory-api`: item CRUD; category/UOM/warehouse CRUD; movement list/post/reverse; adjustment request/list/approve; balances/card/reconcile; issue; machinery supplies/installations/settlements/claim attach/remove/consumption report; valuation/alerts | Item CRUD, warehouse list/create, move list, issue, direct adjustment, on-hand | **Partial** — category/UOM, transfer/return/consumption/reversal, draft approval, stock card/reconcile, machinery supply settlement, valuation and alerts absent. |
+| `asset-api`: asset CRUD/upload/dashboard; fuel transactions/stock/containers/financial summary/average price; maintenance CRUD; asset logs CRUD/stats | Asset category/list/create/get/register, depreciation runs/reversal and disposal | **Partial** — maintenance, asset logs, assignment, uploads and fuel operations absent; update/delete not registered. |
+
+### 111.1 API path conversion register
+
+Examples of path differences that require explicit mapping rather than base-URL replacement:
+- Legacy `/contractor-claims` → Rust `/claims`.
+- Legacy `/contractor-advances` → Rust `/contractors/advances`.
+- Legacy `/contractor-payments` → Rust generic `/payments`.
+- Legacy `/inventory/transactions` → Rust `/inventory/moves`; legacy action route has no exact Rust counterpart.
+- Legacy `/machinery-supplies` and `/contractor-claims/:id/supply-settlements` → no Rust counterpart.
+- Legacy `/fuel-transactions`, `/fuel-usage`, `/maintenance`, `/asset-logs` → no Rust counterpart.
+- Legacy `/machinery/:id/assignments`, `daily-logs`, `downtime`, `fuel-variance` → no Rust counterpart.
+
+### 111.2 Migration policy
+
+- Do not change `API_BASE` from `/api` to `/api/bff` for any of these clients as a blanket migration.
+- A method can migrate only when its Rust route exists, request DTO is mapped, response DTO is mapped, permission/scope is equivalent, and all side effects (journal, stock, wallet, settlement, audit) are preserved.
+- Where a route is absent, either implement the Rust capability first or explicitly defer the UI method. Never route a legacy endpoint to an unrelated Rust endpoint just because the resource names look similar.
