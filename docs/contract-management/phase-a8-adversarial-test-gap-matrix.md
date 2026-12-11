@@ -415,3 +415,20 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-CR-04 | User has narrower contractor visibility but broad timesheet/expense aggregates. | Contractor dashboard totals follow documented global-vs-portfolio scope consistently. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 23. Machinery lifecycle and assignment tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-MA-01 | Create or edit machinery with contractorId outside caller contractor scope. | Reject before machinery/assignment/pointer mutation. |
+| SEC-MA-02 | Transfer in-scope machinery to foreign contractor or contract belonging to another contractor. | Reject; assignment history and assignedContractorId unchanged. |
+| SEC-MA-03 | Update assignment contractId to unrelated contractor/project contract. | Reject; assignment history unchanged. |
+| SEC-MA-04 | Create/update daily log with contractId unrelated to machine's assigned contractor/project. | Reject; no log mutation. |
+| SEC-MA-05 | Use content:machinery-rates permission with foreign machinery ID. | Return only approved reference rates or deny; no private rate disclosure. |
+| SEC-MA-06 | Upload driver ID image with foreign machineryId. | 404/403 before filesystem write; file not publicly retrievable. |
+| SEC-MA-07 | Directly invoke assignment/log/downtime service with foreign child ID. | Service boundary denies or requires authorized scoped context. |
+| TX-MA-01 | Inject audit failure during assignment/log/downtime mutation or bulk status update. | Mutation and audit atomic or durable outbox captures obligation. |
+| TX-MA-02 | Race assignment child mutation with parent reassignment/authorization revocation. | Parent-child and tenant relationship revalidated in transaction. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
