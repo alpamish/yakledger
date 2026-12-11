@@ -140,3 +140,22 @@ The tests above were fetched and inspected, not executed. Their presence does no
 ### Revised disposition
 
 The route/service/test pass is more complete, but it remains targeted. The fuel financial-summary route, all supply report/action call sites, mutation callers, tenant scoping tests and complete contractor payment service tests still need exact review. The service-level scope and transaction-boundary findings remain unresolved. No application code, test, migration, workflow or database was changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 8. Report and contractor-payment test reconciliation
+
+The fuel financial-summary route was re-read in full. It scopes its fuel transaction dataset through `buildAccessScope(user, "fuelTransaction")` and its all-machinery enrichment through `buildAccessScope(user, "machinery")`. The average-unit-price route likewise scopes its purchase aggregation. These are positive controls; the earlier open query-by-query question for this specific financial-summary route is resolved at source level.
+
+The machinery-supply consumption report route delegates to `supplyConsumptionReport`, whose service query aggregates all machinery supplies without a caller-scope parameter. This remains an aggregate data-isolation gap, not just a missing route-level detail check.
+
+Additional tests inspected:
+
+| Path | Blob SHA | Relevant observed coverage |
+|---|---|---|
+| `tests/api/contractor-financials.test.ts` | `c8d069f74313e9e3ff15367d40dac63f880d5686` | Contractor payment create, idempotency, allocations, reversal, wallet deduction/credit-back, insufficient wallet balance, and watcher out-of-scope 404 for payment detail. |
+| `tests/api/contractor-compliance.test.ts` | `6f224c515cba1963c669b2a0f0df07ee876d57c1` | Payment authorization/compliance gates, idempotency and contractor out-of-scope visibility. |
+| `tests/api/payroll-payment.test.ts` | `49da08c187b36b97e0c6bc46c857099f5cb90bcb` | Payroll approval separate from cash payment, partial payment lifecycle, overpayment/draft rejection, payment history and permission denial. |
+
+Correction/qualification: contractor financials tests do include an out-of-scope watcher test for payment detail and contractor claims; this is a positive route-level scope regression test and must be preserved. It does not establish that all service entry points or allocation/reversal child IDs are tenant-safe under adversarial cross-project conditions. The machinery-supplies test file still has no explicit cross-company/project scope tests in the inspected cases.
+
+No tests were executed. This follow-up resolves the fuel financial-summary scope question at source level but leaves the machinery-supply consumption report unscoped, and service-level scope/atomicity concerns open.
