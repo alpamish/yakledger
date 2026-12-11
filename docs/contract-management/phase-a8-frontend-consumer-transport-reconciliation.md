@@ -1091,3 +1091,42 @@ A further check traced the employee list export service method to its exact rout
 - Browser-test both direct-download flows for completed file bytes before object URL revocation.
 
 Static source inspection only. No tests, builds or browser workflows were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 32. Asset, machinery and fuel report caller continuation
+
+The remaining targeted module-page inspection identified additional active renderer callers and two further permission/pagination concerns.
+
+### Asset list and asset usage logs
+
+- `AssetsListPage` dynamically imports `assets-list-pdf-document` and renders a PDF from the current `assets` prop. Its PDF action is gated by `reports:generatePdf`, but the button is nested inside a `canCreate('assets')` block. A report-only actor without asset-create permission will not see the export action; this is a UI permission-composition issue, not evidence of server data bypass.
+- `AssetLogsPage` loads asset logs and statistics through the asset store, refreshes them on the live-refresh interval, and loads up to 100 assets for the filter selector. It renders `asset-logs-pdf-document` from the currently loaded `assetLogs` and `logStats`, with date/asset/status filters. The PDF action is gated by `reports:generatePdf`. The PDF dataset is only as complete as the store's list/pagination behavior; the 100-row asset selector is not proof that all assets are represented in the log export.
+- Both handlers create a Blob URL, click an anchor, and immediately revoke the URL. Browser download completion remains unverified.
+
+### Machinery reports
+
+- `MachineryReportsTab` actively imports four renderers: machinery-by-contractor, fuel-per-machinery, work-hours-per-machinery and machinery summary. It loads the machinery list through `machineryApi.getList()`; the three operational PDFs use separate summary endpoints with `pageSize: 1000`. The machinery summary PDF calls `contractorsApi.getFinancialReport({})`, a broad contractor financial dataset, then passes it to the machinery summary renderer.
+- The UI export controls are gated by `reports:generatePdf`. The broad financial report endpoint's actual permission is `contractors:view` and its linked data scopes are documented in §30; confirm this is the intended permission composition for a machinery-report entry point.
+- Machinery PDF handlers revoke Blob URLs immediately after clicking the download anchor. They also use fixed page sizes for the summary endpoints; verify the APIs return all intended rows or explicitly expose pagination/limit metadata.
+
+### Machinery timesheet blank form
+
+- `TimesheetFormDialog` generates a blank/configurable timesheet PDF from selected machinery, contractor, company settings/logo and period inputs. The action is gated by `reports:generatePdf`. This is a template document rather than a report of posted financial data; it should remain distinct from actual timesheet data exports and must not imply that the generated form is an approved/posted timesheet.
+- It also revokes its Blob URL immediately after the anchor click. The source inspection did not find a server data export in the renderer itself.
+
+### Fuel report tab permission and large-page behavior
+
+- `FuelReportsTab` receives a `hasPermission` callback from `ReportsPage`, but the inspected tab does not use it to gate its Excel or PDF buttons. The tab itself is mounted when the caller has `fuelUsage:view`; therefore actors with fuel-usage view may see export controls even without `reports:generatePdf`. Data requests still go through fuel/fuel-usage API clients, whose routes must enforce their own permissions. This is a UI permission-policy inconsistency; it is not evidence of an unprotected API.
+- Purchased fuel, issued fuel and fuel-usage Excel/PDF handlers request `pageSize: 100000`. This is a very large fixed cap, not proof of a complete export. Confirm server maximums, pagination semantics, response truncation and memory/runtime limits; if datasets can exceed the cap, implement explicit paginated retrieval or a server export job.
+- Fuel PDF exports use the shared `downloadPdfBlob` helper, while the FuelPage summary PDF uses immediate object URL revocation. Browser behavior still requires acceptance coverage.
+
+### Acceptance requirements
+
+- Test report-only versus asset-create-only actors for the asset list PDF action; preserve a deliberate permission policy without accidentally hiding permitted reporting.
+- Verify asset log exports contain the complete filtered dataset across pagination and that filter/stat totals match the exported rows.
+- Verify machinery summary endpoints' pageSize 1000 behavior, maximums and complete row counts; test cross-project and linked contractor/machinery scope.
+- Require an explicit reports:generatePdf gate in FuelReportsTab if that is the intended product policy; test direct API denial independently of the UI.
+- Test fuel report data sets above normal page limits and ensure no silent truncation at 100,000.
+- Browser-test all immediate-revoke Blob download handlers and shared downloadPdfBlob behavior.
+
+Static source inspection only. No tests, builds or browser workflows were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
