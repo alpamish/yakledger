@@ -139,3 +139,47 @@ Until the owner sends a new, explicit approval of A8:
 - Continue only with Phase A review corrections and documentation that do not implement Phase B.
 
 **This document is an approval package, not an approval.**
+
+
+## 9. Phase A evidence reconciliation update
+
+This section supersedes any earlier status in this package that described the following evidence items as wholly pending without distinguishing source documentation from runtime/data-dependent completion.
+
+### 9.1 New Phase A evidence artifacts
+
+| Evidence item | Artifact | Disposition |
+|---|---|---|
+| Permission/project-scope matrix | [A8 permission and project-scope matrix](./phase-a8-permission-project-scope-matrix.md) | Source policy consolidated; adversarial runtime tests and legacy fixes remain open |
+| Accounting/COA reconciliation | [A8 accounting and COA reconciliation](./phase-a8-accounting-coa-reconciliation.md) | Source defects confirmed; finance policy sign-off and implementation tests remain open |
+| AppSettings importer rehearsal | [A8 AppSettings rehearsal disposition](./phase-a8-appsettings-import-rehearsal-disposition.md) | Synthetic DB/HTTP tests exist; populated-source rehearsal blocked by empty supplied snapshot |
+| Project-string reconciliation | [A8 project-string reconciliation disposition](./phase-a8-project-string-reconciliation-disposition.md) | Read-only tooling and policy recorded; populated-data profile blocked by empty supplied snapshot |
+| Disaster recovery | [A8 disaster-recovery readiness assessment](./phase-a8-disaster-recovery-readiness-assessment.md) | Backup/restore implementation and historical CI evidence recorded; operational DR approval remains open |
+
+### 9.2 Updated status of outstanding Phase A work
+
+1. **Permission/project-scope evidence:** documentation matrix is now prepared. It is not runtime-complete; SEC-SCOPE cases, composite-FK coverage and legacy defects require implementation and tests in an authorized phase.
+2. **Accounting/COA:** source-level reconciliation is complete. Contractor advance/receivable account alias, ExpensePayable/Supplier AP mapping, accumulated-depreciation normal balance, silent missing-role omission and false historical as-of behavior are confirmed source findings. Finance decisions and code corrections remain open.
+3. **AppSettings:** synthetic fixture and PostgreSQL/HTTP tests exist in source. The supplied `custom.db` snapshot has zero AppSettings rows, so a populated source-faithful rehearsal cannot be performed. A populated sanitized export is required.
+4. **Project strings:** ten known source fields and read-only matching tooling are documented. The supplied snapshot has zero rows and no legacy Project table; frequency/exposure/candidate mapping and financial review cannot be completed until a populated sanitized export is supplied.
+5. **Disaster recovery:** scripts, scratch-only restore path, systemd templates and historical CI drill are recorded. Offsite encryption/key recovery, RPO/RTO, approved systemd installation and production-sized restore evidence remain open.
+6. **Same-head CI:** the new commits in this appendix are documentation-only and have no CI runs attached. The latest recorded historical passing backup/restore workflows refer to commit `8346ac5c3408be03fbb0f5e5ff9a9720b14fca86`; they are not current-head checks. The previously recorded Rust failure on `6887aa5582cac6ac5701a0c495bc8efa33dad4a8` remains unresolved as evidence until a same-code-head verification is completed.
+7. **A8 approval:** still requires a fresh explicit owner decision. Historical Section 127 approval is not current execution authority under the user's later hold instruction.
+
+### 9.3 Latest documentation evidence head
+
+The Phase A evidence artifacts were committed sequentially on `phase2a/contractor-contract-management`. The latest evidence commit before this package update is `2d20c7656128110efbee848bd51b5570c092b4da` (disaster-recovery assessment). Its commit contains only the new documentation file and has no push workflow run attached.
+
+This package update is also documentation-only. Do not treat it as a code verification or green CI result.
+
+### 9.4 Final A8 disposition
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+The source-level evidence reconciliation has advanced, but the remaining items are not all closable by repository documentation:
+- finance-owner decisions are required for account policy;
+- populated sanitized legacy source data is required for importer and project-string rehearsal;
+- operational owner decisions and representative host/data are required for disaster recovery;
+- same-code-head CI is required for verification;
+- the owner must explicitly approve A8 before Phase B.
+
+No Phase B migration, implementation, production import, deployment, PR merge, or frontend cutover is authorized by this update.
