@@ -1,0 +1,73 @@
+# A8 — Consolidated Phase A blocker matrix (current evidence)
+
+Date: 2026-12-11  
+Repository: `alpamish/yakledger`  
+Branch: `phase2a/contractor-contract-management`  
+Evidence documentation head before this matrix: `377c344e01997c8a0ac0ff013a302d9ba1752df4`  
+Code baseline used by the existing A8 package: `96bc06b107fb18921c5fef343bb13167606d8e8c`
+
+## 1. Decision
+
+**A8: HOLD / NOT APPROVED. Phase B: FROZEN.**
+
+This matrix consolidates source findings from the Phase A documentation passes. It is not an implementation sign-off. Recent GitHub fetches inspected source and test files, but did not execute tests or CI. No application code, tests, migrations, workflows or databases were modified.
+
+## 2. Priority blocker matrix
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | BFF session | BFF refresh response exposes legacy JWT in JSON `token` field despite HttpOnly-only session model. | Remove JSON token; retain HttpOnly cookie; add non-disclosure regression test. |
+| P0 | Record access grants | Grant GET exposes grant metadata for arbitrary entity IDs with only expenses:view; DELETE can revoke any grant ID with expenses:edit and no record-owner/manage check; grantee company/project eligibility not validated. | Enforce entity-specific scope/authority on read/create/revoke; bind recipient to allowed company/project; atomic grant + audit. |
+| P0 | Employee directory/actions | `/employees/list` returns global employee data without employee scope; bulk action mutates arbitrary IDs without scope; employee upload accepts employeeId without scoped lookup and stores public ID images. | Scope list/bulk IDs; transactional per-record audit; private identity-document storage and create/edit-specific scoped upload. |
+| P0 | Payroll | Detail/nested routes (line edit, delete, employee payroll, adjustment delete, bulk approve, reconciliation, period expenses, allocations, audit, payments) accept IDs without employee/payroll scope. Line PATCH ignores URL payroll ID and edits by body lineId. | Add employee/payroll scope and parent-child binding to every route/service; preserve payroll financial transactionality. |
+| P0 | Attendance/timesheets | Attendance create/bulk create can target employees without employee scope; day roster exposes global employee roster. Timesheet create/bulk/approve accept contractor/machinery/contract/rate IDs without complete scope. | Scope employee and relationship IDs; scope roster; bind timesheet approval to authorized row. |
+| P0 | Contractor claims/settlements | Claim creation accepts contract/timesheet/schedule IDs without caller contract scope. Settlement apply checks contractor equality, not same project/company. Settlement DELETE does not pass expected URL claim ID to service. | Scope contract and all claim source rows; add tenant/project constraints; bind settlement to expected claim ID in transaction. |
+| P0 | Inventory | Legacy inventory catalog, transactions, adjustments, balances, alerts and valuation rely on permissions without visible company/project scope; projectId optional but not validated; balances aggregate item/warehouse across projects. | Decide global/company/project stock model and enforce consistently in all reads/writes/balances. |
+| P0 | Expense/asset references | Single expense POST lacks employee/contractor/wallet access checks present in bulk create; bulk misses paidByContractorId. Asset create/update accepts assignedToId without employee scope. | Align single/bulk validation; validate both contractor fields and wallet access; validate asset assignment. |
+| P0 | Fuel/supplies | Fuel transaction create/update references not fully scoped; stock helpers lack tenant scope; supply/settlement services load IDs without scope; fuel update commits before settlement sync; supply report aggregate unscoped. | Service-level scope contracts; same-company/project validation; atomic source + settlement sync; scope report aggregate. |
+| P1 | Loans/wallets | Loan create/edit/repayment and employee transfers lack visible employee/loan scope; manual repayment splits cash transaction, balance and wallet writes. Wallet list by employeeId and wallet assignment mutations lack employee scope; contractor advance contract/wallet refs not fully validated. | Add scope and relationship validation; atomic repayment; explicit wallet access and tenant rules. |
+| P1 | Employee subresources | Assignment/contract/leave/document writes use URL employee ID without parent scope; leave PATCH updates leaveId without proving it belongs to URL employee. Salary-history POST and reimbursement POST also lack employee scope; reimbursement wallet lacks wallet authorization. | Scoped parent/child validation and wallet access; atomic audit. |
+| P1 | Asset/machinery maintenance | Assignment/daily-log contractor/contract references are not all scoped; asset-log create does not scope asset/operator; maintenance create splits record/status/audit; driver-ID upload does not scope machineryId. | Validate same-company/project references; scope child services; transactional maintenance/audit; private ID uploads. |
+| P1 | Settings | Settings GET returns full AppSettings without auth; logo upload accepts SVG and trusts declared MIME/client extension into public uploads. | Public-safe projection or protected read; safe image-only upload and server-generated extension; link/cleanup lifecycle. |
+| P1 | Legacy sync | Process-local lock, whole-table local-to-Neon upserts without tenant/conflict policy; partial failures still mark done and advance sync timestamp. | Disable or maintenance-gate sync; durable lock, dry-run diff, tenant mapping, conflict policy and fail-closed progress. |
+| P1 | Auth/admin | Legacy logout reports success if Rust revocation fails; BFF admin compensation lacks durable repair state; user permission overrides lack visible audit. | Observable revocation/retry; durable reconciliation queue/status; audit permission changes. |
+| P1 | Operational backup | Next API backup is SQLite-only; PostgreSQL depends on separate native scripts; offsite storage/key recovery and RPO/RTO remain open. | Keep DB-specific runbooks clear; complete offsite encryption/key recovery, RPO/RTO and production-sized restore drill. |
+| P1 | Reporting | Project-cost summary salary query lacks employee scope; contractor dashboard/machinery contractor-summary enrichments unscoped; work-hours contractor/rate enrichment; supply consumption aggregate. | Apply same scopes to enrichment and aggregate queries; cross-company totals tests. |
+| P2 | Payment authorization | Revoke and audit are separate writes; update audit not visible; mutation after scoped pre-check can race. | Atomic mutation+audit and in-transaction revalidation. |
+| P2 | Project/settings data migration | Supplied `custom.db` has no AppSettings rows and no Project table/rows; populated-source rehearsal/profiling impossible. | Obtain sanitized populated source export; rehearse importer and read-only project mapping before any migration. |
+| P2 | CI provenance | No same-head code CI attached to current documentation evidence head. Historical Rust validation on code commit `6887aa5` failed two claim fixture tests; backup/restore skipped. | Identify authoritative code head and run required Rust, frontend, browser and backup/restore workflows on that exact code head. |
+| P2 | Finance policy | COA role conflicts, payable mapping, depreciation normal balance and historical as-of limitations remain source findings. | Finance owner decisions; posting/reversal/replay/concurrency acceptance evidence. |
+| P2 | Disaster recovery | Historical scratch restore evidence exists, but operational DR requirements are incomplete. | Approve offsite encryption, key recovery, RPO/RTO, installation window and representative restore drill. |
+
+## 3. Positive controls that must be preserved
+
+- Rust/BFF session separation, explicit identity mapping, live-session checks and fail-closed legacy middleware.
+- Employee/contractor/machinery/expense scopes in routes where present; restricted-WATCHER negative tests.
+- Contractor contract scope, rate snapshots, variation approval and contract deletion guards.
+- Claim postedAt exactly-once, FIFO advance recovery, ledger sign conventions, compensating reversals, retention release caps and payment history.
+- Payroll approval/payment separation, chronological partial-payment allocation, wallet/accounting transactionality, dry-run reconciliation and no-double-post behavior.
+- Inventory negative-stock prohibition, stock-ledger idempotency/reversal, moving-average valuation and supply/fuel settlement snapshots.
+- Expense bulk atomicity, company-wallet reversals, payroll-generated expense deletion guards.
+- Upload size/type controls and Sharp re-encoding, while replacing public storage for identity documents.
+- Native PostgreSQL backup/restore scripts and guard-rollback behavior; SQLite backup must not be represented as PostgreSQL backup.
+
+## 4. Evidence still required before A8 approval
+
+1. Resolve the historical audit's old Section 127 approval statement in favor of the current explicit HOLD, and obtain a fresh owner approval only after review.
+2. Decide whether to retain, isolate or revert the pre-existing B1 migration 0038, integration test and workflow artifacts. Do not execute them while frozen.
+3. Establish the authoritative code head and attach same-head Rust/PostgreSQL, frontend and browser checks; the documentation-only commits are not code CI.
+4. Obtain populated sanitized legacy source export for AppSettings and project-string rehearsal; the uploaded `custom.db` is empty and is not the final ERP database.
+5. Obtain finance-owner COA/account-role decisions and accounting acceptance tests.
+6. Complete schema-accurate company/project relationship inventory and adversarial cross-tenant tests.
+7. Complete operational DR requirements and representative recovery evidence.
+8. Reconcile every legacy frontend consumer with Rust parity and preserve legacy routes until endpoint-level cutover acceptance.
+
+## 5. Explicit freeze
+
+Until a separate explicit owner approval:
+- Do not apply migration 0038 or modify B1/B2–B7.
+- Do not modify application code, tests, migrations or workflows as Phase B remediation.
+- Do not run production/legacy imports, perform backfills, deploy, merge or cut over frontend consumers.
+- Do not treat documentation commits, source inspection or historical CI as current-head code verification.
+
+**Final disposition: A8 HOLD / NOT APPROVED. Phase B FROZEN.**
