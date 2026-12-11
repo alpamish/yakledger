@@ -91,3 +91,8 @@ These additions close the route-family-to-artifact index for the newly consolida
 ## 7. Active frontend consumer/transport evidence
 
 The targeted page-to-service and transport review is recorded in `phase-a8-frontend-consumer-transport-reconciliation.md`. It confirms active direct legacy API clients for employee, payroll, contract, contractor financial/compliance, machinery operations, assets/fuel, inventory, settings, sync and backup, alongside the wallet BFF/Rust adapter. This is a consumer-transport index, not a route-by-route parity certificate. The nested import graph and direct fetch calls outside service modules remain open.
+
+
+## 8. Current frontend consumer evidence artifact
+
+The route-family inventory now has a companion transport/consumer review: `phase-a8-frontend-consumer-transport-reconciliation.md`. It records page-level imports, service-client route bases, the BFF Rust prefix registry, the 13-test Playwright scope and remaining legacy-screen browser gaps. This supplements, but does not replace, nested route and method-level source review.
