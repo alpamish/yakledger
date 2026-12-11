@@ -98,3 +98,31 @@ Current `tests/e2e/browser-acceptance.spec.ts` blob SHA `41734cf9a28eff42e7edfe9
 This is meaningful browser evidence for the Rust project/finance/settings migration slice. It is not broad browser acceptance for the still-direct legacy screens: employee/HR, payroll, contractor contracts/claims/payments/compliance, machinery assignments/logs/downtime, fuel containers/usage, inventory movements/valuation, maintenance, approvals, record access, backup/restore, exports/PDFs and private uploads. No claim of complete feature-level browser coverage is made.
 
 Existing `tests/lib/bff-routing.test.ts` blob SHA `fc9d3d0d57025efa34673c0185d985909427bf2f` verifies route-prefix boundary and Axum-registration consistency. `tests/lib/auth-middleware.test.ts` blob SHA `e8fbb2efe30af50887ff9ada13fcec83c666117b` exercises canonical Rust session and legacy identity enforcement. `tests/services/api-refresh.test.ts` was inspected as refresh behavior coverage. These source tests do not replace an integration test of the actual BFF-to-legacy fallback path; the known cookie/header contract mismatch remains a separately documented P0 source-level blocker and was not runtime-reproduced here.
+
+
+## 10. Nested consumer and direct-fetch spot-check (current source)
+
+A targeted scan of 25 nested UI component files confirms the following additional consumer paths. This is a bounded spot-check, not the complete 172-file non-UI/PDF component-and-hook set.
+
+| Consumer | Observed imports or direct fetch | Blob SHA |
+|---|---|---|
+| `src/components/ai/ai-chat-widget.tsx` | Direct `/api/bff/ai*` requests; AI uses BFF rather than legacy direct API. | `0e28bd9869af46240c0fbe9ed176af17db28aeff` |
+| `src/components/asset-logs/asset-log-form.tsx` | `asset-api` assets/log clients, employee lookup via `api.ts`, asset store. | `77af9a2b24c8cec87fbb791d4e52b4fc845d5223` |
+| `src/components/assets/asset-dashboard-widgets.tsx` | `assetsApi`, `fuelApi`, `maintenanceApi` from direct legacy `asset-api.ts`. | `e3688fce7440d69e9b329ce07fadef647063c221` |
+| `src/components/assets/asset-detail-page.tsx` | Asset, maintenance, asset-log and fuel clients from `asset-api.ts`. | `133bd73c7a5337887bfd22e89e6914b47ba94be5` |
+| `src/components/assets/asset-form.tsx` | Asset API, employee lookup and wallet API (mixed legacy/BFF). | `1d7707663a937834d6759b2d44784d675056d35f` |
+| `src/components/attendance/attendance-panel.tsx` | `attendanceApi` and employee lookups from direct legacy `api.ts`. | `8b3ce5033137e485218b17055af0f493cba978ce` |
+| `src/components/attendance/attendance-records-tab.tsx`; `bulk-attendance-dialog.tsx` | Both import direct legacy `attendanceApi`. | `b72b53085aab98b8e2b3457d76e49c1ace7d61db`; `ed93c38ac5690cb02b6ac95972a843650b287d92` |
+| `src/components/cash-advance/advance-form.tsx` | Legacy cash-advance/employee APIs plus BFF wallet API. | `ec30c942c6a168bb5fcdbad793b58ec2e2f5b174` |
+| `src/components/cash-advance/loans-tab.tsx` | Direct legacy `loansApi` and employee lookups. | `b5091b1642595766633f23850aa8e9666759ada6` |
+| `src/components/contractor/contractor-contracts-tab.tsx` | `contractsApi` direct `/api/contracts*`. | `2447a6c4ff6a658c1f94ccae90deaae5aeab86fd` |
+| `src/components/machinery/machinery-supplies-tab.tsx` | Direct legacy machinery/contractor APIs and contractor-financials API. | `351e9fef82785a06c517944ea54234d8295fa066` |
+| `src/components/employee/employee-hr-profile.tsx` | Employee API plus direct raw fetch to `/api/employees/:id/contracts/upload` and `/documents/upload`. | `76a15c4cc6a77868a623107a9021ec206055df54` |
+| `src/components/employee/employee-records-tabs.tsx` | Employee API plus the same direct contract/document upload paths. | `b5eb01f37eddf555faf3d8d60d28f6d909e57ff7` |
+| `src/components/expense/reimburse-dialog.tsx` | Reimbursement API (legacy direct) plus BFF wallet API. | `666ffb6c7816ad64adbb1758a419bb2c5b6570b9` |
+| `src/components/settings/settings-center.tsx` | Direct raw fetch to BFF company-settings domain routes. | `4a33901466200ceac78757ce465a5e595d5a3fa4` |
+| `src/components/payroll/payroll-actions.tsx` | Payroll legacy client plus BFF wallet client. | `7c87fc8e8aad9bcfcc5051e7457add8bdcd83e3b` |
+
+The scan surfaced raw direct-fetch call sites that a service-client-only inventory would miss, especially employee contract/document uploads and Settings Center domain routes. It also confirms several screens deliberately compose legacy operational APIs with Rust wallet APIs. Those mixed screens need method-level authorization, error-envelope and side-effect tests on both sides of the boundary.
+
+The remaining work is still to complete the full import/use graph and direct-fetch scan across all components, hooks, stores, PDF/export and upload/download flows; no claim of exhaustive frontend coverage is made. Tests were inspected, not run.
