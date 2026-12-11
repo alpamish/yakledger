@@ -61,3 +61,18 @@ Disposition: documentation-only; A8 HOLD / Phase B FROZEN.
 - Listed source files were fetched and inspected; contractor compliance test was inspected for authorization coverage. Tests were not executed.
 - No code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Payment-authorization route current-source revalidation
+
+Current source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/payment-authorizations/route.ts` | `115058f403c959a89eaf04c8463880cc1f568464` |
+| `src/app/api/payment-authorizations/[id]/route.ts` | `08f05b8883aa7f5600913f4e3b1f75597185173d` |
+| `src/app/api/payment-authorizations/[id]/revoke/route.ts` | `abb18b607c246845ff1a4c51d01991071c2cf20` |
+
+Positive controls: GET applies contractor scope to both count and rows; POST checks contractor under caller scope before creating; PUT and revoke resolve authorization through contractor scope; revoked authorizations are immutable; payment creation snapshots authorization terms.
+
+Confirmed audit gaps: create commits authorization without a visible audit event; PUT updates terms without a visible audit event; revoke updates revokedAt/revokedById and writes audit as separate operations, so revocation can commit without audit. PUT/revoke scope prechecks are outside the mutation and do not revalidate contractor scope inside a transaction. The inspected `tests/api` listing contained no dedicated payment-authorization API test file. No tests were executed.
