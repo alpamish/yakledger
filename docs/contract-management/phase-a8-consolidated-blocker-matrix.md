@@ -644,3 +644,13 @@ Evidence: A8 frontend consumer/transport reconciliation §26. Static scan only; 
 | P1 | Import rehearsal | Sanitized legacy AppSettings source rehearsal remains outstanding. | Rehearse only against a sanitized export and isolated disposable company; record source hash, conflicts, expected changes and rollback evidence. |
 
 Evidence: A8 frontend consumer/transport reconciliation §27. Source review only; no tests or runtime checks were executed.
+
+## 44. Project-cost salary scope and unauthenticated legacy settings read
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Project-cost salary disclosure | GET /api/project-cost/summary builds scopes for expenses, fuel, machinery, machinery rates and timesheets, but its employee.findMany salary query has no visible employee scope. It returns employee names/status and calculated salary earned/paid/unpaid details to projectCost:view callers. | Add explicit employee row scope and salary-specific permission policy; test restricted user, cross-project/company employee IDs and zero salary-detail disclosure when denied. |
+| P0 | Legacy settings GET | GET /api/settings returns the full singleton AppSettings row without a visible authentication or permission check. Fields include tax ID and contact information, not just public branding. | Define public company fields; return only an explicit projection or require auth/permission. Test anonymous access and sensitive-field omission. |
+| P1 | Legacy settings import evidence | Rust import route has positive source evidence for dual permissions, tenant binding, row locks, expected versions, source-hash receipt, transactional profile/settings/audit/receipt and exact replay. Remaining dynamic evidence includes cross-tenant denial, stale-version conflict, concurrent duplicate apply and fault rollback. | Preserve the existing design; execute focused isolated-DB acceptance only after approval. Do not misclassify importer as lacking idempotency/atomicity based on client source alone. |
+
+Evidence: A8 frontend consumer/transport reconciliation §28; project-cost tests source SHA fcb562ab2a705950e10dea82d5cc32c0b423b4d2; import HTTP test source SHA 768de87ccd52d4716879a70f41c4877b0a53763f. Tests were inspected but not executed.
