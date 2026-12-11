@@ -196,3 +196,13 @@ Evidence: [A8 contracts, claims and supply-settlement review](./phase-a8-contrac
 | P1 | Employee financial summary/statement | Routes scope-check employee, but HR service methods accept employeeId without actor scope and reload financial rows by ID. | Add service-level scope context/revalidation and direct-service isolation tests. |
 
 Evidence: [A8 employee payroll and assignment nested-route review](./phase-a8-employee-payroll-assignment-nested-route-review.md). Tests inspected, not executed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 19. Project-cost summary employee and machinery scope findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Project-cost salary summary | Employee query returns all employee IDs/names/salary/status/hire dates without employee scope. | Scope employee rows; ensure accrued and paid salary aggregates use the same employee/company/project visibility. |
+| P0 | Project-cost machinery summary | Approved timesheet query uses timesheet scope but is not restricted to the already scoped machinery IDs, so broader timesheet scope can contribute foreign machinery cost totals and contractor names. | Add scoped machinery ID predicate to timesheet query and verify all related report dimensions share compatible scope. |
+
+Evidence: [A8 reporting/dashboard scope reconciliation](./phase-a8-reporting-dashboard-scope-reconciliation.md), Section 9. Existing tests cover arithmetic/reconciliation, not cross-tenant isolation. Tests were inspected, not executed.
