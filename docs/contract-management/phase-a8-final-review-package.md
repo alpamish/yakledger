@@ -1478,3 +1478,14 @@ Employee report tabs load ACTIVE and ALL employee lists and expose salary fields
 The selected contractor report tab composes contractor profile, timesheets, fuel usages and machinery from separate service clients; the all-contractor financial report uses a separate broad endpoint. Dedicated contractor finance/operations report routes inspected require reports:view and build contractor access scope, but related service joins and every source endpoint still need independent scope verification.
 
 A8 frontend evidence §29 records the loader, route and acceptance crosswalk. This is source-only review; no tests or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 132. Employee salary and all-contractor financial report refinements
+
+Employee list and detail GET handlers apply employee row scope and employees:salary:view sanitization. The focused test source includes ADMIN, USER and MANAGER salary visibility/omission cases. This narrows the earlier concern: employee list/detail salary projection has positive source and test evidence, though the tests have not been executed.
+
+The separate GET /api/project-cost/summary salary aggregation remains a P0 issue because its employee.findMany query has no visible employee scope or employees:salary:view check. Keep that finding specific to project-cost summary.
+
+POST /api/contractors/financial-report requires contractors:view and derives contractor IDs from scoped machinery, then scopes related timesheets, expenses and machinery rates. This is positive scope evidence, but the intended breadth of contractors:view for financial report data needs policy confirmation; existing focused tests cover rate resolution and receivable threshold, not restricted roles or cross-project denial.
+
+A8 frontend evidence §30 records the exact route and test-source reconciliation. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
