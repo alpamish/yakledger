@@ -451,3 +451,14 @@ The loans/wallet supporting artifact now includes company-wallet routes/services
 Residual findings: wallet create/update can assign employee/user IDs without visible caller-scope validation; the employee-filtered wallet list does not first scope-check the requested employee and can return globally unassigned wallets; service wallet mutations rely on route access checks rather than carrying caller authorization; contractor advance create does not visibly validate contractId against contractor/project or walletId against wallet authorization; write-off service re-reads advance by ID without a scope contract. The supporting document records exact source SHAs and test limitations. No tests were run.
 
 **Evidence boundary:** source/test files were inspected only. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 30. Payroll lifecycle, export and nested-route scope review
+
+A new Phase A artifact is recorded: [A8 payroll lifecycle and export scope review](./phase-a8-payroll-lifecycle-and-export-scope-review.md).
+
+Positive controls: payroll list/generation/export/summary use employee scope; adjustment list is employee-scoped; bulk approval caps and deduplicates IDs and only selects DRAFT rows; approval/payment separation and partial payment accounting tests are present.
+
+Residual findings: payroll line PATCH ignores URL payroll ID and edits by body lineId without binding it to the scoped payroll; payroll detail delete, employee-nested payroll GET/approve/revert, adjustment delete, bulk approval, reconciliation, period-expenses, allocations, audit and payment-history/payment mutation routes do not visibly apply employee/payroll scope. Payroll service methods need a separate full review and actor-scope contract. Exact route/test blob SHAs and test gaps are in the supporting artifact.
+
+**Evidence boundary:** routes/tests were inspected, not executed; the HR service and reconciliation service inventory remains incomplete. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
