@@ -799,3 +799,8 @@ Evidence: A8 frontend consumer/transport reconciliation §39. Source inspection 
 | P1 | PDF/data permission composition | Dialog UI uses reports:generatePdf; data route requires machinery:view. | Define and test both permissions at UI and route boundaries. |
 
 Evidence: A8 frontend consumer/transport reconciliation §40. Source inspection only; no tests were executed.
+
+
+## 58. Source fingerprint and graph-completeness status
+
+Source path/blob fingerprints for the latest payroll, asset, machinery, fuel, employee, contractor and expense caller reconciliation are recorded in A8 frontend evidence §41. This establishes reproducible source snapshots for the inspected paths only. The full repository-wide component/import graph and every dynamic import edge remain an open evidence-completeness item; do not mark A8 complete based on the targeted caller set.
