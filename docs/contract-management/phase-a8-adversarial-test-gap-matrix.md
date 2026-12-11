@@ -402,3 +402,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-FU-06 | Bulk issue request attempts billable treatment if unsupported. | Explicitly reject or document non-billable behavior; never create inconsistent claimable stock issue. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 22. Contractor report and dashboard scope tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-CR-01 | Expense scope includes contractor IDs outside caller contractor scope; request contractor dashboard. | No foreign contractor names or portfolio amounts are returned unless dashboard policy explicitly grants global reporting. |
+| SEC-CR-02 | Machinery scope includes machinery assigned to a contractor outside caller contractor scope. | Financial report excludes or redacts foreign contractor name/payment details consistently with policy. |
+| SEC-CR-03 | Call report/ledger service directly with contractorId outside authorized scope. | Internal boundary prevents unauthorized direct invocation or service enforces scope. |
+| VAL-CR-01 | Send invalid date strings, impossible dates, and from > to to all contractor report endpoints. | Consistent 400 validation; no silently broadened or malformed report. |
+| SEC-CR-04 | User has narrower contractor visibility but broad timesheet/expense aggregates. | Contractor dashboard totals follow documented global-vs-portfolio scope consistently. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
