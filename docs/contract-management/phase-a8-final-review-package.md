@@ -1525,3 +1525,10 @@ No tests, builds, browser workflows or runtime checks were executed. No runtime 
 A8 frontend evidence §34 completes the targeted loader-to-route pass for Employee Reports, Contractor Finance, Contractor Ops and Project Cost Summary. The employee report tab calls GET /api/employees/list for ACTIVE and ALL records; that route requires employees:view or content:employees and sanitizes salary fields, but no employee row-scope predicate is visible. This is a separate row-level disclosure risk not covered by the existing salary-visibility assertions. Contractor finance report routes require reports:view and contractor scope; Contractor Ops combines reports:view routes with a fuel-variance route requiring machinery:view. Project Cost Summary calls /api/project-cost/summary, whose unscoped employee salary query remains a P0 blocker.
 
 The active ReportsPage tab visibility rules are UI composition only; every underlying API permission remains authoritative. New tests are required for employee list scope, project-cost salary permission/scope and Contractor Ops fuel-variance permission combinations. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 138. Asset-store and fuel-page route map closure
+
+A8 frontend evidence §35 traces the remaining asset-store loaders: dashboard, maintenance, nested asset-detail histories, fuel stock and fuel financial summary. The dashboard and maintenance routes show explicit permissions/scopes; however, dedicated asset dashboard, maintenance and asset-log route tests were not found in the inspected tree. Asset detail panels request bounded 50/20/20-row histories and must not be represented as complete exports. FuelPage's summary PDF continues to expose the permission mismatch between its reports:generatePdf UI gate and the route's fuelUsage:view requirement, plus immediate Blob URL revocation.
+
+No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
