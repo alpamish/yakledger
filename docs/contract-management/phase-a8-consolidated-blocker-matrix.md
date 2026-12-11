@@ -339,3 +339,8 @@ Evidence: [A8 payment-authorizations and settings security review](./phase-a8-pa
 | P1 | Sync lock/tenant policy | Process-local lock only; full-table fallback on updatedAt query failure; whole-table primary-key upserts without tenant mapping/conflict/source-of-truth policy; identity/permission/audit tables included. | Durable distributed lock; no silent full-table fallback; dry-run diff, explicit tenant mapping and conflict policy; separate identity/permission reconciliation. |
 
 Evidence: [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup-security-review.md), Section 7. Sync was not executed.
+
+
+## 33. BFF auth/admin route revalidation
+
+The BFF catch-all preserves Rust-vs-legacy credential separation and forwards refresh credentials only to Rust auth endpoints. The refresh route still returns the legacy JWT in JSON, a P0 token-exposure blocker. BFF admin user PATCH performs best-effort legacy compensation without durable reconciliation or visible audit. BFF logout correctly returns non-success when Rust revocation fails; keep this distinct from the separate legacy logout finding. See Section 7 of the legacy security disposition.
