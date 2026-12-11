@@ -503,3 +503,16 @@ Evidence: [A8 machinery lifecycle and assignment review](./phase-a8-machinery-li
 | P2 | Asset-log stats errors | Failed aggregates are silently replaced by zero/empty while success is returned. | Surface failure or explicit partial status. |
 
 Evidence: [A8 assets and asset-log security review](./phase-a8-assets-asset-logs-security-review.md). Tests were not executed.
+
+
+## 34. Inventory tenant and stock-ledger findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Inventory schema | InventoryCategory, InventoryItem, Warehouse, UnitOfMeasure, InventoryBalance and StockTransaction have no company/tenant ownership. | Decide global-vs-multi-company policy; final ERP needs company-scoped schema and composite relationship constraints. |
+| P0 | Inventory API/services | Routes and service methods use global IDs and global list/stock/valuation/alert/reconcile queries; no actor company/project scope. | Enforce tenant/project scope at every API and service boundary. |
+| P0 | Stock idempotency | Global key replay returns an existing transaction/transfer pair without actor/company/request binding. | Bind idempotency to tenant + principal + request fingerprint and reauthorize replay. |
+| P1 | Project references | projectId is free-form, Warehouse.projectName free-form; no project FK or warehouse/project compatibility. | Use relational company-scoped project references. |
+| P1 | Master-data references | Item category/UOM and category parent references are ID-only and not tenant-bound. | Add same-company composite FKs and scoped reference validation. |
+
+Evidence: [A8 inventory tenant-scope review](./phase-a8-inventory-tenant-scope-security-review.md). Tests were inventoried by name, not run.
