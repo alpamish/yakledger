@@ -804,3 +804,15 @@ Evidence: A8 frontend consumer/transport reconciliation §40. Source inspection 
 ## 58. Source fingerprint and graph-completeness status
 
 Source path/blob fingerprints for the latest payroll, asset, machinery, fuel, employee, contractor and expense caller reconciliation are recorded in A8 frontend evidence §41. This establishes reproducible source snapshots for the inspected paths only. The full repository-wide component/import graph and every dynamic import edge remain an open evidence-completeness item; do not mark A8 complete based on the targeted caller set.
+
+
+## 59. Machinery operational loader completeness gaps
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Machinery picker list unbounded | GET /api/machinery/list is scoped and permissioned but returns all matching machines without pagination; used by dropdown/report/supply callers. | Define minimal picker DTO and cap/paginate; test large fleets and scope. |
+| P1 | Assignment history unbounded | GET /api/machinery/:id/assignments verifies scoped parent but returns all assignment rows. | Add cursor/page limit or explicit bounded-history contract and large-history tests. |
+| P1 | Daily logs/downtime page caps | Both routes cap pageSize at 200; UI requests 50/100. | Ensure UI exposes next-page traversal and test 201+ rows and filter continuity. |
+| P1 | Machinery list permission composition | Main table/list/type routes have distinct policies: machinery:view or content:machinery; types only machinery:view. | Test both allowed and denied combinations at route boundaries. |
+
+Evidence: A8 frontend consumer/transport reconciliation §42. Source inspection only; no tests were executed.
