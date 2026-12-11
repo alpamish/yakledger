@@ -320,3 +320,14 @@ Planning only; do not execute sync or run DB tests while Phase B remains frozen.
 | SEC-BFF-03 | Non-super-admin calls identity mapping/admin user/permission endpoints. | Rust canonical authorization denies; BFF origin check alone never grants access. |
 
 Planning only; no tests were implemented or executed.
+
+
+## 25. Legacy logout revocation tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| AUTH-01 | Rust logout returns 500/503 or times out while legacy logout is called. | Client does not receive success unless revocation is confirmed; if local cookies are cleared, durable revocation retry/status is recorded. |
+| AUTH-02 | Reuse access/refresh session after logout response. | Canonical Rust session is revoked or response explicitly reports incomplete logout; session cannot remain silently active. |
+| AUTH-03 | Compare BFF logout and legacy logout failure behavior. | Both routes have documented, consistent revocation semantics; local cookie clearing does not mask server-side failure. |
+
+Planning only; no tests were implemented or executed.
