@@ -701,3 +701,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 59. Contractor-claim service and nested-route full-path revalidation
 
 The [A8 contracts, claims and supply-settlement review](./phase-a8-contracts-claims-supply-settlement-scope-review.md) now includes the current claim route/service source SHAs. Positive controls include contractor-scoped claim reads, claim/deduction transactions, timesheet-contract equality, schedule-item contract binding, postedAt exactly-once and FIFO recovery. Residual findings: claim POST does not scope contractId or timesheet IDs; service checks occur before rather than inside claim transaction; lifecycle services accept claim IDs without actor scope; supply-settlement DELETE does not bind settlement to URL claim ID; settlement apply checks contractor equality but not company/project. No dedicated claim service/API test file was found in the inspected test directories. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 60. Contractor-claim adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds claim contract/timesheet/schedule foreign-ID tests, direct lifecycle-service authorization, mismatched URL claim/settlement detach, same-contractor cross-project settlement, concurrent duplicate claim creation, and claim post/reverse/advance-recovery races. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
