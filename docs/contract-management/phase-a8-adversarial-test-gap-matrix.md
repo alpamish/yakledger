@@ -480,3 +480,18 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | VAL-EX-01 | Submit invalid expenseDate or impossible calendar date. | 400; no invalid Date persisted. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 27. Contract lifecycle and variation concurrency tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-CT-01 | User with contracts:edit but without contracts:approve sets DRAFT contract to ACTIVE. | Deny; contract remains DRAFT and schedule is not activated. |
+| SEC-CT-02 | User with contracts:edit but without contracts:approve sets ACTIVE contract to TERMINATED/COMPLETED. | Deny unless an explicit non-approval transition is defined. |
+| TX-CT-01 | Two concurrent requests approve the same PENDING variation. | Exactly one state transition and one contract value/rate effect. |
+| TX-CT-02 | Concurrent approve and reject requests for the same PENDING variation. | Exactly one decision wins; losing request returns conflict; no partial effects. |
+| SEC-CT-03 | Approve pending variation after parent contract is COMPLETED or TERMINATED. | Reject; contract value/rates remain unchanged. |
+| TX-CT-03 | Delete contract rate while a timesheet concurrently snapshots that rate. | Either timesheet reference wins and delete is blocked, or delete wins and timesheet cannot reference it; no dangling reference. |
+| VAL-CT-01 | Contract project is selected from a different company/project scope. | Reject through relational project FK and company scope. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
