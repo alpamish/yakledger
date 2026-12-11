@@ -3558,3 +3558,51 @@ This mixed contract makes conversion responsibility unclear and risks accidental
 The legacy DTO layer is a useful behavior reference but is not suitable as the final Rust API contract without normalization. The target should define canonical money, identity, project, contract-party, settlement, attachment, pagination and error types once and share them between backend OpenAPI and Next.js generated/validated clients.
 
 **A3 remains open** until the remaining service-client methods and consuming call sites are reconciled and the canonical target DTO acceptance register is assigned.
+
+
+## 97. Proposed target acceptance-test register (A3 output)
+
+The following register converts the A3 findings and confirmed requirements into explicit target acceptance gates. It is a proposed test plan; none of these rows should be marked passed until implemented and executed against isolated PostgreSQL.
+
+| ID | Acceptance behavior | Required test layers | Minimum pass condition |
+|---|---|---|---|
+| BP-001 | Shared Business Partner supports individual/company identity and multiple roles | Domain unit, PostgreSQL integration, HTTP authorization | Same party can be contractor and supplier without duplicate identity or loss of legacy links; role permissions remain distinct |
+| BP-002 | Partner migration/reconciliation is safe | Migration integration, sanitized-import rehearsal | Candidate matches are staged; ambiguous/financially active records are not auto-merged; source IDs remain traceable |
+| CTR-001 | Multi-party and hierarchical contracts | Domain unit, PostgreSQL FK/integration, API | Main/subcontract/JV parties and parent-child contracts validate same-company/project references; cycles and invalid share totals are rejected |
+| CTR-002 | Contract lines support agreed types, rates, units and responsibility | Domain unit, API, browser | Fixed, unit, hourly/daily/monthly, milestone and mixed lines calculate deterministically; effective-dated rates are snapshotted; labor-only lines work |
+| CTR-003 | Contract variations, guarantees and retention | PostgreSQL integration, workflow/API, accounting | Approval is separated from editing; guarantee/retention snapshots are immutable once posted; release/reversal is auditable |
+| MCH-001 | Multiple machinery and temporal assignment | PostgreSQL integration, API, browser | One contractor may have many machines; transfer history is temporal; machine/contractor/contract/project tuple is same-tenant |
+| MCH-002 | Daily logs, downtime and rate history | Domain unit, PostgreSQL concurrency, API | Meter/hour/time invariants hold; rate changes do not rewrite approved work; chargeable downtime has no monetary effect until approved |
+| FUEL-001 | Fuel purchase, transfer, issue and usage | PostgreSQL integration, API, concurrency | Source/destination type/capacity/scope are checked; stock cannot go negative; replay cannot double-post |
+| INV-001 | Inventory masters and warehouse scope | PostgreSQL integration, API authorization | Item/category/UOM/warehouse references are same-company; project stock locations are scoped; deactivation preserves history |
+| INV-002 | Stock ledger and valuation | PostgreSQL integration, concurrency, accounting reconciliation | Receipt/issue/return/consumption/transfer/adjustment/reversal maintain exact balance, moving average, minor units and no-negative-stock |
+| INV-003 | Stock adjustment and reconciliation controls | Workflow/API, concurrency | Draft and approval are linked and auditable; separation of duties is enforced; reconciliation cannot overwrite concurrent postings or cross-scope balances |
+| SUP-001 | Free, sale, recoverable, deduction and returnable supply treatments | Domain unit, PostgreSQL integration, accounting, API | Each treatment posts correct stock/receivable/revenue/cost/settlement effects; issue price/cost snapshots remain frozen; return/reversal is compensating |
+| CLM-001 | Claim preparation and settlement application | PostgreSQL integration, concurrency, API | Only valid contractor/project settlements apply once to draft claim; posted claim freezes evidence; rejection/reversal restores the correct state |
+| FIN-001 | Claims, advances, payments, allocations and retention | Accounting integration, concurrency, API | Double-approval posts liability once; payment idempotency and partial allocation work; FIFO recovery and reversals reconcile to ledger/GL |
+| AST-001 | Asset custody, maintenance, depreciation and disposal | PostgreSQL integration, accounting, API/browser | No destructive deletion; custody is traceable; maintenance is atomic; depreciation and disposal journals reconcile (new target feature) |
+| SEC-001 | Tenant, project, record and action permissions | HTTP integration, adversarial matrix, browser | Every read/write/bulk/report/enrichment path rejects cross-company/project access with no side effects; revocation takes effect |
+| DOC-001 | Private uploads and authorized downloads | API/security tests, storage integration | Opaque keys, file signature validation, parent linkage, path containment and scope checks; no public path traversal |
+| RPT-001 | Reports reconcile to source ledgers | Accounting integration, property/reconciliation tests | Contractor, machinery, fuel, inventory and asset reports use identical scopes and reconcile to posted source balances at the same cutoff |
+| UX-001 | Dari/English, RTL and role-aware workflows | Playwright browser acceptance | Guided forms, validation, permission-denied states, reports and PDFs render correctly in both languages and RTL/LTR |
+
+### 97.1 Required adversarial dimensions
+
+Every relevant acceptance group must include:
+- two companies with overlapping names and separate records;
+- two projects in one company with project-scoped and company-wide actors;
+- owner, explicit view grant, explicit edit grant, approver, finance reviewer and admin actors;
+- revoked grants/permissions and stale client state;
+- valid, invalid, duplicate and replayed idempotency keys;
+- concurrent attempts for stock posting, adjustment approval, claim approval, payment allocation and reversal;
+- parent/child mismatch cases (contractor, contract, machine, warehouse, employee, asset, settlement, project);
+- failure injection proving atomic rollback of ledger, stock, wallet, settlement and audit writes.
+
+### 97.2 Test ownership and completion policy
+
+- Domain owners are the Rust domain/service modules; API owners are the corresponding Axum route modules; browser acceptance is owned by the Next.js/Playwright integration.
+- A test is complete only when it runs against the isolated PostgreSQL test database and is part of CI with required-database mode enabled.
+- Legacy SQLite/Prisma tests remain behavioral evidence and migration aids; they do not substitute for Rust/SQLx target tests.
+- No test should read process `DATABASE_URL` or `backend/.env` as a fallback for its isolated test database.
+
+**A3 status:** the target acceptance register is now drafted. A3 can close after the final route/client/component cross-reference is reconciled against this register and the unresolved security/accounting findings are assigned to A4–A7 workstreams.
