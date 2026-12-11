@@ -1,0 +1,80 @@
+# Phase A8 — adversarial test-gap and acceptance matrix
+
+Date: 2026-12-11  
+Repository: `alpamish/yakledger`  
+Branch: `phase2a/contractor-contract-management`  
+Evidence basis: current Phase A8 source-review artifacts; source code and tests inspected, not executed.  
+Disposition: planning/evidence only; A8 HOLD / Phase B FROZEN.
+
+## 1. Purpose
+
+This matrix converts confirmed P0/P1 source findings into explicit regression-test requirements. It is a test design artifact, not test implementation or execution. The tests must run against isolated native PostgreSQL, with disposable companies/projects/users and real authorization mappings. Do not use production data or runtime database fallbacks.
+
+## 2. P0 security isolation tests
+
+| ID | Domain | Test setup / adversarial action | Required result |
+|---|---|---|---|
+| SEC-APP-01 | Approval queue | User has only expenses:approve; create pending records in another company/project for payroll, attendance, cash, loan, fuel and claims. Query combined queue and each entity filter. | Only authorized entity types and in-scope records appear; counts and pagination totals exclude foreign rows. |
+| SEC-APP-02 | Approval action | Approver submits foreign entity/id to single approve/reject route. | 404/403 with no state, audit or wallet mutation. |
+| SEC-APP-03 | Bulk approval | Mix in-scope and foreign IDs in bulk payload. | Only authorized records mutate; foreign IDs are skipped/hidden; per-record outcomes are auditable; no side effects for rejected rows. |
+| SEC-EMP-01 | Employee directory | Limited user calls employee picker/list in lite and full modes with employees:view or content:employees. | Both modes return only authorized employees; PII and salary remain permission-filtered. |
+| SEC-EMP-02 | Employee bulk action | Submit one in-scope and one foreign employee ID for activate/deactivate/delete. | Foreign row unchanged; action/audit is atomic and records exact affected IDs. |
+| SEC-EXP-01 | Single expense | Create expense with foreign paidById, paidToId, paidToContractorId, paidByContractorId and company walletId. | Reject entire request before any expense, wallet or audit mutation. |
+| SEC-EXP-02 | Bulk expense | Include foreign paidByContractorId and wallet references in one batch. | Entire batch follows documented atomicity policy; no foreign reference accepted; inaccessible IDs are not disclosed. |
+| SEC-FUEL-01 | Fuel usage single | Create usage with foreign contractorId, machineryId, containerId and linkedExpenseId. | Reject before stock, fuel ledger, usage, settlement or audit mutation. |
+| SEC-FUEL-02 | Fuel usage bulk | Mixed authorized/foreign contractor and machinery IDs with foreign container. | Reject batch atomically; stock balances and ledgers unchanged. |
+| SEC-INV-01 | Inventory reads | Project-limited user queries catalog, stock, card, adjustment, alert and valuation endpoints for foreign company/project. | No foreign rows, balances, counts or aggregates leak. |
+| SEC-INV-02 | Inventory writes | Attempt receipt/issue/transfer/adjustment using foreign item, warehouse, destination warehouse and project IDs. | Reject before ledger/balance mutation; same-company/project constraints hold. |
+| SEC-CASH-01 | Employee cash | Create advance/return/adjustment using foreign employeeId; attempt company-wallet payment with unauthorized walletId. | Reject before cash transaction, account balance, wallet and audit mutation. |
+| SEC-CTR-01 | Contractor advance/payment | Use visible contractor with foreign contractId, walletId or authorizedById; also try a payment authorization for another contractor. | Reject before expense/payment/advance/ledger/wallet mutation. |
+| SEC-CTR-02 | Idempotency | Reuse an Idempotency-Key across two contractors/companies with different payloads. | No cross-contractor replay; response is bound to same authorized actor/tenant/contractor and original request fingerprint. |
+| SEC-CLAIM-01 | Claims/settlements | Create claim with foreign contract/timesheet/schedule IDs; apply same-contractor but cross-project supply settlement; delete settlement through mismatched claim URL. | Reject each mismatch; claim posting/settlement/ledger/advance state unchanged. |
+| SEC-PAY-01 | Payroll | Attempt foreign payroll ID, line ID under a different URL payroll, foreign employee, project allocation and global reconciliation. | Reject or exclude foreign records; line must belong to URL payroll; only authorized payroll set reconciles. |
+| SEC-ATT-01 | Attendance/timesheets | Create/bulk attendance for foreign employee; read day roster; create/approve timesheet with foreign contract/rate/machinery IDs. | Foreign employee and relationship IDs rejected; roster and approvals are scope-filtered. |
+| SEC-UP-01 | Uploads | Upload employee/contractor/machinery identity file using foreign parent ID; request stored binary through public catch-all. | Parent scope and edit permission required; identity files are private and unauthorized retrieval is denied. |
+| SEC-USER-01 | User administration | Company admin lists users and changes permission override for a user in another company; attempt self-grant of privileged code. | Target user must be in admin scope; delegation ceiling enforced; every change is audited. |
+
+## 3. P1 transactionality and integrity tests
+
+| ID | Domain | Failure injection | Required result |
+|---|---|---|---|
+| TX-AUD-01 | Asset logs | Force audit insert failure after create/update/delete attempt. | Parent mutation rolls back; no unaudited asset log remains. |
+| TX-AUD-02 | Maintenance | Fail asset status update or audit during maintenance create; fail audit on update/delete. | Maintenance record, asset status and audit commit or roll back as one unit. |
+| TX-AUD-03 | Fuel usage | Fail audit after stock/usage/settlement creation. | Stock issue, usage, settlement and audit are atomic. |
+| TX-AUD-04 | Cash transactions | Fail audit after approved advance creation and wallet payment. | Cash transaction, wallet posting and audit roll back together. |
+| TX-AUD-05 | Payment authorization | Fail audit during create/update/revoke. | Authorization mutation and audit are atomic; revocation cannot commit without audit. |
+| TX-WAL-01 | Contractor advances/payments | Fail wallet deduction, ledger posting or audit. | Expense, payment/advance, wallet, ledger and audit roll back together. |
+| TX-APP-01 | Approval | Race two approvals for same record; fail wallet side effect. | Exactly one transition and side-effect posting; failure rolls back status/audit/wallet consistently. |
+| TX-CLAIM-01 | Claim/supply settlement | Concurrent apply/unapply/reverse and replay same operation. | Exactly-once posting/reversal; no duplicate ledger or recovery; parent-child relationship remains valid. |
+| TX-PAY-01 | Payroll | Concurrent approval/payment/expense reconciliation. | No double deduction or double posting; dry-run is non-mutating; replay is idempotent. |
+| TX-SYNC-01 | Rust/Prisma permission sync | Fail one side of permission update and fail compensation. | Durable reconciliation record and visible status; no silent partial success. |
+
+## 4. P1 privacy, lifecycle and policy tests
+
+| ID | Domain | Required scenario | Required result |
+|---|---|---|---|
+| PRIV-01 | Fuel container selector | User has content:fuel-containers but is not global inventory admin. | Access follows explicit documented global-reference policy; otherwise scope-filtered. |
+| PRIV-02 | User/leave-type catalogs | User from company A queries users and leave types for company B. | Behavior matches explicit platform-global vs company-owned policy; no accidental global disclosure. |
+| LIFE-01 | Maintenance | Change service type to/from REPAIR and delete maintenance record. | Asset status follows documented lifecycle transitions and is transactionally consistent. |
+| LIFE-02 | Contractor advances | Edit/write-off a foreign advance through direct service call after route precheck. | Service revalidates tenant/contractor relationship in transaction. |
+| LIFE-03 | Payment allocations | Delete allocation ID belonging to a different payment; allocate foreign claim. | Reject mismatch; payment and claim balances unchanged. |
+| LIFE-04 | Employee upload | Existing employee ID upload using create-only permission. | Denied; edit permission and scoped employee lookup required. |
+| LIFE-05 | Asset assignment | Create/update asset with employee from another company/project. | Reject; assignment remains same-company/project. |
+| LIFE-06 | Bulk fuel billing | Bulk billable usage with price override and subsequent claim lock/reversal. | Either explicit rejection (if unsupported) or same immutable settlement snapshot lifecycle as single create. |
+
+## 5. Required evidence for each test
+
+Every test group must record:
+1. Exact code commit SHA and migration set.
+2. Isolated PostgreSQL database identity and proof that runtime/production DB was not used.
+3. Company/project/user fixture identities (synthetic only) and permission matrix.
+4. Before/after row counts and ledger/wallet/balance invariants.
+5. Expected HTTP response and audit event.
+6. Test command, run URL/logs, exit status and cleanup evidence.
+7. Any skipped test and its reason; no skipped test may be counted as passing.
+
+## 6. Execution boundary
+
+This matrix is for Phase B planning only. It does not authorize writing or executing these tests. Phase B remains frozen pending explicit A8 approval. No code, tests, migrations, workflows, databases or data were changed; no tests or CI were run.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
