@@ -967,3 +967,42 @@ A further targeted pass inspected the report preview modals, contractor finance/
 - Keep the sanitized legacy AppSettings source rehearsal separate from production data.
 
 This is source inspection only. No tests or browser workflows were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 28. Route/service revalidation: project-cost employee scope and settings import
+
+This section corrects and refines the preliminary conclusions in §27 after inspecting the actual Next.js route, Rust import handler, HTTP test and legacy settings route. The earlier wording that server-side import concurrency/idempotency/audit behavior was not proven by the client was too broad; the Rust handler and test source provide positive evidence described below.
+
+### P0: project-cost summary includes an unscoped employee salary query
+
+- GET /api/project-cost/summary requires projectCost:view and constructs access scopes for expenses, fuel transactions, machinery, machinery rates and timesheets.
+- The employee salary section then calls db.employee.findMany selecting id, fullName, salary, status and hireDate with no employee scope or company/project predicate visible in that query.
+- It builds active salary accrual and inactive salary-paid detail rows from that unscoped employee collection. Salary expenses are filtered through the expense access scope, but that does not scope the employee master rows or prevent the endpoint from including employee salary/accrual details outside the caller's ordinary employee scope.
+- The endpoint response removes employee IDs from salary detail rows but still returns names, status and calculated total/paid/unpaid amounts. Removing IDs does not remove the sensitive salary disclosure.
+- This is a source-confirmed missing employee-scope boundary in the inspected route, not a dynamically reproduced leak. Confirm the intended projectCost:view policy and employee relationship model, then require an explicit employee access scope or separate salary permission before returning salary rows/aggregates.
+
+Existing tests/api/project-cost.test.ts covers authentication, machinery rate calculations, report tie-outs, paid/unpaid machinery costs and approval filtering. The inspected test titles do not establish restricted-user employee salary scoping, cross-company employee exclusion or salary-field permission denial.
+
+### Positive evidence: Rust legacy settings import is transactional and replay-safe in source
+
+The importer implementation in backend/crates/api/src/routes/company.rs provides stronger evidence than the frontend-only review in §27:
+
+- The route requires both company:edit and settings:edit and binds all reads/writes to the authenticated user's company_id.
+- It locks the company row and existing company-settings row within one transaction, checks the existing company version and settings updated_at against the preview snapshot, and checks the source receipt by (company_id, source_key).
+- An identical source key/hash returns already_applied. Reusing the same key with different content returns conflict.
+- Apply writes company profile, company settings, audit event and immutable import receipt in the same PostgreSQL transaction. A dry-run rolls back without writes.
+- The HTTP test tests/api? No: backend/crates/api/tests/company_settings_http.rs contains a test named legacy_app_settings_import_http_route_supports_preview_review_apply_and_replay. It asserts missing confirmation blocks overwrite, authorized apply changes expected fields, allowSignup is stored only under legacyCompatibility, exact replay returns already_applied, and exactly one receipt and audit row exist.
+- The service test tests/services/legacy-settings-import.test.ts covers the client preview flow, stale legacy source rejection and apply request shape.
+
+Remaining import evidence gaps: no executed test result is claimed; inspect whether the HTTP test covers missing/foreign-company authorization for this specific route, different-content source-key replay, stale expected company/settings versions, concurrent duplicate apply and injected audit/receipt failure rollback. The existing code-level row lock and single transaction are positive design evidence, but concurrency and fault behavior remain to be dynamically verified on the isolated DB. The sanitized legacy source rehearsal is still outstanding.
+
+### P0: legacy GET /api/settings is unauthenticated in inspected route
+
+- GET /api/settings directly returns the singleton Prisma AppSettings row and does not call requirePermission or another visible auth guard in this handler.
+- The active settings importer reads this endpoint with an optional localStorage Bearer token; the route does not visibly require that token.
+- The row contains companyName, companyLogo, address, phone, email, website, taxId and allowSignup. This is not merely a public logo/name response.
+- PUT /api/settings does require settings:edit, but the GET handler has no corresponding permission check in the inspected source.
+- This may be intentional legacy behavior for selected public company fields, but returning the entire settings object, especially taxId and contact details, to anonymous callers requires an explicit documented public-field policy and response projection. Otherwise require authentication/permission and return only the minimum public fields.
+
+This source revalidation adds a confirmed route-level blocker and narrows the importer uncertainty. No tests or runtime checks were executed.
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
