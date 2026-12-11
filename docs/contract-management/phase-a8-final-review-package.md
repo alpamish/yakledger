@@ -771,3 +771,8 @@ The [A8 attendance, payroll, loans and wallet review](./phase-a8-attendance-payr
 ## 73. Loan adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign employee loan creation, foreign loan edit/repayment, cash-transaction/loan employee mismatch, repayment failure rollback, approved/pending loan audit failure and concurrent repayment tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 74. Company-wallet route and assignment-scope revalidation
+
+A new [A8 company-wallet assignment scope review](./phase-a8-company-wallet-assignment-scope-review.md) records all six wallet route handlers, service and test SHAs. Positive controls: wallet ID routes check user access; transactions restrict by wallet IDs; transfers check both wallets; financial mutations use ledger transactions. Residuals: employeeId-filtered wallet list has no employee scope; listForUser/hasUserAccess ignore walletEmployee restrictions; create/update accept unscoped employeeIds/userIds; company ownership and cross-company transfer policy are not explicit. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
