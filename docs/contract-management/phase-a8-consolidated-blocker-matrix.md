@@ -174,3 +174,14 @@ Evidence: [A8 fuel, supplies, settlements and contractor payment review](./phase
 | P1 | Machinery log/downtime services | Assignment/log/downtime services accept IDs without actor scope; route prechecks reduce direct exposure but leave service-call and TOCTOU gaps. Downtime service has no visible audit events. | Add scope context and in-transaction parent/child binding; define atomic audit policy; add direct service-call and rollback tests. |
 
 Evidence: [A8 machinery nested service-boundary review](./phase-a8-machinery-nested-service-boundary-review.md). Tests inspected, not executed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 17. Contractor-claim service and nested-route findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Claim creation/lifecycle | Claim POST does not scope contract/timesheet IDs; service checks occur outside create transaction; lifecycle services accept claim ID without actor scope. | Scope contract, timesheets and schedule items; pass actor scope to services; revalidate inside transaction for create and every transition. |
+| P0 | Supply settlement detach/apply | DELETE does not bind settlement to URL claim ID; apply checks contractor equality but not company/project relationship. | Pass expected claimId to service and enforce settlement source company/project match inside transaction. |
+| P1 | Claim tests | No dedicated claim service/API test file found in inspected test directories. | Add direct service, cross-tenant, project mismatch, concurrent apply/post/reverse and exactly-once acceptance tests. |
+
+Evidence: [A8 contracts, claims and supply-settlement review](./phase-a8-contracts-claims-supply-settlement-scope-review.md), Section 8. Source/test inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
