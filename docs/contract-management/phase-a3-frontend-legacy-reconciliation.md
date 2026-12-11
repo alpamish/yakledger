@@ -374,3 +374,8 @@ See A8 frontend evidence §39. Source inspection only; no tests were executed. *
 | Per-machinery financial PDF | Preserve all matching timesheet/fuel rows, date filters and tier-aware pricing for the selected scoped machine. | Define a bounded/streamed strategy for large histories and test machineryRate relation scope; explicitly compose PDF and data permissions. | Async per-machine report job if large histories require it. | Assume unpaginated query has no operational limit; infer machineryRate scope solely from parent without acceptance evidence. | GET /api/machinery/:id/financial-report requires machinery:view, scopes parent/timesheet/fuel rows, but loads all rows and rate tiers for the machine without pagination; existing tests cover calculation/date filters. |
 
 See A8 frontend evidence §40. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 27. Source fingerprint cross-reference
+
+The caller reconciliation source fingerprints are recorded in A8 frontend evidence §41. Preserve the branch/path/blob association and re-fetch current source before implementation. The inventory is targeted to the caller families in §§33–40; it is not an assertion that the entire frontend consumer graph is exhaustive.
