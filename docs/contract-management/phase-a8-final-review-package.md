@@ -1565,3 +1565,8 @@ No tests, builds, browser workflows or runtime checks were executed. No runtime 
 A8 frontend evidence §40 maps the machinery financial dialog to GET /api/machinery/:id/financial-report. The endpoint requires machinery:view, scopes the machine, timesheets and fuel usages, applies date filters, and fetches all matching rows for the selected machine without pagination. Its rate-tier query is constrained by machineryId after parent authorization but lacks an explicit machineryRate scope predicate. Existing tests cover calculation and date filters, not large-history behavior or rate-scope substitution. The UI's reports:generatePdf gate remains distinct from the route's machinery:view requirement.
 
 No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 144. Source fingerprint and remaining graph audit
+
+The exact source paths and Git blob SHAs inspected for the targeted payroll, asset, machinery, fuel, employee, contractor and expense report callers are indexed in A8 frontend evidence §41. The index supports reproducibility but does not close the entire frontend consumer graph: all remaining non-PDF data consumers and dynamic import edges still require reconciliation. A8 therefore remains HOLD / NOT APPROVED; Phase B remains FROZEN.
