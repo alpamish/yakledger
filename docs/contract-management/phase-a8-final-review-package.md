@@ -1467,3 +1467,14 @@ The focused route review found two additional P0 security boundaries:
 The importer assessment is refined: the Rust company settings import handler requires company:edit and settings:edit, locks tenant company/settings rows, checks expected versions and a company-scoped source-hash receipt, and writes company/settings/audit/receipt in one transaction. The HTTP test covers preview, overwrite confirmation, apply, exact replay and single receipt/audit counts. This is positive source/test evidence; tests were not executed. Cross-tenant denial, stale-version, concurrent replay and injected-failure rollback remain acceptance checks.
 
 A8 frontend evidence §28 contains source details and the correction to the earlier preliminary importer gap wording. No runtime code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 131. Employee and contractor report loader-to-route refinement
+
+The employee wallet subrequest is not unguarded: GET /api/employee-wallet requires cashAdvance:view and scopes the requested employeeId using the employee access scope. This narrows the earlier wallet concern. However, the employee PDF client unconditionally fetches wallet data while its PDF affordance is separately permission-gated; define whether wallet is an optional section or whether both reports:generatePdf and cashAdvance:view are required. No wallet fields may appear without cashAdvance:view.
+
+Employee report tabs load ACTIVE and ALL employee lists and expose salary fields/totals through UI toggles. The server-side employee list/detail endpoints must enforce row scope and salary/payroll field permissions; UI toggles do not authorize those fields.
+
+The selected contractor report tab composes contractor profile, timesheets, fuel usages and machinery from separate service clients; the all-contractor financial report uses a separate broad endpoint. Dedicated contractor finance/operations report routes inspected require reports:view and build contractor access scope, but related service joins and every source endpoint still need independent scope verification.
+
+A8 frontend evidence §29 records the loader, route and acceptance crosswalk. This is source-only review; no tests or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
