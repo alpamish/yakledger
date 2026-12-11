@@ -268,3 +268,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-PAY-02 | Concurrent bulk approval, payment posting and reconciliation for same payroll. | Exactly-once settlement; no double salary expense, cash transaction or wallet deduction. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 21. Record-access grant authorization tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-ACL-01 | Caller with expenses:view queries grant list for foreign employee/contractor/payroll/asset IDs. | 404/403; no grant metadata or user PII disclosed. |
+| SEC-ACL-02 | Record owner grants access to user outside record company/project. | Reject unless recipient has valid membership in same authorized tenant/project. |
+| SEC-ACL-03 | Non-owner with expenses:edit but no grant-management authority revokes arbitrary grant ID. | Deny; grant remains active. |
+| SEC-ACL-04 | Revoke grant on foreign entity through ID enumeration. | Deny; no cross-tenant grant mutation. |
+| TX-ACL-01 | Fail audit after grant upsert or revoke. | Grant and audit commit/roll back atomically. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
