@@ -501,3 +501,65 @@ Route evidence: expenses collection `4ceddfb96cf523e7d9e749b0c53c9078958d34dd`, 
 - Every generic `api.ts` operation must be tagged legacy or BFF in the endpoint matrix, including its exact auth/session mechanism and cache invalidation behavior.
 
 No runtime/test code changed and no tests were executed. Remaining gaps: complete method extraction from the generic API wrapper, dynamic fetch/upload/download call graph, full Rust/BFF DTO parity and test crosswalk, and final A8 evidence reconciliation.
+
+
+## 19. Shared API method map, wallet/access routes and BFF proxy behavior
+
+### Shared `api.ts` method-to-route map
+
+Client source: `src/services/api.ts` SHA `40448bc3c5750a870e1bc0a53bba7f7553eafce5`.
+
+| Client group / methods | Exact request route(s) | Transport and behavior |
+|---|---|---|
+| `usersApi.getAll/create/update` | `/bff/admin/users` GET/POST; `/bff/admin/users/:id` PATCH | Dedicated BFF handlers proxy to Rust `/api/v1/admin/users`; POST/PATCH validate origin and DTO. |
+| `usersApi.getLegacyCandidates/linkLegacyIdentity` | `/bff/admin/identity-mappings` GET/POST | Rust BFF admin identity mapping endpoints. |
+| `usersApi.getPermissions/setPermission/clearPermission` | Either legacy `/users/:legacyUserId/permissions` GET/PUT/DELETE or Rust `/bff/admin/users/:rustUserId/permissions` | Conditional transport chosen by optional legacyUserId. Legacy route syncs mapped overrides to Rust before Prisma write and compensates on local failure; unmapped identities remain legacy-only until mapping. Rust-specific handler validates UUID, request origin on writes and payload. |
+| `costCentersApi.list/create/update/archive` | `/bff/cost-centers` GET/POST; `/:id` PUT; `/:id/archive` POST | Rust BFF. Optimistic expected_version on update/archive; cache invalidation by cost-center prefix. |
+| `projectsApi.list/create/update/listMembers/upsertMember/removeMember` | `/bff/projects` GET/POST; `/:id` PATCH; `/:id/members` GET/PUT; `/:id/members/:userId` DELETE | Rust BFF; project/member DTOs and UUID/path encoding. Member operations invalidate member-specific cache key; verify project-scope and role restrictions in Rust. |
+| `projectExpensesApi.listAccounts/listCostCenters/create/budgetVariance` | `/bff/accounts`, `/bff/cost-centers`, `/bff/expenses` POST, `/bff/projects/:id/budget-variance` | Rust BFF; expense amount is minor units and currency explicit. |
+| `authApi.register/login/me/refresh/logout` | `/auth/register`, `/auth/login`, `/auth/me`, `/bff/auth/refresh`, `/bff/auth/logout` | Login/me/register legacy-shaped endpoints proxy Rust in route implementation; canonical refresh/logout use explicit Rust BFF cookie session. Login/register return legacy-compatible token envelope where applicable. |
+| `expensesApi.getAll/getById/create/update/delete/bulkDelete/bulkCreate/getDashboard/uploadAttachment` | `/expenses`, `/expenses/:id`, `/expenses/bulk-delete`, `/expenses/bulk`, `/expenses/dashboard`, `/expenses/upload` | Legacy direct calls. Upload uses FormData and a bespoke 401 refresh/retry path; ordinary request helper JSON-encodes by default. |
+| `employeesApi.list` | `/employees/list` GET | Legacy direct call; status/lite query. |
+| `cashAdvanceApi.createTransaction/getTransactions/deleteTransaction/updateTransaction` | `/cash-transactions`, `/cash-transactions/:id` | Legacy direct calls; JSON and centralized cache invalidation. |
+| `cashAdvanceApi.createTransfer/getTransfers` | `/employee-wallet/transfer` POST/GET | Legacy direct; createTransfer DTO fromEmployeeId/toEmployeeId/amount/note. |
+| `cashAdvanceApi.transferToWallet` | `/employee-wallet/transfer-to-wallet` POST | Legacy direct; employeeId/walletId/amount/note/force. |
+| `cashAdvanceApi.getEmployeeWallets/getEmployeeWallet/getEmployeeLedger` | `/employee-wallet` GET (optional employeeId/date/page); `/employee-wallet/ledger/:employeeId` GET | Legacy direct; wallet detail response includes account and ledger, paginated form adds total/page/pageSize. |
+| `attendanceApi.getAll/create/getDay/update/delete/getSummary/bulkCreate` | `/attendance` GET/POST; `/attendance/day` GET; `/attendance/:id` PUT/DELETE; `/attendance/summary` GET; `/attendance/bulk` POST | Legacy direct; bulk request wraps `{records}`; date/employee filters; responses preserve nested `data` and summary envelopes. |
+| `approvalsApi.getAll/approve/approveMany/reject` | `/approvals` GET; `/approvals/:entity/:id` POST; `/approvals/bulk` POST | Legacy direct; action POST body `{action,note}`; bulk body `{items:[{entity,id}]}`. |
+| `accessApi.getGrants/grant/revoke` | `/access?entity&entityId` GET; `/access` POST; `/access/:id` DELETE | Legacy direct; record-access grant DTO entity/entityId/userId/accessType. |
+
+### Wallet routes: permission and scope evidence
+
+- `GET /employee-wallet`: cashAdvance:view; if employeeId is supplied, validates that employee under employee access scope; without employeeId, iterates wallets and checks each employee against scope. Optional date and pagination filters affect ledger response.
+- `GET /employee-wallet/ledger/:employeeId`: cashAdvance:view; validates employee under access scope before returning ledger.
+- `GET /employee-wallet/transfer`: cashAdvance:view; transfer access scope.
+- `POST /employee-wallet/transfer`: cashAdvance:create; validates positive amount and distinct source/destination employee IDs, then delegates to `walletService.createTransfer`. Route itself does not visibly check both employee IDs against actor scope; service-level checks must be inspected/tested.
+- `POST /employee-wallet/transfer-to-wallet`: requires both cashAdvance:create and wallets:manage; validates positive amount and delegates employeeId/walletId/force to wallet service. Route itself does not visibly check employee or wallet scope; service-level checks and force privilege separation need proof.
+
+### Record-access routes: high-priority authorization concern
+
+- `GET /access`: requires expenses:view and validates entity against RECORD_ENTITIES, but the inspected query filters by entity/entityId without visibly calling `canManageRecord` or checking that the caller may view/manage the target record. Test known-ID grant enumeration by a user with broad expenses:view but no target record access.
+- `POST /access`: requires expenses:edit; validates entity and calls `canManageRecord` for the target owner before upserting a grant. The record lookup is by raw entity ID; verify tenant/company scope in `canManageRecord` and validate the recipient user belongs to the same company/tenant.
+- `DELETE /access/:id`: requires expenses:edit and deletes by grant ID; inspected handler does not visibly verify the caller owns/canManage the underlying record or is the grantor/admin. Test revocation of another user's grant and cross-company grant IDs.
+- Grant upsert and audit log creation are separate database operations, not visibly one transaction. Verify audit failure cannot leave an untracked grant/revoke.
+
+### BFF proxy/session contract
+
+The catch-all `/api/bff/[...path]` supports GET/POST/PUT/PATCH/DELETE. It classifies paths through `isRustRoute`:
+- Rust-known prefixes are proxied to `/api/v1*` with the HttpOnly access cookie; refresh cookie is forwarded only to Rust auth refresh/logout.
+- Non-Rust paths are proxied to legacy Next.js `/api*` with a verified legacy JWT from the separate legacy-token cookie.
+- It strips hop-by-hop/cookie/host/content-length headers, preserves separate Set-Cookie values, forwards request bodies as bytes and returns upstream status/body.
+- Therefore, callers using `/api/bff/... ` are not equivalent to callers using direct `/api/...`; the BFF catch-all does not automatically intercept direct legacy routes.
+
+Dedicated BFF handlers for admin users/permissions and auth are not all routed through the catch-all. They make explicit Rust requests and must be included separately in DTO, origin/CSRF, session and compensation tests.
+
+### New adversarial acceptance cases
+
+- Access grants: cross-tenant record IDs, recipient user from another company, unauthorized grant enumeration, unauthorized revocation, and grant/audit atomicity.
+- Wallet transfers: source and destination both scoped, employee-to-company-wallet recipient/wallet scoped, force flag privileged, concurrent transfer cannot overdraw, retry cannot double debit/credit.
+- Session proxy: forged legacy JWT never reaches Rust; Rust opaque access cookie never reaches legacy; refresh cookie only reaches refresh/logout; Set-Cookie headers remain separate; upstream timeout maps to 502 without leaking secrets.
+- Cache: user/company switch cannot reuse prior user's cached GET response; cache invalidation must cover all dependent list/detail/dashboard/ledger keys after mutation; stale GET cannot cross auth-generation boundary.
+- Admin permission sync: Rust-first/legacy-second write and compensating rollback failure must be observable and reconcilable; test unmapped identity and stale mapping cases.
+- Expense upload: same-origin/CSRF behavior, file type/size limits, safe retry after refresh, duplicate upload handling, and authorization before file persistence.
+
+This completes the method inventory of the shared `api.ts` wrapper. It does not complete the repository-wide raw fetch/import graph: the GitHub code-search index returned no results for broad fetch/URLSearchParams queries, so targeted tree/path inspection is still required. No runtime or test code changed; no tests were executed.
