@@ -354,3 +354,21 @@ Planning only; no tests were implemented or executed.
 | TX-EXP-01 | Inject failure during wallet reversal/deduction/audit on expense PUT. | Expense row, both wallet ledgers and audit roll back together. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 19. Contractor advance, claim, payment and authorization tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-CF-01 | Create claim using foreign contract ID. | Reject before claim/line/schedule/audit writes. |
+| SEC-CF-02 | Create claim with a mix of approved timesheets from another contractor/project or a contract not visible to caller. | Reject all foreign references; no claim or timesheet reuse. |
+| SEC-CF-03 | Create manual claim using foreign contract or schedule-item IDs. | Reject before claim/line/schedule linkage. |
+| SEC-CF-04 | Create advance/payment with contractId belonging to another contractor. | Reject before expense, wallet, advance/payment and ledger writes. |
+| SEC-CF-05 | Create advance/payment with walletId caller cannot access. | Deny before wallet/expense/ledger mutation. |
+| SEC-CF-06 | Replay an Idempotency-Key belonging to a different contractor/payment. | Never return the unrelated payment; conflict or safe scoped replay only. |
+| SEC-CF-07 | Call claim mutation service with foreign claim ID from a direct/internal caller. | Service-level scope/tenant policy rejects; route precheck is not the only barrier. |
+| SEC-CF-08 | Allocate a contract-bound payment to claim on another contract for same contractor. | Enforce documented cross-contract allocation policy. |
+| TX-CF-01 | Fail authorization audit during create/update/revoke or deduction-removal audit. | Mutation and audit commit/roll back atomically or durable outbox records obligation. |
+| TX-CF-02 | Run two claim approval/post requests concurrently for same claim. | Exactly one liability posting, recovery set and postedAt transition. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
