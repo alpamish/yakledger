@@ -706,3 +706,8 @@ The [A8 contracts, claims and supply-settlement review](./phase-a8-contracts-cla
 ## 60. Contractor-claim adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds claim contract/timesheet/schedule foreign-ID tests, direct lifecycle-service authorization, mismatched URL claim/settlement detach, same-contractor cross-project settlement, concurrent duplicate claim creation, and claim post/reverse/advance-recovery races. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 61. Employee payroll, assignment and financial-summary nested-route review
+
+A new [A8 employee payroll and assignment nested-route review](./phase-a8-employee-payroll-assignment-nested-route-review.md) records exact route/service/test SHAs. Positive controls: audit, financial summary and statement parent reads use employee scope; statement tests cover arithmetic and permission gating. Residual findings: employee assignment POST does not scope-check URL employee; employee payroll GET is unscoped; payroll POST accepts body payrollId without binding it to URL employee or caller scope, and HR approve/revert services are ID-only; financial-summary/statement services lack actor scope despite route prechecks. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
