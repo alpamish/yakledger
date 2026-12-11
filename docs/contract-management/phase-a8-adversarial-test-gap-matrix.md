@@ -574,3 +574,21 @@ These cases extend SEC-EMP-01/02 and the existing employee coverage. Existing te
 | SEC-REP-05 | Dashboard/report aggregates are compared with the same caller's authorized detail rows across company/project boundaries. | Totals reconcile exactly to authorized rows; no count, trend, top-N, average or grouped label leaks foreign data. |
 
 Existing positive controls include contractor portfolio reports using contractor scope, scoped contractor statement resolution, scoped contractor/machinery dashboards, scoped expenses dashboard aggregates, and restricted WATCHER tests. These cases target the specific remaining report enrichment and aggregate gaps; tests were inspected, not executed.
+
+
+## 12. Frontend transport, BFF fallback and browser cutover acceptance
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-FE-01 | A feature screen still calls a direct legacy `/api/*` path after its Rust BFF route is registered. | Test proves the mounted screen's actual request path and intended backend; no claim of Rust cutover based only on prefix registration. |
+| SEC-FE-02 | Feature client is switched to `/api/bff/*` but its request method, query/body DTO, response envelope or error status differs from the legacy contract. | Adapter preserves documented UI contract or the screen is deliberately updated with browser tests; no silent data/permission downgrade. |
+| SEC-FE-03 | BFF routes a legacy fallback request while stripping cookies and forwarding only Authorization, but legacy auth middleware reads cookies in production. | Full BFF-to-legacy integration test authenticates only when canonical Rust session, explicit identity mapping, company and project policy all pass; invalid or unmapped session is denied. |
+| SEC-FE-04 | Legacy refresh response is inspected by browser JavaScript. | Access/refresh tokens never appear in JSON or browser-readable storage; only HttpOnly cookie behavior is accepted. |
+| SEC-FE-05 | A mixed legacy/Rust screen performs a financial operation across both clients (e.g. cash advance/reimbursement/payroll plus wallet). | Both domains authorize source and destination, preserve amount units and ledger semantics, and rollback/compensate safely on partial failure. |
+| SEC-FE-06 | Project-cost report, PDF/export or upload/download is requested with broad report permission but no scope to an underlying employee, machine, project or parent record. | Data request and generated output use identical authorized row scope; raw direct fetch and export paths cannot bypass service authorization. |
+| SEC-FE-07 | User has access to a screen but lacks method-level permission for its nested tab/action. | Direct API call is denied regardless of hidden/disabled UI controls; no database, wallet, stock, audit or file side effect. |
+| SEC-FE-08 | A feature is declared migrated based on a Rust route and unit tests while the mounted UI still calls legacy `/api/*`. | Cutover gate fails until the actual mounted page, nested tabs, hooks/stores and browser network path are verified against the BFF adapter. |
+| TX-FE-01 | Mixed legacy/Rust mutation succeeds on one side but fails on the other (or times out and is retried). | No duplicate or orphan financial effect; transaction/outbox/idempotency or explicit reconciliation record makes outcome safe and observable. |
+| WF-FE-01 | Browser acceptance covers project/settings pages but not a migrated domain's real list/create/approve/post/reverse/export workflow. | That domain remains not cut over; browser acceptance must exercise its actual UI and permission-denial cases. |
+
+The matrix additions are acceptance planning, not implemented tests. They complement the route-specific SEC/TX/WF cases and do not imply a global BFF adapter should be added for every legacy prefix.
