@@ -1551,3 +1551,10 @@ The final blocker matrix now records pagination, false-complete profile state, e
 A8 frontend evidence §38 completes the remaining employee and contractor profile PDF paths. Employee register PDF requests 5000 employees once, but GET /api/employees caps each page at 100. Employee profile PDF combines a scoped employee detail response (only 20 paid-by and 20 paid-to expenses) with the wallet route's full, unpaginated ledger. The employee statement dialog is a separate endpoint requiring employees:payroll:view and employee scope; its existing statement test does not establish the profile PDF's completeness. Contractor profile PDFs remain subject to the 100-row timesheet/fuel pagination and loaded-state issues in §37.
 
 No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 142. Bulk employee financial-summary permission blocker
+
+A8 frontend evidence §39 identifies a separate sensitive-data gap in the selected employee financial summary: the frontend calls POST /api/employees/financial-summary; the route correctly scopes selected employees and expense/cash/attendance aggregates but returns employee salary and salary-derived metrics under employees:view alone, with no visible employees:salary:view check. The PDF button's reports:generatePdf gate is UI-only and does not authorize the API data. This remains a P0 blocker until route-level salary policy and direct tests are in place.
+
+No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
