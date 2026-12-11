@@ -1173,3 +1173,18 @@ The review records critical remaining gaps: global lite/full employee picker res
 The adversarial matrix now adds SEC-EMP-03 through SEC-EMP-10 and TX-EMP-01 for salary authority, payroll parent binding, reimbursement/wallet scope, salary-history/assignment scope, salary aggregate privacy, private identity uploads, picker isolation, profile/bulk audit atomicity and mixed-scope bulk IDs. This closes the documentation crosswalk for this reviewed employee route family, not the underlying defects.
 
 No runtime or test code changed. No tests or CI were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 106. Reporting and dashboard aggregate scope reconciled
+
+The reporting review confirms meaningful positive controls: contractor portfolio reports pass contractor scope into shared report services; contractor statements resolve the requested contractor under scope; contractor and machinery dashboards scope their primary records and several related aggregates; the expenses dashboard scopes aggregate totals and recent rows; and existing restricted-WATCHER tests cover selected report paths.
+
+Four residual source gaps remain explicit:
+1. Project-cost summary loads employee salary records without visible employee scope, allowing cross-company/project salary accrual and paid-salary detail/aggregate exposure.
+2. Its machinery-cost section scopes the machinery list but the approved-timesheet query is not constrained to the scoped machinery IDs, so a broader timesheet scope may contribute costs for out-of-scope machinery.
+3. Contractor dashboard and machinery contractor-summary enrichment perform contractor lookups by IDs from scoped aggregates without applying contractor scope to the enrichment lookup itself. The IDs reduce exposure but do not replace a scoped predicate or proven same-tenant invariant.
+4. Machinery-supply consumption reporting delegates to an aggregate service without caller scope.
+
+The adversarial matrix now adds SEC-REP-01 through SEC-REP-05 for salary aggregates, machinery/timesheet intersection, report enrichment, machinery-supply consumption scope and aggregate/detail reconciliation. Existing positive report controls are preserved rather than misclassified as wholly untested.
+
+The reporting source review and tests were inspected; no tests were executed. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
