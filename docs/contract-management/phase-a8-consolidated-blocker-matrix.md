@@ -306,3 +306,15 @@ The current asset dashboard source independently applies asset, maintenance and 
 | P1 | Leave approval | leaveId is updated by ID without proving it belongs to URL employeeId; audit may be attributed to another employee. | Bind child to parent and revalidate in transaction. |
 
 Evidence: [A8 employee financial nested-write review](./phase-a8-employee-financial-nested-write-review.md). Existing tests cover reimbursement GET isolation, not POST target/wallet scope.
+
+
+## 30. Payroll route-tree scope findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Payroll nested routes | Line edit/delete, allocations, audit, payment history/payment, adjustment delete lack employee/payroll scope; PATCH ignores URL payroll ID and edits by body lineId. | Scope payroll and employee on every nested read/write; bind line to URL payroll; revalidate inside HR service transaction. |
+| P0 | Payroll bulk approval/reconciliation | Bulk approve queries all DRAFT payrolls globally; reconciliation with no IDs can mutate all eligible payrolls. | Apply employee scope and authorized payroll ID set before service calls; dry-run/actual reconcile same scope. |
+| P0 | Payroll period-expenses | Arbitrary employeeId reaches ID-only expense total service. | Scope employee and expense rows; test foreign employee ID. |
+| P1 | Payroll adjustment create | POST accepts employeeId without employee scope. | Scope employee and revalidate in create adjustment transaction. |
+
+Positive controls: payroll list/create/export/summary/adjustment list scope employee IDs; approval/payment separation and financial invariants are covered by existing tests.
