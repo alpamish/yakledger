@@ -806,3 +806,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 80. Asset dashboard scope confirmation
 
 The [A8 expense and asset reference security review](./phase-a8-expense-asset-reference-security-review.md) now records the asset dashboard route. Positive evidence: asset counts/category/status/value, maintenance aggregates and fuel aggregates each use their relevant scopes; asset detail resolves the parent asset under asset scope. The detail response includes child maintenance/log/fuel rows through the asset relation, so same-company/project child-parent integrity must remain a schema invariant. Existing assignedToId and audit-atomicity findings remain. No tests or CI were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 81. Employee financial nested writes and contract upload review
+
+A new [A8 employee financial nested-write review](./phase-a8-employee-financial-nested-write-review.md) records reimbursement, salary-history, contract/document upload and leave approval routes plus service/test SHAs. Positive controls: reimbursement GET scope, expense ownership validation and atomic reimbursement/accounting/audit transaction; salary-history GET scope and atomic salary/audit transaction; leave update/audit transaction. Residuals: reimbursement POST and salary-history POST lack employee scope; reimbursement walletId lacks visible access check; contract/document uploads lack scoped employee lookup and remain public; leave PATCH does not bind leaveId to URL employee. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
