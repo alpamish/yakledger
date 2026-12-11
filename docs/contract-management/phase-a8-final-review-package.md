@@ -966,3 +966,8 @@ A new [A8 machinery lifecycle and assignment review](./phase-a8-machinery-lifecy
 ## 89. Machinery adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign contractor assignment, contract ownership mismatch, daily-log contract mismatch, content-rate permission, driver-ID upload privacy, direct service calls, audit failure and parent-child race tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 90. Assets and asset-log scope revalidation
+
+A new [A8 assets and asset-log security review](./phase-a8-assets-asset-logs-security-review.md) records asset CRUD/dashboard/upload and asset-log CRUD/stats routes. Positive controls: primary asset rows and asset-log reads are scoped; asset creation is transactional with audit and optional purchase expense. Residuals: asset-log create accepts asset/operator IDs without scope; asset create/update accepts unscoped assignee IDs; asset detail nested maintenance/log/fuel rows and asset list expenses lack their own scopes; stats resolves asset names unscoped; asset and asset-log mutation audits are separate writes; asset upload has no existing-parent authorization distinction; stats query failures are silently converted to zero/empty. Tests were not executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
