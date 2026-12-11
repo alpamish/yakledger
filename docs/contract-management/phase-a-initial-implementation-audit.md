@@ -3416,3 +3416,31 @@ Additional test files reviewed:
 - Bulk expense tests provide a strong all-or-nothing reference pattern; do not assume other bulk routes inherit the same behavior without their own tests.
 
 **A3 remains open.** The test inventory now covers major contract, contractor-financial, compliance, inventory, machinery-supply and machinery-report families. A repository-wide test-file enumeration and final mapping to target acceptance tests are still required before closure.
+
+
+## 92. Repository-wide test-tree inventory and domain coverage
+
+The branch tree was enumerated recursively at the current audit commit. The tree contained 1,255 paths, including 574 TypeScript/JavaScript source files, 253 component files and 114 test files. The test-tree enumeration was complete (GitHub reported the tree was not truncated). The following additional domain suites were inspected from that inventory:
+
+| Domain | Test suites | Verified legacy behavior | Important remaining target gaps |
+|---|---|---|---|
+| Stock ledger | `tests/api/stock.test.ts`, `tests/services/stock.test.ts` | Receipt/issue/transfer, moving average, negative-stock prevention, transfer replay, adjustment approval, reversal, stock-card and deterministic balance rebuild | Cross-tenant/project/warehouse access, concurrent normal movement replay, reversal of costed receipts, scoped reconciliation and GL parity |
+| Inventory master | `tests/api/inventory.test.ts`, `tests/services/inventory.test.ts` | UOM/category/warehouse CRUD, code immutability, inherited defaults, active parent validation, category-cycle prevention and deactivation | Same-company parent/UOM/warehouse constraints, scoped list/detail/update and fail-closed UOM guard |
+| Contracts | `tests/api/contracts.test.ts`, `tests/api/contract-types-schedule.test.ts` | Contract types, rates/variations, effective-date selection, immutable rate snapshots, schedule generation and duplicate billing guards | Multi-party/line responsibility, parent-child subcontract, JV/guarantee, project scope and concurrency |
+| Contractor scope and finance | `tests/api/contractors-scoping.test.ts`, `tests/api/contractor-financials.test.ts`, `tests/api/contractors-financial-report.test.ts`, `tests/api/contractor-reports.test.ts` | Own/granted visibility, permission-specific mutations, claim/payment/advance lifecycle, reports, aging, retention, statements and AFN 1,000 receivable threshold | Composite tenant FKs, cross-project allocation policy, consistent service actor scope and Rust/PostgreSQL subledger reconciliation |
+| Contractor compliance | `tests/api/contractor-compliance.test.ts` | Authorization receiver/amount gate, document expiry, bank verification, lifecycle, archive-only behavior and payment blocking | Private attachment storage, scoped bank/document details, masking and atomic service transitions |
+| Machinery and work | `tests/api/machinery.test.ts`, `tests/api/machinery-ops.test.ts`, `tests/api/machinery-work-hours-summary.test.ts`, `tests/api/machinery-financial-report.test.ts` | Initial/temporal assignment, contract-to-contractor validation, daily log meter/hour rules, downtime, rate snapshots, summary arithmetic and scoped machine detail | Multi-company/project parent tuple, effective-dated rate history, complete report enrichment scope and target accounting reconciliation |
+| Fuel | `tests/api/fuel.test.ts`, `tests/api/fuel-billing.test.ts`, `tests/api/machinery-supplies.test.ts` | Purchase, container transfer/stock, fuel-type validation, billing snapshots, settlement lifecycle and issue restrictions | Full tenant/project scope for source/destination/container/asset/machinery, concurrency and inventory/GL reconciliation |
+| Machinery supplies | `tests/services/machinery-supply.test.ts`, `tests/api/machinery-supplies.test.ts` | Issue, free/deductible treatment, pending settlement, claim application/detachment, reversal, installation and direct sale | Same-tenant service context, concurrent settlement/claim operations and exact financial posting parity |
+| Reports and operations | `tests/api/contractor-ops-reports.test.ts`, `tests/api/contractor-reports.test.ts`, `tests/api/project-cost.test.ts` | Utilization, downtime, expected-vs-actual fuel, budget/approved work/paid comparison and scoped contractor reports | Identical population/scope across every report, period-end valuation and reconciliation to posted journals |
+| Uploads and approvals | `tests/api/assets-upload.test.ts`, `tests/api/uploads-catchall.test.ts`, `tests/api/approvals-list.test.ts`, `tests/api/approvals-bulk.test.ts` | Authentication, file type/size, path traversal rejection, approval permission gate, paging, bulk approval and audit | Parent-linked private storage, same-scope queue/detail/bulk approval, separation of duties and no cross-scope side effects |
+| General access control | `tests/lib/access-control.test.ts`, `tests/api/visibility-scoping.test.ts` | Owner/grant/content-permission behavior, list versus aggregate visibility, approved-only financial aggregates and selected employee scope | Exhaustive entity/action matrix including inventory, warehouse, asset, supply, adjustment and report enrichment |
+| Schema parity | `tests/lib/schema-parity.test.ts` | Legacy SQLite and PostgreSQL Prisma schema model/field/type/nullability/unique parity | Does not prove Rust SQLx migration parity, tenant-safe FKs or data migration correctness |
+
+Other test suites in the 114-file tree cover HR/payroll, wallets, cash advances, expenses, projects, settings, backups, refresh/auth, exports and browser acceptance. They remain part of the broader Phase A/A4–A7 review; this A3 inventory is limited to the contractor/contract, machinery, fuel, inventory, asset and connected financial/report workflows.
+
+### 92.1 A3 test inventory conclusion
+
+The recursive tree enumeration closes the *file-discovery* part of the A3 test inventory. The domain-relevant suites above were inspected and their tested behavior/gaps mapped. This does not mean every test body in the 114-file suite was reviewed, nor does it prove any target implementation has passed these tests.
+
+**A3 remains open only for the final frontend consumer search, complete route-to-model crosswalk reconciliation and named target acceptance-test register.** No Phase B implementation is authorized by this audit entry.
