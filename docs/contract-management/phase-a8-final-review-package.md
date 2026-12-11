@@ -1033,3 +1033,8 @@ A new [A8 contract lifecycle approval review](./phase-a8-contract-lifecycle-appr
 ## 97. Contract lifecycle adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes non-approver status transitions, concurrent variation approve/approve and approve/reject races, variation approval after contract closure, rate-delete/timesheet insertion race and cross-company project reference tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 98. Project-cost report and salary privacy revalidation
+
+A new [A8 project-cost report scope review](./phase-a8-project-cost-report-scope-security-review.md) records both project-cost endpoints and their tests. Positive controls: main endpoint scopes expenses, fuel, timesheets, cash, assets, employees, attendance, machinery and rates; approved financial rows are used. Critical residual: project-cost summary loads every employee with salary/status/hireDate without employee scope, then returns per-employee salary details. It also includes contractor names through timesheet relations without contractor scope. Main route includes employee/contractor names from expense relations and cash/transfer detail scope compatibility needs proof. Tests were inspected by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
