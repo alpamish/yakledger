@@ -821,3 +821,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 83. Payroll route-tree and service-boundary revalidation
 
 The [A8 payroll lifecycle and export review](./phase-a8-payroll-lifecycle-and-export-scope-review.md) now records all twelve current payroll route handlers and the test inventory. Positive controls: payroll list/create/export/summary/adjustment list scope employees; payment chronology, partial payments and approval/payment separation are tested. Residuals: nested line edit/delete, allocations, audit, payment history/payment, adjustment create/delete, bulk approval, period-expenses and global reconciliation lack consistent payroll/employee scope; line PATCH ignores URL payroll ID. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 84. Payroll nested-route adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes URL/line mismatch, foreign nested payroll reads/writes, foreign payroll/adjustment deletion, cross-tenant bulk approval, period-expenses employee isolation, scoped global reconciliation and concurrent approval/payment/reconciliation tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
