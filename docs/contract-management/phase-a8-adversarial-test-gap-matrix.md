@@ -495,3 +495,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | VAL-CT-01 | Contract project is selected from a different company/project scope. | Reject through relational project FK and company scope. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 28. Project-cost report privacy and scope tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-PC-01 | User with projectCost:view but limited employee scope requests project-cost summary. | Only authorized employees and salary details appear; foreign/inactive employee PII is excluded per policy. |
+| SEC-PC-02 | Timesheet scope includes contractor outside caller contractor scope. | Contractor name and per-contractor cost detail are redacted/excluded unless policy explicitly permits. |
+| SEC-PC-03 | Expense/cash scope is broader than employee/contractor scope in project-cost main report. | Related entity names/details follow their own visibility rules. |
+| VAL-PC-01 | Main project-cost endpoint receives invalid or reversed date window. | 400; no silently broadened or malformed report. |
+| VAL-PC-02 | Project-cost summary salary accrual is displayed. | Clearly labeled cumulative-to-date basis or filtered by explicit reporting window. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
