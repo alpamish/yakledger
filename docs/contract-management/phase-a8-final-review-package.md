@@ -384,3 +384,12 @@ Additional findings: supply reverse/install actions invoke ID-based service meth
 The inspected tests cover important stock arithmetic, billing/settlement lifecycle, purchase-expense-wallet linkage, supply issue/install/reversal and permission behavior. The reviewed test names/content do not show cross-company/project ID isolation, concurrent settlement/edit/reversal, or unauthorized aggregate-read coverage. Tests were inspected only, not executed.
 
 **Evidence boundary:** exact file blob SHAs and test coverage observations are recorded in the supporting artifact. The fuel financial-summary query audit and some report/action call sites remain open. No code, tests, migrations, workflows or databases were changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 23. Fuel summary and contractor-payment test reconciliation
+
+The follow-up source pass resolved the fuel financial-summary query question: the route scopes its fuel transaction dataset and its machinery enrichment separately; the average-unit-price aggregation is also fuel-transaction scoped. These controls are recorded as positive evidence. The machinery-supply consumption report remains unscoped because its service aggregation has no caller-scope parameter.
+
+The test inventory was expanded to include contractor financials, contractor compliance and payroll payment tests. Contractor financials has a positive watcher out-of-scope test for payment detail (404), in addition to payment idempotency, allocation, reversal, wallet credit-back and insufficient-balance coverage. Preserve this regression test. It does not prove all service-level or child-ID paths safe. Machinery-supplies tests still lack explicit cross-company/project scope cases in the inspected test set. No tests were run.
+
+**Evidence boundary:** source/test files were fetched and inspected; exact blob SHAs and findings are recorded in the supporting review. No runtime code, tests, migration, workflow or database changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
