@@ -3939,3 +3939,33 @@ The target wallet model should support both dimensions independently:
 This preserves the legacy operational use case while retaining the stronger Rust accounting model. The migration must reconcile legacy wallet IDs, employees/users, type, opening/current balances, transaction history, payroll/expense references and access rules before cutover.
 
 **A4 status:** wallet DTO, route and persistence differences are fully identified. Implementation should wait until this target model is approved and the migration/reconciliation plan is included in A6.
+
+
+## 107. A4 Rust route-level test coverage gap
+
+The Rust API test tree was enumerated. Current integration tests cover AI chat, claim retention integrity, company settings/import, legacy identity mapping, project scope, session expiry, user lifecycle, permissions and provisioning. The accounting crate also has its accounting integration suite.
+
+For the business route modules central to this plan, the source scan found:
+- `wallets.rs`: 0 inline tests;
+- `inventory.rs`: 0 inline tests;
+- `assets.rs`: 0 inline tests;
+- `contractors.rs`: 0 inline tests;
+- `procurement.rs`: 0 inline tests;
+- `claims.rs`: 5 inline tests across 3 test modules, plus the separate claim-retention integration test.
+
+This is not evidence that those handlers fail; it is a major evidence gap. The legacy Next.js tests do not exercise Rust routes, and the BFF wallet UI currently has no contract test that would catch the mismatches in Section 104.
+
+### 107.1 Required Rust API test sequence
+
+Before migrating any of these workflows, add isolated PostgreSQL HTTP integration suites:
+1. Wallet create/list/update/fund/adjust/transfer/transactions, including BFF request/response adapter and opening-balance/membership semantics.
+2. Inventory master, receipt/issue/adjustment, negative stock, idempotency, concurrency, transfer/reversal and GL reconciliation.
+3. Contractor and contract CRUD, project visibility, compliance gates, rates/variations and multi-party relationships.
+4. Claim lifecycle, separation of duties, advance recovery, supply settlement, payment allocation and reversals.
+5. Asset acquisition, depreciation, depreciation reversal, disposal and journal reconciliation.
+6. Supplier, PO, GRN, invoice match/post/reverse and supplier AP reconciliation.
+7. Machinery/fuel once Rust route families exist: assignments, effective-dated rates, logs, downtime, stock issue/usage and contractor settlement.
+
+Each suite must run with `YL_TEST_DATABASE_URL` and `YL_TEST_DATABASE_REQUIRED=1` in CI; missing or unreachable test database must fail CI rather than skip.
+
+**A4 remains open.** The existing API contract is not ready for broad client migration until the request/response adapters and route-level test suites are in place.
