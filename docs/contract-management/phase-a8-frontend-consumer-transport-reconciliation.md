@@ -563,3 +563,48 @@ Dedicated BFF handlers for admin users/permissions and auth are not all routed t
 - Expense upload: same-origin/CSRF behavior, file type/size limits, safe retry after refresh, duplicate upload handling, and authorization before file persistence.
 
 This completes the method inventory of the shared `api.ts` wrapper. It does not complete the repository-wide raw fetch/import graph: the GitHub code-search index returned no results for broad fetch/URLSearchParams queries, so targeted tree/path inspection is still required. No runtime or test code changed; no tests were executed.
+
+
+## 20. Follow-on UI upload/download and payroll export consumer evidence
+
+### Identity-document UI upload consumers
+
+The employee and contractor identity-document tabs perform direct browser `fetch` to upload endpoints, then separately update the parent record with the returned public path:
+- Employee ID scans: `employee-id-documents-tab.tsx` SHA `4a5047c7f70347d2bd0412b58ae15e6cb93103ae` posts multipart `front|back` plus `employeeId` to `/api/employees/upload`, then calls `employeesApi.update` to persist the path.
+- Contractor ID scans: `contractor-id-documents-tab.tsx` SHA `9a58d4b66f5b66feb056b81683bfc1a42ff49577` posts multipart `front|back` plus `contractorId` to `/api/contractors/upload`, then calls `useContractorStore.updateContractor` to persist the path.
+- Employee HR profile: `employee-hr-profile.tsx` SHA `76a15c4cc6a77868a623107a9021ec206055df54` directly posts contract/document multipart files to `/api/employees/:id/contracts/upload` and `/documents/upload`; returned fileUrl is linked in the profile.
+- These are separate network writes: file persistence can succeed while the subsequent parent-record update fails, leaving an orphan. Add compensating cleanup or staged upload/commit behavior and test partial failure.
+- Both identity tabs read localStorage auth_token and set a Bearer header manually; no coordinated refresh/retry helper is used. A 401 during upload does not follow the shared request helper's refresh path.
+
+### Runtime upload serving route — critical data classification gate
+
+`src/app/uploads/[...path]/route.ts` SHA `3dec8a4f2468b1133cbaca8519a6d431dcd1ec0c` serves any file under `public/uploads` through a GET route. The handler checks only that the resolved path remains under the uploads root; it does not call authentication, permission checks, record-level access, tenant scope or ownership checks. Responses use `Cache-Control: public, max-age=31536000, immutable`. This confirms that files stored there are publicly retrievable by path, not protected downloads. This is a security design blocker if the directory contains identity scans, employee contracts/documents, expense attachments or other confidential records. Do not infer that path traversal is possible: the route includes a resolved-path containment check. The required decision is data classification: move confidential documents to private storage with authenticated, scoped download URLs/proxy; keep only explicitly public assets in public uploads. Test direct unauthenticated GET, guessed/known paths, cross-tenant access and cache invalidation/revocation.
+
+### Payroll export and project-cost report consumers
+
+- `payroll-export-dropdown.tsx` SHA `047d55439e24f5e17732e6e04892e43beb6265a1` calls `GET /api/payroll/export?format=json` for client-side Excel/PDF and `GET /api/payroll/export` for CSV. The route requires employees:payroll:view and applies employee access scope before shaping rows. Excel and PDF are generated client-side from the JSON response; CSV is server-generated. Confirm identical employee scope and period filters across all three formats, CSV formula-injection protection, and that no sensitive payroll fields are included beyond role permissions.
+- `project-cost-reports-tab.tsx` SHA `6c963de11f54500a2cdba8ad601b442964f76870` directly calls `GET /api/project-cost/summary` twice (initial screen and fresh PDF generation) using the legacy bearer token. The handler requires projectCost:view and constructs separate scopes for expenses, fuel transactions, machinery, machinery rates and timesheets; it aggregates approved expenses and operational costs. Test that every contributing domain uses the same project/company scope and that the displayed summary and downloaded PDF use identical calculation rules.
+- `settings-center.tsx` SHA `4a33901466200ceac78757ce465a5e595d5a3fa4` directly calls Rust BFF company settings domain endpoints for load/save; keep separate from the legacy `settingsApi.get()` used by payroll export for company name until migration parity and source-of-truth are explicit.
+- `legacy-settings-import-panel.tsx` SHA `58412732f34900e9a9f068a99e8a21343b2a1140` calls the dedicated preview/apply importer service, which has a read-only preview and explicit apply operation; this remains a migration workflow, not an ordinary settings CRUD API.
+
+### Additional upload and export route distinctions
+
+- `/api/payroll/export`: employees:payroll:view and employee access scope; CSV and JSON formats.
+- `/api/project-cost/summary`: projectCost:view and separate expense/fuel/machinery/rate/timesheet scopes.
+- `/api/contractors/upload`: permission chosen based on temporary upload vs contractorId update; image size/type checks and image resize; writes public upload paths.
+- `/api/employees/upload`: always employees:create even when employeeId is provided; image size/type checks and image resize; writes public upload paths.
+- `/api/employees/:id/contracts/upload` and `/documents/upload`: separate domain permissions; verify parent employee path scope and private file handling.
+- `/api/expenses/upload`: expenses:create, 10 MB limit and MIME allow-list; writes public upload path.
+- `/api/assets/upload`: assets:create; inspect size/type/content validation and storage behavior separately.
+- `/api/settings/upload-logo`: settings:edit, 5 MB limit and MIME allow-list; logo is likely intended public, but verify content signature and safe image decoding.
+
+### New acceptance tests and remediation decisions
+
+1. Public upload GET must be classified as either deliberately public or confidential. Identity scans and HR documents should not remain publicly cacheable.
+2. Verify content bytes/signature, extension, filename, image decoder limits, decompression bombs, and MIME spoofing on every upload handler. MIME allow-list alone is not proof of file content.
+3. Verify employeeId/contractorId supplied to upload endpoints is bound to actor scope and that update permission, not create-only permission, governs existing-record updates.
+4. Verify direct upload callers have refresh behavior consistent with session design and that upload plus metadata update has cleanup/compensation on second-step failure.
+5. Payroll CSV must neutralize formula-leading cells; JSON export must not expose hidden fields; PDF/XLSX totals and employee scope must reconcile to source payroll.
+6. Project-cost PDF must be reconciled to each scoped source query and test cross-project isolation across all contributing domains.
+
+No runtime or test code changed; no tests were executed. The public upload route finding is a source-confirmed unauthenticated file-serving behavior; whether that is an exploitable confidentiality defect depends on which classes of documents are stored there, but the inspected UI explicitly stores identity documents in this upload tree.
