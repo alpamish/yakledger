@@ -78,3 +78,17 @@ Previously recorded: the consumption report delegates to an aggregate service wi
 - This is targeted reporting coverage, not an exhaustive export/CSV/PDF route inventory.
 - No runtime code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 8. Contractor operations report source revalidation
+
+Additional source evidence:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/contractor-ops-reports/downtime/route.ts` | `d6776db7ec2de26995c0c3281cfb4669c525f19b` |
+| `src/app/api/contractor-ops-reports/project-cost/route.ts` | `b346fc86c83f50b8779d6b8ce4023ec6848e8eaf` |
+| `src/app/api/contractor-ops-reports/utilization/route.ts` | `81546d1386e815c5798b0dda78b6aad3c276cab5` |
+| `src/services/contractor-ops-report.service.ts` | `e6446be28962bc2236b1585650969d10087183bb` |
+
+All three routes require reports:view and pass a typed machinery scope to downtime/utilization services or contractor scope to project-cost service. The service applies the supplied scope to the machinery parent query and through the machinery relation on daily logs/downtime; contractor project-cost queries constrain contracts by contractor scope. This is positive source evidence and resolves the route/service scope question for these three reports. Existing contractor-ops report tests cover restricted watcher scope. Tests were not executed.
