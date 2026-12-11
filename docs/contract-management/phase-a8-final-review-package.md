@@ -1419,3 +1419,18 @@ Outstanding acceptance remains:
 - Dedicated record-access grant/list/revoke tests proving cross-record/project/company denial and zero mutation on denied requests.
 
 This is a test-source inventory only. No tests were executed, and test names do not prove assertions beyond those inspected. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 127. Report/PDF and identity-file consumer continuation
+
+Frontend evidence §25 records a targeted continuation across payroll export, employee/contractor/fuel/machinery/project-cost reports, expense PDF preview/download, ID-document tabs, employee record uploads and the relevant Zustand stores.
+
+The newly recorded acceptance gates are:
+
+- Project-cost summary must enforce session, project and financial-field authorization on the server; an optional Bearer header in the active legacy consumer is not proof of access control.
+- Payroll, employee, contractor, fuel and machinery reports must use equivalent authorized datasets across screen, CSV, XLSX and PDF, including salary-sensitive columns and employee/project filters.
+- Blob URL revocation must be tested in browsers; several download handlers revoke immediately after clicking the anchor. Employee/contractor ID preview expressions allocate object URLs during render and need stable allocation and cleanup.
+- Employee ID and employee contract/document flows issue upload and metadata writes separately. Require parent-bound private references and compensation or recoverable staging for metadata failure.
+- Contractor ID upload uses a direct legacy upload path; server-side parent binding and privacy must be independently proven.
+
+The inspection was targeted, not an exhaustive traversal of all PDF renderers or report loaders. It did not execute browser tests, API tests or any runtime checks. No code or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
