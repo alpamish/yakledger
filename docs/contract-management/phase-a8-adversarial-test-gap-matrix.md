@@ -198,3 +198,17 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-LOAN-03 | Concurrent repayments against same loan balance. | Conditional balance update prevents over-repayment and duplicate posting. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 16. Company-wallet assignment and tenant tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-WAL-01 | User with wallets:view requests `?employeeId` for employee outside their scope. | 404/403 or empty scoped result; no foreign wallet balances/assignment data. |
+| SEC-WAL-02 | Non-admin user accesses wallet with employeeIds restricted but no walletUser rows. | Access follows explicit employee/user assignment policy; no accidental universal access. |
+| SEC-WAL-03 | Wallet manager creates/updates wallet with employeeIds/userIds from another company. | Reject before relation replacement; existing assignments remain intact. |
+| SEC-WAL-04 | User lists wallet transactions or transfers from/to wallet assigned to another company/employee group. | Deny based on consistent wallet access and company ownership. |
+| TX-WAL-01 | Fail one wallet assignment relation insert during update. | Old assignment set is preserved; no partial replacement. |
+| SEC-WAL-05 | Attempt transfer between wallets owned by different companies. | Reject unless explicit intercompany transaction policy is invoked. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
