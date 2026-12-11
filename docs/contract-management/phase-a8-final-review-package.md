@@ -1086,3 +1086,8 @@ The crosswalk update was committed as `998741b423a6ba5268d44492c7b37f362f57bb15`
 ### Updated Phase A disposition
 
 The source-to-test mapping is now more precise for these domains. The next step is to finish any remaining test-file search outside the inspected API directory, then reconcile the full endpoint/test matrix and prioritize missing security tests. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 100. Payroll employee scope, payment and audit revalidation
+
+A new [A8 payroll security review](./phase-a8-payroll-employee-scope-payment-security-review.md) records payroll routes, HR service and reconciliation service. Positive controls: list/summary/export scope employee IDs; payment and approval financial effects are transactionally grouped; payroll-generated expenses are protected. Critical residuals: explicit payroll employeeIds bypass employee scope; payroll line PATCH ignores URL payroll ID and targets body lineId; delete, allocations, audit, payments, adjustments and period-expense routes accept payroll/employee IDs without scope; bulk approval and reconciliation operate on arbitrary/global payroll IDs; wallet references lack caller access checks; approval/payment concurrency needs conditional state/balance claims; adjustment audit is non-atomic; evidenceUrl is arbitrary. Tests were inspected by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
