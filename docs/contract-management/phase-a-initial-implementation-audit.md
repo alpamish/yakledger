@@ -4222,3 +4222,23 @@ The BFF route-prefix correction is now verified by both:
 - Browser acceptance run 48719730390 — PASS.
 
 This verifies the changed routing code/tests and the existing browser acceptance suite on the phase2a branch. It does **not** prove wallet, contractor, inventory, machinery or asset Rust API parity; those clients remain blocked by the DTO/route gaps recorded above.
+
+
+## 114. A4 wallet funding/reimbursement route-path correction
+
+A small, isolated Rust API contract defect was fixed without attempting to paper over the larger wallet-model mismatch:
+
+- `POST /wallets/{id}/fund` and `POST /wallets/{id}/reimburse` now extract the wallet ID from the route path.
+- The body `wallet_id` is optional for backward compatibility. If a caller supplies it, it must equal the path ID; mismatches return validation error.
+- The handlers use the route ID for the company-scoped row lock, transaction and replay lookup.
+- Added unit tests for body deserialization without a redundant wallet ID, matching body/path IDs and mismatched ID rejection.
+
+Commit: `fc089ac9742a8f782d35fe12a59a4a576f8cef07`.
+
+This fixes the missing-body-ID failure for the current wallet fund client and makes reimbursement routing internally consistent. It does **not** fix wallet create/update/list/transaction DTO or model mismatches in Section 104.
+
+Verification triggered:
+- Rust validation run 48720552161 — in progress at last check.
+- Browser acceptance run 48720552128 — in progress at last check.
+
+No test result is claimed until both workflows finish.
