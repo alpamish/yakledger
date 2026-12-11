@@ -1537,3 +1537,10 @@ No tests, builds, browser workflows or runtime checks were executed. No runtime 
 ## 139. Employee report picker pagination correction
 
 The EmployeeReportsTab's `GET /api/employees/list` dependency is also unpaginated and uncapped: the route performs a full `findMany` for ACTIVE and ALL collections. The final blocker package now records this separately from the missing employee row scope and salary projection policy. Require a scoped minimal picker payload and a bounded/paginated contract. No tests or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 140. Legacy contractor and expense PDF consumer reconciliation
+
+A8 frontend evidence §37 maps the remaining legacy contractor and expense PDF consumers. Contractor profile PDFs use timesheet and fuel-usage data loaded once with pageSize=100; the older ContractorReportsTab requests 500 but both API routes clamp at 100. Neither caller iterates pages. In addition, the store's child fetch actions swallow failures, allowing ensureProfileData to mark the profile loaded when a timesheet or fuel-usage request failed. Expense PDFs use the currently loaded expense-store page (default 50; API cap 100), not a proven all-filtered export. PDF preview components are presentation-only and do not supply authorization; the underlying API routes remain responsible for scope.
+
+The final blocker matrix now records pagination, false-complete profile state, expense current-page semantics and direct-download URL lifecycle separately. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
