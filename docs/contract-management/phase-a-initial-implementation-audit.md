@@ -4789,3 +4789,74 @@ Before wallet cutover:
 7. Add BFF DTO adapters and UI tests for all of the above.
 
 **Wallet migration remains blocked**; only the funding/reimbursement URL/body mismatch is closed. No broad wallet UI cutover was made.
+
+
+## 116. A3 inventory and fixed-asset route parity review
+
+The registered Rust route surface was compared with the actual legacy Next.js handlers, not just the service names.
+
+### 116.1 Inventory route coverage
+
+Rust currently registers:
+- `GET/POST /inventory/items`;
+- `GET/PATCH /inventory/items/{id}`;
+- `GET/POST /inventory/warehouses`;
+- `GET /inventory/moves`;
+- `POST /inventory/issues`;
+- `POST /inventory/adjustments`;
+- `GET /inventory/on-hand`.
+
+Rust DTOs currently model item category and unit as text fields. The legacy system has separate category and unit-of-measure entities, hierarchical category tree, parent-child counts, active/inactive state and dedicated CRUD. Legacy warehouse DTOs include additional warehouse configuration and lifecycle fields. Rust warehouse creation currently accepts the narrower warehouse fields and has no update/archive route.
+
+Legacy stock transaction workflows include:
+- receipt, issue, return, consumption and transfer;
+- paginated/filterable stock ledger with status and source-document details;
+- draft adjustment requests and separate approval;
+- explicit reversal action;
+- stock valuation, stock alerts, and category/UOM/warehouse/item selectors.
+
+Rust currently exposes a posted issue path and a direct stock adjustment posting path. It does not register the legacy transaction receipt/return/consumption/transfer workflow, draft adjustment approval, transaction reversal, paginated stock card, valuation, alerts or category/UOM endpoints. Procurement GRN is a separate supplier-receipt workflow; it is not a drop-in replacement for every direct warehouse receipt/use case.
+
+**Preserve/replace decision:** retain the legacy stock transaction workflow semantics and port them into Rust as explicit movement commands, with a shared posting engine, idempotency, stock locking, no-negative-stock checks, reversal journals and actor/company/project/warehouse scope. Keep draft adjustment request separate from approval and posting. Add category and UOM master tables instead of flattening all values into unvalidated text. Warehouse update/archive must preserve existing stock/history constraints.
+
+### 116.2 Inventory authorization and lifecycle gate
+
+The legacy inventory routes use action-specific permissions (`inventory:receive`, `inventory:issue`, `inventory:transfer`, `inventory:adjust`, `inventory:approve`) and service-level posting functions. The Rust route set has coarse item/warehouse create/edit and issue/adjust paths; new movement routes must preserve action-specific permission boundaries and validate item, warehouse, project, cost center and source/destination as one same-company relationship tuple.
+
+No cutover is approved for inventory. A path prefix alone would route missing legacy operations to no Rust handler.
+
+### 116.3 Fixed asset route coverage
+
+Rust provides:
+- asset categories list/create;
+- fixed asset list/create/get and register;
+- depreciation run list/create/get/reverse;
+- asset disposal with posting.
+
+This is a useful accounting foundation: acquisition, accumulated depreciation, depreciation journal, reversal ordering and disposal journal are first-class.
+
+Legacy assets have a different operational model:
+- category and status values for vehicles, machinery, electronics, office equipment and other assets;
+- purchase/current value, quantity, serial/plate identifiers;
+- assigned employee, images and upload;
+- fuel-container fields and fuel capacity/location/main-container flag;
+- optional purchase-expense and wallet-payment integration;
+- dashboard and paginated filters;
+- maintenance records with next-service dates, costs and vendors;
+- asset logs and statistics;
+- fuel transactions and fuel stock/container reports.
+
+Rust fixed assets do not currently register update/assignment, attachment, maintenance, asset-log, fuel-container or fuel-transaction routes. Disposal is not equivalent to all legacy SOLD/LOST/UNDER_REPAIR status transitions; these need distinct custody and accounting policies. A legacy asset may represent a fleet/equipment item or a fuel container, while Rust fixed assets are depreciable capital assets. Do not force consumable inventory, machinery and fixed-asset records into one model.
+
+**Preserve/replace decision:** keep the fixed-asset accounting lifecycle in Rust; add operational asset custody/assignment, maintenance, inspections/logs and attachments as scoped child resources. Model fuel containers and fuel stock under inventory/fuel operations, not as a fixed-asset category shortcut. Define explicit sell, loss, disposal, repair and transfer lifecycle actions with journals where required.
+
+### 116.4 A3 inventory/asset exit gaps
+
+Before A3 closes:
+1. Review the remaining inventory item/category/UOM/warehouse child handlers and service implementations, including tenant scope and archive semantics.
+2. Review transaction and adjustment service invariants and tests, including reversal and replay behavior.
+3. Review asset maintenance/log/fuel transaction services, assignment and upload/download scope, and their tests.
+4. Reconcile the frontend DTOs and consuming pages with canonical Rust request/response models.
+5. Record preserve/replace/defer decisions for every active legacy method and verify no live UI calls a missing Rust route.
+
+**A3 remains in progress.** This review establishes the route-level gap; it does not assert the legacy or Rust services are fully secure based on route presence alone.
