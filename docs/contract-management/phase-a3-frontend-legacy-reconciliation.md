@@ -305,3 +305,15 @@ See A8 frontend evidence §32. No tests were executed. **A8 remains HOLD / NOT A
 | Download lifecycle | Preserve file bytes and reliable browser downloads. | Standardize Blob URL cleanup after browser consumption is complete. | Browser-specific download optimization. | Immediate URL revocation as proof of successful file delivery. | Payroll, asset and machinery direct handlers revoke immediately after anchor click; browser acceptance remains outstanding. |
 
 See A8 frontend evidence §33. Source/test-file inspection only; no tests or browser workflows were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 20. Employee and report-tab loader disposition overlay (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Employee report picker | Preserve ACTIVE/ALL selection, search and profile selection behavior; preserve salary-field sanitizer. | Add employee row scope to /api/employees/list and extend tests to cover both row scope and salary projection. | Portfolio employee directory only if separately authorized. | Treat employees:salary:view sanitization as row-level authorization; return out-of-scope employee PII through a picker. | EmployeeReportsTab calls employeesApi.getList → GET /api/employees/list without lite=1. Route checks employees:view or content:employees but has no visible employee access scope. |
+| Contractor finance reports | Preserve seven financial report meanings and date/as-of filters. | Keep report contracts server-aggregated and verify all linked records remain inside contractor scope. | Cross-portfolio consolidated reporting. | Treat contractor picker visibility or renderer as report authorization. | Picker route uses contractor scope; seven report routes require reports:view and contractor scope. Existing contractor report tests cover restricted WATCHER. |
+| Contractor operations reports | Preserve utilization, downtime, fuel variance and project-cost metrics. | Define consistent permission composition for the fuel-variance subrequest. | Cross-module operational analytics. | Assume reports:view alone authorizes GET /api/machinery/fuel-variance. | Utilization/downtime/project-cost use reports:view with machinery/contractor scope; fuel variance uses machinery:view and machinery scope. |
+| Project-cost summary | Preserve fuel, machinery, salary and expense breakdowns. | Enforce employee row scope and salary permission on the salary query. | Portfolio salary aggregation pending explicit policy. | Expose employee names/status/salary accrual through projectCost:view without employee scope or salary permission. | Component calls /api/project-cost/summary; route still has unscoped employee salary enumeration. |
+
+See A8 frontend evidence §34. Source/test-file inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
