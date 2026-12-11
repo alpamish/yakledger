@@ -127,3 +127,55 @@ Additional exact service evidence:
 The earlier route-level gaps are confirmed by service code: the core HR methods accept IDs and user IDs for audit, but not an employee scope or authorized employee set. The financial lifecycle logic has valuable transaction and reversal safeguards; remediation must add access control without weakening those controls.
 
 No tests were executed. The full service source was fetched and the listed methods were inspected; other HR service functions remain outside this pass.
+
+
+## 8. Payroll route-tree and service-boundary current-source revalidation
+
+All current payroll route families were enumerated and the following handlers fetched:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/payroll/route.ts` | `17401a541f12b6e9f6eb2b52930cc12a69e8a131` |
+| `src/app/api/payroll/[id]/route.ts` | `c4f85bc93ae01d3d80176c39cd69165146932fdd` |
+| `src/app/api/payroll/[id]/allocations/route.ts` | `cfebb1ea656792194a8813bf2ea1d50745d3b53a` |
+| `src/app/api/payroll/[id]/audit/route.ts` | `a934576b8f64bebfa031a36dbf8c02222ddbe882` |
+| `src/app/api/payroll/[id]/payments/route.ts` | `a93cec43378f7726fe4ce87edf640d670ba4f003` |
+| `src/app/api/payroll/adjustments/route.ts` | `9bef34e4e84b77be727833a725038943f2f847c3` |
+| `src/app/api/payroll/adjustments/[id]/route.ts` | `bbff6bc3b0a580441cbbe3dcff460700e10aa741` |
+| `src/app/api/payroll/bulk-approve/route.ts` | `5f5673fc8996b90c61e5bb5d6b197d028692f83c` |
+| `src/app/api/payroll/export/route.ts` | `3f9ca6366cb6a0aedf973613a6205a856553f5fe` |
+| `src/app/api/payroll/period-expenses/route.ts` | `563b517a6c68ba335a2e226942403b749029f29f` |
+| `src/app/api/payroll/reconcile-payments/route.ts` | `9058c1ace44c66ec0041e5435d2124e6060d24a7` |
+| `src/app/api/payroll/summary/route.ts` | `4dfdf4bbe0831cdcfd4138b4f07f2aefc99828c0` |
+
+### Positive controls
+
+- Payroll list, create, export, summary and adjustment list scope employee IDs; payroll create builds rows only for scoped active employees.
+- Payroll payment history, adjustment listing and main summary retain useful read functionality; preserve payment chronology, partial payments and no-double-posting semantics.
+- Approval remains distinct from payment; bulk approval does not create PayrollPayment.
+- Existing tests cover adjustment lifecycle, project allocation arithmetic, audit history, bulk approval, export, filters, payment and reconciliation behavior.
+
+### Confirmed residual findings
+
+- `PATCH /payroll/[id]` ignores URL payroll ID for line mutation and passes body lineId to updatePayrollLine; no employee/payroll scope or line-to-URL-parent binding. DELETE calls deletePayroll(id) without scope.
+- Allocation GET/POST call getProjectAllocations/setProjectAllocations by payroll ID without scope. Audit GET queries payrollAuditLog by payrollId without scope. Payments GET queries payrollPayment by payrollId before checking payroll exists and does not scope payroll; payment POST calls recordPayrollPayment by ID without scope.
+- Adjustment POST accepts employeeId without employee scope; adjustment DELETE calls deletePayrollAdjustment by adjustment ID without employee/payroll scope.
+- Bulk approve queries all DRAFT payroll IDs globally and calls approvePayroll without employee scope. A user with employees:payroll:manage can approve another company's payrolls.
+- Period-expenses endpoint accepts arbitrary employeeId and calls getPeriodExpensesMinor without employee scope, exposing paid-expense totals/counts.
+- Reconcile-payments endpoint can reconcile all eligible payrolls when payrollIds omitted; service is called without actor scope. It can mutate payroll payment state across all companies/projects.
+- Existing positive scoped routes do not make these nested routes safe. Scope must be applied to payroll parent and associated employee on every read/write, and revalidated in the service transaction.
+- Payroll export/summary and adjustment list remain positive scoped controls; do not label the whole payroll domain unscoped.
+
+### Existing tests inspected (not run)
+
+The current API test inventory includes:
+- `payroll-adjustments.test.ts` — adjustment creation, recalculation and deletion behavior.
+- `payroll-allocations.test.ts` — project allocation arithmetic and validation.
+- `payroll-audit.test.ts` — audit history behavior.
+- `payroll-bulk-approve.test.ts` — bulk approval state handling.
+- `payroll-export.test.ts` and `payroll-filters.test.ts` — export and filtering.
+- `payroll-payment.test.ts` — partial payments and payment history.
+- `payroll-reconcile.test.ts` — dry-run and payment reconciliation.
+- `payroll-summary.test.ts` — summary calculations.
+
+These tests were inspected, not executed. The inspected tests do not establish cross-company/project isolation for the nested payroll handlers, lineId/URL mismatch, bulk approval, period-expenses or global reconciliation.
