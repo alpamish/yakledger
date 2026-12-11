@@ -556,3 +556,12 @@ Positive controls: typed stock movement permissions, transaction-wrapped posting
 Residual findings: legacy inventory category/item/UOM/warehouse CRUD, stock transaction/adjustment lists, stock balances/cards, alerts, valuation and transaction actions rely on inventory permissions without visible company/project scope. Stock services load item/warehouse by ID; optional projectId is stored but not visibly validated; transfer endpoints do not establish same-company/project source and destination. InventoryBalance/alerts/valuation currently aggregate by item/warehouse rather than project. The final ERP must explicitly define pooled vs project-owned inventory and enforce the selected model. Existing tests cover core ledger and billing behavior but no cross-company/project inventory isolation.
 
 Exact source/test blob SHAs and remediation are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows, databases or inventory data changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 41. Expense single/bulk parity and asset reference review
+
+A new artifact is recorded: [A8 expense and asset reference security review](./phase-a8-expense-asset-reference-security-review.md).
+
+Positive controls: expense list/detail/edit/delete are scoped; bulk expense create validates employee/contractor/wallet access and writes expenses, audit and wallet deductions atomically; bulk delete scopes IDs, skips payroll-generated rows and reverses wallet deductions transactionally; asset list/detail/edit/delete are scoped and asset create plus optional purchase expense is transactional; contractor bank-account/contact/document routes scope their parent contractor.
+
+Residual findings: single expense POST lacks the reference-scope checks implemented by bulk create and can attempt a company-wallet deduction without visible wallet access validation; bulk create omits paidByContractorId from contractor scope checks; asset create/update accepts assignedToId without employee scope, and asset purchase wallet access needs validation; asset update/delete and audit are separate writes. Contractor document metadata fileUrl and child-resource audit policy need review. Exact source/test SHAs and test gaps are in the supporting artifact. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
