@@ -471,3 +471,14 @@ The payroll artifact now includes the full service-level review for `hr.service.
 It also confirms that these service methods load payroll, line, adjustment, allocation and employee records by ID without a caller employee-scope contract. Period-expense aggregation and payroll reconciliation likewise accept arbitrary employee/payroll IDs or operate globally. Adjustment deletion has a multi-step delete/audit/recalculation sequence that is not one transaction. Reconciliation is idempotent and dry-run capable, but currently has no actor scope and can run across all candidates.
 
 Exact service blob SHAs and method-by-method evidence are in the supporting artifact. No tests were executed; other HR service functions remain outside the current pass. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 32. Employee financial profile and reimbursement scope review
+
+A new artifact is recorded: [A8 employee financial profile and reimbursement review](./phase-a8-employee-financial-profile-reimbursement-review.md).
+
+Positive controls: financial summary, statement, salary-history GET, employee audit and reimbursement GET resolve employee under scope; expense detail routes scope expense rows; reimbursement service validates expense ownership/approval/unpaid state and writes cash, wallet, reimbursement markers, accounting and audit inside one transaction. The reimbursement GET out-of-scope test is a positive regression case.
+
+Residual findings: salary-history POST does not scope-check employee before service call; reimbursement POST uses unscoped employee lookup and a COMPANY_WALLET wallet ID without visible wallet authorization. Existing tests do not cover these POST foreign employee/wallet cases. Exact source/test SHAs and remediation requirements are in the supporting artifact. Tests were not executed.
+
+**Evidence boundary:** source/test files were inspected only. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
