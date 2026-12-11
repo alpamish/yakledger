@@ -1252,3 +1252,15 @@ These are acceptance gates only; no tests were implemented or executed. The fron
 The A3 disposition document now includes a current A8 status overlay for contractor/business identity, contracts and contractor finance, machinery, fuel, inventory, operational assets/files, wallets/cash, employees/payroll, expenses/reports, settings/sync/backup, permissions/audit, AI and generic main/subcontractor participation. It keeps business behavior preservation separate from legacy implementation preservation, and distinguishes replace (tested Rust/BFF parity), defer (later approved scope) and unsupported (prohibited target behavior).
 
 The overlay makes the current mixed adoption explicit: wallet and selected project/finance/settings slices use Rust BFF, while many employee, contractor, machinery, fuel, asset, inventory, payroll, report, backup and sync consumers remain direct legacy paths. The existence of a Rust prefix or test is not cutover proof. The full nested import graph, method-level DTO/security/side-effect parity, comprehensive adversarial test execution and same-head CI evidence remain open. No tests or runtime code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 115. Continued nested workflow consumer evidence
+
+The frontend transport artifact was extended with a further source pass covering asset list/form/log consumers, nested attendance editor/roster, cash-advance and employee-wallet surfaces, contractor claims/advances/payments/compliance/ID/supplies/profile tabs, and machinery assignments/logs/downtime/fuel-variance/forms/reports. Exact source blob SHAs and observed imports/raw request paths are recorded in section 13 of [the frontend consumer transport reconciliation](./phase-a8-frontend-consumer-transport-reconciliation.md).
+
+This pass confirms three material cross-domain workflow boundaries:
+- Cash advance remains a mixed legacy cash-advance/employee API plus Rust wallet BFF workflow.
+- Contractor claims combine legacy financials, contracts, timesheets and inventory/supplies clients.
+- Contractor and machinery identity-document uploads include raw fetch or service-specific upload paths; client-generated PDF exports depend on data retrieved through other APIs.
+
+The follow-on scan is still targeted, not the exhaustive 172-file component/hook/PDF import-use graph. Dynamic request construction, all PDF document data sources, complete upload/download route inventory, DTO/error-envelope parity, endpoint-to-test coverage and real browser tests for legacy feature screens remain open. No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
