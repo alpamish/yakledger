@@ -448,3 +448,19 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | OBS-AS-01 | Fail one asset-log stats query. | Endpoint reports failure/partial status; does not silently report false zero. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 25. Inventory tenant, project and idempotency tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-INV-01 | User from Company A lists items, warehouses, stock, transactions, alerts or valuation while Company B has records. | Return only Company A records and totals. |
+| SEC-INV-02 | Post receipt/issue/return/consumption using item and warehouse from different companies. | Reject before balance or ledger mutation. |
+| SEC-INV-03 | Transfer stock between warehouses in different companies/projects. | Reject unless an explicit intercompany transfer workflow is used. |
+| SEC-INV-04 | Set projectId from another company or unrelated to warehouse. | Reject; project reference must be relational and same-company. |
+| SEC-INV-05 | Reconcile balances as Company A user with no explicit item/warehouse filters. | Recompute only Company A authorized ledger rows. |
+| SEC-INV-06 | Replay idempotency key from Company B movement as Company A user. | Never return foreign transaction or transfer pair; safe tenant-bound replay only. |
+| SEC-INV-07 | Create/update item with category/UOM from another company, or category with foreign parent. | Reject via service validation and composite FK. |
+| TX-INV-01 | Concurrent cross-warehouse transfer and replay with same idempotency key. | Exactly one transfer pair; no cross-tenant leakage and both balances consistent. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
