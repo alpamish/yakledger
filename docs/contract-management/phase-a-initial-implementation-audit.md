@@ -3281,3 +3281,28 @@ The following component call sites were inspected to connect the API-client inve
 The inspected component call sites establish the principal user workflows, not exhaustive parity for every screen. A complete A3 exit still requires a repository-wide search of API-client imports/call sites, matching each route method to its consuming component, documenting every response DTO and identifying orphaned/unused endpoints. Do not infer that a route is unused simply because it was not present in this focused component sample.
 
 **A3 remains open.** The next pass should complete the remaining component/client and legacy-test inventory, then publish the single consolidated preserve / replace / defer / unsupported matrix and A3 exit checklist.
+
+
+## 88. A3 legacy test inventory and evidence limits
+
+Additional test files inspected:
+
+| Test file | Existing evidence | Remaining target coverage |
+|---|---|---|
+| `tests/api/inventory.test.ts` | UOM/category/warehouse flow, duplicate-code conflict and route permission checks | Same-company parent references, project/warehouse isolation, scoped reads, child mutation authorization and audit atomicity |
+| `tests/api/inventory-billing.test.ts` | Billable item price validation, sale-price charging, cost fallback, free issue, frozen issued amounts, recoverability valuation and selected supply permissions | Stock ledger concurrency/idempotency, movement reversals and cost restoration, stock adjustment scope/separation, historical valuation cutoff, GL reconciliation |
+| `tests/services/machinery-supply.test.ts` | Free/deductible supply, negative stock, project/machinery linkage, claim application/detachment, duplicate/cross-contractor rejection, reversal, settlement lifecycle, direct sale and replay idempotency | Tenant/project adversarial cases, concurrent issue/settlement/claim posting, exact financial subledger/GL reconciliation, service actor scope |
+| `tests/api/machinery-financial-report.test.ts` | Authentication, inaccessible-machine 404, approved-only work, monthly rate/revenue arithmetic, fuel/date filtering and net calculation | Cross-project/company enrichment, rate-tier scope, concurrent/effective-dated rate changes and reconciliation to posted contractor claims/payments |
+| `tests/api/machinery-work-hours-summary.test.ts` | Authentication, linked/default rate fallback, nonzero pricing and per-machine aggregate calculation | Search/enrichment scope, machinery-rate authorization and cross-company/project regressions |
+
+The machinery-supply service tests are materially stronger than the inventory stock-route tests inspected in this pass: they cover issue/settlement/claim lifecycle and replay behavior, including cross-contractor application denial. Preserve this test intent when the supply workflow is moved to Rust.
+
+### 88.1 Test conclusions
+
+- Existing legacy tests prove selected business rules, not the target's full multi-tenant security model.
+- A passing test that calls a service directly does not prove the corresponding HTTP route enforces tenant/project/record scope.
+- Existing financial-report tests prove arithmetic consistency for selected fixtures, not GL/subledger reconciliation or concurrent rate changes.
+- The inventory billing test demonstrates cost valuation and recoverability behavior, but not historical period-end valuation or reconciliation against the inventory GL.
+- Do not mark any new target behavior complete based only on these legacy tests. Add isolated PostgreSQL/Rust tests and browser acceptance for the target implementation.
+
+**A3 remains open.** The final outstanding deliverable is the consolidated route/model/behavior matrix and a check that each preserved or replaced behavior has a target owner and acceptance test.
