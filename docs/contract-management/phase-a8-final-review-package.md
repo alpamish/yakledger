@@ -1131,3 +1131,22 @@ The crosswalk adds acceptance cases for directory tenant boundaries, exact-recor
 The crosswalk update was committed as `975c765952885123991333696911ddcabc5e3abe`. Documentation only; no test execution or runtime remediation.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 104. Positive and missing security-test assertions refined
+
+A further full-body assertion scan refined the test disposition in the [A8 endpoint-to-test crosswalk](./phase-a8-approval-financial-fuel-maintenance-test-crosswalk.md).
+
+Positive controls confirmed in existing test source include:
+- contractor watcher cannot read out-of-scope claim/payment/ledger records by direct ID;
+- USER-scoped fuel-usage/timesheet reads and employee financial-summary 404 behavior;
+- cash-advance edit permission, wallet debit/accounting, missing-wallet rejection and no-double-count behavior;
+- loan approval/rejection/repayment and over-repayment checks;
+- fuel stock bounds, fuel-type mismatch and usage detail behavior;
+- bulk approval happy path and per-record audit creation.
+
+The scan also confirms the remaining negative-test gaps: entity-permission isolation in the approval queue, mixed-scope bulk approval, foreign employee/wallet cash-advance references, foreign contract/beneficiary/wallet contractor-financial references, foreign fuel usage references, asset/operator log scope, maintenance audit rollback, payment-authorization audit lifecycle and record-grant list/revoke authority.
+
+This is a test-source inspection only. No tests were executed. The crosswalk update is documentation-only, committed as `6a9c03bf58f2d39f686f751c390a8f37af253994`.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
