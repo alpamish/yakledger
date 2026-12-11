@@ -545,3 +545,14 @@ A new artifact is recorded: [A8 contracts, claims and supply-settlement scope re
 Positive controls: contract CRUD and nested rates/variations apply contract/contractor scope; draft/completed/deletion guards, effective-dated rate snapshots, schedule sync and transaction-wrapped audit are preserved. Claim list/detail/workflow routes scope claims; deduction removal binds child to claim; claim posting/reversal/advance recovery/retention use transactions and exactly-once controls with watcher 404 tests.
 
 Residual findings: claim creation accepts contractId and timesheet/schedule IDs without caller contract/contractor scope; claim service methods re-read claims by ID without a scope contract; supply settlement apply validates contractor equality but not same company/project/source scope; supply settlement DELETE does not pass expected URL claim ID to the service, so settlement can be detached from its own claim rather than the claim in the URL. The supporting artifact includes exact source/test SHAs and required adversarial tests. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 40. Legacy inventory API and stock-ledger scope revalidation
+
+A new artifact is recorded: [A8 inventory API scope revalidation](./phase-a8-inventory-api-scope-revalidation.md).
+
+Positive controls: typed stock movement permissions, transaction-wrapped posting/reversal/adjustment approval, negative-stock rejection, idempotency, ledger-based balance recomputation, moving-average cost, billable/free issue rules and settlement snapshots.
+
+Residual findings: legacy inventory category/item/UOM/warehouse CRUD, stock transaction/adjustment lists, stock balances/cards, alerts, valuation and transaction actions rely on inventory permissions without visible company/project scope. Stock services load item/warehouse by ID; optional projectId is stored but not visibly validated; transfer endpoints do not establish same-company/project source and destination. InventoryBalance/alerts/valuation currently aggregate by item/warehouse rather than project. The final ERP must explicitly define pooled vs project-owned inventory and enforce the selected model. Existing tests cover core ledger and billing behavior but no cross-company/project inventory isolation.
+
+Exact source/test blob SHAs and remediation are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows, databases or inventory data changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
