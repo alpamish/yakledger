@@ -604,3 +604,19 @@ Evidence: [A8 employee directory/profile security review](./phase-a8-employee-di
 | P1 | Coverage | No dedicated access API test file found in inspected test tree; payroll allocation/fuel/machinery-supply tests do not visibly cover the newly identified cross-scope, concurrency, replay and failure-injection cases. | Add focused API/service tests and zero-side-effect assertions after implementation approval; execute only on isolated test DB. |
 
 Evidence: [A8 frontend consumer and transport reconciliation §§22–23](./phase-a8-frontend-consumer-transport-reconciliation.md). This is source inspection only; tests were not run and findings have not been dynamically reproduced.
+
+
+## 41. Report/PDF parity, project-cost access and ID-file lifecycle
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Project-cost summary | Active report consumer fetches legacy `/api/project-cost/summary`; client conditionally attaches Bearer token. Endpoint-level authentication, project scope and financial-field authorization must be proven independently. | Require server-side session and project/field authorization for every request; test missing/stale/valid credentials and cross-project access. |
+| P0 | Report/export parity | Payroll, employee, contractor, fuel and machinery PDFs are assembled client-side from component-loaded datasets; screen/CSV/XLSX/PDF parity and sensitive-field scope are not demonstrated. | Define one authorized dataset contract and assert identical row/field scope across every export format. |
+| P1 | Blob URL lifecycle | Several report download handlers revoke Blob URLs immediately after anchor click; browser download completion is unverified. | Use a tested download lifecycle; add browser acceptance for CSV/PDF/XLSX download completion and rapid preview open/close. |
+| P1 | ID preview URLs | Employee and contractor ID preview expressions call `URL.createObjectURL(pendingFile)` during render; stable allocation and cleanup are not established. | Memoize URL by file identity and revoke on replacement/unmount; test repeated render and cleanup. |
+| P0 | Employee ID upload binding | Employee ID image upload and employee metadata update are separate requests; metadata failure may leave an unlinked upload. | Bind upload to authorized employee server-side and implement compensating cleanup or durable recoverable staging. |
+| P0 | Employee contract/document upload | File upload and metadata record creation are separate operations using returned `fileUrl`; orphan and arbitrary-reference handling require proof. | Use private object references bound to the parent record, validate ownership, and compensate/reconcile failed metadata writes. |
+| P0 | Contractor ID upload | Active component uses legacy contractor upload route; parent binding and metadata authorization are not proven by the consumer. | Verify parent existence, tenant/project scope and permission before storage; test cross-parent IDs and zero-side-effect denial. |
+| P1 | Evidence completeness | Only selected report/PDF consumers and file-upload components were inspected in this continuation; the entire renderer/import graph is not yet exhaustive. | Finish the remaining component/import and dynamic fetch/upload/download graph before A8 closure. |
+
+Evidence: [A8 frontend consumer and transport reconciliation §25](./phase-a8-frontend-consumer-transport-reconciliation.md). Source inspection only; no tests were executed and no runtime behavior was dynamically reproduced.
