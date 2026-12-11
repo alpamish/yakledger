@@ -345,3 +345,16 @@ The source pass records scoped asset/machinery list and detail controls, but fin
 ### Updated security evidence status
 
 Targeted source evidence now includes selected asset, machinery and maintenance paths. Remaining Phase A domains include inventory items/stock/transactions, fuel transactions/containers, machinery supplies/installations/settlements, contractor payments and the remaining asset/machinery child/service/test inventory. Runtime adversarial tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 20. Inventory master data, stock ledger and valuation
+
+A further targeted Phase A artifact is recorded: [A8 inventory master data, stock ledger and valuation security review](./phase-a8-inventory-master-stock-ledger-security-review.md).
+
+The current inventory routes/services do not carry visible caller company/project scope for item and warehouse master data, stock balances/cards, transaction reads, adjustments, reconciliation or valuation. The stock ledger service has valuable financial controls—append-only postings, linked reversals, atomic balance/audit updates, negative-stock prevention, moving-average cost, paired transfers and idempotency—which must be preserved. The valuation service aggregates inventory and supply settlement recoverability globally. The supporting artifact records the needed distinction between explicitly global catalog data and company/project-owned operational stock.
+
+**Evidence boundary:** selected route, validation and service files were fetched and inspected with exact blob SHAs. Tests were not executed. The nested transaction detail route was not resolved and remains unreviewed. No runtime code, test, migration, workflow or database was changed; documentation only, no CI result.
+
+### Updated security evidence status
+
+Inventory master-data, stock ledger, adjustments and valuation are now included in targeted Phase A source evidence. Remaining domains include fuel transactions/containers, machinery supplies/installations/settlements, contractor payments and the remaining inventory detail/test coverage. Runtime adversarial tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
