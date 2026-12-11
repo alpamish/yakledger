@@ -249,3 +249,25 @@ The new document was committed as `ee865d89efe8f2cfbf7173a1cf6d46c5162bc584`. Th
 ### Updated A8-09 / security disposition
 
 The legacy security findings and remediation-priority artifact is prepared. The documentation portion of the security reconciliation is advanced; the underlying legacy defects, adversarial tests, upload verification, and same-head security CI remain open. A8 remains **HOLD / NOT APPROVED** and Phase B remains **FROZEN**.
+
+
+## 13. Upload and nested-resource security review
+
+A further Phase A evidence artifact is now recorded: [A8 upload and nested-resource security review](./phase-a8-upload-and-nested-resource-security-review.md).
+
+The review consolidates previously recorded source-audit findings into:
+- upload endpoint concerns for contractor, machinery, employee, employee-document/contract and expense attachments;
+- storage-path containment, opaque identifiers, private storage, actual content validation, decoded-image limits, atomic persistence and authorized download requirements;
+- parent-child binding, company/project inheritance, reference consistency, action separation, workflow authority and TOCTOU invariants;
+- an adversarial acceptance matrix covering cross-tenant uploads, create-versus-update permissions, path traversal, spoofed files, nested child-ID substitution, bulk operations and report leakage;
+- a remediation sequence that is explicitly deferred until authorization is granted.
+
+**Evidence boundary:** this is a consolidation of existing Phase A source findings, not a fresh exhaustive handler/helper re-audit or runtime reproduction. It does not prove that every recorded issue remains present at the current branch head, that every route is exploitable, that private storage/download controls are absent, or that any remediation/test has passed. Each route and helper must be revalidated before implementation. No runtime code, migration, test, workflow or database was changed or executed.
+
+The review document was committed as `1632914f0b55f34f59930f49f254b8d4bfdb2767`. This is a documentation-only commit and provides no same-head code CI evidence.
+
+### Updated security disposition
+
+The upload/nested-resource evidence checklist is prepared. Current-head source revalidation, the exhaustive endpoint matrix, private-storage/download verification, adversarial tests and any legacy security remediation remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+No migration 0038 or later migration, Phase B implementation, production import, deployment, PR merge or frontend cutover is authorized.
