@@ -344,3 +344,12 @@ Evidence: [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup
 ## 33. BFF auth/admin route revalidation
 
 The BFF catch-all preserves Rust-vs-legacy credential separation and forwards refresh credentials only to Rust auth endpoints. The refresh route still returns the legacy JWT in JSON, a P0 token-exposure blocker. BFF admin user PATCH performs best-effort legacy compensation without durable reconciliation or visible audit. BFF logout correctly returns non-success when Rust revocation fails; keep this distinct from the separate legacy logout finding. See Section 7 of the legacy security disposition.
+
+
+## 34. Legacy auth logout current-source finding
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Legacy logout | Rust logout is fire-and-forget; non-2xx/network failure is ignored; local cookies cleared and success:true returned. | Propagate revocation failure or persist a durable retry/reconciliation state; do not report success while canonical session may remain live. |
+
+Positive controls: login delegates to Rust, legacy compatibility JWT stays HttpOnly, auth/me validates Rust session and legacy registration is disabled. Distinguish this legacy logout route from BFF logout.
