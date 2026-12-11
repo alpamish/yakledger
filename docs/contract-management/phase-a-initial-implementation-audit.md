@@ -3444,3 +3444,37 @@ Other test suites in the 114-file tree cover HR/payroll, wallets, cash advances,
 The recursive tree enumeration closes the *file-discovery* part of the A3 test inventory. The domain-relevant suites above were inspected and their tested behavior/gaps mapped. This does not mean every test body in the 114-file suite was reviewed, nor does it prove any target implementation has passed these tests.
 
 **A3 remains open only for the final frontend consumer search, complete route-to-model crosswalk reconciliation and named target acceptance-test register.** No Phase B implementation is authorized by this audit entry.
+
+
+## 93. A3 extended asset, fuel, contractor-finance and machinery UI workflows
+
+Further component call sites were inspected to cover the asset, fuel, contractor-financial and machinery-operations surfaces:
+
+| UI component | API use | Target behavior / design constraint |
+|---|---|---|
+| `assets/asset-detail-page.tsx` | Asset detail, maintenance, asset logs and fuel issues | One asset detail must load only child records authorized through that same asset and tenant scope. |
+| `assets/asset-form.tsx` | Employee selector, wallet selector, asset create/update and document upload | Employee and wallet references must be scoped and validated; upload must return a private attachment reference, not a public path. |
+| `assets/asset-dashboard-widgets.tsx` | Asset dashboard and fuel stock | Dashboard totals must use the same scoped asset/fuel populations and reconcile with detail reports. |
+| `asset-logs/asset-log-form.tsx` | Asset and employee selectors; asset-log create/update | Validate asset/operator under the same company/project scope; keep approval separate from ordinary editing. |
+| `contractor/contractor-advances-tab.tsx` | Contractor advances, create and write-off | Preserve disbursement, recovery and write-off audit; enforce dedicated write-off permission and immutable financial history. |
+| `contractor/contractor-compliance-tab.tsx` | Compliance, contacts, bank accounts, verification, documents, authorizations, lifecycle | Preserve compliance gate and authorization lifecycle; secure all bank/document reads and attachments. |
+| `contractor/contractor-ledger-tab.tsx` | Contractor ledger and outstanding | Ledger and outstanding must reconcile to posted claims, recoveries, deductions and payments under one scope. |
+| `contractor/contractor-payments-tab.tsx` | Compliance/authorizations, payments, allocations and reversal | Payment receiver/amount authorization, wallet availability, allocation and reversal must be one transactional financial workflow. |
+| `fuel/fuel-page.tsx`, purchase/issue/transfer forms | Fuel stock, financial summary, containers, wallet, assets, contractors and machinery | Distinguish purchase, issue, internal transfer and contractor recovery; validate container fuel type/capacity and all linked parties. |
+| `fuel-usage/fuel-usage-page.tsx`, batch form | Fuel usage, machinery, contractor, fuel transaction and bulk usage | Fuel issue/usage and bulk records must validate machinery/contractor/container relationship and have replay protection per row. |
+| `machinery/assignments-tab.tsx` | Machinery assignment history, contractor and contract selectors | Preserve temporal transfer history and validate target contractor/contract as one same-tenant tuple. |
+| `machinery/daily-logs-tab.tsx`, `downtime-tab.tsx` | Daily logs and downtime CRUD | Preserve meter/hour/date validation, duplicate-day rules and downtime history; separate chargeable metadata from approved monetary deductions. |
+| `machinery/fuel-variance-tab.tsx`, `machinery-summary.tsx` | Fuel variance, contractor/fuel/work-hour summaries | Preserve operational metrics but apply the same scope and effective rate policy across summary endpoints. |
+| `reports/machinery-reports-tab.tsx`, `fuel-reports-tab.tsx` | Machinery summaries, contractor financial reports, fuel purchases/issues/usage | Server-side reporting must not page huge client-side row sets to reconstruct authoritative totals; expose bounded, scoped report endpoints. |
+| `timesheet/timesheet-page.tsx` | Timesheets, monthly summary, machinery selector, approve/delete | Preserve approved-only financial aggregation and effective-date rate snapshots; deletion must be blocked once financial evidence is posted. |
+
+### 93.1 Additional findings from the call sites
+
+- Asset forms load employee and wallet selectors separately from the asset API. Target validation must not trust a client-provided employee or wallet ID.
+- Fuel issue forms combine asset, contractor and machinery selectors. The server must validate the full ownership/assignment and container tuple; selector filtering is only a usability aid.
+- Fuel reports currently request very large page sizes and assemble multiple legacy datasets. Target reporting should provide bounded server-side aggregates and export jobs for large reports.
+- Machinery assignment, daily-log and downtime tabs are separate operational workflows. Preserve their distinct records and audit history rather than flattening them into a single machinery status field.
+- Contractor payments tab couples compliance and authorization checks with payment creation, allocation and reversal. The target should enforce those rules in the payment service even if the UI is simplified.
+- Timesheet page includes approve and delete actions; target deletion must be prohibited after the timesheet has been used as posted claim evidence, with corrections handled through controlled reversal/replacement.
+
+**A3 remains open.** The focused component inspection now covers the major contractor, machinery, inventory, asset, fuel and reporting workflows. The last frontend step is to cross-reference every route in the recursive tree against the service-client methods and UI call sites, then record unused/indirect endpoints explicitly rather than assuming they are unused.
