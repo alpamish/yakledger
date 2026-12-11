@@ -1434,3 +1434,12 @@ The newly recorded acceptance gates are:
 - Contractor ID upload uses a direct legacy upload path; server-side parent binding and privacy must be independently proven.
 
 The inspection was targeted, not an exhaustive traversal of all PDF renderers or report loaders. It did not execute browser tests, API tests or any runtime checks. No code or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 128. Complete PDF renderer directory source scan
+
+The 44 TypeScript/TSX files under src/components/pdf/ were all fetched and scanned for direct API transport, authentication/session access, browser storage, React state/effects and file URL access. No direct API fetch/Axios calls, authentication/session lookups, localStorage reads or API route calls were found in those PDF files. They are presentation components consuming supplied props; they do not establish authorization or row-level access.
+
+The download and preview components in that directory separately manage browser state and Blob URLs, as recorded in §25. The machinery timesheet form references a supplied company-logo image prop but does not fetch the logo in the inspected source. A comment in the machinery financial renderer describes its expected API response shape; it is not an API call.
+
+This closes the bounded renderer-directory transport scan only. It does not close the active caller/import graph, upstream query scoping, or row/field parity between on-screen reports and exports. No tests, builds or browser checks were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
