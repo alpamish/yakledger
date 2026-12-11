@@ -185,3 +185,14 @@ Evidence: [A8 machinery nested service-boundary review](./phase-a8-machinery-nes
 | P1 | Claim tests | No dedicated claim service/API test file found in inspected test directories. | Add direct service, cross-tenant, project mismatch, concurrent apply/post/reverse and exactly-once acceptance tests. |
 
 Evidence: [A8 contracts, claims and supply-settlement review](./phase-a8-contracts-claims-supply-settlement-scope-review.md), Section 8. Source/test inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 18. Employee payroll and assignment nested-route findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Employee payroll | Employee payroll GET is unscoped; POST accepts body payrollId without verifying URL employee binding or employee scope; HR approve/revert services mutate payroll by ID only. | Scope employee and payroll, enforce payroll.employeeId === URL employee ID, revalidate in service transaction; add foreign-ID tests. |
+| P1 | Employee assignment | Assignment POST does not scope-check URL employee before create; project is free text without registered project ownership validation. | Scope parent employee; define and validate project reference policy. |
+| P1 | Employee financial summary/statement | Routes scope-check employee, but HR service methods accept employeeId without actor scope and reload financial rows by ID. | Add service-level scope context/revalidation and direct-service isolation tests. |
+
+Evidence: [A8 employee payroll and assignment nested-route review](./phase-a8-employee-payroll-assignment-nested-route-review.md). Tests inspected, not executed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
