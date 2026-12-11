@@ -1215,3 +1215,12 @@ The BFF registry contains Rust prefixes for wallets, auth, AI, accounts, assets,
 The current Playwright browser suite contains 13 tests covering sign-in/session, tenant/project isolation, refresh rotation, project expense budget controls, cost centers, logout, project membership and AppSettings import. This is substantive coverage for the Rust project/finance/settings slice, but not comprehensive browser acceptance for the remaining legacy employee, payroll, contractor-finance, machinery, fuel, inventory, maintenance, approvals, access-grant, backup, upload or PDF/export workflows.
 
 The frontend transport artifact now records the BFF prefix registry, test evidence and browser-coverage boundary. The known BFF legacy fallback cookie/header mismatch remains a source-level P0 blocker; the current helper tests do not reproduce the complete fallback route at runtime. No tests were executed in this pass. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 110. Phase A frontend consumer reconciliation checkpoint
+
+The active frontend transport review is recorded in `phase-a8-frontend-consumer-transport-reconciliation.md` (initial artifact `0b959b382bfa473fadd9a8f58f19ec0db96b04e8`, expanded BFF/browser evidence `304a8ba4e6f6ddbe985a49259482742e3ec3cbca`). The A3 preserve/replace/defer/unsupported matrix now includes the current consumer/transport addendum (`4f30f92cfd08c0d165de55bb9b73c53bf99811cd`), and the top-level API inventory links the frontend evidence (`3629196c3fa6ae256e7435e3784a51c278d86440`).
+
+The central finding is mixed adoption: wallets and selected project/finance/settings workflows use explicit Rust BFF routes, but multiple still-active service clients call direct legacy `/api/*` endpoints. Some registered Rust prefixes have not been adopted by those clients; other legacy families have no BFF prefix. The 13-test browser suite covers the Rust project/finance/settings slice and does not certify broad legacy-screen parity. A feature-by-feature switch, not a global API base rewrite, remains mandatory.
+
+The latest source-review checkpoint before this package update was `3629196c3fa6ae256e7435e3784a51c278d86440`. GitHub reported no combined status entries or push workflow runs for preceding frontend review commit `304a8ba4e6f6ddbe985a49259482742e3ec3cbca`; this is not a pass. No tests were executed. The full nested component/hook/store/PDF/upload import graph and method-level direct-fetch inventory remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
