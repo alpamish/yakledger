@@ -3969,3 +3969,38 @@ Before migrating any of these workflows, add isolated PostgreSQL HTTP integratio
 Each suite must run with `YL_TEST_DATABASE_URL` and `YL_TEST_DATABASE_REQUIRED=1` in CI; missing or unreachable test database must fail CI rather than skip.
 
 **A4 remains open.** The existing API contract is not ready for broad client migration until the request/response adapters and route-level test suites are in place.
+
+
+## 108. A4 migrated request DTO verification and BFF prefix correction
+
+### 108.1 DTOs verified as aligned
+
+- **Projects:** the BFF client uses `/bff/projects`, `/bff/projects/:id` and `/bff/projects/:id/members`. Its snake_case fields (`contract_value_minor`, `manager_id`, `default_cost_center_id`, `user_id`, `role`) match the Rust project request/response DTOs.
+- **Cost centers:** client list/create/update/archive paths match Rust. Update/archive include `expected_version`, and create/update fields (`parent_id`, `is_group`, `status`) match Rust DTOs.
+- **Project expense creation:** client sends `expense_date`, `account_id`, `amount_minor`, `currency`, `project_id`, `cost_center_id`, `description`; Rust `CreateExpense` accepts these fields. Budget variance and account/cost-center selector paths also match.
+- **Company users:** static BFF routes validate create/update/permission request fields and forward the canonical snake_case contract to Rust. User update also maintains the legacy Prisma compatibility profile with compensating rollback if Rust rejects the update.
+
+These are the current best examples of a working migration pattern: explicit Rust DTOs, matching request names, BFF cookie forwarding, and typed client methods.
+
+### 108.2 Remaining partial behavior in these clients
+
+- Project expenses are only partially migrated: the Rust BFF client covers create and budget variance, while the main expense list/detail/update/delete/bulk/dashboard/upload methods still use legacy Next.js routes.
+- The generic `ApiResponse<T>` legacy envelope is not universally returned by the Rust BFF. Some canonical clients correctly expect raw Rust arrays/objects; wallet wraps responses itself. Keep each client contract explicit rather than adding a global wrapper that may break already-correct clients.
+- Account selector reads are canonical Rust, but full account administration is a separate API workflow and should not be inferred from the selector endpoint.
+
+### 108.3 BFF prefix code correction
+
+The route prefix list was corrected on this branch:
+- Removed nine aliases with no matching top-level Rust route (`/me`, `/procurement`, `/employees`, `/loans`, `/reimbursement`, `/machinery`, `/settings`, `/backup`, `/sync`).
+- Added the actual Rust procurement route roots: `/suppliers`, `/purchase-orders`, `/goods-receipts`, `/supplier-invoices`.
+- Updated `tests/lib/bff-routing.test.ts` to verify these actual paths and reject unsupported aliases. Existing valid nested roots such as `/auth/me`, `/company/settings`, `/payroll/employees`, `/payroll/loans` and `/wallets/:id/reimburse` remain routed through their actual parent prefixes.
+
+Changes:
+- `src/lib/bff-routing.ts` — commit `b6237bb9e8c1b31c67c37d66699e274543411d0a`.
+- `tests/lib/bff-routing.test.ts` — commit `f5c32056c7ca74b74b70b656b7469fa23453c168`.
+
+CI branch coverage was also corrected:
+- `.github/workflows/frontend-validation.yml` now includes `phase2a/**` on push.
+- `.github/workflows/browser-acceptance.yml` now includes `phase2a/**` on push.
+
+The frontend workflow was observed running after the branch-filter correction. Its final result must be checked before this change is considered verified. No local test result is claimed.
