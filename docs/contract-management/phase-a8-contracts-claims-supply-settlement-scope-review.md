@@ -92,3 +92,38 @@ Tests were inspected, not executed. Existing claim scope tests cover list/detail
 - Source and test files were fetched and inspected; tests were not executed.
 - No application code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 8. Contractor-claim service and nested-route full-path revalidation
+
+Additional current-source evidence:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/contractor-claims/route.ts` | `ac5645ecb04639c9c3530c8b080256bfcdebb249` |
+| `src/app/api/contractor-claims/[id]/route.ts` | `e7155d511deee033556f448c71b03fb606d7436f` |
+| `src/app/api/contractor-claims/[id]/deductions/route.ts` | `50592be30e5f121da23ed0feb7fa3b239cd12818` |
+| `src/app/api/contractor-claims/[id]/supply-settlements/route.ts` | `b941a50f4551f408bd011ec2edd67eca49411a8c` |
+| `src/services/contractor-claim.service.ts` | `76d8d457e1c7050090ae9741f6c96cbbc3d4c51e` |
+| `src/services/machinery-supply.service.ts` | `2066dd3d74c2f9c0a1c8c57b146ff14ea25165d8` |
+
+### Positive controls confirmed
+
+- Claim list/detail and nested deduction/supply-settlement routes resolve claim through contractor scope.
+- Claim draft update, deduction add/remove, status transitions, claim posting, reversal, retention release and audit/ledger effects are transaction-wrapped.
+- Timesheet-generated claim service checks each timesheet belongs to the selected contract and is approved.
+- Manual claim service constrains scheduled periods to the selected contract and prevents periods already billed.
+- Claim posting has postedAt exactly-once guard, FIFO advance recovery, ledger sign discipline, retention posting and settlement lifecycle transition.
+- Deduction removal binds deductionId to claimId. Settlement apply checks contractor equality and draft status.
+
+### Additional residual findings
+
+- Claim POST route does not resolve contractId under contractor scope before calling createClaimFromTimesheets/createManualClaim. Service loads contract by ID only and accepts userId but no actor/scope context.
+- Timesheet IDs are loaded by ID only; contract equality is checked, but there is no caller employee/machinery/project scope. Checks happen before the claim-creation transaction and are not repeated inside it, leaving both authorization and TOCTOU gaps.
+- Manual schedule IDs are constrained to contractId, but contract itself is not caller-scoped; schedule validation occurs before the claim transaction and must be repeated/revalidated transactionally.
+- Claim lifecycle services (submit/verify/finance review/reject/void/approve/post/reverse/retention) accept claimId/userId without actor scope. Routes pre-resolve claim under contractor scope, but services do not revalidate caller authorization in their own transaction.
+- Supply-settlement DELETE route scopes the URL claim but calls `removeSettlementFromClaim(settlementId, userId)` without passing expected URL claimId. The service follows settlement.claimId, so a settlement attached to a different draft claim may be detached through a different authorized claim URL if the actor can see the URL claim. Bind settlement to expected claimId in service.
+- Supply-settlement apply route checks claim scope, then service checks only contractor equality. Same-contractor cross-project settlement remains possible unless company/project source relationships are validated.
+- Claim creation has no dedicated test file in the inspected `tests/api` or `tests/services` directory listings. Existing contractor financial tests do not prove claim create/service authorization coverage.
+
+Tests were not executed. This is source-only revalidation; no runtime changes or CI occurred.
