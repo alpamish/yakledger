@@ -271,3 +271,25 @@ The review document was committed as `1632914f0b55f34f59930f49f254b8d4bfdb2767`.
 The upload/nested-resource evidence checklist is prepared. Current-head source revalidation, the exhaustive endpoint matrix, private-storage/download verification, adversarial tests and any legacy security remediation remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
 
 No migration 0038 or later migration, Phase B implementation, production import, deployment, PR merge or frontend cutover is authorized.
+
+
+## 14. Targeted current-source security revalidation
+
+The upload/nested-resource review has been advanced from a consolidation of earlier audit notes to a targeted fetch of current branch source files and their corresponding tests. The evidence is recorded in [A8 upload and nested-resource security review, Section 9](./phase-a8-upload-and-nested-resource-security-review.md).
+
+Confirmed source observations include:
+- employee leave creation and approval, employee contract creation, employee document metadata creation and employee binary upload do not consistently resolve the URL employee through caller scope;
+- contractor image upload distinguishes create/edit permission but does not visibly scope-check the contractor ID;
+- machinery and employee image upload routes use create permission even when an existing entity ID is supplied;
+- expense upload trusts declared MIME/filename extension, writes to public storage and does not bind the upload to a specific expense;
+- the upload-serving catch-all has a lexical traversal guard and one traversal test, but serves files without authentication or parent authorization and applies public immutable caching;
+- current machinery assignment and daily-log routes do perform scoped machine lookup and compare child-to-parent IDs before calling services. The services then re-read/mutate by child ID alone, leaving a service-boundary/TOCTOU hardening requirement rather than the earlier blanket claim that route-level parent binding was absent;
+- existing upload tests cover basic happy paths, size/type checks and a simple traversal case, but use fake PDF header fixtures and do not establish private-download or cross-tenant attachment protection.
+
+**Evidence boundary:** source files and test files were fetched and inspected; none of these tests were executed. This is a targeted route/helper review, not an exhaustive audit of all employee, payroll, wallet, asset, machinery, supply or report endpoints. No application code, migration, test, workflow or database was changed or executed.
+
+The source review update was committed as `de3c5db69a8fad58674ff61e48f59ef6ee0cb185`. It is documentation-only and provides no CI result.
+
+### Updated security evidence status
+
+A8-09 now has targeted current-source evidence for selected employee, machinery and upload paths, including both negative findings and positive parent-binding controls. The exhaustive route matrix, additional domain source passes, adversarial runtime tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
