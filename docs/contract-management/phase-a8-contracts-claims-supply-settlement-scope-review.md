@@ -127,3 +127,23 @@ Additional current-source evidence:
 - Claim creation has no dedicated test file in the inspected `tests/api` or `tests/services` directory listings. Existing contractor financial tests do not prove claim create/service authorization coverage.
 
 Tests were not executed. This is source-only revalidation; no runtime changes or CI occurred.
+
+
+## 9. Contract root, rates and variation nested-route revalidation
+
+Current contract route tree was enumerated and all seven route handlers fetched:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/contracts/route.ts` | `d151bb6cd6cfd53a0601ccd2156abaaa118a2393` |
+| `src/app/api/contracts/[id]/route.ts` | `5d5f139f5928de72cbf6bcbdd4af67c4b82eae20` |
+| `src/app/api/contracts/[id]/rates/route.ts` | `fe3531ced64cc49e7bbb0cb85fd4146d939084ae` |
+| `src/app/api/contracts/[id]/rates/[rateId]/route.ts` | `8775f07fafdb59b82efed99b3e00f54eb4321391` |
+| `src/app/api/contracts/[id]/rates/[rateId]/approve/route.ts` | `d58ec3aeaaef9622a9be61df995de254f795b4a1` |
+| `src/app/api/contracts/[id]/variations/route.ts` | `a44332d1e25030c03cae074ea9960d9ea8aa50d2` |
+| `src/app/api/contracts/[id]/variations/[variationId]/route.ts` | `5d4cecd00ddebdae361764c94a714b45b5e8fef8` |
+| `tests/api/contracts.test.ts` | `04be08ebd8b51cb9634b43449d3ee6f569f30bd2` |
+
+Positive evidence: contract list/detail/update/delete use contract scope; contract create resolves contractor under contractor scope; nested rates and variations resolve scoped contract and bind child IDs to that contract; rate mutations/approval and variation proposal/decision write audit in the same transaction; completed/terminated contract/rate edits are guarded; rates are effective-dated and historical timesheet snapshots are preserved; deletion refuses contracts with timesheets. Existing tests cover sequential contract numbers, role denial, rate approval, historical snapshots, variation approval/rejection and deletion guards.
+
+No material cross-tenant scope bypass was found in the fetched contract/rate/variation route handlers. Remaining hardening is in-transaction scope/status revalidation after route prechecks, especially contract update/delete and rate/variation transitions, to close TOCTOU if company/project grants or contract state change concurrently. Tests were inspected, not executed.
