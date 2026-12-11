@@ -99,3 +99,24 @@ Additional current-source evidence:
 Positive control: asset dashboard scopes asset counts/category/status/value, maintenance aggregates and fuel transaction stock/consumption independently; asset detail resolves asset under asset scope. Preserve this.
 
 Residual confirmation: asset detail includes maintenanceRecords, assetLogs and fuelTransactions through the parent asset relation without separate child scopes. This is safe only if schema/service invariants guarantee every child belongs to that asset and asset/company/project ownership cannot diverge. The previously documented asset assignedToId scope gap and separate update/delete audit writes remain. No new code or tests were run.
+
+
+## 8. Expense dashboard and update-reference current-source revalidation
+
+Current source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/expenses/dashboard/route.ts` | `3f596f40bfb666c3301b3e7615f40ca99a4e6cfe` |
+| `src/app/api/expenses/upload/route.ts` | `25c1277395b9c93494c3496e5b4a43c8fcd2c5cd` |
+| `src/app/api/expenses/[id]/route.ts` | `540e0bb2470e88f40a6da8cb9fa963f5941a28e2` |
+
+Positive control: expense dashboard uses aggregate and list scopes for counts, totals, categories, monthly trends and recent rows. Expense upload route requires expenses:create; public storage/MIME findings remain in the upload review.
+
+Additional confirmed update gap:
+- PUT resolves existing expense under expense scope and updates expense, audit and wallet ledger changes in one transaction. Preserve that atomicity and payroll-generated expense guard.
+- It accepts replacement paidById, paidToId, paidToContractorId, paidByContractorId and walletId without visible employee/contractor scope or company-wallet access validation. Wallet deduction/reversal helpers are called with the supplied wallet ID but no hasUserAccess check is visible.
+- Therefore foreign employee/contractor IDs and unauthorized wallet references can be introduced through update even if create is later hardened. Apply the same relationship validation to POST and PUT; validate wallet access and active status before any financial side effect.
+- The scoped expense dashboard is positive evidence and should not be conflated with unscoped expense create/update references.
+
+Tests were inspected, not executed. Existing expense wallet tests cover balance changes/reversals but no foreign reference IDs or wallet access on PUT.
