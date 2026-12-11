@@ -4204,3 +4204,21 @@ The branch-specific frontend workflow filter correction is now verified:
   - Run: https://github.com/alpamish/yakledger/actions/runs/48719730390
 
 The BFF route-prefix change and test suite are therefore covered by a successful frontend CI run. Full browser acceptance remains pending.
+
+
+### 113.1 Browser acceptance final result
+
+**Browser acceptance run 48719730390 — PASS.**
+- Native PostgreSQL, isolated database and SQLx migrations passed.
+- E2E companies/users/roles/projects seeded and fixture/tenant-boundary checks passed.
+- Rust API and Next.js started against the isolated PostgreSQL environment and remained healthy.
+- Playwright dependency installation, test typecheck and Chromium installation passed.
+- Real browser acceptance tests passed.
+- Service logs and Playwright diagnostics were collected/uploaded.
+- Run: https://github.com/alpamish/yakledger/actions/runs/48719730390
+
+The BFF route-prefix correction is now verified by both:
+- Frontend validation run 48719723159 — PASS.
+- Browser acceptance run 48719730390 — PASS.
+
+This verifies the changed routing code/tests and the existing browser acceptance suite on the phase2a branch. It does **not** prove wallet, contractor, inventory, machinery or asset Rust API parity; those clients remain blocked by the DTO/route gaps recorded above.
