@@ -244,3 +244,14 @@ Positive control: list/monthly-summary scopes, approved-record edit/delete guard
 | P1 | Attendance audit/recalc | Payroll recalculation is best-effort after attendance commit; attendance routes show no audit event. | Confirm HR audit policy; make recalculation failures observable/retryable without changing attendance commit semantics. |
 
 Evidence: [A8 attendance, timesheets and leave-types review](./phase-a8-attendance-timesheets-leave-types-security-review.md), Section 9. Existing tests cover existing-row overwrite denial, not foreign employee creation or roster isolation.
+
+
+## 24. Loan route and repayment transaction findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Loan create/edit/repayment | Loan create employeeId is not employee-scoped; loan PATCH and repayment target loanId without loan/employee scope. | Scope employee/loan before all actions and revalidate in service transaction. |
+| P0 | Loan repayment | Cash repayment row, loan balance/status and wallet recompute are separate writes; no visible repayment audit; cash transaction employeeId/loan employeeId relation is not revalidated in approval. | Atomically post repayment + loan + wallet + audit; enforce employee/loan relationship; add failure/replay tests. |
+| P1 | Loan audit | Pending loan creation has no visible audit; approved loan audit and wallet recompute occur after transaction. | Define and atomically audit pending/approved loan lifecycle; make wallet recompute durable/observable. |
+
+Evidence: [A8 attendance, payroll, loans and wallet review](./phase-a8-attendance-payroll-loans-wallet-security-review.md), Section 10. Existing tests cover basic repayment and approval behavior, not foreign IDs or failure injection.
