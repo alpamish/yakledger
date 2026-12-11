@@ -886,3 +886,8 @@ The [A8 disaster-recovery readiness assessment](./phase-a8-disaster-recovery-rea
 ## 96. BFF legacy-fallback authentication contract revalidation
 
 The [A8 legacy security findings disposition](./phase-a8-legacy-security-findings-disposition.md) now records a source-level BFF/middleware mismatch: BFF strips Cookie and forwards the legacy JWT as Authorization Bearer, while production getAuthenticatedUser reads only the legacy cookie (header parsing is test-only). Because real NextRequest has a cookie jar, legacy fallback calls appear unauthenticated. This is a P0 functional migration blocker for legacy routes through BFF. Preserve canonical Rust session, identity, company and project checks; do not weaken authentication to fix it. Not runtime-reproduced; no tests were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 97. BFF legacy-fallback authentication test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds end-to-end legacy fallback auth, bearer-only denial without Rust session, project-limited legacy route denial and explicit cookie/header contract tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
