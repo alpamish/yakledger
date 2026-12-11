@@ -3668,3 +3668,71 @@ The unresolved items are target architecture/security/accounting work, not missi
 <badge>Closed</badge> **A3 — Legacy models, APIs, services, frontend domain consumers and tests audit complete.**
 
 Closure means the audit inventory and dispositions are complete; it does not mean the legacy gaps are fixed or that the target implementation has passed acceptance tests. No application code, Prisma schema, SQLx migration or database data was changed by this checkpoint. Phase B remains blocked until A4–A7 and A8 are complete.
+
+
+## 100. A4 Rust API route parity and BFF migration audit
+
+### 100.1 Rust route surface
+
+The current Rust router in `backend/crates/api/src/routes/mod.rs` contains 137 route declarations across 135 unique paths. It already has meaningful target foundations:
+- Auth/session, admin users/permissions, company/settings, projects, project members, cost centers and budgets.
+- Chart of accounts, fiscal periods, journals, expenses, generic payments and wallets.
+- Contractors, basic contracts, contractor compliance documents/status, advances and the full claim lifecycle.
+- Supplier master, purchase orders, goods receipts and supplier invoices.
+- Inventory items, warehouses, stock moves, issues, adjustments and on-hand.
+- Fixed asset categories/register, depreciation runs, depreciation reversal and asset disposal.
+- Financial statements, project P&L, general ledger, KPIs and multiple subledger reconciliations.
+- Payroll attendance, employee advances/loans and payroll runs/payments.
+
+This is materially more than a thin API skeleton. In particular, Rust already has fixed-asset depreciation/disposal and supplier procurement capabilities that are not present as equivalent legacy Prisma models/routes.
+
+### 100.2 Legacy-to-Rust route and capability gaps
+
+| Legacy Next.js route family | Rust route/capability observed | A4 disposition |
+|---|---|---|
+| `/api/contractors/*` | `/contractors`, detail/update, compliance documents/status | Partial. Rust DTO is company-scoped and uses minor units, but contacts, bank accounts, document CRUD, lifecycle actions, payment authorizations, dashboards and several legacy fields/workflows are not represented in the current Rust router. |
+| `/api/contracts/*` | `/contracts` list/create/detail | Partial. No Rust contract update, rate-tier CRUD/approval, variation workflow or schedule endpoints are registered. Rust contract uses one contractor and a required project ID; multi-party/subcontract relations remain target design work. |
+| `/api/contractor-advances/*` | `/contractors/advances` list/create/detail | Partial. Legacy update/write-off semantics are not registered as Rust routes; recovery is integrated into claim posting. |
+| `/api/contractor-claims/*` | `/claims` and submit/verify/finance-review/post/retention-release/reverse | Partial. Rust lifecycle is explicit and permission stages are split; legacy draft update/deduction endpoints and settlement-attachment UI workflow require DTO/service mapping. |
+| `/api/contractor-payments/*` | Generic `/payments` create/list/detail/reverse with party and allocation records | Partial. Rust generic payment supports typed party and allocations at creation; legacy payment allocation add/remove, contractor-specific UI DTOs and workflow mapping are not a one-to-one route match. |
+| `/api/inventory/*` | `/inventory/items`, warehouses, moves, issues, adjustments, on-hand | Partial. Rust lacks registered category/UOM routes, stock-card/alerts/valuation endpoints, explicit transfer/return/consumption/reversal endpoints and legacy item compatibility/supply fields. |
+| `/api/machinery/*` | No machinery route module or `/machinery/*` route registered in the inspected Rust router | Not migrated. Machinery master, rate tiers, assignment history, logs, downtime, fuel variance and machinery reports remain legacy-only in the current route surface. |
+| `/api/machinery-supplies/*` | No Rust supply/settlement route family registered | Not migrated. The issue→settlement→claim attachment workflow needs a dedicated Rust domain/API and accounting bridge. |
+| `/api/fuel-transactions/*`, `/api/fuel-usage/*` | No corresponding Rust fuel transaction/usage routes registered | Not migrated. Fuel stock, container transfers, machine/contractor usage and fuel billing remain legacy-only. |
+| `/api/assets/*`, maintenance and asset logs | Rust `/assets`, categories, register, depreciation runs/reversal and disposal | Partial/newer target. Depreciation and disposal exist in Rust; asset update, maintenance, logs, assignment, fuel/container operations and uploads are not registered in the current route surface. |
+| `/api/suppliers` and procurement | Rust `/suppliers`, `/purchase-orders`, `/goods-receipts`, `/supplier-invoices` | New target capability. Route naming and BFF prefix need alignment; legacy Next.js has no equivalent supplier/procurement model family. |
+| Legacy contractor/operational reports | Rust financial statements, GL, project P&L and reconciliation endpoints | Partial. Operational utilization, downtime, fuel variance, contractor aging/retention/advance recovery and machinery profitability need parity mapping or new report DTOs. |
+
+### 100.3 DTO incompatibilities
+
+- Rust uses snake_case field names and explicit `*_minor` integer amounts, company/project/cost-center identifiers, UUIDs, version fields and journal references.
+- Legacy Next.js clients mostly use camelCase, string IDs and major-unit JavaScript numbers; inventory is a partial exception with explicit minor-unit fields.
+- Rust `Contract` requires `project_id` and uses `base_value_minor`/`value_minor`; legacy `ContractorContract` has `projectName` free text, one `contractorId`, and major-unit `value`.
+- Rust `FixedAsset` includes category, cost/salvage/useful-life, accumulated depreciation, project/cost center and acquisition/disposal journal links; legacy `Asset` has major-unit `purchasePrice`/`currentValue`, employee assignment and no depreciation schedule.
+- Rust `StockMove` carries source type/id, project/cost center, journal and value minor units; legacy `InventoryItem`/movement DTOs include category, UOM, nature, tracking, use-area, oil/filter specifications and settlement metadata that are not all represented in Rust inventory DTOs.
+- Rust `Payment` is generic across contractor/supplier/employee/client parties and allocation targets; legacy `ContractorPayment` is contractor-centric. The adapter must preserve party identity, allocation target and accounting meaning rather than simply rename fields.
+
+**Target decision:** do not expose Rust structs directly as legacy DTOs. Define explicit adapters/versioned API schemas, preserve legacy behavior where required, and convert money exactly once at the boundary.
+
+### 100.4 BFF routing findings
+
+- The catch-all BFF forwards the path unchanged to Rust for prefixes in `RUST_ROUTE_PREFIXES`; it does not translate legacy route names to Rust route names.
+- The main legacy domain clients (`contractor-api`, `contract-api`, `contractor-financials-api`, `contractor-compliance-api`, `inventory-api`, `asset-api`, `machinery-ops-api`) still call `/api/*` directly. They do not automatically pass through `/api/bff/*`.
+- `src/services/api.ts` uses `/api/bff/*` for selected canonical Rust flows (auth refresh, admin users, cost centers, projects, accounts, expenses and related operations). This is a partial strangler migration, not a completed API migration.
+- `RUST_ROUTE_PREFIXES` includes nine prefixes with no matching top-level route in the current Rust router: `/me`, `/procurement`, `/employees`, `/loans`, `/reimbursement`, `/machinery`, `/settings`, `/backup` and `/sync`. Some concepts exist under different prefixes (for example `/auth/me`, `/payroll/employees`, `/payroll/loans`, `/company/settings`), but the BFF does not rewrite these paths.
+- Conversely, the Rust procurement paths `/suppliers`, `/purchase-orders`, `/goods-receipts` and `/supplier-invoices` do not have matching BFF prefixes; the current `/procurement` prefix does not match those route paths.
+- The current `bff-routing.test.ts` tests prefix-boundary behavior and selected positive routes, but it does not assert that every Rust prefix maps to a registered Rust route or that every Rust route is reachable through the BFF.
+
+**Required A4 action:** generate a route contract from the Rust router/OpenAPI source and make BFF route-prefix tests assert both directions: every BFF prefix must resolve to a registered Rust route (or be explicitly marked planned), and every migrated Rust route must be reachable through the BFF. Add explicit path adapters where legacy and Rust names differ; do not silently route a missing resource to Rust.
+
+### 100.5 OpenAPI completeness
+
+The Rust router currently registers 135 unique paths, while the hand-authored `backend/crates/api/src/openapi.rs` document contains only 12 path entries. Most contractor, contract, payment, procurement, inventory, asset, payroll, project and reconciliation operations are not documented in the published OpenAPI document.
+
+**Required A4 action:** make OpenAPI the authoritative contract for every registered route, including request/response schemas, cookie auth, permission requirements, pagination, error envelope and minor-unit money semantics. Add a CI parity check so registered routes cannot silently exist outside the API contract.
+
+### 100.6 A4 status
+
+A4 has started. This pass establishes the Rust-versus-legacy capability gap and identifies BFF prefix drift and incomplete OpenAPI coverage. Next, map the actual Rust request/response DTOs and permissions for each migrated family, then create the canonical compatibility adapters and route migration sequence.
+
+No application code or API route was changed in this audit pass.
