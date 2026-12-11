@@ -76,7 +76,8 @@ pub struct CreateWallet {
 
 #[derive(Debug, Deserialize)]
 pub struct FundWallet {
-    pub wallet_id: Uuid,
+    /// Optional for compatibility; the route path is authoritative.
+    pub wallet_id: Option<Uuid>,
     pub date: Option<NaiveDate>,
     pub cash_account_code: Option<String>,
     pub amount_minor: i64,
@@ -87,7 +88,8 @@ pub struct FundWallet {
 
 #[derive(Debug, Deserialize)]
 pub struct ReimburseWallet {
-    pub wallet_id: Uuid,
+    /// Optional for compatibility; the route path is authoritative.
+    pub wallet_id: Option<Uuid>,
     pub date: Option<NaiveDate>,
     pub cash_account_code: Option<String>,
     pub amount_minor: i64,
@@ -392,13 +394,25 @@ pub async fn list_wallet_transactions(
     Ok(Json(rows))
 }
 
+fn resolve_wallet_path_id(path_wallet_id: Uuid, body_wallet_id: Option<Uuid>) -> AppResult<Uuid> {
+    if body_wallet_id.is_some_and(|body_id| body_id != path_wallet_id) {
+        return Err(AppError::Validation(
+            "wallet_id in request body must match the wallet ID in the route".into(),
+        ));
+    }
+    Ok(path_wallet_id)
+}
+
 pub async fn fund_wallet(
     State(state): State<AppState>,
     user: CurrentUser,
+    Path(path_wallet_id): Path<Uuid>,
     Json(payload): Json<FundWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
     require(&user.0, "wallets:fund")?;
     require_company_wide_project_scope(&user.0)?;
+
+    let wallet_id = resolve_wallet_path_id(path_wallet_id, payload.wallet_id)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
@@ -415,10 +429,10 @@ pub async fn fund_wallet(
          WHERE w.company_id = $1 AND w.id = $2 FOR UPDATE"
     ))
     .bind(user.0.company_id)
-    .bind(payload.wallet_id)
+    .bind(wallet_id)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| AppError::NotFound(format!("wallet {}", payload.wallet_id)))?;
+    .ok_or_else(|| AppError::NotFound(format!("wallet {}", wallet_id)))?;
 
     if wallet.wallet_type != "CUSTODIAL" {
         return Err(AppError::Validation(
@@ -440,7 +454,7 @@ pub async fn fund_wallet(
         .await?
         .is_some()
         {
-            let wallet = fetch_wallet(&mut tx, user.0.company_id, payload.wallet_id).await?;
+            let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(wallet)));
         }
@@ -509,7 +523,7 @@ pub async fn fund_wallet(
     .execute(&mut *tx)
     .await?;
 
-    let wallet = fetch_wallet(&mut tx, user.0.company_id, payload.wallet_id).await?;
+    let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(wallet)))
 }
@@ -517,10 +531,13 @@ pub async fn fund_wallet(
 pub async fn reimburse_wallet(
     State(state): State<AppState>,
     user: CurrentUser,
+    Path(path_wallet_id): Path<Uuid>,
     Json(payload): Json<ReimburseWallet>,
 ) -> AppResult<(StatusCode, Json<Wallet>)> {
     require(&user.0, "wallets:reimburse")?;
     require_company_wide_project_scope(&user.0)?;
+
+    let wallet_id = resolve_wallet_path_id(path_wallet_id, payload.wallet_id)?;
 
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
@@ -537,10 +554,10 @@ pub async fn reimburse_wallet(
          WHERE w.company_id = $1 AND w.id = $2 FOR UPDATE"
     ))
     .bind(user.0.company_id)
-    .bind(payload.wallet_id)
+    .bind(wallet_id)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| AppError::NotFound(format!("wallet {}", payload.wallet_id)))?;
+    .ok_or_else(|| AppError::NotFound(format!("wallet {}", wallet_id)))?;
 
     if wallet.wallet_type != "PERSONAL" {
         return Err(AppError::Validation(
@@ -571,7 +588,7 @@ pub async fn reimburse_wallet(
         .await?
         .is_some()
         {
-            let wallet = fetch_wallet(&mut tx, user.0.company_id, payload.wallet_id).await?;
+            let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(wallet)));
         }
@@ -641,7 +658,7 @@ pub async fn reimburse_wallet(
     .execute(&mut *tx)
     .await?;
 
-    let wallet = fetch_wallet(&mut tx, user.0.company_id, payload.wallet_id).await?;
+    let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(wallet)))
 }
@@ -1146,4 +1163,33 @@ pub async fn transfer_wallet(
     let updated_to = fetch_wallet(&mut tx, user.0.company_id, payload.to_wallet_id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(vec![updated_from, updated_to])))
+}
+
+#[cfg(test)]
+mod wallet_path_contract_tests {
+    use super::{resolve_wallet_path_id, FundWallet, ReimburseWallet};
+    use uuid::Uuid;
+
+    #[test]
+    fn funding_and_reimbursement_payloads_do_not_require_redundant_wallet_id() {
+        let fund: FundWallet = serde_json::from_str(r#"{"amount_minor":1000}"#).unwrap();
+        let reimburse: ReimburseWallet =
+            serde_json::from_str(r#"{"amount_minor":1000}"#).unwrap();
+        assert_eq!(fund.wallet_id, None);
+        assert_eq!(reimburse.wallet_id, None);
+    }
+
+    #[test]
+    fn wallet_route_id_is_authoritative_and_matching_body_id_is_accepted() {
+        let route_id = Uuid::from_u128(1);
+        assert_eq!(resolve_wallet_path_id(route_id, None).unwrap(), route_id);
+        assert_eq!(resolve_wallet_path_id(route_id, Some(route_id)).unwrap(), route_id);
+    }
+
+    #[test]
+    fn mismatched_body_wallet_id_is_rejected() {
+        let route_id = Uuid::from_u128(1);
+        let body_id = Uuid::from_u128(2);
+        assert!(resolve_wallet_path_id(route_id, Some(body_id)).is_err());
+    }
 }
