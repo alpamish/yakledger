@@ -881,3 +881,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 95. Backup route and engine current-source revalidation
 
 The [A8 disaster-recovery readiness assessment](./phase-a8-disaster-recovery-readiness-assessment.md) now records the backup route/engine SHAs. Positive controls: ADMIN-only operations, password re-authentication for restore, SQLite online snapshot, private files, gzip/SHA-256 manifest, integrity/FK verification, atomic publish, symlink-safe restore path, manifest/checksum validation and guard backup. PostgreSQL is explicitly unsupported by the Next engine and uses native Rust scripts. Offsite encryption/key recovery, RPO/RTO and representative production-sized recovery remain open. No backup/restore was executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 96. BFF legacy-fallback authentication contract revalidation
+
+The [A8 legacy security findings disposition](./phase-a8-legacy-security-findings-disposition.md) now records a source-level BFF/middleware mismatch: BFF strips Cookie and forwards the legacy JWT as Authorization Bearer, while production getAuthenticatedUser reads only the legacy cookie (header parsing is test-only). Because real NextRequest has a cookie jar, legacy fallback calls appear unauthenticated. This is a P0 functional migration blocker for legacy routes through BFF. Preserve canonical Rust session, identity, company and project checks; do not weaken authentication to fix it. Not runtime-reproduced; no tests were run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
