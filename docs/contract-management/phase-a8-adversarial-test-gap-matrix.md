@@ -123,3 +123,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-CLAIM-03 | Concurrent settlement apply/unapply, claim post/reverse and advance recovery. | Preserve postedAt exactly-once, FIFO recovery, ledger sign conventions and settlement/claim state invariants. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 10. Employee nested payroll and assignment tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-EMP-03 | Limited user reads `/employees/{foreignEmployeeId}/payroll`. | 404/403; no payroll lines or wallet data disclosed. |
+| SEC-EMP-04 | POST payroll action with URL employee A and payrollId belonging to employee B. | Reject; B's payroll status, allocations and accounting remain unchanged. |
+| SEC-EMP-05 | Call approvePayroll/revertPayroll service directly with payroll outside actor scope. | Service denies; no approval, reversal, allocation or ledger mutation. |
+| SEC-EMP-06 | Create employee project assignment for foreign employee or project from another company. | Reject before assignment/audit write. |
+| SEC-EMP-07 | Call employee financial summary/statement service with foreign employee ID directly. | Service requires scope context and denies; no financial rows or balances returned. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
