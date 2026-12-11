@@ -620,3 +620,14 @@ Evidence: [A8 frontend consumer and transport reconciliation §§22–23](./phas
 | P1 | Evidence completeness | Only selected report/PDF consumers and file-upload components were inspected in this continuation; the entire renderer/import graph is not yet exhaustive. | Finish the remaining component/import and dynamic fetch/upload/download graph before A8 closure. |
 
 Evidence: [A8 frontend consumer and transport reconciliation §25](./phase-a8-frontend-consumer-transport-reconciliation.md). Source inspection only; no tests were executed and no runtime behavior was dynamically reproduced.
+
+
+## 42. PDF renderer directory and caller authorization boundary
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | PDF authorization boundary | Static scan of all 44 src/components/pdf/ files found no direct API/auth/session lookup in document renderers; they format caller-supplied props and do not enforce row scope. | Keep authorization in server-side data loaders/endpoints; map every active caller to its scoped source query and assert no export-only disclosure. |
+| P1 | Renderer reachability | Complete active caller/import reachability for all 44 files is not yet reconciled; zero direct transport in a renderer does not establish dead code or safe removal. | Finish import/use graph, classify active/legacy/unreferenced renderer, and preserve behavior until approved disposition. |
+| P0 | Export parity | Renderer source scan cannot prove parity of rows, fields, totals or filters against screen/CSV/XLSX. | Build caller-to-dataset matrix and acceptance assertions for row/field parity, salary confidentiality and project scope. |
+
+Evidence: A8 frontend consumer/transport reconciliation §26. Static scan only; no tests or runtime checks were executed.
