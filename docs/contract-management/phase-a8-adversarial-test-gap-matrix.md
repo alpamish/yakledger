@@ -372,3 +372,18 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-CF-02 | Run two claim approval/post requests concurrently for same claim. | Exactly one liability posting, recovery set and postedAt transition. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 20. Contractor profile and nested-resource tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-CP-01 | Upload contractor ID image with a foreign contractorId. | 404/403 before filesystem write; no public foreign path created. |
+| SEC-CP-02 | Update/delete contact, bank account or document using child ID from a different contractor than URL parent. | 404/403; foreign child unchanged. |
+| SEC-CP-03 | Set contractor document fileUrl to an arbitrary external URL or another contractor's upload path. | Reject; only validated owned document references accepted. |
+| SEC-CP-04 | contractors:view role requests contractor detail with restricted PII policy. | Return only fields authorized for that role. |
+| TX-CP-01 | Inject audit failure during contractor profile update, contact/document/bank CRUD or bank verification. | Mutation and audit roll back together or durable outbox captures audit obligation. |
+| TX-CP-02 | Race nested child reassignment/deletion with update under another parent URL. | Parent-child invariant enforced at write transaction; no cross-parent mutation. |
+| SEC-CP-05 | Invoke contractor ledger/outstanding/compliance service from internal caller without route precheck. | Service boundary enforces scope or is inaccessible to untrusted callers. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
