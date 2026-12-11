@@ -93,3 +93,18 @@ This matrix is for Phase B planning only. It does not authorize writing or execu
 | TX-SUP-02 | Race two supply reversals and concurrent settlement apply/unapply. | Exactly one valid state transition; stock and settlement/claim totals remain consistent. |
 
 These are planning requirements only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 8. Machinery nested-service test additions
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-MACH-01 | Transfer scoped machine to contractor/contract from another company/project. | Reject before assignment history or machinery pointer changes. |
+| SEC-MACH-02 | Update assignment with contractId belonging to another contractor/project. | Reject; assignment and assignedContractorId history remain unchanged. |
+| SEC-MACH-03 | Create/update daily log with foreign or unrelated contractId. | Reject; log and meter review flags unchanged. |
+| SEC-MACH-04 | Call assignment, daily-log and downtime service methods directly with foreign IDs and no route precheck. | Service enforces actor/scope and parent-child relationship itself. |
+| SEC-MACH-05 | Submit child ID belonging to a different machine under a valid URL machine. | 404/403; no child mutation. |
+| TX-MACH-01 | Force downtime audit failure on create/update/delete. | Either no mutation commits or audit is not required by a documented policy; no silent partial audit state. |
+| TX-MACH-02 | Race assignment transfer with assignment close/update and daily-log/downtime mutation. | Parent pointer/history and child rows remain consistent; stale authorization cannot mutate foreign records. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
