@@ -115,7 +115,7 @@ WITH source_rows AS MATERIALIZED (
         c.id AS source_id,
         c.company_id,
         gen_random_uuid() AS partner_id,
-        COALESCE(NULLIF(btrim(c.name), ''), c.code) AS display_name,
+        COALESCE(NULLIF(btrim(c.name), ''), NULLIF(btrim(c.code), ''), 'Legacy contractor ' || c.id::TEXT) AS display_name,
         c.legal_name,
         c.tax_id,
         c.national_id
@@ -148,7 +148,7 @@ WITH source_rows AS MATERIALIZED (
         s.id AS source_id,
         s.company_id,
         gen_random_uuid() AS partner_id,
-        COALESCE(NULLIF(btrim(s.name), ''), s.code) AS display_name,
+        COALESCE(NULLIF(btrim(s.name), ''), NULLIF(btrim(s.code), ''), 'Legacy supplier ' || s.id::TEXT) AS display_name,
         NULL::TEXT AS legal_name,
         s.tax_id
     FROM procurement.supplier s
