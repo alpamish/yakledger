@@ -4736,3 +4736,56 @@ The Rust wallet route contract was corrected on this branch in commit `fc089ac97
 - Browser run: https://github.com/alpamish/yakledger/actions/runs/48720552128
 
 This closes the narrow wallet funding/reimbursement path/body mismatch. It does **not** close wallet migration as a whole: create/update, transaction-list mapping, funding account semantics, access grants, adjustment/transfer behavior and complete UI DTO parity remain to be reconciled and covered by BFF contract tests.
+
+
+## 115. Wallet UI contract review — migration remains blocked
+
+A direct comparison of `src/services/wallet-api.ts`, the wallet page, the legacy Next.js wallet routes and Rust `routes/wallets.rs` shows that the funding/reimbursement path fix is only a narrow correction. The wallet resource models still differ materially.
+
+### 115.1 Legacy UI contract
+
+The existing company-wallet UI expects:
+- wallet types such as cash/bank;
+- `isActive`, major-unit `balance`, employee and user assignment collections;
+- create/update operations that maintain employee/user access grants;
+- a global transaction list with filters, search and pagination;
+- funding, adjustment and inter-wallet transfer.
+
+The legacy route layer enforces wallet-level user access before get/update/fund/adjust/transfer and filters the global transaction list to the caller's allowed wallet IDs.
+
+### 115.2 Current Rust contract
+
+Rust wallet types are `CUSTODIAL` and `PERSONAL`, with holder type/ID/name and a separate GL account. Rust currently provides:
+- company-wide list/create/get/update/deactivate;
+- path-scoped fund, reimburse, adjust and transaction list;
+- transfer between two wallets;
+- no employee/user access-grant API or per-wallet access table in this route family;
+- no global filtered/paginated transaction-list endpoint.
+
+The Rust route registration confirms the transaction path is `GET /wallets/{id}/transactions`, not `GET /wallets/transactions`.
+
+### 115.3 Client mismatches
+
+- `walletApi.listForEmployee` sends camelCase `employeeId`; Rust `WalletQuery` accepts snake_case `holder_id` and holder type, not the legacy employee selector.
+- `walletApi.create` forwards `name/type/initialBalance/employeeIds/userIds`; Rust requires `wallet_type/holder_type/holder_name` and does not implement initial balance or access grants in that DTO.
+- `walletApi.update` forwards `isActive`; Rust expects `status` and has no membership replacement.
+- `walletApi.transactions` calls a non-existent global Rust route and expects a paginated result; Rust exposes only per-wallet unpaginated rows.
+- `walletApi.fund` and `walletApi.adjust` translate major units to minor units correctly, but do not pass idempotency keys. Funding may require a cash account code depending on the configured route policy.
+- `walletApi.transfer` maps source/target and amount fields, but does not pass idempotency; Rust returns wallet objects while the legacy UI expects a success/message response.
+- Rust has a reimbursement endpoint, but the current `walletApi` does not expose it.
+- Legacy `DELETE` is a soft deactivation; Rust also deactivates, but its permissions and access policy need to be reconciled with legacy `wallets:manage`.
+
+### 115.4 Required policy decision before implementation
+
+Do not map legacy CASH/BANK to CUSTODIAL/PERSONAL: these describe different dimensions (payment instrument versus custody/liability model). The target model should represent them independently, e.g. wallet purpose/custody type plus funding account/instrument, and retain holder identity and explicit user/employee access grants.
+
+Before wallet cutover:
+1. Define wallet ownership/custody, instrument, holder, company funding and reimbursement semantics.
+2. Decide whether wallet visibility is company-wide or grant-scoped; preserve legacy grant restrictions unless the product owner explicitly changes them.
+3. Add scoped Rust access-grant tables/routes and test grant add/remove/revocation.
+4. Add global transaction listing only with the same allowed-wallet filtering, or migrate the UI to per-wallet transaction tabs with equivalent filters/pagination.
+5. Define opening-balance posting and account mapping; never silently create a wallet with zero balance when the legacy user supplied an opening amount.
+6. Add idempotency for funding, reimbursement, adjustment and both transfer legs.
+7. Add BFF DTO adapters and UI tests for all of the above.
+
+**Wallet migration remains blocked**; only the funding/reimbursement URL/body mismatch is closed. No broad wallet UI cutover was made.
