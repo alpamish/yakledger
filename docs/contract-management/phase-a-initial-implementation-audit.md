@@ -4319,3 +4319,37 @@ The wallet UI can therefore retry a request after a timeout without a stable cli
 - Run: https://github.com/alpamish/yakledger/actions/runs/48720552161
 
 This verifies the `FundWallet`/`ReimburseWallet` route-ID correction compiles and the Rust workspace suite passes against isolated PostgreSQL. Browser acceptance for this backend change and the latest frontend route-prefix parity test are still running.
+
+
+## 119. A4 exit review and checkpoint closure
+
+### A4 audit exit evidence
+
+The frontend/API mapping audit now includes:
+- Recursive Rust router inventory (135 unique paths) compared with the legacy Next.js API families.
+- Actual BFF route-prefix and direct-client base URL inspection; nine stale/mismatched prefixes were removed and four real procurement route roots were added.
+- Method-level inventory of the eight principal contractor/contract/machinery/inventory/asset service clients.
+- Exact DTO and path mismatches for wallet, contractor/contract, claims, advances, payments, inventory and fixed assets.
+- Request/response envelope, field naming, pagination and money-unit differences.
+- Rust permission/scope helper inventory and the list-query SQL scope confirmation.
+- Legacy versus Rust state transitions, idempotency, posting/reversal and workflow gaps.
+- Existing BFF client tests, missing Rust route-level tests and browser acceptance evidence.
+- A4 migration sequence and acceptance gates.
+
+### A4 unresolved implementation blockers
+
+The audit is complete, but the following are not declared fixed:
+1. OpenAPI describes 12 paths while Rust registers 135 unique paths.
+2. Wallet create/update/list/transactions DTO and model semantics remain incompatible; only the route-ID issue for funding/reimbursement has been corrected.
+3. Contractor/contract/claim/advance/payment clients remain legacy direct-`/api` and have significant DTO/workflow gaps.
+4. Machinery, fuel and contractor-supply route families are not registered in Rust.
+5. Inventory and asset Rust routes are partial and do not yet preserve all legacy construction workflows.
+6. Most Rust business route families still lack HTTP integration suites.
+
+These are now explicit Phase B implementation gates, not undocumented assumptions. No broad frontend client migration is approved by this checkpoint.
+
+<badge color="success">Closed</badge> **A4 — Frontend/API mapping audit complete.**
+
+A4 closure means the route/client/DTO/permission/state/test gaps have been identified and assigned. It does not mean API parity has been implemented. The BFF route-prefix correction and wallet route-ID correction are the only application-code changes made in this A4 pass; all other API compatibility work remains for the implementation phases.
+
+**Phase B remains blocked until A5–A7 and A8 review are complete.**
