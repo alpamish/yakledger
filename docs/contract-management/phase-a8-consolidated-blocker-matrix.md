@@ -816,3 +816,8 @@ Source path/blob fingerprints for the latest payroll, asset, machinery, fuel, em
 | P1 | Machinery list permission composition | Main table/list/type routes have distinct policies: machinery:view or content:machinery; types only machinery:view. | Test both allowed and denied combinations at route boundaries. |
 
 Evidence: A8 frontend consumer/transport reconciliation §42. Source inspection only; no tests were executed.
+
+
+## 60. Machinery operational source evidence traceability
+
+The exact machinery operational caller/route fingerprints are indexed in A8 frontend evidence §43. The machinery-ops service blob SHA was not captured and remains an evidence item to complete; all other listed hashes are exact inspected blobs.
