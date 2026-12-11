@@ -206,3 +206,14 @@ Evidence: [A8 employee payroll and assignment nested-route review](./phase-a8-em
 | P0 | Project-cost machinery summary | Approved timesheet query uses timesheet scope but is not restricted to the already scoped machinery IDs, so broader timesheet scope can contribute foreign machinery cost totals and contractor names. | Add scoped machinery ID predicate to timesheet query and verify all related report dimensions share compatible scope. |
 
 Evidence: [A8 reporting/dashboard scope reconciliation](./phase-a8-reporting-dashboard-scope-reconciliation.md), Section 9. Existing tests cover arithmetic/reconciliation, not cross-tenant isolation. Tests were inspected, not executed.
+
+
+## 20. Contractor detail, ledger and lifecycle service findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Contractor detail update | Scoped precheck, then update and audit as separate writes. | Revalidate in transaction and atomically commit update/audit. |
+| P1 | Compliance/ledger/outstanding services | User-facing routes scope-check contractor, but services accept contractorId only and do not carry actor scope. | Distinguish trusted internal service entry points from scoped user-facing methods; revalidate scope at service boundary. |
+| P1 | Contractor lifecycle | Prior status check occurs before transaction; concurrent lifecycle requests can pass stale checks and overwrite. | Conditional transition/in-transaction status compare and audit atomicity; add concurrency test. |
+
+Evidence: [A8 contractor detail and ledger service review](./phase-a8-contractor-detail-ledger-service-review.md). Existing tests cover financial lifecycle and some concurrency, but not these specific boundary/race cases.
