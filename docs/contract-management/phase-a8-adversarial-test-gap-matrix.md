@@ -343,3 +343,14 @@ Planning only; no tests were implemented or executed.
 | AUTH-BFF-04 | Missing legacy cookie but valid Authorization Bearer and live Rust session. | Behavior follows one explicit trusted contract; no accidental cookie/header mismatch. |
 
 Planning only; no tests were implemented or executed.
+
+
+## 27. Expense update reference and wallet authorization tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-EXP-03 | Update scoped expense with foreign paidById/paidToId/paidToContractorId/paidByContractorId. | Reject before changing expense or wallet/employee balances. |
+| SEC-EXP-04 | Update approved expense to unauthorized/inactive company wallet. | Reject; old wallet deduction remains correct and no new wallet is touched. |
+| TX-EXP-01 | Inject failure during wallet reversal/deduction/audit on expense PUT. | Expense row, both wallet ledgers and audit roll back together. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
