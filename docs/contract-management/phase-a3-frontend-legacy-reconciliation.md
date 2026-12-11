@@ -189,3 +189,17 @@ The targeted nested-component inspection recorded in the A8 frontend artifact §
 The matrix dispositions describe target business behavior and migration strategy, not permission to execute a cutover. Preserve does not mean retain a known public-file or authorization defect. Replace does not mean rewrite a URL without DTO, permission, parent-scope, financial-side-effect and browser parity. Defer remains outside the MVP/cutover until separately approved. Unsupported behavior must fail closed at the server boundary, not merely be hidden in the UI.
 
 No code or test files changed and no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 10. A8 mutation-boundary evidence overlay (2026-12-11)
+
+The A3 preserve/replace/defer/unsupported matrix remains the business-behavior baseline. The latest A8 route/service and test-source review adds the following implementation disposition without authorizing implementation or cutover:
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Record-level sharing | Preserve explicit owner/admin-controlled record grants, view/edit semantics and audit history. | Replace broad-permission-only list/revoke with parent-record scoped authorization, target-user relationship checks and atomic audit. | Delegated grant administration and automated access policy. | Cross-scope grant enumeration, unauthorized revoke, self-escalation or trusting UI filtering. | Active UI consumer exists; route-level scope gaps are visible in source; dedicated API tests were not found. |
+| Payroll payment | Preserve partial payments, payment methods, chronological allocation, cash/payment/expense/accounting trails and immutable evidence. | Replace precomputed unguarded payment queue with transactional conditional claims, replay protection and wallet/evidence ownership validation. | Automated bank reconciliation and scheduled payroll settlement. | Duplicate salary payment, overpayment through concurrent requests, arbitrary evidence URL or cross-scope payroll mutation. | Happy-path and over-balance tests exist; concurrency/replay and exact-once side-effect proof remain missing. |
+| Bulk fuel issue | Preserve container stock, fuel type, cost basis, machinery/contractor attribution and batch atomicity. | Replace unscoped parent IDs and post-commit audit with transactional parent validation and atomic/durable audit. | Fuel forecasting and automated variance analytics. | Negative stock, cross-project machinery/contractor attribution or committed unaudited batches. | Existing fuel tests cover single usage/stock rules; bulk cross-scope/replay/concurrency/fault tests not evidenced. |
+| Machinery supply reversal | Preserve stock restoration, settlement and claim deduction integrity, reversal history and reason. | Replace two-transaction reversal gap with a recoverable atomic/saga design and idempotent finalization. | Automated maintenance reorder and advanced settlement workflow. | Duplicate stock restoration, orphaned ledger reversal or claim deduction corruption. | Issue has idempotency protection; reversal spans separate stock and finalization transactions; failure-injection coverage remains open. |
+
+These are acceptance constraints for a later approved remediation phase. No implementation or tests were performed during this source-evidence continuation. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
