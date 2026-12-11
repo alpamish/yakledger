@@ -356,3 +356,12 @@ See A8 frontend evidence §37. Source/test-file inspection only; no tests were e
 | Contractor profile PDFs | Preserve contractor financial and operational renderers. | Use all-page scoped loaders and reliable load-completion state. | Dedicated server-rendered exports. | Reuse capped profile arrays as a complete report. | Same 100-row timesheet/fuel caps and false-loaded state described in §37. |
 
 See A8 frontend evidence §38. Source/test-file inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 25. Bulk employee financial-summary disposition overlay (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Selected employee financial summary | Preserve selected-ID filtering, employee row scope and scoped expense/cash/attendance aggregation. | Enforce salary permission or return sanitized salary-free projections for unauthorized callers; add direct route tests. | Portfolio-wide salary analytics only with explicit policy. | Treat employees:view or reports:generatePdf as permission to disclose salary and salary-derived totals. | POST /api/employees/financial-summary requires employees:view and scopes all listed aggregate sources, but selects salary and returns salary-derived values without visible employees:salary:view enforcement. |
+
+See A8 frontend evidence §39. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
