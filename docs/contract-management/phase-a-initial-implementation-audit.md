@@ -3117,3 +3117,135 @@ Legacy asset catalogue supports asset categories, purchase/current value, quanti
 This pass documents the inventory master, stock posting, adjustment, valuation and asset lifecycle families. It confirms reusable stock-domain logic but also identifies that the legacy route layer is not a reliable multi-tenant authorization boundary by itself.
 
 **A3 remains open.** Remaining work is to inspect category/unit/warehouse/item child routes, inventory reversals and detail actions, asset maintenance/depreciation/report endpoints, machinery financial summaries and the frontend consumers/tests. A3 must then reconcile all route families into a single preserved/replaced/deferred/unsupported matrix and identify which legacy features are intentionally not part of the initial simple product.
+
+
+## 86. A3 inventory child routes, stock actions, asset maintenance and machinery reporting
+
+### 86.1 Inventory master-data child routes
+
+Reviewed:
+- `src/app/api/inventory/items/route.ts` and `items/[id]/route.ts`;
+- category, unit and warehouse list/create/update routes;
+- `src/services/inventory.service.ts`.
+
+Findings:
+- Item/category/unit/warehouse GET handlers query global Prisma tables after checking only the broad `inventory:view` permission. The item detail route also uses `findUnique(id)`. The mutation services accept a user ID for audit but no tenant/project/warehouse actor scope.
+- Category creation verifies that a parent exists; category update prevents self-parenting and walks the parent chain to prevent cycles. Those checks are existence/tree checks, not same-company or project-scope checks.
+- Unit codes are immutable after creation. Warehouse type is immutable; warehouse `projectName` remains free text rather than a relational project reference.
+- Item create verifies an active category and active unit. Item update verifies changed category/unit existence and intends to block base-unit changes after stock transactions exist. However, its transaction-count check catches every query error and converts it to zero, which can fail open and permit a base-unit change when the check itself fails.
+- The API has no delete route for these master records; the service design deactivates referenced master data rather than hard-deleting it.
+
+**Disposition:** preserve catalogue hierarchy, immutable codes, UOM precision, category defaults, item tracking/accounting treatment and deactivation semantics. In the target, scope master-data reads and writes by company policy; make project/warehouse ownership explicit; validate parent category, UOM, item and warehouse references as same-tenant relationships. Remove fail-open behavior from the base-UOM transaction guard: a failed check must fail closed.
+
+### 86.2 Stock posting, read paths and idempotency
+
+Reviewed:
+- `src/services/stock-transaction.service.ts`;
+- `inventory/transactions`, `inventory/stock`, `inventory/alerts` and `inventory/valuation` routes;
+- inventory API client and billing tests.
+
+Reusable behavior worth preserving:
+- One append-oriented movement engine handles receipt, issue, return, consumption and transfer.
+- Posted movement and balance update are performed in one database transaction.
+- Outbound stock uses a conditional decrement to prevent negative quantity.
+- Inbound costed movements update moving weighted-average cost in integer minor units.
+- Transfers create linked outbound/inbound rows atomically.
+- Reversal requires a reason, creates a compensating movement and uses a unique original/reversal link.
+- Stock balance can be recomputed from the movement ledger.
+
+Gaps and risks:
+- The movement engine resolves item and warehouse by global ID only. It does not receive actor/company/project scope or validate the item, warehouse, machinery and project as one authorized relationship tuple.
+- Transaction list, adjustment list, stock balances, stock card, balance recomputation, stock alerts and valuation are global reads/operations after broad permission checks. The stock service methods themselves accept IDs/filters and optional user ID, not a scoped actor.
+- The normal receipt/issue/return/consumption idempotency key is optional. Replay detection is a preflight query outside the posting transaction; a concurrent same-key request can pass the preflight together, and the unique-key conflict is not normalized to the original result in those methods. Require a key for retryable posting and make concurrent replay deterministic.
+- Transfer posting is atomic and has a concurrent-unique-key recovery path, but it still lacks same-company/project/source-destination relationship validation and destination capacity/type policy.
+- Reversal does not copy the original `projectId`. In addition, reversing an inbound costed receipt creates an outbound reversal without carrying the original cost basis; outbound movements leave the moving average unchanged, so the remaining average cost can stay distorted after the receipt is reversed. Reversal must preserve dimensions and restore/recompute valuation correctly.
+- Balance recomputation reads the ledger before opening its write transaction and then rewrites/deletes/creates balances without a posting lock or snapshot/version check. Concurrent posting can make the recomputed balance stale. Its API is available to anyone with `inventory:approve` and currently has no company/project scope.
+- The stock card and ledger include REVERSED originals and their compensating rows, which is correct for physical history; retain that behavior in the target audit trail.
+
+**Disposition:** preserve the append-only ledger, movement types, negative-stock guard, moving-average costing, transfer pair and compensating reversal concepts. Redesign all read/write services to require a scoped actor and authorized warehouse/project tuple. Require idempotency, serialize or version reconciliation against posting, and add concurrent replay/reconcile tests plus valuation tests for reversing receipts and issues.
+
+### 86.3 Adjustments and approvals
+
+- `POST /api/inventory/adjustments` creates a DRAFT adjustment under `inventory:adjust`; `GET` lists all adjustment rows (or pending drafts) without record/company/project scope.
+- `POST /api/inventory/transactions/[id]/actions` gates both reversal and adjustment approval with `inventory:approve`, then passes only transaction ID and user ID to the service.
+- Approval loads the draft by unscoped ID, verifies only type/status, applies a new posted movement, then deletes the original draft. The posted event is retained, but the original draft is not retained as an immutable workflow record with a direct decision link.
+- The handler/service does not enforce separation of duties (requester versus approver), actor scope, warehouse scope or same-tenant item/warehouse references. Concurrent approval needs explicit serialization and tests.
+
+**Disposition:** preserve request-versus-approval and immutable posted stock effects. Target should retain the draft and approval decision as linked workflow history, enforce requester/approver separation where policy requires it, and make queue/count/detail/approve paths share the same scope. Corrections to posted adjustments remain compensating movements, never edits.
+
+### 86.4 Valuation and stock alerts
+
+- Valuation is server-aggregated in minor units and correctly distinguishes stock at cost from recoverable, recovered, free/company-borne and billed supply values. Fuel is deliberately kept in its own report family.
+- The valuation service performs global balance and settlement aggregates without actor/company/project scope; its route supplies filters but no access context.
+- The `from`/`to` filter currently selects items that have at least one transaction in the period, while the quantity and value come from the current `InventoryBalance`. This is not a historical as-of valuation. A period-end valuation must replay ledger events through the cutoff or use dated balance snapshots.
+- Recoverability totals aggregate supply settlements and machinery supplies globally, independent of the selected warehouse/category/use-area filters. The API therefore combines differently scoped populations in one result.
+- Stock alerts similarly delegate to a global service without an actor/scope argument.
+
+**Disposition:** preserve cost valuation and settlement-driven recoverability, but make every component share the same company/project/warehouse scope. Define period-end valuation semantics and reconcile stock movement value, balance valuation, inventory GL and contractor supply subledger at the same cutoff.
+
+### 86.5 Asset and maintenance lifecycle; depreciation gap
+
+Reviewed:
+- `src/app/api/assets/route.ts`, `assets/[id]/route.ts`, `assets/dashboard/route.ts`;
+- `maintenance/route.ts`, `maintenance/[id]/route.ts`;
+- asset API client and Prisma asset models.
+
+Findings:
+- Asset list/detail are scoped through asset access scope. Create accepts `assignedToId` without resolving the employee in the same company/scope. Update first checks the asset scope, but also accepts an unchecked `assignedToId`; the update and audit write are separate.
+- Asset creation and optional purchase-expense creation are in one transaction, which is a useful atomic behavior to preserve.
+- Asset DELETE physically deletes the asset and writes its audit record separately. This conflicts with a durable fixed-asset register and disposal accounting.
+- Maintenance list/detail are scoped. Creation verifies the parent asset is in scope, but then creates the maintenance record, changes asset status and writes audit in separate operations; partial completion is possible. Update/delete scope the maintenance record but write the audit separately, and DELETE physically removes maintenance history.
+- Maintenance update does not recalculate the parent asset's status when a repair/service type changes. Maintenance costs are stored as a standalone record; accounting capitalization/expense treatment and journal linkage are not evident in these routes.
+- The reviewed Prisma `Asset` model has purchase/current value and lifecycle status fields, but no depreciation schedule/ledger model was found. No depreciation API route or asset-client method was found in the inspected route/client set.
+
+**Disposition:** preserve asset register, assignment, maintenance, fuel/container links and purchase-expense behavior. Replace hard delete with archive/disposal/sale/loss events, retain maintenance history, resolve employees under the same tenant, and make asset/maintenance/audit/accounting writes atomic. Depreciation is **not evidenced as implemented in the legacy app**; treat it as a new target capability requiring method, useful-life, residual-value, period, posting and reversal policy rather than assuming legacy parity.
+
+### 86.6 Machinery financial summaries and scope consistency
+
+Reviewed:
+- `machinery/[id]/financial-report`;
+- `machinery/work-hours-summary`, `machinery/fuel-summary`, `machinery/contractor-summary`;
+- `contractors/financial-report`;
+- contractor API client and machinery financial-report tests.
+
+Preserve:
+- The per-machine financial report prices approved timesheets through the canonical rate resolver, applies date filters to both timesheets and fuel, and calculates revenue, fuel cost and net consistently.
+- Work-hours/fuel summaries aggregate only scoped machinery and scoped timesheet/fuel usage populations in their main aggregate queries.
+- Contractor financial reporting uses explicit machinery, timesheet, expense and machinery-rate scopes and applies the contractor receivable adjustment helper.
+
+Remaining scope weaknesses:
+- Per-machine financial report fetches all rate tiers for the machine by `machineryId` without applying the dedicated machinery-rate scope.
+- Work-hours summary similarly loads rate tiers for scoped machine IDs without applying the machinery-rate scope; its contractor-name search prefetch is also unscoped.
+- Fuel-summary and contractor-summary search contractor names through unscoped contractor queries. Contractor-summary later enriches grouped contractor IDs with another unscoped contractor query. Machinery grouping is scoped, but name-enrichment queries should use the same company/project policy.
+- The contractor report's explicit rate scope is stronger and should be the baseline pattern.
+- Summary/report calculations use legacy major-unit numeric values; target finance DTOs must use integer minor units/decimal-safe values and reconcile to the contractor/machinery subledgers.
+
+**Disposition:** preserve the reports and canonical rate resolution, but centralize them on shared scoped query services and one rate snapshot/effective-date policy. Ensure all search prefetches, enrichment, rate lookup, row data and totals use identical access scope. Test cross-company/project leakage and reconciliation among per-machine, work-hours and contractor reports.
+
+### 86.7 Frontend consumers and current tests
+
+The frontend service clients confirm that the legacy UI directly consumes the Next.js `/api` routes for:
+- inventory items/categories/units/warehouses, movements/actions, adjustments, balances, valuation and alerts;
+- assets, dashboard, fuel transactions/containers and maintenance;
+- contractors, machinery, timesheets, fuel usage and machinery/contractor reports.
+
+These clients are useful as a behavior/DTO inventory, but they are not a target API contract. The inventory, asset and contractor clients each define their own request helper and response typing; some report methods return `unknown` or legacy shapes. The BFF catch-all does not by itself prove these direct `/api` consumers have migrated to Rust.
+
+Existing tests provide meaningful but narrow evidence:
+- `tests/api/inventory-billing.test.ts` covers billable-price validation, sale-price versus cost, free issue, frozen supply/settlement amounts and cost valuation/recoverability.
+- `tests/api/machinery-financial-report.test.ts` covers authentication, out-of-scope machine 404, date filtering, approved timesheet totals and revenue/fuel/net arithmetic.
+- These tests do not establish comprehensive tenant/project isolation for inventory master/stock/adjustment/valuation routes, concurrent stock idempotency/reconciliation, maintenance audit atomicity, disposal/depreciation or all machinery-summary enrichment paths.
+
+**Disposition:** use frontend clients and component call sites to finish the DTO/behavior crosswalk. Define canonical Rust API DTOs and error envelopes before migrating consumers; retain explicit compatibility adapters only where needed. Add adversarial scope, concurrency, lifecycle and accounting reconciliation tests before claiming parity.
+
+### 86.8 A3 status after this pass
+
+This pass closes the source inspection for the remaining inventory master/stock action and valuation routes, asset maintenance routes, and principal machinery summary/report endpoints. It also identifies concrete target blockers: global inventory access paths, fail-open base-UOM guard, optional/racy idempotency, reversal valuation/dimension loss, unscoped adjustment approval/reconciliation, non-historical valuation filters, asset/maintenance destructive lifecycle operations, and no evidenced legacy depreciation implementation.
+
+**A3 remains open.** The final A3 closure pass still needs to:
+1. inspect remaining frontend component call sites and DTO use for all audited API families;
+2. enumerate the remaining legacy tests and map each preserved behavior to target tests;
+3. consolidate every family into the required preserve / replace / defer / unsupported matrix;
+4. reconcile route coverage and unresolved findings into one A3 exit checklist.
+
+Do not begin Phase B until A3–A7 reconciliation and A8 approval are complete.
