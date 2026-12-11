@@ -357,3 +357,86 @@ Source evidence: client `machinery-ops-api.ts` `222419d858c34bf71fe7c20be6ee2b5f
 The report, contractor financial and machinery operations wrappers use a shared pattern: legacy Bearer token from `getToken()`, JSON request headers, parse JSON response, throw `ApiError` on non-2xx, and return `data.data`. Some list methods then unwrap an additional nested `data` property. This is an intentional response-shape distinction that must be preserved explicitly; a generic Rust/BFF adapter that flattens all envelopes could silently break pagination consumers.
 
 No runtime/test code changed and no tests were executed. This crosswalk does not yet cover all methods in employee, asset/fuel, payroll, inventory, reimbursement, settings, backup, sync, loans and generic API clients. A8 remains blocked on those domains plus Rust DTO parity and negative/zero-side-effect test evidence.
+
+
+## 17. Employee, payroll, asset/fuel and inventory method-level route crosswalk
+
+This pass compared the four principal service clients against matching legacy route handlers. It remains a source-level crosswalk; it does not certify Rust DTO parity or runtime behavior.
+
+### Employee client ↔ routes
+
+Client: `src/services/employee-api.ts` (`428d1d677f2b8ea21f2188a51241dd0a31689217`). All methods call direct `/api` and return the legacy `{success,data,...}` envelope without unwrapping.
+
+| Client method(s) | Legacy route / verb | Permission and source behavior |
+|---|---|---|
+| `getAll`, `getById`, `getList`, `getDashboard`, `getAlerts` | GET `/employees`, `/employees/:id`, `/employees/list`, `/employees/dashboard`, `/employees/alerts` | Employee view permission; collection applies employee access scope, pagination and filter/sort parsing. Confirm that each auxiliary route uses the same project/company scope and response shape. |
+| `create`, `update`, `delete` | POST/PUT/DELETE `/employees` and `/employees/:id` | Create/edit/delete permissions; Zod request schemas and scoped record lookup on item operations. |
+| `bulkAction(ids, action)` | POST `/employees/bulk-action` | Handler currently requires only `employees:edit`; delete/activate/deactivate then uses `deleteMany/updateMany` with `id IN ids` and no employee access-scope predicate in those mutations. Delete does not request `employees:delete`. This is a high-priority authorization/scope test gap. |
+| `financialSummary(ids)` | POST `/employees/financial-summary` | Requires `employees:view`; scopes employee IDs and aggregate expense/cash/attendance queries separately; empty or omitted IDs means all employees visible to the access scope. Response is a derived summary, not a simple employee DTO. |
+| Salary history read/write | GET/POST `/employees/:id/salary-history` | `employees:salary:view/manage`; employee lookup uses employee scope. |
+| Contracts and documents read/create | GET/POST `/employees/:id/contracts`, `/documents` | Domain-specific view/manage permissions and scoped parent employee lookup; upload routes are separate and covered in §15. |
+| Leave list/create/approve | GET/POST `/employees/:id/leave`; PATCH `/employees/:id/leave/:leaveId` | List/create use leave view/manage and scoped employee parent lookup. PATCH currently updates `employeeLeave` by `leaveId` alone, then writes an audit event using the path `id`; it does not visibly verify that leaveId belongs to that employee or that employee is in actor scope. Must test cross-employee child-ID substitution and transaction rollback. |
+| Assignments read/create | GET/POST `/employees/:id/assignments` | Employee view/edit permissions; parent employee lookup is scoped. |
+| Payroll and statement | GET `/employees/:id/payroll`, `/statement` | Payroll view permission; statement route applies employee scope and optional from/to period. |
+| Financial summary, audit, leave types | POST employee financial summary; GET `/employees/:id/financial-summary`, `/audit`, `/leave-types` | Verify per-route scoping and DTOs individually; the client exposes broad `any` types for most HR subresources. |
+
+### Payroll client ↔ routes
+
+Client: `src/services/payroll-api.ts` (`dc513bcc383a0105f9e013aed656ed537a2425c1`). It calls direct `/api`; query construction is centralized in `buildPayrollQuery`.
+
+| Client method | Route / verb | Handler contract / parity notes |
+|---|---|---|
+| `list` | GET `/payroll` | `employees:payroll:view`; parses status/paymentState/search/employee/date/department/wallet/type/net range/sort/page filters and scopes through employee IDs. |
+| `generate` | POST `/payroll` | `employees:payroll:manage`; request includes periodStart/end, employeeIds, allowances/bonuses/deductions, wallet, deductExpenses, fixed `daysPerMonth:31`, and STANDARD/FINAL_SETTLEMENT type. Handler recalculates using scoped non-terminated employees. |
+| `periodExpenses` | GET `/payroll/period-expenses` | Requires employeeId and periodStart/end; permission is payroll:view; service returns totalMinor, major-unit total and count. Verify that service enforces employee/project scope before returning the amount. |
+| `summary` | GET `/payroll/summary` | Payroll:view; scopes payrolls via employee access scope; returns outstandingSalaryMinor and unpaidPayrolls. |
+| `getAllocations/setAllocations` | GET/POST `/payroll/:id/allocations` | Payroll view/manage; delegates to HR service; verify payroll ID scope and allocation percentage/amount reconciliation. |
+| `approve/bulkApprove` | POST employee payroll action and POST `/payroll/bulk-approve` | Bulk approval caps at 50 and processes DRAFT only, returning approved/skipped/failed. Handler's initial draft lookup is `id IN ids` without a visible employee access-scope predicate; authorization is permission-only. |
+| `pay/payments` | POST/GET `/payroll/:id/payments` | Payroll manage/view; payment service is a financial mutation and must preserve idempotency, amount bounds, wallet/cash/expense/ledger exactly-once semantics. |
+| `reconcilePayments` | POST `/payroll/reconcile-payments` | Payroll manage; supports dryRun and optional payrollIds; service recalculates settlement counters from approved SALARY expenses and documents that it does not create payments, cash transactions, expenses or accounting entries. Scope of supplied payrollIds needs adversarial verification. |
+| `revert/delete/updateLine` | POST employee payroll action, DELETE `/payroll/:id`, PATCH `/payroll/:id` | Payroll manage; line update accepts lineId and monetary minor-unit fields, but route path payrollId is not visibly checked against the lineId in the handler itself; service-level invariant must be verified. |
+| `adjustments/createAdjustment/deleteAdjustment` | GET/POST `/payroll/adjustments`, DELETE `/payroll/adjustments/:id` | Payroll view/manage; adjustment list supports employeeId and employee scope; creation and deletion delegate to HR service. Verify adjustment employee/project scope, posted-period immutability and recalculation of open payrolls. |
+
+### Asset, fuel, maintenance and asset-log client ↔ routes
+
+Client: `src/services/asset-api.ts` (`a674a79f80d7388bc141b0593a698487c513a99e`).
+
+| Client method family | Route / verb | Handler permission/scope and response |
+|---|---|---|
+| Assets list/detail/create/update/delete/dashboard | `/assets`, `/assets/:id`, `/assets/dashboard` | View/create/edit/delete permissions; collection and item reads/writes use asset access scope. Create can also create linked expense data transactionally; response `{success,data,message}`. |
+| Asset document upload | POST `/assets/upload` | `assets:create`; public path return and file-serving caveats in §15. |
+| Fuel list/create/detail/update/delete | `/fuel-transactions`, `/fuel-transactions/:id` | `fuelUsage:view/create/edit/delete`; list/detail/update/delete apply fuel-transaction access scope; create may atomically create related expense and fuel transaction. |
+| Fuel stock/containers | GET `/fuel-transactions/stock?containerId`, GET `/fuel-containers?includeInactive` | Fuel stock uses scoped fuel transactions and asset scope; container endpoint accepts either assets:view or content:fuel-containers and has distinct scope behavior for content-reference users. |
+| Fuel financial summary/average price | GET `/fuel-transactions/financial-summary?dateFrom&dateTo`, GET `/fuel-transactions/avg-unit-price?fuelType` | Fuel view; financial summary joins scoped fuel and machinery data. Verify the average-price endpoint's access scope and fuelType filtering. |
+| Maintenance list/create/detail/update/delete | `/maintenance`, `/maintenance/:id` | Uses assets:view/create/edit/delete and maintenance/asset scope; create validates the referenced asset under actor scope. |
+| Asset logs list/create/detail/update/approve/delete/stats | `/asset-logs`, `/asset-logs/:id`, `/asset-logs/stats` | Uses assets:view/create/edit/delete; list uses buildListScope; create resolves approval status; PATCH changes approval state with edit permission. Verify stats route scope and approval transition audit/side effects. |
+
+### Inventory and machinery supplies client ↔ routes
+
+Client: `src/services/inventory-api.ts` (`45dfaf60cfe3c79ed918cd2946a69e94420d68f9`). This wrapper builds query parameters generically and returns `{success,data}`; all routes remain direct legacy `/api/inventory/*` and `/api/machinery-supplies/*`.
+
+| Client family | Route / verb | Handler contract / permission |
+|---|---|---|
+| Items/categories/warehouses/units | GET/POST collection; PUT `:id` | Inventory:view/create/edit; item routes validate schemas; categories/warehouses/units require separate DTO parity checks. |
+| Stock transaction list/post | GET/POST `/inventory/transactions` | GET inventory:view with filter schema and pagination; POST selects permission by movement kind and validates receipt/issue/return/consumption/transfer/adjustment DTOs before delegating to stock transaction service. |
+| Reverse/approve adjustment | POST `/inventory/transactions/:id/actions` | inventory:approve; supports REVERSE and APPROVE_ADJUSTMENT; must preserve append-only reversal, approval state machine and no negative stock. |
+| Adjustment request/list | POST/GET `/inventory/adjustments` | Request creates DRAFT adjustment; pending filter; verify requester scope and separation of request/approval. |
+| Stock balances/card/reconcile | GET/POST `/inventory/stock` | GET balances or stock card selected by query parameters; POST invokes ledger reconciliation and requires inventory:approve. Verify stock card/balance scope and reconciliation is read/repair-only without synthetic movements. |
+| Valuation/alerts | GET `/inventory/valuation`, `/inventory/alerts` | Cost valuation excludes fuel by design and derives recoverability from machinery supply settlements; alerts expose low/dead stock and pending adjustment counts. Verify warehouse/project scope and aggregation consistency. |
+| Machinery supply issue/detail/list | GET/POST `/machinery-supplies`, GET `/:id` | machinerySupplies:view/create; list returns a nested `data` structure with paging/aggregates; issue schema supports exactly one machineryId or contractorId and optional idempotencyKey. |
+| Supply action | POST `/machinery-supplies/:id/actions` | REVERSE requires machinerySupplies:approve; INSTALL requires machinerySupplies:create. Verify stock return and settlement reversal atomicity; installation parent ownership. |
+| Installations/settlements/consumption | GET `/installations`, `/settlements`, `/reports/consumption` | machinerySupplies:view; contractor filter and machinery/date filters need scope and aggregation parity. |
+| Apply/remove settlement to claim | POST/DELETE `/contractor-claims/:claimId/supply-settlements` | Cross-domain contractor claim mutation; verify draft-only claim, contractor match, one settlement per claim, totals and idempotent remove/reapply behavior. |
+
+### High-priority method-level findings requiring tests
+
+- Employee bulk action uses `employees:edit` for delete as well as activate/deactivate and the inspected bulk mutations do not visibly apply employee access scope. Treat as a confirmed source-level authorization/scope gap until proven by lower-level guards.
+- Employee leave approval updates by leaveId without visibly binding the leave row to the employee ID in the route; the audit event uses the URL employee ID. Test cross-parent IDs and no audit/data mutation on mismatch.
+- Payroll bulk approval and reconciliation accept payroll IDs; verify every ID is restricted to payrolls whose employee is in the actor's scope. The bulk approval route's initial draft lookup is not visibly scoped.
+- Payroll line PATCH receives both payroll ID and line ID; verify the HR service ensures the line belongs to that payroll and that posted/paid payroll invariants cannot be bypassed.
+- Period-expense preview takes employeeId and date window; verify employee scope and that the amount is identical to the amount later deducted at payroll generation.
+- Inventory transfer and movement APIs must guarantee idempotent retries, atomic paired transfer rows, no negative stock, and no mutation on validation/authorization failures.
+- Machinery supply issue/reversal and contractor claim settlement apply/remove need atomic stock + contractor ledger behavior, not just DTO matching.
+- The generic inventory client has typed query serialization, but all endpoint-specific response nesting and minor-unit monetary semantics must be preserved.
+
+No runtime or test code changed; no tests were executed. Rust/BFF parity remains unverified. A8 is still blocked on the remaining generic API/settings/sync/backup/loans/reimbursements methods, complete route-to-test evidence, and the full consumer graph.
