@@ -199,3 +199,34 @@ The highest-priority missing test groups are:
 5. New dedicated asset-log, maintenance and payment-authorization API tests.
 
 No runtime code, tests, migrations, workflows, databases or production data were changed or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 9. Exact endpoint paths and adjacent scope-test evidence
+
+The follow-up path inspection pinned these route families and their current source blob SHAs:
+
+| Domain | Exact route | Blob SHA | Notes |
+|---|---|---|---|
+| Cash advances | `src/app/api/cash-transactions/route.ts` | `290a8c35c0abddb34d6f947d6f8f7e08c30e0757` | Advance create schema accepts `employeeId` and optional `walletId`; list uses cash-transaction scope. Create reference validation remains the specific review target. |
+| Contractor advances | `src/app/api/contractor-advances/route.ts` | `24bb8eff599b793a035161b37d8cc79ddb8ab045` | Create schema accepts contractor, optional contract and wallet; list is contractor-scoped. Service relationship checks require verification. |
+| Contractor payments | `src/app/api/contractor-payments/route.ts` | `262f9deab4e6c666084169f6422e7a47faf68c19` | Create schema accepts contractor, optional contract, wallet and authorizedBy actor; list is contractor-scoped. Service relationship checks require verification. |
+| Payment authorizations | `src/app/api/payment-authorizations/route.ts` | `115058f403c959a89eaf04c8463880cc1f568464` | Create schema binds contractor/receiver/validity/maximum amount; no dedicated test file found in inspected `tests/api` directory. |
+| Bulk fuel usage | `src/app/api/fuel-usage/bulk/route.ts` | `36112d93e3a572be19c72fafeb64f2142fae7cea` | Bulk schema shares one container ID across records; each record carries contractor and machinery IDs. Per-record relationship and caller-scope checks remain the target. |
+| Fuel containers | `src/app/api/fuel-containers/route.ts` | `c3f7f75aa4e28614bb8a1e09f988b681bd4304a7` | GET permits either assets:view or content:fuel-containers; the content-reference branch uses a different asset/fuel-transaction scope path and needs explicit policy for live balance/custody exposure. |
+
+Adjacent test files:
+- `tests/api/visibility-scoping.test.ts` — blob `348779093bfbbf4bc040a265ecf8f6d9a5512a51`: verifies creator/role-scoped timesheet and fuel-usage reads, approval visibility rules, employee dashboards and employee financial-summary scope. It is useful positive read-scope coverage, but does not test the newly identified create-reference mismatches.
+- `tests/api/contractors-scoping.test.ts` — blob `46f60e15d4bff2119299806fbc9933333ed3cdf3`: verifies contractor list scope, foreign ID filtering, bulk scope and action permissions. It is not a substitute for contract/wallet/beneficiary relationship validation in financial creation.
+- `tests/api/contractor-financials.test.ts` remains the broad contractor claims/advances/payments workflow suite described in Section 7.3.
+
+This confirms that relevant positive read-scope tests exist for fuel and contractor visibility, while the identified financial create-reference gaps remain untested in the inspected files.
+
+## 10. Revised next test-inspection sequence
+
+1. Inspect the full bodies of `tests/api/contractor-financials.test.ts` around advance creation, payment creation, wallet deduction and idempotency to determine whether any relationship-scope cases exist beyond the test names.
+2. Inspect the full bodies of `tests/api/fuel.test.ts` and `tests/api/visibility-scoping.test.ts` to classify read-scope tests versus create/update relationship tests.
+3. Inspect the full bodies of `tests/api/cash-advance-edit.test.ts` and `tests/api/loans.test.ts` for employee/wallet foreign-ID tests and transactional failure assertions.
+4. Fetch `src/app/api/payment-authorizations/[id]/route.ts` and permission-administration route files to finish exact source/test mapping.
+5. Record any uncovered API route groups as missing tests rather than assuming adjacent service tests cover them.
+
+No test commands were run and no runtime code or test files were modified.
