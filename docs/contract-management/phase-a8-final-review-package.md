@@ -1368,3 +1368,20 @@ The current tree contains 203 Next.js API route handlers and 61 API integration 
 Existing suites provide meaningful baseline coverage for stock receipt/adjustment/reversal, fuel no-negative-stock rules, machinery assignment/log/downtime flows, payroll filters and bulk approval, loan overpayment, reimbursement employee scope, upload MIME/size, and backup password gates. The review also identifies untested or unproven adversarial cases, including employee bulk-delete permission/scope parity, cross-parent leave IDs, out-of-scope payroll IDs for bulk approval/reconciliation, concurrent financial/stock replay, private-file anonymous access, upload-parent binding/compensation, CSV formula injection and record-access grant boundaries.
 
 The 203/61 counts are inventory counts, not a coverage ratio or proof of missing tests for every individual route. The selected endpoint-to-test matrix is not yet exhaustive. All test files were inspected as source only; none were executed in this continuation. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 124. Nested component consumers and raw-request acceptance evidence
+
+The frontend transport artifact has been extended at §22 with a targeted inspection of nested contractor/employee tabs, record-access UI, payroll exports, PDF downloads, report tabs, the legacy settings-import panel, the contract service and contractor store. This confirms active consumer paths that are not apparent from top-level page imports alone.
+
+Key additions to the A8 evidence:
+
+- Employee contract/document tabs upload files through direct legacy-Bearer multipart requests, then separately create metadata records containing the returned file path. Contractor ID capture similarly uploads first and updates the contractor record in a second request. Both flows can leave orphaned files after metadata failure and need parent-record binding, compensation and retry-safe acceptance.
+- The record-access dialog actively lists grants, fetches candidate users, and invokes grant/revoke operations. Filtering ADMIN users in the UI is not an authorization control; server-side grantor authority, target-record access, company/project boundary and revoke authority remain unresolved acceptance gates.
+- Payroll CSV is server-generated while XLSX and PDF are generated in the browser from JSON. The source uses immediate Blob URL revocation after anchor click; browser acceptance must verify reliable downloads and cleanup. All formats must represent the same authorized dataset.
+- Employee and contractor report tabs compose data from multiple service clients and generate PDFs/Excel locally. Each underlying query and each exported field must enforce the same employee/contractor/project scope.
+- The contractor contracts tab is an active consumer of the direct legacy /api/contracts* client. The settings-import panel is an active consumer of the legacy preview/apply workflow; the sanitized importer rehearsal remains outstanding.
+
+This is a targeted source inspection, not a complete import/use graph or a test execution. The frontend artifact records the inspected source blob SHAs and exact acceptance additions. No runtime or test code changed and no tests were executed.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
