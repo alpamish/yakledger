@@ -691,3 +691,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 57. Machinery nested-route and service-boundary revalidation
 
 A new [A8 machinery nested service-boundary review](./phase-a8-machinery-nested-service-boundary-review.md) records current routes, services and test SHAs. Positive controls include scoped machinery parents, child-to-parent ID checks, scoped rate tiers and scoped summary datasets. Residual findings: assignment create/update do not fully scope contractor/contract references; daily-log contract IDs are existence-only on create and unvalidated on update; assignment/log/downtime services accept IDs without actor scope; downtime lifecycle has no visible audit events. Summary enrichment queries are distinguished from fully unscoped aggregates. Tests were inspected, not run. No runtime changes or CI occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 58. Machinery nested-service adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds cross-company/project assignment transfer, invalid contract binding, direct service-call scope, child-parent substitution, downtime audit failure and concurrent assignment/log lifecycle cases. These are test requirements only; no tests were implemented or run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
