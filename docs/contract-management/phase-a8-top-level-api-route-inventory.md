@@ -86,3 +86,8 @@ This inventory remains a route-family index, not an assertion that every importe
 - Reporting/dashboard aggregate scope review: `phase-a8-reporting-dashboard-scope-reconciliation.md` (project-cost salary and machinery/timesheet intersection, contractor enrichment and machinery-supply consumption report).
 
 These additions close the route-family-to-artifact index for the newly consolidated reviews only. Nested handler, imported service, frontend consumer and test execution evidence remain separate requirements. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Active frontend consumer/transport evidence
+
+The targeted page-to-service and transport review is recorded in `phase-a8-frontend-consumer-transport-reconciliation.md`. It confirms active direct legacy API clients for employee, payroll, contract, contractor financial/compliance, machinery operations, assets/fuel, inventory, settings, sync and backup, alongside the wallet BFF/Rust adapter. This is a consumer-transport index, not a route-by-route parity certificate. The nested import graph and direct fetch calls outside service modules remain open.
