@@ -4353,3 +4353,51 @@ These are now explicit Phase B implementation gates, not undocumented assumption
 A4 closure means the route/client/DTO/permission/state/test gaps have been identified and assigned. It does not mean API parity has been implemented. The BFF route-prefix correction and wallet route-ID correction are the only application-code changes made in this A4 pass; all other API compatibility work remains for the implementation phases.
 
 **Phase B remains blocked until A5–A7 and A8 review are complete.**
+
+
+## 120. A5 complete Rust route-module authorization matrix and exit review
+
+All 17 Rust route modules were enumerated and cross-checked for action permissions, tenant predicates and project-scope policy:
+
+| Rust route module | Current authorization/scope pattern | A5 policy classification |
+|---|---|---|
+| `accounts.rs` | `accounting:view` plus current-company account/fiscal-year/period queries; create/manage actions have company-wide scope | Company-level reference/master data |
+| `ai.rs` | `ai:chat`; conversations/messages constrained by company and authenticated user; project tools delegate to project/finance permission and project-scope checks | User-private assistant history; project data remains separately scoped |
+| `assets.rs` | Asset/category/depreciation/disposal actions use company-wide scope and company-keyed rows; project/cost-center dimensions validated on postings | Company-wide asset accounting; project-level operational access remains a policy decision |
+| `claims.rs` | Claim list/detail/lifecycle validates company, contract, project and cost-center; action permission is broad for several transitions | Project-scoped financial records; separate workflow authority still required |
+| `company.rs` | Company and settings queries bind to authenticated `company_id`; domain permissions are explicit | Tenant-private settings/profile |
+| `contractors.rs` | Contractor master/compliance is company-wide; contracts/advances use project dimensions and company/parent predicates | Company-wide party master; project-scoped financial child records |
+| `expenses.rs` | Create/detail/reverse validate project dimensions; list filters company and project-scope IDs in SQL | Project-scoped operational expense |
+| `health.rs` | Liveness/readiness endpoints have no user permission | Public operational health only; no business data |
+| `inventory.rs` | Company-wide master/warehouse/stock scope; movement writes validate project/cost-center dimensions and company-owned references | Company-wide inventory control in current Rust policy; project-scoped warehouse use requires explicit decision |
+| `journals.rs` | Company filter plus project-scope filtering across journal lines; detail/reverse validate dimensions | Company-wide finance permission with project-aware record visibility |
+| `payments.rs` | Company-wide project scope and company-owned party/funding/target lookups | Company-wide payment authority; allocation target and party permissions remain separate |
+| `payroll.rs` | Employee, attendance, advance, loan and payroll actions require company-wide scope | Company-wide HR/payroll policy; project-scoped HR access is not currently supported |
+| `procurement.rs` | Supplier, PO, GRN and invoice actions require company-wide scope and validate company-owned parents/lines | Company-wide procurement policy |
+| `projects.rs` | Project list/detail/member operations apply company and project membership scope; creation/member management and cost centers have distinct permissions | Project-scoped project data; membership administration separately permissioned |
+| `reports.rs` | Financial statements, GL, project P&L and reconciliation endpoints require company-wide scope | Company-wide finance/reporting policy; per-project reporting is not currently exposed to scoped actors |
+| `wallets.rs` | Wallet list/detail/transactions/fund/reimburse/adjust/transfer/reverse require company-wide scope and company-keyed rows | Company-wide treasury policy; wallet membership grants are a separate target capability |
+| `mod.rs` | Central router registration for all route modules | Route surface is enumerated; BFF prefix alignment is now tested |
+
+### 120.1 A5 findings that remain implementation blockers
+
+The source audit is complete, but the identified security defects and policy gaps remain real:
+1. Legacy `buildAccessScope` treats any record grant (including VIEW) as mutation scope in multiple handlers; use distinct read/manage scopes.
+2. Generic record-grant listing/revocation lacks consistent owner/manage checks and can expose or mutate grants by arbitrary entity ID.
+3. Generic approval queue/action/bulk endpoints are not consistently bound to company/project/record scope.
+4. Legacy nested child routes and bulk operations have parent/relationship gaps for timesheets, fuel, machinery supplies, asset logs, maintenance, payments and uploads.
+5. Report enrichment and aggregate queries must use the same scope as the source records.
+6. Rust currently uses company-wide scope for inventory, assets, payments, payroll, procurement, wallets and financial reports. These restrictions are explicit in code, but the product role matrix must confirm whether any should become project-scoped.
+7. Rust application predicates are stronger than the legacy routes, but composite tenant-safe foreign keys are sparse. Migration preflight and composite-FK hardening remain necessary.
+8. Claim submit/verify/finance-review currently share a broad permission; workflow separation must be implemented.
+9. The complete adversarial authorization matrix in Section 70.7 has not yet been implemented and run against isolated PostgreSQL.
+
+### 120.2 A5 audit closure boundary
+
+A5 has now completed the source-level authorization inventory across the legacy route families and all 17 Rust route modules, documented the five-dimension target policy, identified the legacy view/manage and approval-scope defects, checked major SQL list predicates, and recorded tenant-safe FK candidates.
+
+The remaining items are implementation and runtime verification gates for the new ERP schema, not undiscovered audit scope. They are assigned to Phase B security foundations and the A6 accounting/schema integrity workstream.
+
+<badge color="success">Closed</badge> **A5 — Tenant, project, record and action authorization audit complete.**
+
+Closure does not mean the authorization defects have been fixed. Phase B remains blocked until A6–A7 and A8 review are complete, and the A5 security matrix must be implemented before production release.
