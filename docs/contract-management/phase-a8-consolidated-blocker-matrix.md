@@ -722,3 +722,15 @@ Evidence: A8 frontend consumer/transport reconciliation §32. Static source revi
 | P1 | Blob URL completion | Payroll, asset and machinery download handlers revoke URLs immediately after anchor click. | Browser-test byte completion and use managed URL cleanup. |
 
 Evidence: A8 frontend consumer/transport reconciliation §33. Source/test-file inspection only; no tests, builds or browser workflows were executed.
+
+
+## 50. Employee report picker and report-tab permission blockers
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Employee report picker row scope | GET /api/employees/list requires employees:view or content:employees and sanitizes salary fields, but does not visibly apply employee row scope. EmployeeReportsTab requests the non-lite full employee projection for ACTIVE and ALL. | Enforce employee access scope on all list branches; test cross-project/company employee exclusion independently of salary omission. |
+| P0 | Project-cost salary data | GET /api/project-cost/summary requires projectCost:view but employee.findMany remains unscoped and lacks a visible employees:salary:view check. | Enforce employee row scope and approved salary permission; test zero detail leakage to restricted actors. |
+| P1 | Contractor Ops fuel-variance permission | Contractor Ops tab is shown under reports:view + machinery module visibility, but its fuel variance call uses GET /api/machinery/fuel-variance requiring machinery:view. | Confirm and test the intended combined permission policy; route-level permission remains authoritative. |
+| P1 | Contractor finance linked-record scope | Seven report routes require reports:view and contractor scope; full joins and linked record substitutions need continued acceptance coverage. | Keep related machinery/timesheet/fuel/expense/contract rows constrained to the same scoped contractor/project. |
+
+Evidence: A8 frontend consumer/transport reconciliation §34; employee salary visibility test source SHA 9fae765573fef323c5e17740a7f2b40e1e96b7f8; contractor reports test source SHA b40eb6f6ebee1350914c79ed76f0432e25f35f15; contractor ops reports test source SHA c016bb6cf71589046b3a01f1f6332e14b9eb7df4. Source inspection only; no tests were executed.
