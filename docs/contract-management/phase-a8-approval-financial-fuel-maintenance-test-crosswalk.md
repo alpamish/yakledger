@@ -268,3 +268,28 @@ A final targeted path pass pinned these files:
 | AUD-PAYAUTH-01 | Payment authorization is created or updated | Audit includes actor, contractor, authorization ID, action and changed fields atomically |
 
 No new user or record-grant test implementation was found in the inspected `tests/api` inventory. These scenarios are catalogue additions, not implemented tests.
+
+
+## 12. Deeper assertions review: positive scope controls versus remaining gaps
+
+A targeted scan of the full bodies of the already-fetched test files refined several conclusions:
+
+### Positive controls confirmed in existing tests
+
+- `tests/api/contractor-financials.test.ts` contains a watcher scenario proving an out-of-scope contractor claim/payment detail and ledger are not exposed by direct ID. It also tests payment idempotency, cash-wallet debit/reversal and concurrent exactly-once claim approval.
+- `tests/api/visibility-scoping.test.ts` tests USER-scoped fuel-usage and timesheet reads, approval-status visibility, employee dashboards and direct-ID 404 for an employee financial summary outside scope.
+- `tests/api/cash-advance-edit.test.ts` tests cash-advance edit permission, wallet debit/accounting effects, missing wallet rejection and no double-counted wallet balance.
+- `tests/api/loans.test.ts` tests loan issue/approval/rejection/repayment behavior and over-repayment rejection.
+- `tests/api/fuel.test.ts` tests container stock balances, no-negative-stock behavior, fuel-type mismatch rejection and usage detail retrieval.
+- `tests/api/approvals-bulk.test.ts` verifies the happy path and an audit log for each approved fuel-usage record.
+
+### Remaining gaps confirmed by inspected assertions
+
+- The approval-list tests do not exercise entity-permission isolation or foreign record visibility.
+- The bulk-approval tests do not submit mixed-scope records or verify unauthorized per-item denial.
+- The contractor watcher test is a read/detail visibility control; it does not prove that a caller cannot create an advance/payment using a foreign contract, wallet, beneficiary or payment target.
+- Cash-advance tests use the seeded employee and wallet; no foreign employee or cross-company wallet reference case was found.
+- Fuel tests prove stock/type rules and visibility tests prove creator-scoped reads; neither proves that create/update rejects foreign contractor, machinery, container or linked-expense references.
+- No inspected API test asserts asset-log asset/operator scope, maintenance/audit rollback, payment-authorization audit lifecycle, or record-grant list/revoke authority.
+
+This preserves the distinction between positive existing controls and the missing negative tests; do not label an entire domain untested where meaningful adjacent coverage exists.
