@@ -78,3 +78,18 @@ Every test group must record:
 This matrix is for Phase B planning only. It does not authorize writing or executing these tests. Phase B remains frozen pending explicit A8 approval. No code, tests, migrations, workflows, databases or data were changed; no tests or CI were run.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Machinery-supply service-specific test additions
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-SUP-01 | User with machinerySupplies:view lists supply ledger, detail, installations, pending settlements and consumption report across companies/projects. | Only caller-authorized company/project rows, labels and aggregates appear. |
+| SEC-SUP-02 | Issue supply using foreign itemId, warehouseId, machineryId, contractorId or mismatched projectId. | Reject before stock balance, stock ledger, supply or settlement mutation. |
+| SEC-SUP-03 | Replay idempotency key from another actor/company/tenant. | No cross-tenant supply disclosure or replay; key binding prevents resource substitution. |
+| SEC-SUP-04 | Apply same-contractor settlement to claim in another project/company. | Reject even when contractor IDs match; settlement and claim remain unchanged. |
+| SEC-SUP-05 | Direct service call to reverse/install/remove settlement without route scope precheck. | Service requires authorized actor/scope context; foreign supply/claim IDs are denied. |
+| TX-SUP-01 | Force failure after stock ledger reversal but before supply/settlement finalization. | No split state: either all reversal lifecycle state commits, or durable compensation/retry state makes pending recovery explicit and prevents duplicate reversal. |
+| TX-SUP-02 | Race two supply reversals and concurrent settlement apply/unapply. | Exactly one valid state transition; stock and settlement/claim totals remain consistent. |
+
+These are planning requirements only; no test implementation or execution is authorized while Phase B remains frozen.
