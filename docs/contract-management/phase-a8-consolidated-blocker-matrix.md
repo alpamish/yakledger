@@ -164,3 +164,13 @@ Earlier fuel transaction financial-summary scope evidence and later fuel-usage s
 | P1 | Supply idempotency | Replay lookup returns supply by stock transaction idempotency key before tenant/actor binding. | Bind replay key to tenant/actor and request/resource identity. |
 
 Evidence: [A8 fuel, supplies, settlements and contractor payment review](./phase-a8-fuel-supplies-settlements-security-review.md), Section 9. Source/test inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 16. Machinery nested service-boundary findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Machinery assignments/daily logs | Assignment create/update accept contractor/contract IDs without full same-company/project scope; daily-log contract ID is existence-only on create and unvalidated on update. | Validate contractor/contract against scoped machine and active assignment/project; revalidate in service transaction. |
+| P1 | Machinery log/downtime services | Assignment/log/downtime services accept IDs without actor scope; route prechecks reduce direct exposure but leave service-call and TOCTOU gaps. Downtime service has no visible audit events. | Add scope context and in-transaction parent/child binding; define atomic audit policy; add direct service-call and rollback tests. |
+
+Evidence: [A8 machinery nested service-boundary review](./phase-a8-machinery-nested-service-boundary-review.md). Tests inspected, not executed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
