@@ -796,3 +796,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 78. Fuel-transaction route-tree and reference-scope revalidation
 
 The [A8 fuel, supplies, settlements and contractor payment review](./phase-a8-fuel-supplies-settlements-security-review.md) now records all five fuel-transaction handlers. Positive controls: scoped list/detail/update/delete, scoped price/summary/stock overviews, transactional fuel/usage/settlement/purchase creation, stock rejection and transactional delete. Residuals: create/update accept asset/container/contractor/machinery references without full scope; single-container stock lookup is ID-only; update commits source/usage before settlement sync; create audit is after commit; optional purchase wallet requires access validation. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 79. Fuel-transaction adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds foreign source/destination containers, assets, contractors and machinery on create/update, foreign container stock lookup, unauthorized/inactive purchase wallet, settlement-sync failure and audit rollback tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
