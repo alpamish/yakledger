@@ -358,3 +358,18 @@ The current inventory routes/services do not carry visible caller company/projec
 ### Updated security evidence status
 
 Inventory master-data, stock ledger, adjustments and valuation are now included in targeted Phase A source evidence. Remaining domains include fuel transactions/containers, machinery supplies/installations/settlements, contractor payments and the remaining inventory detail/test coverage. Runtime adversarial tests, remediation and same-head CI remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 21. Targeted current-source review — fuel transactions, containers, machinery supplies, installations, settlements and contractor payments (2026-12-11)
+
+A further Phase A artifact is recorded: [A8 fuel, supplies, settlements and contractor payment security review](./phase-a8-fuel-supplies-settlements-security-review.md).
+
+The current-source pass confirmed positive controls to preserve: scoped fuel transaction/container reads for ordinary scoped users; machinery-scoped fuel summaries and variance; non-negative fuel stock checks; transaction-wrapped fuel issue/purchase/settlement creation; stock-ledger idempotency and reversal; billable-supply and company-owned machinery restrictions; draft-claim settlement state checks; and atomic contractor payment, wallet, expense and ledger posting.
+
+Residual findings include fuel transaction create references (asset/container/contractor/machinery/wallet) without visible caller-scope resolution; broad content-reference access that bypasses ordinary asset/fuel-transaction scope and needs strict role-policy confirmation; machinery-supply services and list/detail/installations/settlement queries without caller scope; unscoped service-level supply/settlement/claim relationship loads; and contractor payment service methods that re-read related rows by ID without a scope contract. Contractor payment routes do have positive contractor scope checks, but the service and allocation/reversal paths still need tenant-safe relationship enforcement.
+
+The supporting artifact records exact paths and blob SHAs, distinguishes positive controls from gaps, and lists required cross-tenant, cross-project, idempotency, reversal and settlement tests.
+
+**Evidence boundary:** source files were fetched and inspected; tests were not executed. Nested mutation action routes, fuel/stock helper internals, remaining settlement mutation callers and the full associated test inventory remain open. No runtime code, test, migration, workflow or database was changed. Documentation only; no CI result.
+
+**Disposition:** fuel, machinery supplies, installations, settlements and contractor payment source evidence is advanced but not closed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
