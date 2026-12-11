@@ -666,3 +666,56 @@ This pass enumerated the exported API groups in `src/services/api.ts` and follow
 - Record access routes: `926b70c2b766fdb5770cedcdc1f7188af3a04606`, `3d6122aeb4bc0c8bcc696abac0b4a4f202a35c88`.
 
 This is a method inventory and source crosswalk, not a complete DTO proof. Rust handler schemas, all failure envelopes, tenant/project scope and exact browser consumers still need to be reconciled before any API is declared parity-complete. No code or test files changed and no tests were executed.
+
+
+## 20. Dynamic upload, document-serving and export consumer paths: deeper reconciliation
+
+### Browser-side dynamic paths
+
+- Expense PDF download and preview are generated client-side from the already-loaded expense array using `@react-pdf/renderer`. They fetch company name through the legacy settings service, then create/revoke Blob URLs. The component-level PDF permission is `reports:generatePdf`; this is a UI gate, not a substitute for server-side row scope on the source expense query.
+- Payroll export uses a direct raw `fetch('/api/payroll/export...')` with the current legacy Bearer token. CSV is downloaded as a server response Blob; JSON mode is fetched and transformed client-side into XLSX or PDF. The route enforces `employees:payroll:view` and employee access scope. JSON and CSV filters are built from the active payroll filters, but browser tests must verify exact parity between on-screen rows and every export format.
+- Employee and contractor ID document tabs use direct multipart `fetch` calls to their upload endpoints, then separately PATCH the employee/contractor record with the returned public path. These are two independent writes: upload success followed by metadata update failure leaves an orphaned file. The current flow does not visibly delete or compensate the uploaded file after the second request fails.
+- ID image rotation/capture is client-side (canvas/image processing) before upload. This does not establish server-side file-content validity.
+- The employee/contractor document metadata endpoints accept `fileUrl` values in JSON. The upload route returns a public path; no server-side binding between the metadata URL and a previously uploaded object was found in the inspected handler. Validate URL/path ownership and allowed storage prefixes.
+
+### Public upload serving route
+
+`src/app/uploads/[...path]/route.ts` serves files directly from `public/uploads`, checks that the resolved path remains inside the uploads root, infers Content-Type from the extension, and responds with `Cache-Control: public, max-age=31536000, immutable`. It performs no authentication or record-level authorization. This is an explicit source finding; whether identity documents are intentionally public is a product/security decision that must be resolved before A8 approval. The catch-all test currently verifies content type, existing/missing file handling, traversal rejection and empty paths, but does not test anonymous access denial or private document access.
+
+### Additional upload-handler source findings
+
+| Handler | Current source behavior | Unresolved authorization/validation concern |
+|---|---|---|
+| POST `/api/employees/upload` | Requires `employees:create`; accepts optional employeeId and writes under that employee's public folder, or temp folder when absent. | Existing-record UI uses it for ID image updates, but the route still requires create permission and does not visibly verify employeeId existence or actor's employee scope. |
+| POST `/api/machinery/upload` | Requires `machinery:create`; accepts optional machineryId and writes under that machinery's public folder or temp folder. | No visible machineryId record/scope lookup; existing-record edit flow may be blocked for users with edit but not create. |
+| POST `/api/contractors/upload` | Chooses contractors:edit when contractorId is supplied, otherwise contractors:create; writes ID images to public folder. | Does not visibly resolve contractorId against actor scope before writing. |
+| POST `/api/employees/:id/documents/upload` | Requires employees:documents:manage; shared helper validates declared MIME/size and saves to public folder. | Does not visibly look up parent employee or apply employee access scope before creating file. |
+| POST `/api/employees/:id/contracts/upload` | Requires employees:contract:manage; shared helper saves to public folder. | Does not visibly look up parent employee or apply employee access scope before creating file. |
+| POST `/api/assets/upload` | Requires assets:create; shared helper stores file under public assets folder. | No assetId/parent record binding; confirm whether this is intentionally an unattached staging upload. |
+| POST `/api/expenses/upload` | Requires expenses:create; accepts broad image/PDF/Office/CSV MIME allow-list, preserves extension from supplied filename and writes to public uploads root. | No expenseId/parent scope binding; content is checked by declared MIME rather than a verified file signature in this handler. Filename extension and CSV/HTML active content handling need explicit policy. |
+| POST `/api/settings/upload-logo` | Requires settings:edit; accepts SVG and common raster MIME, preserves user-supplied extension, stores under public uploads root. | SVG uploaded into public path needs active-content/content-disposition policy; signature validation and safe extension allow-list are not visible. |
+
+The shared `saveEmployeeUpload/saveAssetUpload` helper limits size to 10 MB and declared MIME to JPEG/PNG/WebP/GIF/PDF; it uses Sharp for compressible images, but for GIF/PDF keeps original bytes and extension. Extension derives from the original filename for non-compressed files. No content-signature validation is visible in this helper.
+
+### Existing tests inspected (coverage, not execution)
+
+- `tests/api/assets-upload.test.ts`: image/PDF upload, MIME/size rejection and unauthenticated request denial.
+- `tests/api/employee-uploads.test.ts`: employee document/contract upload, image resizing, MIME/size rejection and user-role denial. It does not visibly test cross-employee IDs or project/tenant scope.
+- `tests/api/uploads-catchall.test.ts`: serves a file, MIME type, missing file, path traversal and empty path. No anonymous-vs-authenticated or private-document authorization case.
+- `tests/api/payroll-export.test.ts`: JSON/CSV filters, single-employee scope and missing payroll permission. No CSV formula-injection test or full UI-vs-export equivalence across CSV/XLSX/PDF.
+
+### New A8 acceptance requirements
+
+1. Decide and document whether employee/contractor identity documents, contracts, expense attachments and other uploaded files are public. If private, replace public static serving with authenticated, tenant/project/record-scoped download and safe cache headers.
+2. Add cross-tenant and cross-project upload tests for supplied employeeId, contractorId and machineryId; no file should be written on authorization or parent mismatch.
+3. Align upload permission with the action (create vs edit/manage) and verify the referenced record is in actor scope.
+4. Make upload + metadata persistence atomic where possible, or add compensating delete/orphan cleanup and retry-safe behavior.
+5. Test actual file signatures, extension/content mismatch, oversized multipart bodies, malicious filenames, SVG handling and PDF/Office active content policy.
+6. Test anonymous access, cache behavior after permission revocation, ID guessing, and direct URL sharing against every document category.
+7. Add CSV formula-injection coverage for values beginning with `=`, `+`, `-`, `@`, tab and carriage return; standard quote escaping alone does not neutralize spreadsheet formulas.
+8. Verify the payroll export endpoint returns only authorized rows for every filter combination and that client-generated XLSX/PDF exports contain exactly the same authorized dataset.
+9. Verify all Blob URLs are revoked on close, replacement and error/unmount paths; avoid immediate revoke before download has safely started where browser behavior is unreliable.
+
+Source anchors: PDF download `a664a7f7955ae6decb073ec1104a02c5c9e7e3f8`; PDF preview `30841e57bf04be4d088a649f98499b1957b4392e`; contractor ID tab `9a58d4b66f5b66feb056b81683bfc1a42ff49577`; employee ID tab `4a5047c7f70347d2bd0412b58ae15e6cb93103ae`; payroll export dropdown `047d55439e24f5e17732e6e04892e43beb6265a1`; upload file serving `3dec8a4f2468b1133cbaca8519a6d431dcd1ec0c`; upload helper `4dc6e9bb53887f54bfe47e2f021504672e8ad5cd`; employee upload `ebd49e638bcd25f6ecf75bb4fae4a18743d3acb5`; contractor upload `c4f5f68ad4c09c65004b7a7fe742a892d47a7d2c`; machinery upload `deaafab70cbb48fd2e0514e550853b2062b02f65`; employee document upload `f48b19803a608ac0a42c961958f2ae0690413c63`; employee contract upload `1d201fdb875a6a3d371dcb2fef04aea25d438f8b`; expense upload `25c1277395b9c93494c3496e5b4a43c8fcd2c5cd`; settings logo upload `84c1517f4f1d16dda3e0f99c5c86f0aa577e2bb4`; payroll export route `3f9ca6366cb6a0aedf973613a6205a856553f5fe`; contractor document metadata `5e486517c04037f3032668a6370f2453d5e2e92a` and `d4c6c1a60b4684e5de538f2afcb81144a15e5e60`; employee document metadata `05d6916f027f528419acfd5401e424232729bfa6`.
+
+No runtime or test code changed and no tests were executed. The existing test files were read as evidence only.
