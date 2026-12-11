@@ -736,3 +736,8 @@ A new [A8 contractor detail and ledger service review](./phase-a8-contractor-det
 ## 66. Contractor detail and lifecycle adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds direct contractor service boundary, contractor profile audit rollback, concurrent suspend/blacklist/reactivate, and lifecycle/payment/archive race tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 67. Contract, rate and variation route-tree revalidation
+
+The [A8 contracts, claims and supply-settlement review](./phase-a8-contracts-claims-supply-settlement-scope-review.md) now records all seven contract root/rate/variation route handlers and the contract API test SHA. Positive controls: scoped contract and contractor resolution; nested child-to-parent binding; transactional audit for rate and variation changes; effective-dated rate snapshots; completed/terminated guards; no deletion after timesheets. No material cross-tenant bypass was found in these fetched handlers. Residual hardening: revalidate scope/status inside mutation transactions to close TOCTOU. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
