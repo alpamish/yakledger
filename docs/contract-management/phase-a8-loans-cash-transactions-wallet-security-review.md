@@ -93,3 +93,46 @@ The inspected test names do not include cross-company/project employee/loan/wall
 - This is a targeted review; contractor advance service call sites and every wallet-service public method still need a complete caller inventory.
 - No application code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Company wallet and contractor advance service follow-up
+
+Additional source evidence:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/wallets/route.ts` | `dbd5e601a4cfad2e3ad690a5ac681a75dcd3e674` |
+| `src/app/api/wallets/[id]/route.ts` | `11d114900c9fda2dcd1505bb594ebac800270c22` |
+| `src/app/api/wallets/[id]/adjust/route.ts` | `885a9e417fced262c66dc0bbb97db55c201139fd` |
+| `src/app/api/wallets/[id]/fund/route.ts` | `43a71240705a79021bc8c689b8ea7516fa8d2719` |
+| `src/app/api/wallets/transactions/route.ts` | `80a774a101da9fd483ce43e387da63fcda67ceec` |
+| `src/app/api/wallets/transfer/route.ts` | `ca313ea38a5313bed61d3d496221fc1606a9d46f` |
+| `src/services/company-wallet.service.ts` | `01418a45a04c20ba1286928355abbb3b89772e71` |
+| `src/services/contractor-advance.service.ts` | `5707878b9e2e31e9563fd19fd146783daf718438` |
+
+### Company wallet positive controls
+
+- Wallet detail, edit, deactivate, adjust, fund and transfer routes check `hasUserAccess`; transfer checks both source and destination wallet access.
+- Wallet transaction list checks explicit wallet access, or derives allowed wallet IDs from `listForUser` before querying.
+- Company-wallet balance changes and ledger rows are generally transaction-wrapped; deductions verify active state and sufficient balance from the ledger.
+- Non-admin wallet visibility is based on user assignment or intentionally unassigned wallets; admins/managers have global access. This is a product policy and must remain explicit.
+
+### Company wallet gaps
+
+- Wallet create/update accepts employeeIds/userIds and service create/update writes assignments without resolving every employee/user under the caller's allowed company/project. Wallet manage permission plus wallet access does not prove the assignment targets are authorized.
+- `GET /api/wallets?employeeId=...` calls `listActiveForEmployee` without first resolving the employee under caller scope. The method returns active wallets that are unassigned or assigned to that employee; a caller can query a foreign employee ID and receive the globally unassigned wallet list.
+- Wallet list for admins/managers returns all wallets by policy; for other users, unassigned wallets are globally visible. Confirm that this is intended in a multi-company deployment or change it to company-scoped defaults.
+- Service methods such as transfer/fund/adjust use wallet IDs without an explicit caller context. Route-level `hasUserAccess` is a positive control, but service entry points should accept and revalidate authorization where they can be called outside these routes.
+
+### Contractor advance create/write-off gaps
+
+- Contractor advance POST scopes the contractor before calling `createAdvance`, but the supplied optional contractId is not visibly checked to belong to that contractor and same company/project. Optional walletId is passed into the service, which deducts it without a route-level `wallets:manage`/wallet access check or wallet scope. The service's contractor lookup is unscoped, though route currently prechecks it.
+- Contractor advance create is transaction-wrapped for expense, wallet deduction, advance row, contractor ledger entry and audit. Preserve this atomicity.
+- Write-off route scopes the advance before calling service; service then re-reads the advance by ID inside the transaction without a scope contract. Preserve the route-level 404 and revalidate inside the service transaction.
+- Contractor advance edit route scopes the advance and writes update plus audit in one transaction; this is a positive control.
+
+### Additional test interpretation
+
+The existing `tests/api/transfer-to-wallet.test.ts` and `tests/api/wallet-transactions.test.ts` cover basic permissions, balance rules and filters, not foreign employee/wallet ID access. The contractor financials tests cover advance disbursement, FIFO recovery and write-off, but do not cover cross-company contract/wallet IDs on advance creation. No dedicated company-wallet CRUD/assignment scope test file was found in the inspected `tests/api` listing.
+
+No tests were run. This follow-up extends, but does not close, the wallet and contractor advance service caller inventory.
