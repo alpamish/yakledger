@@ -464,3 +464,19 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-INV-01 | Concurrent cross-warehouse transfer and replay with same idempotency key. | Exactly one transfer pair; no cross-tenant leakage and both balances consistent. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 26. Expense reference, wallet and attachment tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-EX-01 | Single expense create with foreign paidById, paidToId, paidToContractorId or paidByContractorId. | Reject before expense, wallet, audit or ledger mutation. |
+| SEC-EX-02 | Update scoped expense to employee/contractor references outside caller scope. | Reject; existing expense and wallet ledger remain unchanged. |
+| SEC-EX-03 | Create/update expense using wallet caller cannot access or wallet inactive. | Deny before deduction/reversal; no wallet or expense mutation. |
+| SEC-EX-04 | Bulk expense includes foreign paidByContractorId. | Reject entire batch before any expense creation. |
+| SEC-EX-05 | Invoke asset/fuel purchase-expense helper with wallet outside caller's access. | Helper enforces wallet access or accepts a validated capability; no deduction. |
+| SEC-EX-06 | Upload attachment with MIME/extension mismatch or attempt to retrieve another user's attachment. | Reject invalid content; private retrieval enforces expense authorization. |
+| TX-EX-01 | Employee wallet projection rebuild fails after expense transaction commits. | Durable retry/outbox records pending recompute; user-visible state not silently stale. |
+| VAL-EX-01 | Submit invalid expenseDate or impossible calendar date. | 400; no invalid Date persisted. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
