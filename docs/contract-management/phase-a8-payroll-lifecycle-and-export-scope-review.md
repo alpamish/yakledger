@@ -99,3 +99,31 @@ The source service and payroll-reconcile service require a separate complete ser
 - No tests were executed.
 - No runtime code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Service-level reconciliation — HR and payroll reconciliation
+
+Additional exact service evidence:
+
+| Path | Blob SHA |
+|---|---|
+| `src/services/hr.service.ts` | `da4cc7de684826a9a8b8227d315dae37ecf2534d` |
+| `src/services/payroll-reconcile.service.ts` | `f55aec18014aa3d666e32fdf691efe58154cf963` |
+
+### Service findings
+
+- `updatePayrollLine` loads a payroll line by ID and includes its payroll, but receives no actor scope or expected payroll ID. It does guard editable status, preserve already-paid amounts, recompute salary/debt/loan figures and audit the edit; these business safeguards must be retained. The route's unused payroll ID means line-to-parent binding is missing.
+- `deletePayroll` correctly distinguishes Admin from non-Admin behavior: non-admin can delete only draft payrolls and cannot delete linked-expense/payment records; Admin deletion of non-drafts writes compensating accounting reversals. The delete and audit/reversal work is transaction-wrapped, with wallet recomputation afterward. It still loads payroll by ID without employee scope.
+- `approvePayroll` refreshes attendance/adjustments, recomputes debt/loan deductions and posts approval work in a transaction. It loads payroll and employee by ID without actor scope; preserve exactly-once/ledger logic while adding an authorization contract.
+- `revertPayroll` transactionally restores advance/loan allocations, unposts adjustments, reverses active accounting approvals, preserves payment history, and audits the revert. It also loads payroll by ID without scope; wallet recomputation/repricing follow the transaction.
+- `recordPayrollPayment` checks payroll status and amount, builds the chronological open-payroll queue, then writes wallet deduction, PayrollPayment, CashTransaction, Expense and accounting rows inside one transaction. This is a strong financial atomicity control. It has no caller employee scope parameter and can be invoked for any payroll ID by the route.
+- `deletePayrollAdjustment` loads adjustment by ID, deletes it, writes employee/payroll audit records and triggers recalculation in separate operations. A failure after delete can leave missing audit/recalculation. It has no actor employee scope.
+- `getProjectAllocations` and `setProjectAllocations` use payroll ID only. Set is transaction-wrapped for allocation rows and audit but has no caller scope and accepts free-text project labels without company/project registry validation.
+- `getPeriodExpensesMinor` filters expenses by supplied employeeId and date range but has no caller scope; route must authorize the employee before service call.
+- `reconcilePayrollPaymentsFromExpenses` queries all APPROVED/PARTIALLY_PAID payrolls (or supplied IDs) and their linked approved salary expenses. It is idempotent by taking max(stored paid counter, expense total), supports dry-run, and transactionally updates counters/line statuses plus audit. It has no actor scope and the route can invoke global reconciliation with no payrollIds. Preserve idempotency/dry-run/no-double-write semantics while restricting the candidate set and recording actor identity.
+
+### Revised assessment
+
+The earlier route-level gaps are confirmed by service code: the core HR methods accept IDs and user IDs for audit, but not an employee scope or authorized employee set. The financial lifecycle logic has valuable transaction and reversal safeguards; remediation must add access control without weakening those controls.
+
+No tests were executed. The full service source was fetched and the listed methods were inspected; other HR service functions remain outside this pass.
