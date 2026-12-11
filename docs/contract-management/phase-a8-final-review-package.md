@@ -861,3 +861,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 91. BFF auth and admin-route current-source revalidation
 
 The [A8 legacy security findings disposition](./phase-a8-legacy-security-findings-disposition.md) now records all seven BFF catch-all/auth/admin route SHAs. Positive controls: Rust/legacy token separation, refresh cookie forwarding only to Rust auth operations, HttpOnly cookie handling, super-admin identity mapping, explicit email matching and canonical Rust user lookup before legacy compatibility update. Residuals: refresh returns legacy JWT in JSON despite HttpOnly cookie model; BFF user PATCH compensation is best-effort without durable reconciliation and no visible audit. BFF logout returns non-success on Rust failure, so it is not the legacy logout success-on-failure issue. No BFF tests were found. Tests were not executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 92. BFF auth/admin adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes refresh-token non-disclosure, refresh-cookie forwarding boundaries, failed Rust/legacy compensation, audit failure and non-super-admin denial tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
