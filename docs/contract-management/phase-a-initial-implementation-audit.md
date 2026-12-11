@@ -3478,3 +3478,27 @@ Further component call sites were inspected to cover the asset, fuel, contractor
 - Timesheet page includes approve and delete actions; target deletion must be prohibited after the timesheet has been used as posted claim evidence, with corrections handled through controlled reversal/replacement.
 
 **A3 remains open.** The focused component inspection now covers the major contractor, machinery, inventory, asset, fuel and reporting workflows. The last frontend step is to cross-reference every route in the recursive tree against the service-client methods and UI call sites, then record unused/indirect endpoints explicitly rather than assuming they are unused.
+
+
+## 94. Recursive API route inventory and depreciation confirmation
+
+A recursive tree read of the current `phase2a/contractor-contract-management` branch was completed without truncation:
+- 1,255 repository paths;
+- 203 Next.js API `route.ts` files overall;
+- 113 API route files in the audited contractor, contract, machinery, fuel, inventory, asset, timesheet and related domain families.
+
+The route tree confirms the principal resource families and child endpoints documented in Sections 60 and 81–93, including:
+- inventory masters, stock ledger/actions, adjustment, valuation and alerts;
+- asset CRUD/dashboard/upload, asset logs, maintenance;
+- fuel transactions/containers and contractor/machinery fuel usage;
+- machinery assignment, daily logs, downtime, rates, summaries and financial report;
+- machinery supplies, installation, settlement and consumption report;
+- timesheets and bulk/monthly operations;
+- contracts, rates and variations;
+- contractor compliance, contacts, banks, documents, lifecycle, claims, advances, payments and reports.
+
+**Depreciation confirmation:** the complete API route tree contains no route with “depreciation” in its path. The inspected legacy Prisma schema also contains no depreciation schedule/ledger model. The legacy application therefore does not provide evidenced depreciation API/model parity; depreciation remains new target functionality.
+
+The recursive route inventory confirms path discovery, not correctness. Each route still requires service-level authorization and parent-reference review; a route existing in the tree is not proof that its security or business rules are adequate.
+
+**A3 remains open** for final service-client/component call-site reconciliation and the named target acceptance-test register. This tree inventory closes route-file discovery for the current branch snapshot.
