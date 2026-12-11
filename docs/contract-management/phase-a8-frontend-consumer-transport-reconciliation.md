@@ -1130,3 +1130,48 @@ The remaining targeted module-page inspection identified additional active rende
 - Browser-test all immediate-revoke Blob download handlers and shared downloadPdfBlob behavior.
 
 Static source inspection only. No tests, builds or browser workflows were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 33. Payroll, asset, machinery and report loader-to-route reconciliation (2026-12-11)
+
+This continuation traced active module callers through their service methods to the corresponding legacy Next.js route handlers and sampled the matching test files. The findings below are source-level only; test presence does not establish execution or complete acceptance coverage.
+
+### Payroll list and exports
+
+- `PayrollPage` calls `payrollApi.list` for `GET /api/payroll`. The route requires `employees:payroll:view`, builds employee access scope, and caps `pageSize` at 100 (default 10). The page offers 10/25/50/100 sizes. The list summary is aggregated over the full filtered set, not only the current page.
+- `PayrollPage` separately loads `GET /api/payroll/summary`, which also requires `employees:payroll:view` and scopes through employee access. The focused summary test covers liability math, excluded statuses and permission denial.
+- `PayrollExportDropdown` uses direct browser `fetch` with a legacy Bearer token to `GET /api/payroll/export?format=json` for Excel/PDF generation and to the same route for CSV. The route requires `employees:payroll:view` and applies the same employee access scope and filters as the list. Unlike the list route, it has no page/pageSize/limit and loads all matching payrolls and their lines in one query. Large export memory/runtime behavior is unbounded at the route level.
+- CSV escaping quotes values containing comma, quote or newline, but the inspected implementation does not neutralize spreadsheet formula prefixes such as `=`, `+`, `-` or `@`. This is an unclosed CSV formula-injection acceptance gap.
+- The dropdown always exposes CSV/Excel actions to the mounted payroll page; PDF actions additionally check `reports:generatePdf`. Server export authorization remains `employees:payroll:view`. The direct CSV/PDF download handlers revoke Blob URLs immediately after anchor click. The component also calls `settingsApi.get()` for company name, which depends on the independent unauthenticated full-row `GET /api/settings` finding in §28.
+- Existing tests: `tests/api/payroll-export.test.ts` covers JSON/CSV format, status/employee/department/type filters and denial without payroll-view permission; `tests/api/payroll-filters.test.ts` covers server filtering and whole-set totals on paginated list responses; `tests/api/payroll-summary.test.ts` covers outstanding liability and permission. These do not establish export scope isolation, large export limits, CSV formula-injection safety, export/list field parity, or browser Blob completion. No tests were executed.
+
+### Assets and asset logs
+
+- `useAssetStore.fetchAssets` calls `assetsApi.getAll` → `GET /api/assets`. The store defaults to page 1/pageSize 10; the route requires `assets:view`, applies asset access scope and caps pageSize at 100. `AssetsListPage` renders its PDF from the currently loaded store array, so the default PDF represents only the current 10-row page, not all assets. The PDF affordance checks `reports:generatePdf` but is nested inside `canCreate('assets')`.
+- `useAssetStore.fetchAssetLogs` calls `assetLogApi.getAll` → `GET /api/asset-logs`. The route requires `assets:view`, applies asset-log list scope and caps pageSize at 100; the store's default pageSize is 10. `AssetLogsPage` generates its PDF from the currently loaded page plus `GET /api/asset-logs/stats`; the statistics route requires `assets:view` and uses aggregate scope, but loads year-to-date rows without pagination to calculate totals and monthly distance. The filter selector separately requests up to 100 assets.
+- No dedicated `tests/api/assets.test.ts` or `tests/api/asset-logs.test.ts` appears in the inspected test tree. `tests/api/assets-upload.test.ts` covers upload behavior only and does not establish list/log route pagination, scope or report completeness. The immediate Blob URL revocation remains unverified in browser behavior.
+
+### Machinery and report tabs
+
+- The report tab loads `machineryApi.getList()` → `GET /api/machinery/list`. This is an unpaginated list route requiring either `machinery:view` or `content:machinery`, and it applies machinery access scope. The list is therefore a separate permission path from the report summary endpoints.
+- Machinery-by-contractor, fuel-per-machinery and work-hours-per-machinery PDFs call `GET /api/machinery/contractor-summary`, `GET /api/machinery/fuel-summary` and `GET /api/machinery/work-hours-summary` respectively, each with `pageSize=1000`. All three require `machinery:view`, cap pageSize at 1000, and paginate machinery rows. Fuel summary additionally scopes fuel-usage and timesheet aggregates. Work-hours summary scopes timesheets, but the inspected machinery-rate enrichment query filters by machinery IDs without an explicit machinery-rate access-scope predicate; retain this as a related-row scope verification item. Fixed 1000-row requests can truncate reports above the cap.
+- The machinery summary PDF and Excel paths call `contractorsApi.getFinancialReport({})` → `POST /api/contractors/financial-report`. That route requires `contractors:view` and scopes machinery, machinery rates, timesheets and expenses using the scoped machinery/contractor set. This is a broader financial dataset and a different authorization policy from the report tab's `reports:view` visibility condition and the other machinery summary endpoints' `machinery:view` policy. Confirm the intended permission composition and test restricted users.
+- Existing tests: `tests/api/machinery-work-hours-summary.test.ts` covers rate-tier/cost calculations and calls the 1000-row endpoint; `tests/api/machinery-ops.test.ts` covers assignment/log/downtime/fuel-variance behavior and selected watcher scope; `tests/api/machinery-financial-report.test.ts` covers per-machine report calculations and out-of-scope machine denial; `tests/api/contractor-ops-reports.test.ts` covers report calculations and a restricted WATCHER; `tests/api/contractor-reports.test.ts` covers contractor report calculations and restricted WATCHER scope. These do not prove the three 1000-row exports are complete, rate enrichment is correctly scoped, or the machinery-summary caller's contractors:view permission is intended. No tests were executed.
+
+### Fuel report exports: confirmed server-side truncation
+
+- `FuelReportsTab` requests `pageSize=100000` for purchase and issue transactions through `GET /api/fuel-transactions`, and for usage through `GET /api/fuel-usage`.
+- Both route handlers require `fuelUsage:view`, apply their respective fuel-transaction/fuel-usage access scopes, and hard-cap pageSize at 100 (default 10). Therefore each report request returns at most the first 100 rows; the client request of 100000 does not override the server cap and no subsequent-page loop is present in the inspected export handlers. This is a confirmed completeness defect for any filtered result set larger than 100, not merely an unverified large-cap assumption.
+- The tab receives a `hasPermission` callback but the inspected export buttons do not use it. The parent report tab is available to actors with `fuelUsage:view`; PDF and Excel UI permission policy must be made explicit. The API's `fuelUsage:view` check remains authoritative for data access.
+- Existing `tests/api/fuel.test.ts` covers selected fuel transaction and usage behaviors, but does not establish export pagination beyond 100 rows or browser PDF/XLSX parity. No tests were executed.
+
+### Acceptance requirements
+
+- Add bounded/streamed or explicit cursor/page-based payroll export with a tested maximum, consistent filters and stable ordering; test employee-scope isolation and field parity with the paginated list.
+- Neutralize CSV formula-leading values and test every user-controlled exported text field.
+- Make asset and asset-log PDFs explicitly fetch all filtered pages or label themselves as current-page exports; test row count, stable ordering and scope. Add dedicated list/log API tests.
+- For machinery summaries, either iterate all pages or visibly declare/report truncation; add tests above 1000 rows and verify machinery-rate enrichment scope. Confirm the intended `reports:view` / `machinery:view` / `contractors:view` composition for each export.
+- Change fuel export handlers to iterate pages or use a dedicated bounded export route; test result sets of 101+ rows and ensure exact count/filter/scope parity. Enforce the intended export permission in the UI without weakening route authorization.
+- Browser-test all affected direct-download handlers for completed file bytes before Blob URL revocation.
+
+Static source and test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
