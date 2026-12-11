@@ -901,3 +901,8 @@ The [A8 expense and asset reference review](./phase-a8-expense-asset-reference-s
 ## 99. Expense update adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now adds foreign employee/contractor reference updates, unauthorized/inactive wallet replacement on approved expenses, and wallet reversal/deduction/audit rollback tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 100. Top-level route inventory refreshed
+
+The [A8 top-level API route inventory](./phase-a8-top-level-api-route-inventory.md) now links the latest nested-route and service-boundary reviews for machinery, contractor detail, employee financial writes, payroll, timesheets, company wallets, employee-wallet transfers, fuel transactions, access grants, BFF/auth, expenses and assets. It remains an index, not proof of exhaustive imported-service or frontend-consumer closure. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
