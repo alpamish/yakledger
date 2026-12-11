@@ -1197,3 +1197,12 @@ The current head of `phase2a/contractor-contract-management` is `19a3ceccca0ce20
 GitHub reports no combined status entries and no push workflow runs for the consolidated review-package commit `535d671140936c7618e1140c23b59469471f38ee`. This means no checks/runs were reported for that commit by the queried endpoints; it is not a passing CI result. The route-inventory update is later and has not been treated as tested. No tests were executed locally or remotely during this continuation.
 
 The package's earlier branch-head references are historical snapshots, not the current head. This section is the current evidence-head note. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 108. Active frontend API consumer and transport reconciliation
+
+A targeted source pass inspected current page-level imports and the service-client modules. It confirms a mixed legacy/BFF transport state: wallet screens use the cookie-authenticated `/api/bff` Rust adapter, while the inspected employee, payroll, contract, contractor financial/compliance, machinery operations, asset/fuel, inventory, settings, sync and backup clients still use direct `/api/*` routes. Several page-level consumers were confirmed (approvals, inventory, wallets, reports, settings, employees, payroll, machinery and fuel).
+
+The new [frontend consumer and API transport reconciliation](./phase-a8-frontend-consumer-transport-reconciliation.md) records exact source blob SHAs, page imports, transport base paths, route families, current test directory inventory and the cutover contract. This reinforces a key boundary: BFF catch-all does not transparently intercept direct legacy `/api/*` calls, and Rust endpoint prefix parity does not establish active frontend adoption.
+
+The review is intentionally marked targeted rather than exhaustive. The full nested component/hook/store/PDF/upload import graph and every direct fetch outside service modules remain to be reconciled. Tests and CI were not executed. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
