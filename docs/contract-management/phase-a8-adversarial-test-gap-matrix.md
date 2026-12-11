@@ -184,3 +184,17 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-ATT-05 | Bulk attendance contains a mix of in-scope new rows and foreign new rows. | Enforce explicit all-or-nothing or partial-result policy; never create out-of-scope rows. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 15. Loan isolation and repayment transaction tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-LOAN-01 | Create loan for employee outside caller scope. | Reject before loan/cash/wallet/audit writes. |
+| SEC-LOAN-02 | PATCH or repay loan belonging to foreign employee. | 404/403; loan, cash transaction and wallet unchanged. |
+| SEC-LOAN-03 | Approve a LOAN_REPAYMENT cash transaction whose employeeId differs from linked loan.employeeId. | Reject; no loan balance or wallet mutation. |
+| TX-LOAN-01 | Inject failure after repayment cash transaction insert but before loan balance update. | All repayment, loan balance/status, wallet and audit writes roll back together. |
+| TX-LOAN-02 | Inject wallet recompute/audit failure during approved and pending loan creation. | No silent partial lifecycle; committed state has durable retry/audit status or full rollback. |
+| TX-LOAN-03 | Concurrent repayments against same loan balance. | Conditional balance update prevents over-repayment and duplicate posting. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
