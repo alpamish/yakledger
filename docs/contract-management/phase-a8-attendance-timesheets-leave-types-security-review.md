@@ -86,3 +86,37 @@ No dedicated timesheet CRUD/approval cross-company scope test or leave-type scop
 - This is a targeted route review; service/helper call sites and complete timesheet/attendance test inventory remain open.
 - No code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 8. Timesheet route-tree and service-reference revalidation
+
+Current route tree contains list/create, detail update/delete, per-ID approve, bulk create and monthly summary. Exact files:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/timesheets/route.ts` | `74aa16ad34ad2896ef292e2ed0c3718bc110f85c` |
+| `src/app/api/timesheets/[id]/route.ts` | `6689d627eae5da4652104e8a89d36ea33b1cf8e4` |
+| `src/app/api/timesheets/[id]/approve/route.ts` | `f4d421465997f5a86c920e460dc2db0c85b3ea0c` |
+| `src/app/api/timesheets/bulk/route.ts` | `5a27ed4e1c6405a25b890b44049b645d5fed346b` |
+| `src/app/api/timesheets/monthly-summary/route.ts` | `dc14bd14f8f9098d50cfde992b7b219d11c7040e` |
+| `tests/api/timesheets-hours.test.ts` | `b082ff452e59588a7fba40f1711ef59168ffa2c4` |
+| `tests/api/timesheets-monthly-summary.test.ts` | `931405803c59c0e46c40b99ce5b7c869d2126c68` |
+
+### Positive controls
+
+- Timesheet list and monthly summary apply timesheet list scope; monthly-summary test explicitly verifies scope behavior.
+- Timesheet update/delete resolve existing timesheet under timesheet scope and enforce admin-only edits/deletes for approved records.
+- Single create and bulk create write their timesheet rows transactionally; single create includes audit in the transaction.
+- Rate snapshots use effective contract rate at work date and are recalculated on billing-relevant edit; history remains immutable after later rate changes.
+- Existing tests cover time calculations, default work hours, rate snapshots, monthly aggregation and permission gates.
+
+### Confirmed residual findings
+
+- Single POST requires timesheets:create but does not resolve contractorId, machineryId or supplied contractId under caller scope. Active contract auto-discovery is by contractorId only; machinery is loaded by ID only. Rate resolution is based on those IDs, not actor scope.
+- Bulk POST prefetches machinery and active contracts globally by submitted IDs and creates all rows in a transaction without contractor/machinery/contract scope validation. The audit event is written after the transaction and can fail after all timesheets commit.
+- Per-ID approve route loads timesheet by ID only, changes approval status, then writes audit separately. It does not apply timesheet scope; a user with timesheets:approve can approve a foreign timesheet.
+- PUT validates current timesheet scope, but accepts replacement contractorId/machineryId/contractId without scoped relationship checks. The machinery and contract lookups are ID-only. Mutation and audit are separate writes.
+- DELETE writes audit before deleting, in separate operations; if delete fails, audit can claim a deletion that did not occur. It should be one transaction with scoped row revalidation.
+- Monthly summary is a positive control and should not be conflated with the unscoped create/approve handlers.
+
+Tests were inspected, not executed. The inspected tests do not cover foreign contractor/machinery/contract IDs on single/bulk create or update, cross-tenant direct approve, and audit-failure rollback.
