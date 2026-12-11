@@ -1188,3 +1188,12 @@ Four residual source gaps remain explicit:
 The adversarial matrix now adds SEC-REP-01 through SEC-REP-05 for salary aggregates, machinery/timesheet intersection, report enrichment, machinery-supply consumption scope and aggregate/detail reconciliation. Existing positive report controls are preserved rather than misclassified as wholly untested.
 
 The reporting source review and tests were inspected; no tests were executed. No runtime or test code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 107. Current branch evidence head and CI status after final-reconciliation updates
+
+The current head of `phase2a/contractor-contract-management` is `19a3ceccca0ce20f9a9c85080f49f4b4d238bcb4`, the documentation-only update linking the employee and reporting reviews in the top-level route inventory. The immediately preceding consolidated review-package commit is `535d671140936c7618e1140c23b59469471f38ee`; the employee test-matrix additions are `2722e742ff65d4d6194653011faa06dac32bde16` and the reporting matrix additions are `fa65de38c7899e99096369e0dccdce3ebb872f81`.
+
+GitHub reports no combined status entries and no push workflow runs for the consolidated review-package commit `535d671140936c7618e1140c23b59469471f38ee`. This means no checks/runs were reported for that commit by the queried endpoints; it is not a passing CI result. The route-inventory update is later and has not been treated as tested. No tests were executed locally or remotely during this continuation.
+
+The package's earlier branch-head references are historical snapshots, not the current head. This section is the current evidence-head note. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
