@@ -936,3 +936,34 @@ This closes the direct-transport scan for the 44 files in src/components/pdf/, n
 - Treat unreferenced or legacy renderers as disposition candidates only after caller/import reachability is proven; do not delete or replace based solely on a zero-hit transport scan.
 
 This is static source inspection. No tests, builds, browser workflows or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 27. Report preview loaders and legacy settings import path
+
+A further targeted pass inspected the report preview modals, contractor finance/operations report tabs, machinery financial report dialog, PDF download helper and settings importer.
+
+### Preview and report loaders
+
+- The machinery financial report dialog obtains its data through machineryApi.getFinancialReport for the selected machinery and generates a PDF preview from that response. It stores and revokes the preview Blob URL through effect/ref cleanup, which is a stronger lifecycle pattern than immediate revocation after an anchor click. The endpoint/service still needs parent machinery/project scope and financial-field authorization proof.
+- Contractor finance report tabs load statement, payable aging, retention, advance recovery, deductions, claims/payments and contract summary through contractorReportsApi. Contractor operations tabs load utilization, downtime, fuel variance and project-cost reports through report/operations service clients. The tabs then pass prepared data into PDF documents via preview modals. Each endpoint must independently authorize contractor/project scope; client composition does not establish cross-report parity or a shared authorization context.
+- Contractor finance, contractor, employee and machinery preview modals use effect/ref-based Blob URL generation and cleanup. This is a more deliberate lifecycle than the immediate-revoke helper, but browser print/download completion, rapid close/reopen, stale async generation and unmount races remain untested.
+- Employee PDF preview additionally loads employee wallet information through cashAdvanceApi.getEmployeeWallet alongside other employee report data. This is a sensitive financial source and needs employee self-scope versus payroll/financial permission proof, including whether the report PDF is allowed to include wallet values.
+- The shared downloadPdfBlob helper creates an object URL, triggers an anchor click and revokes the URL immediately. This helper is used by several report consumers; its browser behavior remains unverified.
+- Machinery financial report and contractor report APIs are called through service clients; the PDF renderer itself remains transport-free as recorded in §26.
+
+### Legacy settings import
+
+- The active settings import panel has separate preview and apply actions. Preview reports that it makes no data changes; apply requires an existing dry-run preview and is a separate explicit UI action.
+- The legacy source is fetched from /api/settings with an optional legacy Bearer header. The target import is posted through /api/bff/company/settings/import.
+- Preview fetches the current company and company settings as well as the legacy source. Apply re-reads the current source and compares it with the preview request before posting, rejecting if the source changed after preview. The request carries dry_run/apply mode and a confirmOverwrite flag derived from preview conflicts.
+- This is useful preview-before-apply and stale-source protection in the client flow. It does not prove server-side actor/company authorization, import idempotency, atomicity, version conflict handling under concurrent apply, or audit persistence. The sanitized source rehearsal and API acceptance remain outstanding.
+
+### Acceptance additions
+
+- Test every contractor finance/operations report endpoint with cross-project and cross-company contractor IDs, plus a least-privilege user; assert no row or sensitive-field leakage.
+- Test employee PDF preview wallet data with employee-self, employee-view and payroll/financial permission combinations; assert only authorized wallet fields are included.
+- Exercise preview open/close/reopen, rapid data changes, generation completion after close, unmount and browser print/download in supported browsers; assert no stale preview or leaked Blob URL.
+- Test settings import with stale source, stale company version, conflicting overwrite, repeated apply, concurrent apply, wrong company and unauthorized actor; assert exact no-write behavior on all rejected paths and one audited mutation on success.
+- Keep the sanitized legacy AppSettings source rehearsal separate from production data.
+
+This is source inspection only. No tests or browser workflows were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
