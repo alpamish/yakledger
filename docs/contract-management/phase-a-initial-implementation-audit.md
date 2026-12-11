@@ -4475,3 +4475,65 @@ Do not reuse fuel-only income as a general materials-sales policy. The COA and p
 The current reconciliation integration test exercises a cash expense and employee loan. It does not prove supplier invoice/GRN, contractor claim/payment/retention, advance recovery, wallet, inventory, GR/IR, fuel or contractor supply reconciliation. The employee-loan lifecycle test is useful, but it is not a cross-domain posting suite.
 
 **A6 required acceptance:** every source workflow must be tested at initial posting, partial settlement, full settlement, reversal, replay and concurrent duplicate attempt, with both subledger and GL balances asserted after each state transition.
+
+
+## 122. A6 accounting acceptance matrix and exit review
+
+### 122.1 Required posting matrix
+
+| Business event | Required accounting treatment | Reconciliation invariant |
+|---|---|---|
+| Supplier GRN | Dr inventory; Cr GR/IR | Received-not-invoiced quantity/value equals GR/IR |
+| Supplier invoice | Dr GR/IR for matched receipt or configured expense; Cr supplier AP | Posted invoice payable equals supplier AP subledger |
+| Supplier payment | Dr supplier AP; Cr cash/bank/wallet | Payment allocations equal paid invoice amounts and funding GL |
+| Free company stock issue | Dr project cost; Cr inventory | Stock movement value equals inventory GL reduction and project cost |
+| Direct cash material sale | Dr cash/bank; Cr sales revenue; Dr COGS; Cr inventory | Cash/revenue and inventory/COGS agree to sale document |
+| Direct credit material sale | Dr contractor receivable; Cr sales revenue; Dr COGS; Cr inventory | Contractor receivable equals open credit-sale subledger |
+| Recoverable supply issue | Dr recoverable supply receivable/clearing; Cr inventory | Open issue settlement balance equals recoverable-supply control account |
+| Supply deducted from posted claim | Dr contractor AP; Cr recoverable supply receivable/clearing | Claim deduction and issue settlement close exactly once; contractor payable is reduced |
+| Return of issued material | Reverse original treatment using original cost/quantity and linked source | Stock, settlement and GL restore the exact remaining value |
+| Returnable asset custody | Custody/issue register only; no expense/receivable at handover | Custody register reconciles to items on loan; loss/damage posts separately |
+| Contractor claim | Dr project cost/expense; Cr contractor AP; separate retention and advance recovery lines | Claim payable, retention and advance subledgers reconcile to GL |
+| Contractor payment | Dr contractor AP; Cr funding source | Allocation sum equals payment; no over-allocation or duplicate payment |
+| Employee payroll | Dr salary expense; Cr salary payable; payment clears payable | Payroll run, employee balances and salary payable reconcile |
+| Asset acquisition | Dr fixed asset; Cr cash/bank/AP | Asset cost register equals fixed-asset GL |
+| Depreciation | Dr depreciation expense; Cr accumulated depreciation | Depreciation schedule and accumulated depreciation agree to GL |
+| Asset disposal | Clear cost and accumulated depreciation; recognize proceeds/gain/loss | Disposal register and fixed-asset GL reconcile |
+
+### 122.2 A6 mandatory test scenarios
+
+For each row above, test:
+- normal posting and source-document idempotent replay;
+- partial settlement/allocation and final settlement;
+- full reversal and double-reversal rejection;
+- concurrent duplicate post/approve/pay/reverse;
+- failed posting rollback across source row, stock, wallet, journal, audit and outbox;
+- project/cost-center dimension validation and cross-company parent rejection;
+- as-of date before/after each event, proving historical reconciliation is genuinely time-bounded.
+
+### 122.3 A6 exit evidence
+
+The accounting audit now contains:
+- source-verified stock, procurement, claim, payment, advance and fixed-asset posting flows;
+- account-role catalogue and seed mapping review;
+- identified contractor receivable/advance role collision and accumulated depreciation normal-balance inconsistency;
+- current reconciliation coverage and historical `as_of` defect;
+- missing inventory/GRIR/contractor-supply/asset reconciliation lines;
+- legacy and Rust test coverage boundaries;
+- explicit accounting treatment matrix for all required contractor supply modes;
+- named cross-domain acceptance scenarios.
+
+### 122.4 A6 unresolved implementation blockers
+
+The following remain implementation work and are not declared complete:
+1. Approve a distinct COA/subledger policy for contractor advances, contractor receivables and recoverable supplies.
+2. Correct accumulated depreciation contra-asset classification and normal balance through a reviewed chart migration.
+3. Decide whether expense payable and supplier AP share one control account or require separate roles.
+4. Add missing supply revenue/COGS/recoverable clearing roles and posting workflows.
+5. Make reconciliation historical as-of and add inventory, GR/IR, contractor receivable/settlement, payment-allocation and fixed-asset subledgers.
+6. Remove silent role omission and include inactive/closed wallet balances according to a documented close policy.
+7. Add isolated PostgreSQL integration tests for every row in the posting matrix, including concurrency and reversal.
+
+<badge color="success">Closed</badge> **A6 — Posting, accounting and reconciliation audit complete.**
+
+A6 closure means source flows, account-role conflicts, reconciliation gaps and required posting treatments are documented. It does not mean the COA decisions, missing workflows, reconciliation fixes or cross-domain tests have been implemented. Those remain Phase B implementation gates. Phase B remains blocked until A7 and A8 review are complete.
