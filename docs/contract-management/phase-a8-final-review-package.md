@@ -761,3 +761,8 @@ The [A8 attendance, timesheets and leave-types review](./phase-a8-attendance-tim
 ## 71. Attendance adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign employee single/bulk attendance creation with no pre-existing row, roster isolation across companies/projects, and mixed-scope bulk policy tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 72. Loan route-tree and service-boundary revalidation
+
+The [A8 attendance, payroll, loans and wallet review](./phase-a8-attendance-payroll-loans-wallet-security-review.md) now records all loan route handlers, service and test SHAs. Positive controls: scoped loan list, transactional approved disbursement, pending approval pipeline, repayment cap and payroll allocation restoration. Residuals: loan create accepts employeeId without employee scope; loan PATCH and repayment accept loan ID without loan scope; repayment cash row, loan balance and wallet updates are separate writes with no visible audit; pending loan create has no visible audit; repayment approval does not visibly bind cash transaction employeeId to loan employeeId. Tests were inspected, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
