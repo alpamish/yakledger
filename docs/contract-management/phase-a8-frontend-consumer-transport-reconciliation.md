@@ -854,3 +854,21 @@ This pass inspects the active server routes and service implementations for seve
 - `tests/api/inventory.test.ts`: `92310a66bac248096eed72ec7dfb3ce4b109314a`.
 
 No code or test files changed; no tests were executed. This section is a source-level revalidation, not a dynamic security or concurrency result. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 24. Focused test-name reconciliation for the new blockers
+
+A follow-up inspection read the test names and selected assertions for the specific routes/services in §23. This narrows the known gaps; it does not establish test execution or complete coverage.
+
+| Test file | Source-visible coverage | Still not evidenced by inspected test names/assertions |
+|---|---|---|
+| `tests/api/payroll-payment.test.ts` (6 tests) | Approval accounting entry, partial payments with different methods, over-remaining rejection, draft rejection, payment history and manage permission. | Two concurrent payments against the same outstanding balance; duplicate/replayed request; conditional state claim; wallet/cash/expense/payment rows remain exactly-once after contention or injected failure. |
+| `tests/api/payroll-allocations.test.ts` (existing §23 reference) | Normal get/set/clear behavior, audit payload shape, approved payroll/payment interaction and permission denial. | Cross-employee/project payroll ID, project assignment scope, simultaneous conflicting allocation updates and zero side effects for out-of-scope IDs. |
+| `tests/api/fuel.test.ts` (9 tests) | Purchase/transfer balance behavior, no-negative issue/transfer, same-container rejection, total-cost recomputation, single usage fuel-type match and stock guard, get-by-ID. | Bulk usage handler coverage, per-record contractor/machinery scope, repeated batch request, concurrent same-container batch contention and audit failure after commit. |
+| `tests/api/machinery-supplies.test.ts` (19 tests) | Authentication/permission, validation, issue/list/detail, installation, reversal, settlement apply/detach and claim status guard. | Failure injection between committed stock reversal and final supply finalization, concurrent duplicate reversal, replay recovery and cross-project parent substitution. |
+| `tests/api/contracts.test.ts` (26 tests) | Contract creation/list/detail, rate approval and effective-date snapshots, variation approval/rejection, deletion guards and field update. | This test file does not close the distinct active record-access grant/list/revoke authorization gap; no dedicated access API test file was found. |
+| `tests/api/payroll-reconcile.test.ts` (3 tests) | Authentication, linked salary expense reconciliation and dry-run no-write behavior. | Cross-scope payroll IDs, concurrent/replayed reconcile and exact-once wallet/cash/ledger effects. |
+
+Inspected test blob SHAs: payroll payment `49da08c187b36b97e0c6bc46c857099f5cb90bcb`; payroll reconcile `c7f36355a70fbfe8119cf2d1adfe936e1ef47398`; fuel `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa`; machinery supplies `7f9ad670c68f3f88ab5a0271f6d2f4efb1d2f368`; contracts `04be08ebd8b51cb9634b43449d3ee6f569f30bd2`.
+
+The acceptance plan should add deterministic concurrency barriers and fault-injection seams only after implementation approval, then assert exact row counts and balances across every affected ledger. Do not treat a passing single-request happy-path test as proof of exactly-once semantics. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
