@@ -846,3 +846,8 @@ The [A8 payment-authorizations and settings security review](./phase-a8-payment-
 ## 88. Settings and logo-upload adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes public-safe settings projection, active SVG/MIME spoof rejection, settings audit and rollback, and logo replacement/orphan cleanup tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 89. Legacy sync route and worker current-source revalidation
+
+The [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup-security-review.md) now records the current sync route/worker SHAs. Confirmed: process-local lock only; full-table fallback when updatedAt query fails; row failures still mark table done and overall success true; lastSyncTimestamp advances despite row errors; no tenant mapping/conflict/source-of-truth policy; identity/permission/audit tables are included. No sync was executed and no database was touched. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
