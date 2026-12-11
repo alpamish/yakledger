@@ -1456,3 +1456,14 @@ Frontend evidence §27 adds source review of report preview loaders and the lega
 - Sanitized legacy AppSettings rehearsal remains outstanding.
 
 No tests or browser workflows were executed. No runtime code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 130. Project-cost salary and legacy settings GET route revalidation
+
+The focused route review found two additional P0 security boundaries:
+
+- GET /api/project-cost/summary requires projectCost:view and scopes expense, fuel, machinery, machinery-rate and timesheet queries. Its employee salary query nevertheless enumerates employees without a visible employee scope, then returns names/status and calculated salary totals. Existing project-cost test titles cover financial calculations and approval filtering, not restricted employee salary visibility. Require an explicit employee scope and salary permission policy.
+- GET /api/settings returns the entire legacy singleton AppSettings row without a visible auth/permission guard in that route. The returned object includes tax ID and contact details. Define a minimum public projection or gate the full settings read.
+
+The importer assessment is refined: the Rust company settings import handler requires company:edit and settings:edit, locks tenant company/settings rows, checks expected versions and a company-scoped source-hash receipt, and writes company/settings/audit/receipt in one transaction. The HTTP test covers preview, overwrite confirmation, apply, exact replay and single receipt/audit counts. This is positive source/test evidence; tests were not executed. Cross-tenant denial, stale-version, concurrent replay and injected-failure rollback remain acceptance checks.
+
+A8 frontend evidence §28 contains source details and the correction to the earlier preliminary importer gap wording. No runtime code changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
