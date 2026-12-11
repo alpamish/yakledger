@@ -224,3 +224,28 @@ The new document was committed as `5fc4c42d1356614cc200d1d6ad5be9444d8ad95f`. Th
 The tenant-integrity design-plan deliverable is now prepared. A8-04 is **partially satisfied at documentation/design level only**. Schema-accurate relationship mapping, historical-data profiling, implementation, migration rehearsal, and the SEC-SCOPE/REL-TENANT runtime tests remain open and require separately authorized work.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 12. Legacy security findings disposition
+
+A further Phase A evidence artifact is now recorded: [A8 legacy security findings and remediation disposition](./phase-a8-legacy-security-findings-disposition.md).
+
+It consolidates the source-audited legacy security findings into prioritized groups:
+- view-only record grants entering mutation scopes;
+- generic approval queue/action/bulk operations lacking consistent record/project scope;
+- employee, payroll, attendance, loan, cash and wallet operations accepting parent IDs without sufficient caller-scope validation;
+- access-grant enumeration/revocation without consistent owner/manage authority;
+- child IDs not consistently bound to their nested parent;
+- machinery-supply scope and relationship gaps;
+- entity-bound upload parent authorization and storage-path/content validation gaps;
+- asset and report/aggregate relationship-scope risks.
+
+It also records positive controls to preserve, the direct legacy `/api/*` versus explicit BFF boundary, and the remediation/test order.
+
+**Evidence boundary:** this is a consolidation of existing A5/A3 source-audit findings, not a fresh exhaustive handler re-audit or runtime reproduction. It does not establish that every listed issue is exploitable in every deployment, that fixes have landed, or that security tests have passed. No runtime code, migration, test, workflow or database was changed or executed.
+
+The new document was committed as `ee865d89efe8f2cfbf7173a1cf6d46c5162bc584`. This is a documentation-only commit and does not provide same-head code CI evidence.
+
+### Updated A8-09 / security disposition
+
+The legacy security findings and remediation-priority artifact is prepared. The documentation portion of the security reconciliation is advanced; the underlying legacy defects, adversarial tests, upload verification, and same-head security CI remain open. A8 remains **HOLD / NOT APPROVED** and Phase B remains **FROZEN**.
