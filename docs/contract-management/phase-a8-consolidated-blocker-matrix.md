@@ -222,3 +222,14 @@ Evidence: [A8 contractor detail and ledger service review](./phase-a8-contractor
 ## 21. Contract/rate/variation route-tree disposition
 
 The contract root, detail, rates, rate approval and variation routes were all fetched and inspected. Positive controls: contract/contractor scope, nested child-to-parent binding, transactional audit for rate/variation operations, effective-dated rate history and timesheet snapshot preservation; contract API tests cover approval and deletion guards. No material cross-tenant bypass was found in these handlers. Remaining P2 hardening is in-transaction scope/status revalidation for concurrent permission or lifecycle changes. See Section 9 of the contracts/claims review. This is positive evidence, not a new P0/P1 blocker.
+
+
+## 22. Timesheet route-tree scope and audit findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Timesheet approve | Per-ID approve handler loads/updates by ID without timesheet scope; a user with approve permission can approve a foreign row. | Apply timesheet scope and revalidate inside transaction; bind audit/status atomically. |
+| P0 | Timesheet create/bulk/update | Single/bulk create and update accept contractor/machinery/contract IDs without caller scope or same-company/project validation. | Scope-check every reference and enforce contract/contractor/machinery relationship inside transaction. |
+| P1 | Timesheet audit | Bulk audit is after row transaction; update audit is separate; delete audit occurs before separate delete. | Make each mutation and audit atomic; add failure injection. |
+
+Positive control: list/monthly-summary scopes, approved-record edit/delete guards and effective-dated rate snapshots are documented in the attendance/timesheet review. Existing tests do not cover the new adversarial cases.
