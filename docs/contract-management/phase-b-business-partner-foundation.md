@@ -116,3 +116,14 @@ Keep all existing profile IDs unchanged. Do not rewrite contract, claim, advance
 ## 9. Non-goals
 
 B1 does not implement contract hierarchy/rates/variations, machinery/fuel, inventory settlement, contractor financial posting, wallet redesign, broad API cutover, or destructive legacy merging. Those remain in their assigned phases.
+
+
+## 11. B1 implementation record
+
+Implemented on `phase2a/contractor-contract-management`:
+- `backend/migrations/0038_business_partner_foundation.sql` creates the shared identity, role and source-link tables; adds required partner links to existing contractor/supplier profiles; preserves profile UUIDs; backfills one unclassified identity per existing profile; and adds same-company composite FKs for profiles and audit actors.
+- The migration deliberately does not match/merge rows by name, tax ID, phone or address. Same-name/same-tax contractor and supplier profiles remain separate until explicitly reviewed.
+- `backend/crates/api/tests/business_partner_foundation.rs` tests multiple roles on one partner, duplicate same-name/tax candidates, duplicate profile/source rejection, cross-company profile rejection and same-company audit actor enforcement.
+- `.github/workflows/rust-validation.yml` now creates a separate disposable pre-0038 database, applies migrations 0001–0037, seeds same-name/same-tax contractor and supplier rows with different role statuses, applies 0038, and asserts the rows remain separate with their roles/source links preserved.
+
+CI verification for this B1 implementation is pending. The migration and test must pass Rust validation and the browser acceptance workflow before B1 is closed.
