@@ -247,3 +247,42 @@ The reviewed inventory routes/services do not carry visible caller company/proje
 The exact source and schema SHAs, relationship invariants and required tests are in the supporting artifact. Tests were not executed; no code or database was changed.
 
 **Disposition:** inventory source evidence is documented. Machinery supplies/settlements, fuel transactions/containers and contractor payment paths remain for later passes. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 10. Employee nested-resource write parent-scope revalidation
+
+Additional current-source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/employees/[id]/assignments/route.ts` | `4f8b0da8125f371bc622e3ae4fd05037016c52d2` |
+| `src/app/api/employees/[id]/contracts/route.ts` | `15fa3cf8886d4244572dcfbc61f437ba2c378fc6` |
+| `src/app/api/employees/[id]/leave/route.ts` | `909321a0db9a1e217cfdac24ba9504bb47e40758` |
+| `src/app/api/employees/[id]/leave/[leaveId]/route.ts` | `e13ff884e628fc9fe863e5b2a64090c421311a3f` |
+| `src/app/api/employees/[id]/documents/route.ts` | `05d6916f027f528419acfd5401e424232729bfa6` |
+| `src/app/api/employees/[id]/contracts/upload/route.ts` | `1d201fdb875a6a3d371dcb2fef04aea25d438f8b` |
+| `src/app/api/employees/[id]/documents/upload/route.ts` | `f48b19803a608ac0a42c961958f2ae0690413c63` |
+| `src/app/api/employees/[id]/route.ts` | `82f8c64aa5626d6519a3953115251fb29f6c7012` |
+
+### Positive controls
+
+- Employee assignment, contract, leave and document GET routes resolve the parent employee under employee scope before listing child rows.
+- Employee main GET/PATCH/DELETE resolve the employee under scope; delete checks linked financial records before mutation.
+- Contract and document POST operations wrap child creation and employee audit event in a transaction.
+- Leave PATCH wraps status update and audit event in a transaction.
+- These GET/parent and transaction controls must be preserved.
+
+### Confirmed gaps
+
+- Assignment POST uses URL employee ID directly to create an employee-project assignment; it does not resolve the employee under caller scope. Project is accepted as free text and is not validated against an authorized project/company.
+- Contract POST uses URL employee ID directly; it does not perform the scoped parent lookup used by GET. It records contract plus audit atomically, but parent employee scope and project/company membership must be checked inside the transaction.
+- Leave POST uses URL employee ID directly without the scoped parent lookup used by GET. It accepts leaveTypeId without visible same-company validation.
+- Leave PATCH updates by leaveId alone and writes audit against URL employee id. It does not prove the leave belongs to that employee or that employee is in caller scope; this is a child-parent mismatch and cross-employee update risk.
+- Document metadata POST uses URL employee ID directly without scoped parent resolution. The transaction/audit behavior is positive but the parent authorization is missing.
+- Contract and document binary upload routes still have no visible scoped employee resolution; their public-file storage and access controls are covered in Sections 1–9 of this review.
+
+### Tests
+
+The current API tests include employee uploads and general visibility scoping, but the inspected upload tests are happy-path/role/type/size focused. They do not show foreign employee IDs for contract/document metadata creation, assignment/leave creation, or leaveId-to-employee mismatch. No dedicated assignment or leave API test file was identified in the `tests/api` directory listing.
+
+No tests were executed. This is a targeted source revalidation; add foreign employee, foreign project/leaveType, and mismatched leaveId tests before considering these routes tenant-safe.
