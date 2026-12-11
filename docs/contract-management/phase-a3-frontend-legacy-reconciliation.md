@@ -344,3 +344,15 @@ The employee report picker uses an unpaginated `GET /api/employees/list` query w
 | PDF wrappers | Preserve document rendering, preview, cleanup and download affordances. | Standardize browser-safe URL lifecycle and keep authorization at data endpoints. | Renderer replacement only if separately justified. | Treat presentation renderer or UI PDF permission as row-level authorization. | Preview wrappers receive data; expense preview fetches settings separately; direct download handlers revoke immediately. |
 
 See A8 frontend evidence §37. Source/test-file inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 24. Employee and contractor profile PDF disposition overlay (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Employee register PDF | Preserve employee filters and salary-field sanitizer. | Fetch all pages or explicitly constrain and label the report; test above 100 rows. | Async register generation. | Treat pageSize=5000 as a server-side 5000-row guarantee. | GET /api/employees requires employees:view, applies employee scope, caps at 100; page requests 5000 once. |
+| Employee financial profile PDF | Preserve wallet balance, expense dates and statement calculations. | Use a dedicated scoped export contract or explicitly label capped expense/wallet history; test large ledgers. | Full immutable employee statement archive. | Treat 20 paid-by + 20 paid-to rows as all history; ignore wallet ledger size. | Employee detail route scopes parent/expense relations but caps each expense relation at 20; wallet route returns full ledger when no paging is requested. |
+| Employee statement dialog | Preserve date filtering, debit/credit totals and net balance. | Keep separate route authorization and add cross-scope ID tests. | PDF export of canonical statement if required. | Substitute reports:generatePdf for employees:payroll:view. | GET /api/employees/:id/statement requires employees:payroll:view and employee scope. |
+| Contractor profile PDFs | Preserve contractor financial and operational renderers. | Use all-page scoped loaders and reliable load-completion state. | Dedicated server-rendered exports. | Reuse capped profile arrays as a complete report. | Same 100-row timesheet/fuel caps and false-loaded state described in §37. |
+
+See A8 frontend evidence §38. Source/test-file inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
