@@ -170,3 +170,22 @@ This status overlay does not replace the domain-by-domain behavior matrix in §4
 - A domain marked as having a Rust route, BFF prefix or isolated passing test is not cut over until its active consumers, nested operations, DTOs, security, financial effects and browser workflows are proven together.
 
 This overlay is a current evidence disposition, not A8 approval. The full nested frontend graph, method-level legacy/Rust contract matrix, test implementation/execution, CI evidence and remediation remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 9. Nested-consumer evidence overlay refinements (2026-12-11)
+
+The targeted nested-component inspection recorded in the A8 frontend artifact §22 sharpens, but does not reverse, the §8 preserve/replace/defer/unsupported decisions:
+
+| Domain / behavior | Preserve | Replace | Defer | Unsupported / prohibited | Updated evidence disposition |
+|---|---|---|---|---|---|
+| Employee and contractor identity/HR documents | Preserve document metadata, audit history, parent relationship and user-visible workflows. | Replace public file paths with private, authenticated, record-scoped file references; coordinate upload and metadata persistence with cleanup/retry. | OCR, document classification and advanced retention automation. | Anonymous/public retrieval of confidential identity scans or contracts; unbound arbitrary fileUrl values. | Mounted employee/contractor tabs confirm direct multipart uploads followed by a separate metadata write. Public static serving and missing parent binding remain A8 blockers. |
+| Record-level access | Preserve explicit, auditable record grants where the business model requires exceptions to default scope. | Replace UI-only assumptions with centralized grantor/target/record authorization and scoped list/grant/revoke operations. | Delegated access workflows and policy automation. | Cross-company/project grants, self-escalation, unauthorized revoke, UI filtering as security. | RecordAccessDialog is an active consumer. Dedicated API test coverage was not found in the inspected tests; no grant/revoke adversarial acceptance has been executed. |
+| Payroll and employee/contractor reporting | Preserve report meaning, filters, approved row scope and salary confidentiality. | Replace inconsistent exports with server-authorized datasets and versioned export adapters; align screen/CSV/XLSX/PDF. | Advanced analytics and scheduled exports. | Export-only access to out-of-scope rows or salary fields; formula-executable CSV values. | Mounted payroll and report tabs use direct legacy clients and browser-side XLSX/PDF generation. Dataset parity, sensitive-column scope and Blob download lifecycle remain unverified. |
+| Contracts and nested contract operations | Preserve contract, rate and variation history, approval and exact-once financial effects. | Replace direct legacy client with deliberate Rust/BFF contract adapter after method-level parity and parent binding. | Multi-tier subcontract certification/waterfall. | Treating a registered Rust prefix as proof of active frontend migration; unbound child rate/variation operations. | ContractorContractsTab is confirmed active and uses direct `/api/contracts*`; no blanket contract cutover. |
+| Settings importer | Preserve preview-before-apply and explicit legacy data mapping. | Replace ad hoc legacy settings transport with versioned, audited import contract and idempotent apply. | Broader settings administration and automated mapping. | Unreviewed destructive import, repeated duplicate apply or production rehearsal. | LegacySettingsImportPanel is an active consumer. Sanitized-source rehearsal remains outstanding. |
+
+### Disposition rule reaffirmed
+
+The matrix dispositions describe target business behavior and migration strategy, not permission to execute a cutover. Preserve does not mean retain a known public-file or authorization defect. Replace does not mean rewrite a URL without DTO, permission, parent-scope, financial-side-effect and browser parity. Defer remains outside the MVP/cutover until separately approved. Unsupported behavior must fail closed at the server boundary, not merely be hidden in the UI.
+
+No code or test files changed and no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
