@@ -402,3 +402,12 @@ A separate targeted artifact is recorded: [A8 generic approvals security revalid
 The current approvals queue requires any one configured approval permission, then queries nine entity collections without visibly applying each entity's own permission and company/project row scope. The entity filter narrows query selection but does not add the missing entity policy. Single and bulk mutations do require each entity's configured permission, but load target rows by ID without visible caller-scope resolution. Their transaction-wrapped audit and wallet effects are positive controls to preserve. Contractor claims use their specialized posting service. Bulk approval has a sequential partial-success response contract that needs explicit tests.
 
 **Evidence boundary:** the queue, single/bulk mutation handlers and entity/wallet-effect configuration were fetched and inspected; exact blob SHAs and remediation/test requirements are in the supporting artifact. Tests were not executed. No runtime code, test, migration, workflow or database changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 25. Reporting and dashboard scope reconciliation
+
+A further Phase A artifact is recorded: [A8 reporting and dashboard scope reconciliation](./phase-a8-reporting-dashboard-scope-reconciliation.md).
+
+Positive controls: the seven contractor portfolio reports pass contractor scope into their shared service; contractor financial report, contractor dashboard, machinery summary and expense dashboard apply the appropriate row/aggregate scopes. Their existing restricted-WATCHER and report reconciliation tests are recorded for preservation.
+
+Residual findings: project-cost summary still reads all employees without visible employee scope for salary details/accrual; contractor dashboard and machinery contractor-summary use unscoped contractor enrichment lookups after deriving IDs from scoped datasets; machinery-supply consumption remains unscoped at service level. The supporting artifact includes exact source/test blob SHAs and test coverage. Tests were not executed; export/CSV/PDF routes remain outside this targeted pass. No runtime code, tests, migrations, workflows or databases were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
