@@ -851,3 +851,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 89. Legacy sync route and worker current-source revalidation
 
 The [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup-security-review.md) now records the current sync route/worker SHAs. Confirmed: process-local lock only; full-table fallback when updatedAt query fails; row failures still mark table done and overall success true; lastSyncTimestamp advances despite row errors; no tenant mapping/conflict/source-of-truth policy; identity/permission/audit tables are included. No sync was executed and no database was touched. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 90. Legacy sync adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes row failure/watermark behavior, no full-table fallback, multi-instance lock, identity/permission conflict and restart/resume tests. These are planning requirements only; sync and DB tests were not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
