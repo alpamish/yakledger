@@ -654,3 +654,16 @@ Evidence: A8 frontend consumer/transport reconciliation §27. Source review only
 | P1 | Legacy settings import evidence | Rust import route has positive source evidence for dual permissions, tenant binding, row locks, expected versions, source-hash receipt, transactional profile/settings/audit/receipt and exact replay. Remaining dynamic evidence includes cross-tenant denial, stale-version conflict, concurrent duplicate apply and fault rollback. | Preserve the existing design; execute focused isolated-DB acceptance only after approval. Do not misclassify importer as lacking idempotency/atomicity based on client source alone. |
 
 Evidence: A8 frontend consumer/transport reconciliation §28; project-cost tests source SHA fcb562ab2a705950e10dea82d5cc32c0b423b4d2; import HTTP test source SHA 768de87ccd52d4716879a70f41c4877b0a53763f. Tests were inspected but not executed.
+
+
+## 45. Employee/contractor report scope and permission composition
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Employee salary fields | Employee report tab loads ACTIVE and ALL employee lists and supports salary columns/totals through UI toggles. The inspected component does not establish server-side salary field authorization. | Verify employee list/detail endpoint projections and payroll/financial permission; restricted actors must not obtain salary data by toggling UI options. |
+| P0 | Employee wallet in PDF | GET /api/employee-wallet requires cashAdvance:view and scopes employeeId through buildAccessScope/withScope. This is positive evidence; however, PDF generation unconditionally fetches wallet data while its visible PDF affordance uses reports:generatePdf. | Define permission composition: wallet values only with cashAdvance:view; make wallet section optional or require both permissions. Test reports-only and cash-advance-only actors, including PDF failure behavior. |
+| P0 | Contractor selected reports | Selected contractor PDF combines contractor profile, timesheets, fuel usage and machinery fetched through separate service clients. The PDF renderer cannot enforce cross-resource scope. | Test each source endpoint for contractor/project/parent relationship and ensure mixed or substituted IDs cannot compose a cross-scope report. |
+| P0 | All-contractor financial report | General contractor reports tab requests a broad all-contractor financial report and passes the result to a PDF renderer. | Prove explicit financial permission, company/project scope and sensitive-field projection for the broad report endpoint. |
+| P1 | Contractor report route families | Statement and related finance routes require reports:view and build contractor scope; full service joins and linked-record scope across every report remain to be reconciled. | Review each report service's related-record queries and test date filters, linked entity scope and no cross-project leakage. |
+
+Evidence: A8 frontend consumer/transport reconciliation §29. Source review only; no tests or runtime checks were executed.
