@@ -101,3 +101,14 @@ Evidence: [A8 cash and contractor financial reference review](./phase-a8-cash-co
 | P1 | Maintenance | Create, asset status update and audit are separate writes; update/delete and audit are separate after a scoped precheck; service-type edits do not visibly synchronize asset status. No dedicated API tests found in inspected directory. | Transactionally bind maintenance record, asset status and audit; revalidate scope in transaction; define status transitions and add adversarial tests. |
 
 Evidence: [A8 maintenance lifecycle review](./phase-a8-maintenance-lifecycle-review.md). Source inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 9. Fuel usage and container scope findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Fuel usage create/bulk | Single/bulk create accept contractor, machinery and container IDs without visible caller scope or same-company/project validation; single create accepts linkedExpenseId without expense scope. | Scope and relationship-check every referenced ID; revalidate inside stock transaction. |
+| P1 | Fuel audit and parity | Single/bulk audit writes happen after stock/usage transaction; bulk has no visible billable-settlement path. | Make audit atomic; decide and test billable bulk parity. |
+| P1 | Fuel container selector | `content:fuel-containers` bypasses asset and fuel transaction scopes and returns global container/stock data. | Explicitly designate as privileged global reference permission or enforce company/project scope. |
+
+Evidence: [A8 fuel usage and container scope review](./phase-a8-fuel-usage-container-scope-review.md). Source/test files inspected; tests not executed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
