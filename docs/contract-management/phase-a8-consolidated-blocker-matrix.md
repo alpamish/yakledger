@@ -81,3 +81,14 @@ Until a separate explicit owner approval:
 | P1 | Asset logs | Create accepts assetId/operatorId without visible asset/employee scope; update accepts operatorId without employee scope; create/update audit writes are separate from mutations. | Validate asset and operator relationships under scope; make mutation and audit atomic; add cross-company/project and rollback tests. |
 
 Evidence: [A8 approvals and asset-log security review](./phase-a8-approvals-asset-log-security-review.md). Source/test files were inspected, tests were not executed, and no runtime changes or CI occurred. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 7. Cash transaction and contractor financial relationship findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Cash transaction create | Employee and company-wallet IDs are passed to wallet service without visible caller scope; audit is written after financial transaction commits. | Scope employee/wallet, atomically write audit, revalidate in transaction. |
+| P0 | Contractor advances/payments | Contractor ID is scoped, but contract, wallet and payment-authorizer relationships are not visibly validated against same contractor/company/project; services re-read IDs without caller scope. | Validate all related IDs at transaction boundary; pass actor scope into services; bind idempotency replay to contractor/tenant. |
+| P1 | Cash allocation query | Payroll advance allocation aggregation is global, although response maps only scoped transaction IDs. | Restrict groupBy to scoped advance IDs. |
+
+Evidence: [A8 cash and contractor financial reference review](./phase-a8-cash-contractor-financial-reference-review.md). Tests were inspected, not executed; no runtime changes or CI occurred. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
