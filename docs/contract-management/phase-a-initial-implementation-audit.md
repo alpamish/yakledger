@@ -4401,3 +4401,77 @@ The remaining items are implementation and runtime verification gates for the ne
 <badge color="success">Closed</badge> **A5 — Tenant, project, record and action authorization audit complete.**
 
 Closure does not mean the authorization defects have been fixed. Phase B remains blocked until A6–A7 and A8 review are complete, and the A5 security matrix must be implemented before production release.
+
+
+## 121. A6 reconciliation and chart-of-accounts deep review
+
+The accounting source review confirms that the posting engine is strong, but the current full reconciliation and default account-role mapping are not yet sufficient for the construction supply lifecycle.
+
+### 121.1 Historical `as_of` is not applied
+
+`full_reconciliation(conn, company_id, as_of)` returns the requested `as_of` date, but the underlying GL and subledger queries do not use it:
+- `account_balance` sums all journals with status POSTED/REVERSED and has no posting-date cutoff.
+- Supplier/contractor/retention/salary payable queries read current invoice/claim/payroll paid and released balances.
+- Employee loan and contractor/employee advance queries read current balance/recovered amounts.
+- Wallet reconciliation sums current wallet transactions.
+- `as_of` is only copied into the response object.
+
+Therefore the endpoint is a current-balance reconciliation labelled with a date, not a historical as-of reconciliation. Historical period close needs either immutable dated subledger events/balance snapshots or reconstructible event-ledger queries with an as-of cutoff on both GL and subledger sides.
+
+### 121.2 Reconciliation coverage is incomplete
+
+The current `full_reconciliation` includes supplier payable, contractor payable, retention payable, salary payable, employee loans, contractor/employee advances and active wallets. It does not reconcile:
+- inventory stock-move value against inventory GL;
+- GR/IR clearing against received-but-not-invoiced quantities/value;
+- contractor receivable against credit/recoverable material and fuel issues;
+- supply settlement balance/status against claim deductions and contractor AP;
+- payment allocation totals against paid claim/invoice balances and cash/bank/wallet GL;
+- machinery/fuel usage cost against fuel stock movement and related contractor supply/claim records;
+- fixed-asset cost and accumulated depreciation subledger against fixed-asset GL;
+- closed/inactive wallet balances (wallet reconciliation currently selects ACTIVE wallets only).
+
+The `as_of` and missing subledger coverage must be addressed before the reconciliation report can be used as a period-close control.
+
+### 121.3 Silent omission of missing advance account roles
+
+`reconcile_advances` resolves contractor and employee advance account roles with `.await.ok()`. If a role mapping is missing or invalid, the corresponding reconciliation line is silently omitted rather than reporting a configuration error. A full reconciliation could therefore report `reconciled = true` while a required subledger was not checked.
+
+**Required correction:** required roles must fail closed with an explicit configuration error. Optional subledgers must be declared in a versioned reconciliation policy and reported as “not configured”, never silently omitted.
+
+### 121.4 Default account-role mapping conflicts
+
+The seeded chart and `seed_role_defaults` reveal:
+- Account 1110 is named “Contractor advances”.
+- Both `contractor_receivable_account_id` and `contractor_advance_account_id` are seeded to account 1110.
+- `AccountRole::ContractorReceivable` and `AccountRole::ContractorAdvance` are distinct role names but resolve to the same GL account.
+- `ExpensePayable` is currently seeded to the supplier AP account (2002); confirm whether this is an intentional shared payable control or should be a separate expense payable role/account.
+- Account 1100 is generic accounts receivable, while the contractor receivable role points to 1110.
+
+This prevents the chart from clearly distinguishing contractor advances from recoverable contractor supplies/sales. Before enabling material/oil/filter sales or recoverable issues, define separate roles and subledgers for contractor receivable, contractor advance and recoverable supply clearing.
+
+### 121.5 Accumulated depreciation normal-balance inconsistency
+
+- Seed account 1310 “Accumulated depreciation” is created with root type ASSET.
+- The chart seeding helper derives normal balance from root type, so every ASSET account receives DEBIT normal balance.
+- `AccountRole::AccumulatedDepreciation.root_type()` currently classifies the role as EXPENSE, and `normal_balance()` therefore returns DEBIT.
+- Accumulated depreciation is a contra-asset with a credit normal balance. The account root type, role root type and normal-balance metadata are inconsistent.
+
+Correct this through an explicit contra-asset/account-role rule and a chart migration/reseed policy. Do not simply change a live account's root type without checking existing journal lines and financial statement presentation.
+
+### 121.6 Supply accounting roles still missing
+
+The current role catalogue has `BILLABLE_FUEL_INCOME`, but no general roles for:
+- materials/oils/filters/spares sales revenue;
+- cost of goods sold for contractor material sales;
+- recoverable contractor supply receivable/clearing;
+- settlement clearing between issue and claim deduction;
+- contractor-owned/assigned machinery fuel cost versus company machinery fuel cost;
+- returnable asset custody (which should be a custody register, not a receivable or expense at handover).
+
+Do not reuse fuel-only income as a general materials-sales policy. The COA and posting matrix must explicitly represent free issue, cash sale, credit sale, recoverable issue, work deduction, return and returnable custody.
+
+### 121.7 Existing accounting test coverage boundary
+
+The current reconciliation integration test exercises a cash expense and employee loan. It does not prove supplier invoice/GRN, contractor claim/payment/retention, advance recovery, wallet, inventory, GR/IR, fuel or contractor supply reconciliation. The employee-loan lifecycle test is useful, but it is not a cross-domain posting suite.
+
+**A6 required acceptance:** every source workflow must be tested at initial posting, partial settlement, full settlement, reversal, replay and concurrent duplicate attempt, with both subledger and GL balances asserted after each state transition.
