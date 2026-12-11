@@ -1,4 +1,6 @@
-import { isRustRoute, matchesRoutePrefix } from "@/lib/bff-routing";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { isRustRoute, matchesRoutePrefix, RUST_ROUTE_PREFIXES } from "@/lib/bff-routing";
 
 describe("matchesRoutePrefix", () => {
   it("matches the exact route prefix", () => {
@@ -71,6 +73,26 @@ describe("isRustRoute", () => {
     expect(isRustRoute("/payroll/employees")).toBe(true);
     expect(isRustRoute("/payroll/loans")).toBe(true);
     expect(isRustRoute("/wallets/wallet-id/reimburse")).toBe(true);
+  });
+
+
+  it("keeps every BFF Rust prefix aligned with a registered Axum route", () => {
+    const routerSource = readFileSync(
+      resolve(process.cwd(), "backend/crates/api/src/routes/mod.rs"),
+      "utf8"
+    );
+    const registeredPaths = [
+      ...routerSource.matchAll(/\\.route\\(\\s*"([^"]+)"/g),
+    ].map((match) => match[1]);
+
+    for (const prefix of RUST_ROUTE_PREFIXES) {
+      expect(
+        registeredPaths.some(
+          (path) => path === prefix || path.startsWith(`${prefix}/`)
+        ),
+        `BFF prefix ${prefix} has no registered Axum route`
+      ).toBe(true);
+    }
   });
 
   it("does not classify unrelated legacy endpoints as Rust routes", () => {
