@@ -1160,3 +1160,16 @@ A new [A8 employee directory/profile security review](./phase-a8-employee-direct
 ## 103. Employee HR adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes content-only employee picker isolation, salary-manage permission bypass, bulk employee scope/financial-link guards, payroll URL/body binding, reimbursement employee/wallet access, salary-history/assignment scope, dashboard salary privacy, private ID upload and profile/bulk audit-failure tests. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 105. Employee directory, profile and HR action evidence reconciled
+
+The dedicated [employee directory/profile security review](./phase-a8-employee-directory-profile-security-review.md) is now connected to the adversarial acceptance matrix. The review covers the employee root/profile, assignments, audit, financial summaries, payroll, reimbursements, salary history, alerts, dashboard, lite/full picker list, bulk actions, uploads, and the HR/reimbursement services.
+
+Positive controls to preserve include scoped main employee/profile and financial-summary reads, salary-field sanitization on covered profile/list responses, scoped employee audit/statement/assignment reads, transactional salary-history creation, and transactional reimbursement accounting/wallet/audit behavior. Existing employee tests cover selected salary visibility, bulk deactivation dates, statement calculations and upload type/size handling; they were inspected but not run.
+
+The review records critical remaining gaps: global lite/full employee picker responses under employees:view or content:employees; bulk mutations by arbitrary employee IDs and bypass of the single-delete financial-link guard; salary create/update without employees:salary:manage; payroll subroute IDs not bound to the URL employee or employee scope; reimbursement POST without scoped parent and wallet authorization; salary-history and assignment POST without scoped parent; salary aggregates exposed under employees:view; profile mutation/audit split across writes; and public, unscoped employee identity uploads.
+
+The adversarial matrix now adds SEC-EMP-03 through SEC-EMP-10 and TX-EMP-01 for salary authority, payroll parent binding, reimbursement/wallet scope, salary-history/assignment scope, salary aggregate privacy, private identity uploads, picker isolation, profile/bulk audit atomicity and mixed-scope bulk IDs. This closes the documentation crosswalk for this reviewed employee route family, not the underlying defects.
+
+No runtime or test code changed. No tests or CI were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
