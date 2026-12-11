@@ -544,3 +544,20 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-EMP-01 | Inject audit failure during employee profile update or bulk action. | Mutation and audit atomic or durable outbox captures audit obligation. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 10. Employee directory, profile and HR action test additions
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-EMP-03 | Create/update employee salary while caller has employees:create or employees:edit but lacks employees:salary:manage. | Salary mutation is denied; non-salary fields follow their own permission; response and audit do not disclose salary. |
+| SEC-EMP-04 | Read/approve/revert payroll through `/employees/{id}/payroll` using a payrollId belonging to another employee or company. | Parent employee is resolved under caller scope and payrollId must belong to that URL employee; no foreign payroll read or transition. |
+| SEC-EMP-05 | Reimburse expenses for a foreign employee or deduct from an unauthorized/inactive company wallet. | Reject before reimbursement flags, wallet, accounting or audit changes; service enforces actor/scope and wallet access in transaction. |
+| SEC-EMP-06 | Create salary history or employee-project assignment against a foreign employee; assignment references an unrelated/foreign project. | Reject before write; employee and project relationship is company/project-valid; assignment audit is recorded. |
+| SEC-EMP-07 | User has employees:view but lacks employees:salary:view and requests employee dashboard aggregates. | Salary totals and averages are omitted or separately permission-gated; no aggregate salary inference. |
+| SEC-EMP-08 | Upload an identity document for a foreign employee or retrieve an employee ID image through a public URL. | Parent scope and edit permission are required; stored identity image is private and authenticated retrieval is enforced. |
+| SEC-EMP-09 | Query employee lite/full picker list through employees:view or content:employees across company/project boundaries. | Both modes apply employee scope; full PII additionally requires explicit field permissions. |
+| TX-EMP-01 | Force audit insertion failure after employee profile/salary update or bulk action. | Employee mutation and audit commit/rollback atomically; no unaudited profile or bulk state change. |
+| SEC-EMP-10 | Bulk activate/deactivate/delete with mixed in-scope and foreign employee IDs, including an employee with financial links. | Foreign IDs remain unchanged; delete retains the single-delete financial-link guard; result/audit lists only authorized affected IDs. |
+
+These cases extend SEC-EMP-01/02 and the existing employee coverage. Existing tests cover salary-field hiding on profile/list, bulk deactivation date behavior, statement calculations and upload type/size; they do not cover the adversarial cases above. Test source was inspected, not executed.
