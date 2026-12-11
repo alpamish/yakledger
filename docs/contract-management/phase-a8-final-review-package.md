@@ -613,3 +613,12 @@ A new artifact is recorded: [A8 approvals and asset-log security review](./phase
 Positive controls: approval entity allowlist and per-entity permissions; dedicated claim posting flow; generic approval status, audit and wallet effects in one transaction; asset-log list/detail/update/delete and stats scopes; post-approval attendance payroll recalculation is best-effort.
 
 Residual findings: the combined approval queue GET queries all nine entity models by status without entity-specific scope; individual and bulk approval actions load/update records by ID only after checking permission, not record scope. Asset-log create accepts assetId/operatorId without visible asset/employee scope; update accepts operatorId without employee scope; create/update audit is separate from mutation. Existing approval tests cover pagination, permission denial and generic bulk approval but no cross-company/project cases. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 47. Cash transactions, contractor advances and payments review
+
+A new artifact is recorded: [A8 cash and contractor financial reference review](./phase-a8-cash-contractor-financial-reference-review.md).
+
+Positive controls: cash transaction reads/updates/deletes use cash transaction scope; contractor advances/payments are scoped through contractor on list/detail/mutation routes; advance disbursement and payment posting are transactionally coordinated with expense, wallet, ledger and audit; payment creation supports idempotency; payment allocations bind claims to the payment contractor.
+
+Residual findings: cash transaction create accepts employeeId and walletId without visible employee/company-wallet authorization; wallet service audit is written after the financial transaction. Contractor advance/payment create scopes contractorId but not contractId, walletId or authorizedById relationships; services re-read IDs without caller scope. Idempotency replay should be tenant/contractor-bound. Tests were inspected, not run. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
