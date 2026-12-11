@@ -153,3 +153,14 @@ The top-level route-family map is complete as an index, but nested coverage is n
 - Remaining frontend consumer and legacy-test parity mapping for endpoints that still call direct Next.js APIs.
 
 Earlier fuel transaction financial-summary scope evidence and later fuel-usage summary enrichment findings refer to distinct routes and must not be conflated. See Section 54 of the A8 package for the chronology and distinction. These open items keep A8 on HOLD; no Phase B work is authorized.
+
+
+## 15. Machinery-supply service caller and lifecycle findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Machinery supplies | All route/service operations lack actor company/project scope; issue accepts item/warehouse/machinery/contractor/project IDs without tenant validation; pending settlements and consumption report aggregate globally; settlement apply checks contractor equality only. | Add actor scope contracts to every service method; validate all relationships under one company/project; scope list/detail/installations/settlements/reports; add cross-tenant tests. |
+| P1 | Supply reversal | Stock ledger reversal and supply/settlement finalization run in separate transactions; failure can leave a split state. | Design atomic orchestration or durable compensating state with concurrency/failure-injection tests. |
+| P1 | Supply idempotency | Replay lookup returns supply by stock transaction idempotency key before tenant/actor binding. | Bind replay key to tenant/actor and request/resource identity. |
+
+Evidence: [A8 fuel, supplies, settlements and contractor payment review](./phase-a8-fuel-supplies-settlements-security-review.md), Section 9. Source/test inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
