@@ -94,3 +94,35 @@ Remediation order when authorized:
 This is current-source evidence for selected attendance, payroll, loan, cash-advance and company-wallet paths. It is not runtime exploit verification, exhaustive route coverage or a passing test report. The next Phase A pass must inspect the remaining employee loan repayment/transfer routes, approval endpoints, aggregate/report reads, and relevant tests.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.** No migration 0038, Phase B code/test/workflow change, deployment, production import, merge or frontend cutover is authorized.
+
+
+## 10. Loan route-tree and service-boundary revalidation
+
+Current route tree contains loan list/create, ID PATCH and repayment. Exact files:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/loans/route.ts` | `63bc0e8bb11b347dc541336c4158948e616db4b6` |
+| `src/app/api/loans/[id]/route.ts` | `ce91ff184bef2152e87065ea3cedfb60a3a31688` |
+| `src/app/api/loans/[id]/repayment/route.ts` | `37e72c9b94dba931b1403070df7723f7ccebb45f` |
+| `src/services/loan.service.ts` | `a2271fa495cb56e5da7d9e20983b2a716ac74d8e` |
+| `tests/api/loans.test.ts` | `df087e434bd03e1f13bd1a4a17bbfbb0f1dd3b71` |
+
+### Positive controls
+
+- Loan list uses loan list scope; employee details are included only for returned scoped loans.
+- Loan service validates employee existence; loan disbursement and cash transaction are created in one transaction when approved.
+- Pending loans are held for approval; generic approval pipeline applies wallet effect within its transaction.
+- Repayment amount is capped at outstanding balance; payroll allocations restore/reallocate loans and avoid double deduction.
+- Existing tests cover approval lifecycle, term edits, repayment amounts, pending repayment and balance behavior.
+
+### Confirmed residual findings
+
+- Loan POST route requires cashAdvance:create but does not resolve employeeId under employee scope; loan service checks employee existence by ID only. A caller can create a loan for a foreign employee.
+- PATCH /loans/[id] requires cashAdvance:edit but loads and updates loan by ID only, with no loan/employee scope and no audit event.
+- Repayment route requires cashAdvance:create but passes loanId to service without scoped loan resolution. Service loads loan by ID only and can create a repayment for a foreign employee's loan.
+- `recordRepayment` creates cashTransaction first, then separately updates loan balance/status and recomputes employee wallet. These writes are not one transaction; a failure can leave a repayment row without matching loan balance or wallet. No audit event is visible for manual repayment.
+- Loan create's approved path writes loan + disbursement cash transaction in a transaction, but wallet recompute and audit occur after commit. Pending loan creation does not visibly write an audit event. Define consistent audit lifecycle for pending and approved loan creation.
+- `applyRepaymentApproval` loads loan by ID from cash transaction loanId without checking that cashTransaction.employeeId matches loan.employeeId; ensure relationship integrity in approval transaction.
+
+Tests were inspected, not executed. Existing loan tests cover financial behavior but no foreign employee/loan IDs, direct service scope, audit rollback or partial repayment failure.
