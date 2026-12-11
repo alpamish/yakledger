@@ -15,7 +15,7 @@ Disposition: source review and documentation only; A8 HOLD / Phase B FROZEN.
 | `src/app/api/expenses/bulk-delete/route.ts` | `9b895e84ec37c6d1fb7f9f11814dd6f2e9f607b1` |
 | `src/app/api/expenses/dashboard/route.ts` | `3f596f40bfb666c3301b3e7615f40ca99a4e6cfe` |
 | `src/app/api/expenses/upload/route.ts` | `25c1277395b9c93494c3496e5b4a43c8fcd2c5cd` |
-| `src/services/purchase-expense.service.ts` | `[source SHA fetched in this review]` |
+| `src/services/purchase-expense.service.ts` | ``6e90a6895967380d84593cf713b73490d148a56a`` |
 | `tests/api/expenses-contractors.test.ts` | `89f72cb2ab5321ea378b8a2eff6d2443b8f6a20e` |
 | `tests/api/expenses-bulk.test.ts` | `0d5d8c8d364c551fe5c4edc71603415ee903a194` |
 | `tests/api/expense-wallet-deduction.test.ts` | `6619d0bb988f86b649fd5e34748656540cbe5014` |
