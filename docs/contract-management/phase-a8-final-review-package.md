@@ -946,3 +946,8 @@ A new [A8 fuel usage and container scope review](./phase-a8-fuel-usage-container
 ## 85. Fuel usage adversarial test additions
 
 The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes foreign single/bulk fuel usage references, content-only stock privacy, replacement-reference substitution, summary machinery scope, audit-failure behavior and bulk billable policy. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 86. Contractor reports and dashboard scope revalidation
+
+A new [A8 contractor reports and dashboard scope review](./phase-a8-contractor-reports-dashboard-scope-review.md) records all portfolio report routes, contractor financial report, dashboard and report service. Positive controls: portfolio reports receive contractor scope; statement resolves scoped contractor; financial report scopes machinery/timesheet/expense/rates. Residuals: dashboard top-contractor name lookup is unscoped after deriving IDs from expense scope; dashboard totals may exceed contractor visibility; financial report includes assigned contractor names and expenses without intersecting contractor scope; report/ledger service functions accept bare contractor IDs. Tests were inventoried by filename, not opened or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
