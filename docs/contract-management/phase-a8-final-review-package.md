@@ -373,3 +373,14 @@ The supporting artifact records exact paths and blob SHAs, distinguishes positiv
 **Evidence boundary:** source files were fetched and inspected; tests were not executed. Nested mutation action routes, fuel/stock helper internals, remaining settlement mutation callers and the full associated test inventory remain open. No runtime code, test, migration, workflow or database was changed. Documentation only; no CI result.
 
 **Disposition:** fuel, machinery supplies, installations, settlements and contractor payment source evidence is advanced but not closed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 22. Fuel/supply nested-action, helper and test reconciliation
+
+The supporting [fuel, supplies, settlements and contractor payment review](./phase-a8-fuel-supplies-settlements-security-review.md) was extended with a follow-up pass over nested supply actions, fuel transaction detail/update/delete, fuel stock/financial-summary endpoints, fuel stock helpers, settlement helpers, contractor payment reverse/allocation routes and four related API test files.
+
+Additional findings: supply reverse/install actions invoke ID-based service methods without visible scoped parent resolution; fuel transaction PUT scopes the existing row but does not visibly validate replacement relationship IDs; the fuel stock helper and container-specific stock metadata lookup do not accept/apply tenant scope; and fuel transaction PUT commits source/usage changes before settlement synchronization, allowing a possible partial state if the later sync rejects. Contractor payment reverse/allocation routes scope the payment, while their service methods still re-read child/payment/claim records by ID without a scope contract.
+
+The inspected tests cover important stock arithmetic, billing/settlement lifecycle, purchase-expense-wallet linkage, supply issue/install/reversal and permission behavior. The reviewed test names/content do not show cross-company/project ID isolation, concurrent settlement/edit/reversal, or unauthorized aggregate-read coverage. Tests were inspected only, not executed.
+
+**Evidence boundary:** exact file blob SHAs and test coverage observations are recorded in the supporting artifact. The fuel financial-summary query audit and some report/action call sites remain open. No code, tests, migrations, workflows or databases were changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
