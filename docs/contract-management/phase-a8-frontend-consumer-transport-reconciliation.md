@@ -83,3 +83,18 @@ No tests were executed in this pass. The directory inventory and selected source
 No runtime code, tests, migrations, workflows, database, uploaded file, production data or legacy data was changed. No tests or CI were run. This artifact does not authorize cutover or Phase B implementation.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 8. BFF route registry versus active legacy clients
+
+Current `src/lib/bff-routing.ts` blob SHA `4d6b825b580004005e95b28f88ec9f64a7a2a010` registers Rust prefixes for wallets, auth, AI, accounts, assets, claims, company, contracts, cost centers, contractors, expenses, goods receipts, inventory, journals, payments, payroll, projects, purchase orders, reports, supplier invoices and suppliers. The routing unit test checks segment-boundary matching and verifies every registered prefix has an Axum route; it also explicitly asserts that legacy aliases including `/employees`, `/loans`, `/machinery`, `/backup` and `/sync` are not Rust routes.
+
+The client transport inventory above shows that several route families with a Rust BFF registration (notably contracts, contractors, assets, inventory and payroll) are still called directly at `/api/*` by the inspected legacy service clients. This is a migration-adoption gap, not evidence that the BFF route itself is broken. Conversely, employees, machinery, loans, backup, sync, reimbursements, contractor-claims/payments and several legacy-only route families have no matching Rust BFF prefix in the registry and cannot be switched by a path rewrite alone.
+
+## 9. Browser acceptance scope revalidation
+
+Current `tests/e2e/browser-acceptance.spec.ts` blob SHA `41734cf9a28eff42e7edfe90429c8816c8c43464` contains 13 Playwright tests. They cover unauthenticated sign-in, HttpOnly session persistence, project-viewer and tenant isolation, refresh rotation, project expense WARN/STOP/IGNORE, budget/expense permission checks, cost-center hierarchy, logout, project creation/membership revocation and legacy AppSettings import into Rust.
+
+This is meaningful browser evidence for the Rust project/finance/settings migration slice. It is not broad browser acceptance for the still-direct legacy screens: employee/HR, payroll, contractor contracts/claims/payments/compliance, machinery assignments/logs/downtime, fuel containers/usage, inventory movements/valuation, maintenance, approvals, record access, backup/restore, exports/PDFs and private uploads. No claim of complete feature-level browser coverage is made.
+
+Existing `tests/lib/bff-routing.test.ts` blob SHA `fc9d3d0d57025efa34673c0185d985909427bf2f` verifies route-prefix boundary and Axum-registration consistency. `tests/lib/auth-middleware.test.ts` blob SHA `e8fbb2efe30af50887ff9ada13fcec83c666117b` exercises canonical Rust session and legacy identity enforcement. `tests/services/api-refresh.test.ts` was inspected as refresh behavior coverage. These source tests do not replace an integration test of the actual BFF-to-legacy fallback path; the known cookie/header contract mismatch remains a separately documented P0 source-level blocker and was not runtime-reproduced here.
