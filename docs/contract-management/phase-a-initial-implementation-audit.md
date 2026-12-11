@@ -4242,3 +4242,34 @@ Verification triggered:
 - Browser acceptance run 48720552128 — in progress at last check.
 
 No test result is claimed until both workflows finish.
+
+
+## 115. A4 inventory request/response DTO mismatch
+
+Legacy `inventory-api` exposes relational master data and construction-specific item semantics:
+
+- Category tree with parent/child, sort order and inherited defaults.
+- Unit of measure with code, precision and active state.
+- Warehouse type, location and project association.
+- Item category ID, base UOM ID, nature, tracking method, accounting treatment, use area, brand/part number, oil specification, filter type and reorder level.
+- Billable/free treatment, purchase and sale prices in minor units, default settlement method and machinery compatibility.
+- Paginated/search/sort/filter list and a typed `ApiResponse<PaginatedResponse<Item>>` envelope.
+
+Rust inventory currently exposes:
+- Item code/name, category and unit as plain strings, inventory role, reorder level, active state and notes.
+- Warehouse code/name, project ID, cost-center ID, active state and version.
+- Stock movement and on-hand DTOs with quantity, value minor units, journal/source references and project/cost-center dimensions.
+
+The current Rust route set does not register category or UOM endpoints. Its item DTO has no relational category/UOM IDs, tracking/nature/accounting treatment/use-area/brand/oil/filter/billing/compatibility fields. The Rust response is a bare JSON array/object, not the legacy nested `ApiResponse` envelope.
+
+### 115.1 Required target inventory contract
+
+1. Add relational category and UOM masters, preserving category inheritance and UOM precision.
+2. Preserve item nature, tracking, accounting treatment, use area and machinery compatibility as explicit typed fields/relations.
+3. Preserve billable/free treatment and purchase/sale price snapshots; do not infer sale price from cost.
+4. Keep warehouse project/cost-center dimensions relational and same-company validated; map legacy `projectName` only through a reviewed project crosswalk.
+5. Provide explicit stock movement commands for receipt, issue, return, consumption, transfer, adjustment and reversal, with idempotency and journal references.
+6. Provide stock card, valuation, alerts and contractor-supply settlement DTOs with the same company/project/warehouse filters.
+7. Convert the legacy paginated envelope and camelCase fields only in an explicit compatibility client; do not mutate the canonical Rust DTO.
+
+**A4 finding:** Rust inventory has a sounder ledger foundation but is not a field- or workflow-compatible replacement for the legacy inventory client. The full item and warehouse semantics must be preserved in Inventory 2.0.
