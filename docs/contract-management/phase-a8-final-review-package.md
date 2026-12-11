@@ -565,3 +565,12 @@ A new artifact is recorded: [A8 expense and asset reference security review](./p
 Positive controls: expense list/detail/edit/delete are scoped; bulk expense create validates employee/contractor/wallet access and writes expenses, audit and wallet deductions atomically; bulk delete scopes IDs, skips payroll-generated rows and reverses wallet deductions transactionally; asset list/detail/edit/delete are scoped and asset create plus optional purchase expense is transactional; contractor bank-account/contact/document routes scope their parent contractor.
 
 Residual findings: single expense POST lacks the reference-scope checks implemented by bulk create and can attempt a company-wallet deduction without visible wallet access validation; bulk create omits paidByContractorId from contractor scope checks; asset create/update accepts assignedToId without employee scope, and asset purchase wallet access needs validation; asset update/delete and audit are separate writes. Contractor document metadata fileUrl and child-resource audit policy need review. Exact source/test SHAs and test gaps are in the supporting artifact. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 42. Contractor/machinery root-route and project-cost revalidation
+
+A new artifact is recorded: [A8 contractor and machinery root-route revalidation](./phase-a8-contractor-machinery-root-route-revalidation.md).
+
+Positive controls: machinery list/detail/types, contractor list/root dashboard and contractor bulk actions apply the relevant scopes; contractor creation with inline machinery is transactional; project-cost root report applies separate employee, expense, fuel, cash, asset, attendance, machinery, rate and transfer scopes. This is distinct from the previously identified unscoped employee salary query in project-cost summary.
+
+Residual findings: machinery POST accepts assignedContractorId without visible contractor scope; machinery driver-ID upload accepts machineryId and writes to a public ID-derived path without scoped machine resolution and always requires machinery:create even for an existing machine. Exact source/test SHAs and required tests are in the supporting artifact. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
