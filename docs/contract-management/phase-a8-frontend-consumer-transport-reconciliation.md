@@ -1208,3 +1208,21 @@ The top-level ReportsPage and the remaining employee, contractor-finance, contra
 - Keep project-cost salary scope as a separate blocker; test employee scope and salary permission at the API boundary before allowing this tab to disclose salary accrual/paid data.
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 35. Remaining asset-store and fuel-page loader reconciliation (2026-12-11)
+
+The asset store's non-export data loaders and the FuelPage summary path were traced to their exact routes to close the remaining asset-domain loader map.
+
+- Asset dashboard: `assetsApi.getDashboard` → `GET /api/assets/dashboard`; requires `assets:view` and separately applies asset, maintenance and fuel-transaction scopes to its counts/aggregates. This is positive source evidence for the dashboard summary.
+- Maintenance list: `maintenanceApi.getAll` → `GET /api/maintenance`; requires `assets:view`, applies maintenance access scope and caps pageSize at 100 (default 10). Asset detail requests 50 rows. The list is paginated; no active PDF export caller was found in the inspected asset pages.
+- Asset detail: `AssetDetailPage` loads the asset by ID and then separately requests maintenance (pageSize 50), asset logs (20) and fuel ISSUE transactions (20). The parent asset detail route requires `assets:view` and scopes the asset ID; the nested collection routes independently require their own permissions and scopes. These are intentionally bounded detail panels, not complete histories.
+- Fuel stock: `fuelApi.getStock` → `GET /api/fuel-transactions/stock`; requires `fuelUsage:view` and scopes both fuel transactions and active FUEL assets/containers.
+- Fuel financial summary: `fuelApi.getFinancialSummary` → `GET /api/fuel-transactions/financial-summary`; requires `fuelUsage:view`, scopes fuel transactions and machinery separately, and returns server aggregates. FuelPage's PDF button checks `reports:generatePdf` and calls this route, so the UI permission is not sufficient to authorize the data request; this repeats the explicit permission-composition blocker in §31.
+- FuelPage's ordinary transaction table is paginated through the asset store; the API caps fuel transaction pageSize at 100. The summary PDF is a separate server aggregate and is not derived from the currently visible table page. The PDF handler creates a Blob URL and revokes it immediately after anchor click.
+
+Existing tests: `tests/api/fuel.test.ts` covers selected transaction/usage stock behavior; `tests/api/machinery-ops.test.ts` and asset upload tests do not establish dashboard/maintenance/asset-log list authorization. No dedicated asset list, dashboard, maintenance or asset-log route test files were found in the inspected test tree. No tests were executed.
+
+Acceptance: add focused tests for asset dashboard and maintenance/list route scopes; verify each nested asset detail endpoint independently rejects cross-scope parent IDs; define the FuelPage PDF permission combination and browser-test its download lifecycle. Do not treat pageSize 20/50 detail panels as complete asset histories.
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
