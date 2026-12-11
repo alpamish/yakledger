@@ -981,3 +981,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 92. Inventory tenant and stock-ledger revalidation
 
 A new [A8 inventory tenant-scope review](./phase-a8-inventory-tenant-scope-security-review.md) records inventory routes, stock services, valuation/alerts and PostgreSQL schema. Positive controls: transactional movements, conditional no-negative-stock decrement, transfer pair atomicity, adjustment approval, immutable reversal and integer-minor-unit valuation. Critical blocker: inventory master and stock tables have no company/tenant ownership; project references are free-form; routes/services have no company/project access predicates; stock card, alerts, valuation and reconciliation are global; idempotency replay is global and returns existing movements without tenant/request reauthorization. This subsystem is presently global/single-ledger and is not multi-company-ready. Tests were inventoried by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 93. Inventory adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes company isolation across inventory queries/valuation/alerts, cross-company item/warehouse movements, intercompany transfer policy, project reference validation, tenant-bounded reconciliation and idempotency replay, and same-company category/UOM relationships. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
