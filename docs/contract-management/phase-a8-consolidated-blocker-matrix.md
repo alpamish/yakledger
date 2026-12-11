@@ -460,3 +460,16 @@ Evidence: [A8 contractor profile and nested-resource review](./phase-a8-contract
 | P1 | Bulk/summary semantics | Bulk endpoint has no billable settlement path; stock summary filter population differs from usage summary. | Define and test explicit behavior/metric semantics. |
 
 Evidence: [A8 fuel usage and container scope review](./phase-a8-fuel-usage-container-scope-security-review.md). Tests were inspected by name, not run.
+
+
+## 31. Contractor report and dashboard findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Contractor dashboard | Top contractor names are fetched by IDs derived from expense scope with no contractor scope. | Intersect IDs with contractor scope before resolving names. |
+| P1 | Dashboard aggregates | Expenses, timesheets and fuel totals may cover broader scopes than visible contractors. | Define dashboard as global or portfolio-scoped; enforce consistent intersection. |
+| P1 | Financial report | Machinery-scoped rows include assigned contractor names and expenses without contractor-scope intersection. | Enforce/verify machinery-to-contractor visibility invariant. |
+| P1 | Report service boundary | Statement/ledger service functions accept contractorId after route-level scope check only. | Keep internal or pass authorized scope. |
+| P2 | Date filters | Raw date strings and reversed windows are not uniformly validated. | Shared strict date-window validation. |
+
+Evidence: [A8 contractor reports and dashboard scope review](./phase-a8-contractor-reports-dashboard-scope-review.md). Test bodies were not inspected or executed.
