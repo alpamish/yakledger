@@ -212,3 +212,17 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-WAL-05 | Attempt transfer between wallets owned by different companies. | Reject unless explicit intercompany transaction policy is invoked. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 17. Employee-wallet transfer authorization and atomicity tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-EW-01 | Transfer between employee A in caller scope and employee B outside scope. | Reject before account creation, transfer row or balance change. |
+| SEC-EW-02 | Transfer cash from foreign employee to company wallet without caller wallet access. | Deny; employee balance and company wallet unchanged. |
+| SEC-EW-03 | Transfer to inactive company wallet. | Reject unless explicit reactivation/override policy applies. |
+| SEC-EW-04 | Use force=true as a role without explicit force-transfer authority. | Deny; no overdraft. |
+| TX-EW-01 | Fail audit or destination wallet credit after employee cash return is prepared. | Cash return, company wallet credit, employee balance and audit commit/roll back atomically. |
+| TX-EW-02 | Concurrent employee-to-employee transfers against same balance. | Conditional balance update prevents overdraft and duplicate transfer. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
