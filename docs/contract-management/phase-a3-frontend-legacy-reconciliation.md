@@ -333,3 +333,14 @@ See A8 frontend evidence §35. Source/test-file inspection only; no tests were e
 ## 22. Employee report picker pagination clarification
 
 The employee report picker uses an unpaginated `GET /api/employees/list` query with no server-side result cap, in addition to the missing visible employee row scope. Preserve only the minimum picker fields, enforce employee scope, and define a bounded or paginated response contract. Existing salary-visibility tests do not establish either row scope or collection-size behavior. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 23. Legacy contractor and expense PDF disposition overlay (2026-12-11)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Contractor profile financial PDF | Preserve timesheet/fuel filters, financial calculations and localized report renderers. | Fetch all pages or use a dedicated export endpoint; make profile load state reflect both child request outcomes. | Asynchronous full-history export. | Treat pageSize=100 or requested 500 as a complete history; mark profile loaded after swallowed child errors. | Both APIs cap at 100; profile store requests 100; legacy reports tab requests 500; no page loop. Child fetch actions swallow failures before ensureProfileData marks loaded. |
+| Expense PDF | Preserve selected expense filters, company header and report renderer. | Explicitly choose current-page vs all-filtered export semantics and align visible totals/row counts. | Large filtered report job. | Describe the default 50-row store page as a full expense register. | Expense store defaults to 50; GET /api/expenses caps at 100 and applies expense scope; PDF consumes loaded store array. |
+| PDF wrappers | Preserve document rendering, preview, cleanup and download affordances. | Standardize browser-safe URL lifecycle and keep authorization at data endpoints. | Renderer replacement only if separately justified. | Treat presentation renderer or UI PDF permission as row-level authorization. | Preview wrappers receive data; expense preview fetches settings separately; direct download handlers revoke immediately. |
+
+See A8 frontend evidence §37. Source/test-file inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
