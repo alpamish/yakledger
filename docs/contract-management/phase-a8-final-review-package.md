@@ -1335,3 +1335,14 @@ Additional evidence:
 - Project-cost summary uses separate scoped expense/fuel/machinery/rate/timesheet queries; validate cross-domain project isolation and displayed-vs-PDF parity.
 
 No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 121. Shared API client method inventory and transport reconciliation
+
+A method-by-method inventory has been added for every exported group in `src/services/api.ts`: users and permission overrides, identity mappings, cost centers, projects and memberships, project expenses/accounts, auth, expenses and attachment upload, employee list, cash advances/employee wallets, attendance, approvals and record-access grants.
+
+The review confirms that the shared client is a mixed facade: Rust BFF calls use cookie-backed canonical sessions and snake_case/minor-unit DTOs, while many expense, attendance, cash-transaction, employee-wallet, approval and record-access calls remain direct legacy routes with Bearer compatibility and camelCase/major-unit payloads. The BFF catch-all only handles `/api/bff/*`; it does not intercept arbitrary direct `/api/*` legacy endpoints.
+
+New A8 concerns include the retired register endpoint still exposed by the client (410), conditional legacy-versus-canonical permission APIs with different DTO casing, in-memory GET cache not visibly keyed or cleared by session identity, mutation invalidation limited to caller-provided prefixes, inconsistent ID encoding, and the unresolved record-level access-grant model alongside Rust project membership. These require source/service tests and browser acceptance; no exploit or parity claim is made.
+
+No runtime or test code changed; no tests were executed. The shared API method inventory is not yet a full Rust handler schema/DTO parity proof. The remaining work is dynamic fetch/upload/download consumer tracing, component/hook/PDF import-use completion, endpoint-to-test mapping and final evidence reconciliation. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
