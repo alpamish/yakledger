@@ -146,7 +146,7 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 14. Residual nested-route and service-caller reconciliation
 
 The top-level route-family map is complete as an index, but nested coverage is not. Explicit remaining items include:
-- Inventory transaction detail handler (the latest pass fetched transaction list and action handler, not every detail handler).
+- Inventory transaction route inventory is reconciled: `inventory/transactions/[id]` contains only the reviewed `actions/route.ts`; no separate `[id]/route.ts` detail handler exists. The action handler's scope gap remains documented.
 - Full machinery-supply/install/reversal/settlement service caller graph and report aggregates.
 - Remaining payroll/HR service methods and route callers outside the exact functions recorded in the payroll review.
 - Remaining employee nested resources and all upload-serving/private-download paths.
