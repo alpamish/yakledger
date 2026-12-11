@@ -4860,3 +4860,43 @@ Before A3 closes:
 5. Record preserve/replace/defer decisions for every active legacy method and verify no live UI calls a missing Rust route.
 
 **A3 remains in progress.** This review establishes the route-level gap; it does not assert the legacy or Rust services are fully secure based on route presence alone.
+
+
+## 117. A3 legacy asset operations — scope, lifecycle and test findings
+
+The legacy maintenance, asset-log, asset and upload handlers were inspected directly.
+
+### 117.1 Maintenance
+
+- List/detail/create/update/delete exist. List/detail and the initial parent-asset lookup use the access-scope helpers.
+- Create validates that the parent asset is accessible, then creates the maintenance row, updates the asset status for REPAIR and writes the audit log as separate database operations. These should be one transaction; otherwise a partial record/status/audit outcome is possible.
+- Update performs a scoped pre-read but then updates by bare ID. A concurrent scope/ownership change between read and write is not rechecked in the write predicate.
+- Delete physically removes a maintenance record. Historical maintenance and cost evidence should normally be retained with a void/correction lifecycle, not silently erased.
+- The API allows repair status update but does not show a corresponding completed-repair transition that restores the asset status under an explicit policy.
+
+### 117.2 Asset logs
+
+- List/detail use list scope; update/approval use access scope. Create currently accepts `assetId` and `operatorId` and writes them without first resolving both through the caller's scope.
+- Create and update calculate distance/engine-hour usage from meter readings but do not reject end readings lower than start readings. Negative derived usage can therefore be persisted even though individual input values are non-negative.
+- `status` and `approvalStatus` are separate fields. The update path can edit operational data and recompute approval status in the same request. Approval/rejection uses `assets:edit`, not a dedicated approval permission, so separation of duties is weak.
+- Asset-log audit writes are separate from the primary mutation; target should persist mutation, approval transition and audit atomically.
+- No dedicated asset-log API test file was found in the current test tree. Add tests for out-of-scope asset/operator IDs, meter rollback, approval revocation on edit, creator/approver separation, project boundaries and audit atomicity.
+
+### 117.3 Asset master and attachment
+
+- Asset update accepts `assignedToId` without resolving the employee under the same company/project scope. Validate employee, asset and project as one tuple before update.
+- Asset deletion is a physical delete despite the record's financial/custody meaning. Target should use archive, sale, loss, disposal or transfer transitions; fixed-asset disposal must post the correct journal and prevent deletion of posted acquisition/depreciation history.
+- Upload endpoint calls a shared uploader and tests cover image compression, PDF acceptance, invalid declared types, size limit and authentication. The test's PDF fixture is a fake header-only PDF, so it does not prove content/signature validation. Attachments are not linked to a specific asset record at upload time. Target needs opaque private object keys, actual file signature/content validation, parent linkage, scoped download, retention and version history.
+- Asset create can optionally create an expense and wallet payment; this is a cross-domain transaction boundary that needs atomicity/idempotency or an explicit compensating workflow. It must not be reimplemented as an unlinked fixed-asset acquisition.
+
+### 117.4 Test coverage assessment
+
+Existing tests include:
+- inventory category/UOM/warehouse permission and validation flows;
+- category hierarchy/cycle checks, UOM code immutability, item inheritance and soft deactivation;
+- stock issue/supply billing, free vs billable treatment, settlement linkage, sale-price snapshot and valuation split;
+- asset upload size/type/authentication checks.
+
+No focused tests were found for maintenance lifecycle, asset-log meter invariants/approval, asset employee assignment scope, asset hard-delete protection, fuel container tenant tuple, or attachment parent authorization. These are explicit target test requirements.
+
+**A3 remains open.** The most important asset migration requirement is to preserve the useful legacy operations while replacing weak write scoping, hard deletion, and mixed operational/accounting state with scoped, auditable Rust workflows.
