@@ -84,3 +84,18 @@ The inspected tests do not include single-expense POST foreign employee/contract
 - Listed source/test files were fetched and inspected; tests were not executed.
 - This pass supplements prior asset-upload, expense-scope and contractor child-resource audits. No code, tests, migrations, workflows or databases were modified; no CI was run.
 - **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. Asset dashboard and detail relation revalidation
+
+Additional current-source evidence:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/assets/dashboard/route.ts` | `f329d1bc16e504f050ebd2fcf877e2c0c8ae588c` |
+| `src/app/api/assets/[id]/route.ts` | `b60fe560223dcccfc216e822e3602989ce0ae9d1` |
+| `src/app/api/assets/route.ts` | `01d738bb21b1e23b936ed29f3b9aff5911bd6acb` |
+
+Positive control: asset dashboard scopes asset counts/category/status/value, maintenance aggregates and fuel transaction stock/consumption independently; asset detail resolves asset under asset scope. Preserve this.
+
+Residual confirmation: asset detail includes maintenanceRecords, assetLogs and fuelTransactions through the parent asset relation without separate child scopes. This is safe only if schema/service invariants guarantee every child belongs to that asset and asset/company/project ownership cannot diverge. The previously documented asset assignedToId scope gap and separate update/delete audit writes remain. No new code or tests were run.
