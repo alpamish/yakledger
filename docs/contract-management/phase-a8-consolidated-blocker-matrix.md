@@ -112,3 +112,13 @@ Evidence: [A8 maintenance lifecycle review](./phase-a8-maintenance-lifecycle-rev
 | P1 | Fuel container selector | `content:fuel-containers` bypasses asset and fuel transaction scopes and returns global container/stock data. | Explicitly designate as privileged global reference permission or enforce company/project scope. |
 
 Evidence: [A8 fuel usage and container scope review](./phase-a8-fuel-usage-container-scope-review.md). Source/test files inspected; tests not executed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 10. User directory and permission administration findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | User directory and permission administration | users:view returns global users/permission assignments without visible company scope; permission override target user is not scoped; grants/revocations lack visible audit and durable Rust/Prisma reconciliation; delegation ceilings are undefined. | Define platform-global vs company-scoped identity; enforce target-admin scope and delegated privilege ceiling; audit every change; durable sync reconciliation and adversarial tests. |
+| P1 | Leave-type catalog | Leave types are global reference data; ownership policy is not explicit. | Confirm global catalog or add company-scoped ownership. |
+
+Evidence: [A8 user directory and permission admin review](./phase-a8-user-directory-permission-admin-review.md). Source inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
