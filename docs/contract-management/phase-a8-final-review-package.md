@@ -1558,3 +1558,10 @@ No tests, builds, browser workflows or runtime checks were executed. No runtime 
 A8 frontend evidence §39 identifies a separate sensitive-data gap in the selected employee financial summary: the frontend calls POST /api/employees/financial-summary; the route correctly scopes selected employees and expense/cash/attendance aggregates but returns employee salary and salary-derived metrics under employees:view alone, with no visible employees:salary:view check. The PDF button's reports:generatePdf gate is UI-only and does not authorize the API data. This remains a P0 blocker until route-level salary policy and direct tests are in place.
 
 No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 143. Per-machinery financial PDF route and acceptance status
+
+A8 frontend evidence §40 maps the machinery financial dialog to GET /api/machinery/:id/financial-report. The endpoint requires machinery:view, scopes the machine, timesheets and fuel usages, applies date filters, and fetches all matching rows for the selected machine without pagination. Its rate-tier query is constrained by machineryId after parent authorization but lacks an explicit machineryRate scope predicate. Existing tests cover calculation and date filters, not large-history behavior or rate-scope substitution. The UI's reports:generatePdf gate remains distinct from the route's machinery:view requirement.
+
+No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
