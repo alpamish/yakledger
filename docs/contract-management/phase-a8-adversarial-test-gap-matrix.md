@@ -253,3 +253,18 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | SEC-EMP-12 | Approve leaveId belonging to employee B through employee A URL. | Reject; leave state and audit remain unchanged. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 20. Payroll nested-route isolation tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-PAY-02 | PATCH payroll URL A with lineId belonging to payroll B. | Reject; no line, payroll total or audit mutation. |
+| SEC-PAY-03 | GET/POST allocations, audit or payments for foreign payroll ID. | 404/403; no foreign payroll, employee, payment or audit details. |
+| SEC-PAY-04 | Delete foreign payroll or adjustment ID using payroll manage permission. | Reject; payroll/adjustment and accounting unchanged. |
+| SEC-PAY-05 | Bulk approve payload includes foreign-company DRAFT payroll IDs. | Only in-scope payrolls approved; foreign IDs excluded and not disclosed. |
+| SEC-PAY-06 | Query period-expenses with foreign employeeId. | 404/403 or empty scoped result; no foreign expense totals/counts. |
+| SEC-PAY-07 | Run reconcile-payments with no IDs and with mixed in-scope/foreign payrollIds. | Reconcile only authorized employee/payroll set; dry-run and actual modes share same scope. |
+| TX-PAY-02 | Concurrent bulk approval, payment posting and reconciliation for same payroll. | Exactly-once settlement; no double salary expense, cash transaction or wallet deduction. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
