@@ -583,3 +583,8 @@ A new artifact is recorded: [A8 employee directory and bulk scope review](./phas
 Positive controls: main employee GET, dashboard, alerts, financial summary and employee detail use employee scope; salary-derived fields are permission-sanitized; employee create plus audit is transactional.
 
 Residual findings: employee picker/list endpoint requires employees:view or content:employees but returns global employee data without employee scope (including PII in full mode); employee bulk action updates/deletes arbitrary IDs without scope and writes one audit after mutation; employee ID upload accepts existing employeeId and writes to a public path without scoped employee lookup, while requiring create permission rather than edit for existing records. The supporting artifact includes exact SHAs, existing tests and missing adversarial cases. Tests were not executed. No runtime code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 44. Contractor operations report scope verification
+
+The reporting artifact now includes the three `contractor-ops-reports` routes and their shared service. All require reports:view and pass typed machinery or contractor scope into the report service; the service applies it to machinery parent and related daily-log/downtime queries, and contractor-scoped contracts for project-cost reporting. This is positive scope evidence, supported by existing restricted-watcher report tests. Tests were not executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
