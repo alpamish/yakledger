@@ -1,0 +1,120 @@
+# A3 — Frontend Consumer and Legacy-Test Reconciliation
+
+**Repository:** `alpamish/yakledger`  
+**Audit branch:** `phase2a/contractor-contract-management`  
+**Evidence baseline:** `96bc06b107fb18921c5fef343bb13167606d8e8c`  
+**Scope:** frontend API consumers, BFF routing, legacy route/test inventory, and final disposition matrix.  
+**Status:** A3 source reconciliation complete. This is an audit-only deliverable; no runtime code, migration, database, or production data was changed.
+
+## 1. Executive conclusion
+
+The frontend has not completed a broad migration to Rust. Most contractor, contract, machinery, fuel, inventory, and operational-asset clients still call the legacy Next.js `/api` routes directly. The BFF is a strangler router, but its Rust prefix list does not redirect those direct calls. A prefix in `RUST_ROUTE_PREFIXES` is therefore not evidence that a screen has migrated.
+
+The exception in the reviewed clients is the wallet client: `src/services/wallet-api.ts` calls `/api/bff`, which routes `/wallets` to Rust. That client is not yet contract-compatible with the legacy wallet UI. Wallet cutover remains blocked.
+
+Legacy Vitest tests are valuable evidence of business behavior, but they execute against the legacy Prisma/Next.js implementation. They do not establish Rust parity. The test suite must be ported or replaced with Rust/PostgreSQL integration tests and browser/BFF contract tests before each feature is cut over.
+
+**No service URL should be switched merely because a Rust route prefix exists.** Each consumer needs an explicit DTO adapter, endpoint/action parity, authorization parity, and acceptance tests before migration.
+
+## 2. Frontend consumer reconciliation
+
+| Consumer / screen family | Observed client path | Actual path today | Rust status / decision |
+|---|---|---|---|
+| Contracts, rates, variations | `src/services/contract-api.ts`, `API_BASE="/api"` | `/api/contracts...` | Legacy Next.js/Prisma. Rust contract foundation exists, but rate/variation and full UI DTO parity are not established. Preserve UI workflow; replace persistence incrementally only after endpoint/test parity. |
+| Contractors | `src/services/contractor-api.ts`, `API_BASE="/api"` | `/api/contractors...` and legacy machinery/fuel-usage paths | Legacy Next.js/Prisma. Rust contractor/contract masters are a foundation, not full legacy response/workflow parity. Keep on legacy API until each child resource is mapped. |
+| Contractor claims, advances, payments, compliance, ledger and reports | Dedicated service modules under `src/services/` | Legacy Next.js APIs and Prisma services | Rust claims/advances/payments provide partial foundations. Preserve lifecycle/accounting semantics; do not redirect the entire contractor namespace until every nested route, permission, response and financial invariant is covered. |
+| Machinery master, assignments, daily logs, downtime, rates and reports | `src/services/contractor-api.ts`, `src/services/machinery-ops-api.ts` | Direct `/api/machinery...` and legacy timesheet routes | No equivalent first-class Rust machinery domain/route family in the reviewed registry. Legacy-only target gap; preserve workflows, replace implementation with scoped Rust machinery resources before cutover. |
+| Fuel transactions, containers and usage | `src/services/asset-api.ts`, `src/services/contractor-api.ts` | Direct `/api/fuel-transactions`, `/api/fuel-containers`, `/api/fuel-usage` | No equivalent Rust fuel domain/route family in the reviewed registry. Inventory FUEL role and generic stock moves are not a substitute for container, purchase, transfer, issue, usage and machinery attribution semantics. |
+| Machinery supplies and settlements | Inventory/machinery supply client in `src/services/inventory-api.ts` | Direct `/api/machinery-supplies...` and claim settlement child routes | Legacy-only workflow in the reviewed Rust surface. Preserve issue snapshots, free vs recoverable treatment, installation, reversal, settlement and claim linkage; build explicit Rust supply domain and accounting policy before cutover. |
+| Inventory masters and movements | `src/services/inventory-api.ts`, `API_BASE="/api"` | Direct `/api/inventory/*` | Legacy Next.js/Prisma. Rust has item/warehouse/move/issue/adjustment/on-hand foundations, but lacks category/UOM parity, warehouse update/archive, receipt/return/consumption/transfer commands, draft adjustment approval, reversal, stock card, valuation and alerts. No inventory UI cutover. |
+| Operational assets, maintenance, logs and uploads | `src/services/asset-api.ts`, `API_BASE="/api"` | Direct `/api/assets...`, `/api/asset-logs...`, maintenance and upload routes | Rust fixed-asset accounting is not operational-asset parity. Keep operational workflows on legacy until scoped custody, maintenance, logs, attachments and lifecycle routes exist. |
+| Wallets | `src/services/wallet-api.ts`, `API_BASE="/api/bff"` | BFF routes `/wallets` to Rust | Partially migrated, but client contract mismatch remains: legacy cash/bank and employee/user grants/opening balance/global transaction listing differ from Rust custodial/personal and holder-based model. Keep migration blocked pending policy, DTO adapters, access grants, idempotency and tests. |
+| PDF/report consumers | Report and PDF components under `src/components/pdf` and `src/components/reports` | Legacy feature endpoints and client-side report generation | Preserve required report content and Dari/RTL presentation. Replace data sources only when equivalent scoped Rust report endpoints and snapshot tests exist. Defer advanced report redesign until source-domain parity. |
+
+### 2.1 BFF routing finding
+
+`src/lib/bff-routing.ts` currently lists Rust prefixes including `/wallets`, `/contracts`, `/contractors`, `/inventory` and `/assets`. It does not list explicit Rust prefixes for `/machinery-supplies`, `/fuel-transactions`, `/fuel-usage` or `/fuel-containers`.
+
+The catch-all `src/app/api/bff/[...path]/route.ts` forwards Rust-known prefixes to Rust and all other paths to legacy Next.js. However, the reviewed contract, contractor, machinery, fuel, inventory and asset clients use `API_BASE="/api"`, not `/api/bff`. They bypass the BFF entirely and continue to call the legacy Next.js routes. Only the reviewed wallet client uses `/api/bff`.
+
+**Routing rule:** a future migration must change the specific consumer to the BFF (or another canonical Rust client) only after its full endpoint contract has passed. Do not add a broad prefix as a shortcut for missing endpoints; an unmatched operation could otherwise be sent to a Rust 404 instead of its legacy implementation.
+
+## 3. Legacy test reconciliation
+
+The following existing test groups were confirmed in the repository tree and sampled at the evidence baseline. They demonstrate legacy behavior, not Rust parity.
+
+| Legacy test file(s) | Behavior evidenced | Reconciliation / target Rust tests |
+|---|---|---|
+| `tests/api/contracts.test.ts`, `tests/api/contract-types-schedule.test.ts` | Contract create/list/update/delete, sequential numbering, date/type validation, rate and variation workflows, timesheet linkage | Port DTO validation, scope, contract lifecycle, rate snapshots, variation approval and measurement linkage to Rust/PostgreSQL; add browser contract tests. |
+| `tests/api/contractor-compliance.test.ts`, `tests/api/contractors-scoping.test.ts`, `tests/api/contractors-delete.test.ts` | Contractor compliance and access/scoping/deactivation behavior | Preserve action-specific permissions, parent-derived project scope, document expiry/blocking and safe deactivation. Add cross-company/project and nested-resource tests. |
+| `tests/api/contractor-financials.test.ts`, `tests/api/contractor-reports.test.ts`, `tests/api/contractors-financial-report.test.ts`, `tests/lib/contractor-financials.test.ts` | Contractor ledger/report calculations and financial summaries | Reconcile every total to posted subledger and GL; test as-of dates, rounding, reversals, allocations and report scope in Rust. |
+| `tests/api/contractor-ops-reports.test.ts`, `tests/api/machinery-ops.test.ts`, `tests/api/machinery-work-hours-summary.test.ts`, `tests/api/machinery-financial-report.test.ts`, `tests/api/machinery.test.ts` | Machinery assignment/operations, hours, downtime and reporting | Rust machinery domain needs scoped temporal assignments, meter monotonicity, approval separation, cost attribution, replay and report reconciliation tests. |
+| `tests/api/fuel.test.ts`, `tests/api/fuel-billing.test.ts`, `tests/api/fuel-purchase-expense.test.ts` | Fuel purchase, internal transfer, container/company balances, no-negative-stock and billable issue behavior | Build a distinct fuel movement ledger and test purchase/transfer/issue/usage, source-container balances, machine/contractor attribution, billing snapshot, reversal, concurrency and GL. |
+| `tests/api/inventory.test.ts`, `tests/services/inventory.test.ts` | Category hierarchy/cycle, UOM code immutability, inherited item defaults, warehouse generation/type, invalid/inactive references, safe deactivation and permission flows | Port relational category/UOM/warehouse semantics, tenant/project tuple validation and archive behavior. Rust text category/unit fields are insufficient. |
+| `tests/api/inventory-billing.test.ts`, `tests/api/machinery-supplies.test.ts`, `tests/services/machinery-supply.test.ts` | Billable/free issue, price snapshots, company-cost vs recoverable valuation, settlement linkage, supply reversal and installation-related behavior | Port as separate issue/settlement domain with immutable cost/charge snapshots, idempotent claim application/removal, exact-once posting, stock/GL reconciliation and double-reversal tests. |
+| `tests/api/assets-upload.test.ts` | Image compression, declared MIME allow-list, 10 MB limit, PDF acceptance and authentication | Existing fake header-only PDF fixture does not prove PDF validity or signature inspection. Replace public unlinked upload with private opaque storage, content validation, scoped parent linkage and authorized download tests. |
+| Asset maintenance/log route coverage | The inspected test tree has no dedicated focused API suite for maintenance lifecycle or asset-log meter/approval invariants | Add tests for scoped asset/operator IDs, monotonic meters, approval revocation on edit, creator/approver separation, atomic audit, safe delete/void and repair completion. |
+| `tests/api/wallet-transactions.test.ts`, `tests/api/transfer-to-wallet.test.ts`, `tests/services/company-wallet.test.ts`, `tests/services/wallet.service.test.ts`, `tests/services/employee-wallet-to-company.test.ts`, `tests/hr/payroll-wallet.test.ts` | Legacy wallet access, transaction, transfer and employee-wallet integration behavior | Rust tests must cover grant-scoped reads/writes, opening balances, instrument vs custody, filtered global listing, all transaction idempotency, both transfer legs, reimbursement and payroll-wallet boundaries. |
+
+### 3.1 Test execution and evidence limits
+
+- This reconciliation inspected test source and the repository tree; it did not execute the legacy Vitest suite in this audit step.
+- Previously reported Rust workspace and browser CI passes are evidence for the commits/workflows named in the existing audit, not proof that every legacy test above has a Rust equivalent.
+- A passing legacy test is not a migration gate by itself. For each feature, the acceptance evidence must include Rust/PostgreSQL integration tests, BFF request/response contract tests, and browser acceptance for the actual consuming screen.
+- Add explicit negative tests for company and project boundary violations, replay/concurrent duplicate requests, rollback, reversal ordering, and authorization inherited through parent records.
+
+## 4. Complete preserve / replace / defer / unsupported matrix
+
+The dispositions below apply to business behavior and target architecture, not a requirement to retain legacy implementation details.
+
+| Domain / capability | Preserve | Replace | Defer | Unsupported / prohibited target behavior | Current cutover decision |
+|---|---|---|---|---|---|
+| Contractor identity and categories | Person/company identity, contacts, legal/tax identity, documents, status, eight user-confirmed contractor categories | Fragmented contractor/supplier identity with shared Business Partner identity and role-specific records | Advanced partner relationship automation | Duplicate identities as the permanent source of truth; free-text-only identity/category model | Preserve legacy client; target design in B, no cutover yet |
+| Contractor/supplier roles | One party may hold both roles with role-specific compliance and permissions | Separate duplicate party masters with one shared partner plus independent roles | Advanced role-specific workflow automation | Assume contractor and supplier are mutually exclusive | Target foundation B |
+| Contracts and parties | Multiple contracts per contractor, lifecycle, dates, variations, payment terms and approved snapshots | Single-contractor contract row with multi-party/consortium and contract-party relations; free-text project names with project FKs | Advanced multi-tier subcontract waterfall and certification | Qaisar-Laman-specific code branches; implicit share basis | Core model C; no cutover |
+| Pricing, BOQ and measurement | Fixed, unit-rate, hourly/daily/monthly, milestone and mixed pricing; measurable lines and UOM precision | Ad hoc rate fields/manual claim arithmetic with typed contract lines, rate schedules and measurement records | Advanced earned-value and certification automation | Unvalidated text UOM; silently changing approved rate snapshots | C/F; no cutover |
+| Responsibilities and guarantees | Company/contractor resource responsibilities and guarantee obligations | Contract-wide booleans with line-level responsibility assignments and guarantee lifecycle | Complex guarantee claim automation | Treat guarantee as a generic note or untracked attachment | C/G; no cutover |
+| Claims, retention and advances | Draft/review/approval/post lifecycle, FIFO recovery, retention, deductions, immutable posted facts, exact-once ledger posting | Legacy Prisma ledger as target persistence with Rust transactional services and journals | Multi-party certification waterfall | Editing posted claim facts in place; double recovery; deleting posted history | Rust foundation exists; feature-by-feature parity gate |
+| Contractor payments | Partial allocations, authorization/compliance checks, bounce/reversal, idempotency | Legacy expense-coupled payment persistence with Rust payment/allocation and journal services | Complex multi-party distribution | Payment without funding/GL reconciliation; duplicate retry cash-out | Rust foundation exists; parity tests required |
+| Machinery register and assignments | Machinery identity, ownership, contractor relationship, rates, temporal assignments, utilization | Machine as a loose legacy asset/contractor pointer with dedicated Rust operational machinery domain | Advanced telemetry and predictive maintenance | Treat fixed-asset register alone as machinery operations | Legacy-only; build in E before cutover |
+| Machinery operations | Daily logs, timesheets, meter readings, downtime, approvals, work-hour and utilization reports | Unscoped or separately committed writes with scoped transactional Rust commands and audit | Advanced dispatch/optimization | Negative meter deltas; creator self-approval where separation is required | Legacy-only; build in E |
+| Fuel | Purchases, container stock, internal transfer, issue, usage, machine/contractor attribution, billing snapshots | Fuel-as-asset shortcuts and non-ledger balances with dedicated fuel/container stock movements integrated to GL | Fuel forecasting and advanced variance analytics | Treat internal transfer as company consumption; allow negative stock; overwrite posted billing snapshots | Legacy-only; build in E |
+| Inventory categories and UOM | Hierarchical categories, inherited defaults, immutable codes, UOM precision, active/inactive lifecycle | Free-text category/unit with relational masters and validated references | Advanced category templates/import | Unvalidated category/unit text as authoritative master data | Rust partial; no UI cutover |
+| Warehouses and items | Warehouse types/dimensions; item nature, tracking, accounting treatment, billability, use area, compatibility | Narrow item/warehouse DTOs with full scoped master services | Advanced replenishment optimization | Delete referenced masters or rewrite codes/history in place | Rust partial; no UI cutover |
+| Stock movement and valuation | Receipt, issue, return, consumption, transfer, stock card, ledger-derived balances, valuation and alerts | Generic issue/adjust-only route with explicit immutable movement commands, posting engine, lock/no-negative-stock checks and reversal journals | Automated replenishment, forecasting | Negative stock, silent balance edits, treating procurement GRN as every direct receipt path | Rust partial; no UI cutover |
+| Contractor machinery supplies | Free issue, recoverable/billable issue, issue-time cost/charge snapshots, installation, return/reversal, pending/applied/posted settlement and claim linkage | Legacy mixed supply/settlement flags with explicit issue and settlement resources | Advanced cross-project recovery automation | Rewriting posted prices; applying same settlement twice; conflating company cost and charge amount | Legacy-only; build in F/G |
+| Asset accounting | Acquisition, depreciation, reversal ordering, disposal journal and fixed-asset register | Legacy operational asset model as the accounting ledger with Rust fixed-asset accounting services | Advanced impairment/revaluation policy | Physical deletion of posted acquisition/depreciation facts | Rust accounting foundation reusable; preserve separate |
+| Operational asset custody | Assignment, custody, transfer, sale/loss/repair status, maintenance, inspection/logs and returnable asset tracking | Fixed asset as a catch-all for fuel containers, machinery and consumables with separate operational/custody resources | Advanced lifecycle analytics | Treat returnable custody as expense or contractor receivable at handover | Legacy-only operationally; scoped child resources needed |
+| Asset attachments | Uploads, evidence history, uploader/time and parent association | Public URL files and MIME-only validation with private opaque storage, signature/content checks, scoped parent relation and authorized download | OCR and document classification | Public unlinked sensitive files; trust client MIME; header-only fake PDF acceptance | Must be replaced before migration |
+| Wallets | Cash/bank instrument, holder, employee/user grants, opening balance, transaction filtering, funding/adjustment/transfer/reimbursement | Legacy wallet DTO with Rust custody/holder model plus separate instrument/account and grant-aware API adapters | Advanced wallet automation | Map CASH/BANK directly to CUSTODIAL/PERSONAL; drop grants/opening balances; silently expose company-wide wallets | Partially routed to Rust; cutover blocked |
+| Reports and PDFs | Financial meaning, filters, auditability, formal Dari/RTL and English/LTR output | Legacy data-source coupling with scoped Rust reporting endpoints and stable response contracts | Advanced analytics and dashboard redesign | Change report totals during UI migration; remove required RTL outputs | Keep legacy until report parity |
+| Permissions and tenancy | Existing role intent and creator/admin/project access distinctions | Inconsistent route-level checks with service-layer authorization, composite tenant FKs, parent-scope checks and action-specific permissions | Fine-grained custom policy builder | Trust UI visibility; company-only checks where project scope applies; cross-company parent links | Security gates required before each release |
+| Audit, idempotency and reversals | Actor, timestamp, immutable posted facts, retry safety, compensating reversal | Separate/non-atomic legacy audit writes and weak retry paths with transactional outbox/audit and idempotency | Event streaming and long-term analytics | Silent destructive edits/deletes; duplicate posting; double reversal | Mandatory cross-cutting implementation |
+| AI assistant | Bottom-right chat dialog, permission-gated read-only queries, audit trail | Any direct write path or unrestricted database access with read-only query service and authorization | Natural-language breadth and advanced analytics | AI writes/approves/posts or bypasses permission checks | Product requirement; separate UX/security gate |
+| Advanced project participation allocation | Generic parent/main contractor and subcontractor relationships with explicit share basis | Project-specific hardcoding with generic participation and contract-party allocation model | Advanced certification, tiered allocation and settlement waterfall | Hardcoded Aria Khan/Qaisar-Laman names, percentages or project branches | Deferred to later phase; generic foundation only |
+
+## 5. Cutover gates derived from this reconciliation
+
+A feature may move from legacy to Rust only when all of the following are true:
+
+1. Every active frontend consumer and nested route for that feature is listed and intentionally routed.
+2. Rust request/response DTOs and status/error behavior are compatible or a tested BFF adapter is in place.
+3. Read, create, update, approve, post, reverse, delete/archive, export and nested-resource permissions are mapped.
+4. Company and project ownership are validated through every parent-child relationship.
+5. Financial, inventory, custody and reporting effects are reconciled to the correct subledger and GL.
+6. Idempotency, concurrency, rollback and reversal tests pass on isolated PostgreSQL.
+7. BFF contract tests and Playwright browser acceptance exercise the real screen.
+8. The legacy path is retained as fallback until acceptance passes; cutover and rollback are explicit.
+
+## 6. A3 exit statement and A8 boundary
+
+A3 frontend-consumer and legacy-test reconciliation is complete at the source-audit level. The complete disposition matrix is recorded above. This does **not** mean the listed Rust gaps have been implemented or that any broad frontend cutover is approved.
+
+The following remain explicitly blocked:
+- Wallet migration, pending ownership/instrument/grant/opening-balance and transaction-list decisions plus complete DTO/test parity.
+- Inventory UI migration, pending category/UOM and complete movement/adjustment/reversal/valuation/alert parity.
+- Machinery, fuel, supply-settlement and operational-asset migration, pending first-class Rust domains and accounting/security tests.
+- Asset upload migration, pending private storage, content validation, parent linkage and scoped download.
+- Any Phase B implementation until A8 review and explicit approval.
+
+**Phase B remains blocked pending A8 approval.** This addendum records audit evidence and target decisions only; it does not authorize production migration, PR merge, runtime changes or data mutation.
