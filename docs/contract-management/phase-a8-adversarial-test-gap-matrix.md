@@ -281,3 +281,16 @@ Planning only; no test implementation or execution is authorized while Phase B r
 | TX-ACL-01 | Fail audit after grant upsert or revoke. | Grant and audit commit/roll back atomically. |
 
 Planning only; no test implementation or execution is authorized while Phase B remains frozen.
+
+
+## 22. Settings and logo-upload tests
+
+| ID | Scenario | Required result |
+|---|---|---|
+| SEC-SET-01 | Unauthenticated caller GETs settings. | Only explicitly public company branding fields returned; tax ID/contact/admin flags withheld or endpoint protected. |
+| SEC-SET-02 | Upload SVG with script payload, MIME/extension mismatch or spoofed image type. | Reject or sanitize/re-encode to safe raster; never serve active SVG from public uploads. |
+| SEC-SET-03 | Settings admin updates company identity/tax/signup fields. | Actor, timestamp and changed-field audit receipt recorded. |
+| TX-SET-01 | Fail settings audit after update. | Settings mutation and audit commit/roll back atomically. |
+| LIFE-SET-01 | Replace logo repeatedly and abandon upload before settings update. | Orphaned files are cleaned; old logo lifecycle and cache invalidation are deterministic. |
+
+Planning only; no test implementation or execution is authorized while Phase B remains frozen.
