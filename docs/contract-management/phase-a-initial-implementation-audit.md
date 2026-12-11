@@ -3521,3 +3521,40 @@ Additional call sites close several remaining workflow gaps:
 The focused UI review now includes the main page/tab/form consumers for inventory, stock, contractor master/compliance/contracts/claims/advances/payments/ledger, machinery/rates/assignments/logs/downtime/fuel/supplies/timesheets, assets/maintenance/logs, fuel purchase/issue/transfer/usage, and contractor/machinery/fuel reports.
 
 The remaining uncertainty is not the existence of these workflows; it is exhaustive discovery of every indirect consumer and verifying each API method's exact request/response DTO against every consuming component. The recursive tree lists 253 component files, many of which are presentation-only or nested child components. A3 should close after the remaining API-client-to-component cross-reference is reconciled and the target acceptance-test register is produced.
+
+
+## 96. A3 frontend DTO and money-unit contract audit
+
+The shared legacy response types and the main domain DTOs were inspected.
+
+### 96.1 Response envelopes
+
+- Shared `ApiResponse<T>` is `{ success, data?, error?, message? }`; `PaginatedResponse<T>` is `{ data: T[], total, page, pageSize, totalPages }`.
+- Many clients wrap the paginated response inside `ApiResponse`, producing `response.data.data`; other endpoints return raw arrays or domain-specific nested objects.
+- Several report methods use `unknown` or broad record types, while other clients duplicate their own request helper and error parsing.
+
+**Target decision:** define one versioned API envelope, pagination contract, structured error code/details and typed domain DTOs. Do not carry forward optional-data ambiguity or client-specific parsing differences.
+
+### 96.2 Monetary representation mismatch
+
+The legacy DTOs mix representations:
+- Contract `value`, rate `amount`, variation `valueChange`, schedule amount and claim/payment/advance/deduction amounts are plain JavaScript `number` fields without a minor-unit suffix.
+- Asset purchase/current values and fuel `unitPrice`/`totalCost` are also plain numeric values.
+- Inventory item purchase/sale price and stock movement/valuation fields explicitly use integer `Minor` fields.
+- The contractor financial reports expose numeric totals, while the inventory subsystem uses integer minor units.
+
+This mixed contract makes conversion responsibility unclear and risks accidental major/minor-unit mixing. The target API should use integer minor units for AFN monetary amounts (or an explicitly specified decimal-string contract where scale/precision requires it), with currency code and scale documented. UI formatting is the only layer that converts to display units.
+
+### 96.3 Relationship and privacy DTO gaps
+
+- `ContractorContract` and `ContractFormData` expose one `contractorId` and free-text `projectName`; they do not express multiple contract parties, parent/subcontract hierarchy, project FK or line-level responsibility.
+- `ContractorClaim` has contractor/contract IDs and a `supplySettlementId` on deductions, which is a useful linkage, but DTO/service rules must enforce that settlement belongs to the same contractor/project and is applied once.
+- `ContractorBankAccount` exposes `accountNumber`; target read DTOs must mask sensitive account data and return full values only for authorized actions.
+- `ContractorDocument` exposes `fileUrl`; target DTOs should use opaque private attachment IDs and authorized download endpoints.
+- Asset/fuel DTOs expose employee, contractor, machinery, asset and container IDs as optional independent fields. Target command DTOs must validate the full related entity tuple server-side.
+
+### 96.4 A3 DTO conclusion
+
+The legacy DTO layer is a useful behavior reference but is not suitable as the final Rust API contract without normalization. The target should define canonical money, identity, project, contract-party, settlement, attachment, pagination and error types once and share them between backend OpenAPI and Next.js generated/validated clients.
+
+**A3 remains open** until the remaining service-client methods and consuming call sites are reconciled and the canonical target DTO acceptance register is assigned.
