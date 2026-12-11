@@ -1063,3 +1063,26 @@ The crosswalk was committed as `0fa3745c9836128a18d84b5489013b3c56019c85`. It is
 ### Updated Phase A status
 
 The endpoint-to-test planning map is prepared for the reviewed approval, asset-log, cash/contractor finance, fuel and maintenance areas. The next Phase A task is to inspect exact test files/functions, identify implemented versus missing cases, and record fixture/side-effect assertions. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 101. Exact API test-file inventory and coverage inspection
+
+The [A8 approval/financial/fuel/maintenance test crosswalk](./phase-a8-approval-financial-fuel-maintenance-test-crosswalk.md) now records exact test files, blob SHAs and test-function descriptions for the inspected approval, cash-advance, contractor-financial, fuel and employee-wallet suites.
+
+Positive coverage confirmed by source inspection includes:
+- approval pagination/authentication, basic bulk approval, per-record audit creation and loan approval/rejection flow;
+- cash-advance payroll integration, edit permission, payment/accounting/wallet behavior, due-date validation and inactive-wallet rollback;
+- contractor claim/advance/payment workflows, exactly-once and concurrent claim posting, payment idempotency, allocation/reversal and selected wallet behavior;
+- fuel stock arithmetic, fuel-type and stock-bound validation, billable settlement lifecycle and claim-lock behavior.
+
+Important missing coverage in the inspected tests includes cross-company/project queue and approval action isolation, mixed-scope bulk authorization, cash-advance foreign employee/wallet relationships, contractor payment foreign contract/beneficiary/wallet relationships, fuel foreign references and bulk scope, and global fuel-container permission behavior.
+
+The inspected `tests/api` directory contains no dedicated `asset-logs.test.ts`, `maintenance.test.ts` or `payment-authorizations.test.ts`. The existing asset upload test does not cover asset-log parent/operator binding or maintenance/payment-authorization audit atomicity. This is a directory-scoped finding; it is not a claim that no similarly named test exists elsewhere in the repository.
+
+**Evidence boundary:** exact test files were fetched and test descriptions inspected. The tests were not executed. "Existing test" means source code exists, not that it covers the complete adversarial requirement or passes on the current code head.
+
+The crosswalk update was committed as `998741b423a6ba5268d44492c7b37f362f57bb15`. Documentation only; no same-head code CI evidence is implied.
+
+### Updated Phase A disposition
+
+The source-to-test mapping is now more precise for these domains. The next step is to finish any remaining test-file search outside the inspected API directory, then reconcile the full endpoint/test matrix and prioritize missing security tests. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
