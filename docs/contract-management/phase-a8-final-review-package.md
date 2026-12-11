@@ -629,3 +629,12 @@ Residual findings: cash transaction create accepts employeeId and walletId witho
 A new artifact is recorded: [A8 maintenance lifecycle review](./phase-a8-maintenance-lifecycle-review.md).
 
 Positive controls: maintenance list/detail and mutation prechecks use maintenance scope; create validates asset under asset scope; service types and nonnegative cost are validated. Residual findings: create, asset status update and audit are separate writes; update/delete and audit are separate writes after a scoped precheck; service-type changes do not visibly synchronize asset status. No dedicated maintenance API test file was found in the inspected API test directory. No tests were executed. No code, tests, migrations, workflows or databases changed; no CI was run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 49. Fuel usage, container references and settlement revalidation
+
+A new artifact is recorded: [A8 fuel usage and container scope review](./phase-a8-fuel-usage-container-scope-review.md).
+
+Positive controls: fuel usage read/update/delete and summaries use scopes; stock type/sufficiency checks and issue/usage/settlement creation are transactionally grouped; billing snapshot lifecycle tests cover repricing, voiding and claim locking.
+
+Residual findings: single and bulk fuel usage creation accept contractor, machinery and container IDs without visible caller scope or same-company/project validation; single create also accepts linkedExpenseId without visible expense scope. Audit writes occur after the stock/usage transaction. Bulk route lacks visible billable settlement parity. The content:fuel-containers permission intentionally bypasses asset/fuel transaction scopes and must be explicitly governed as global reference access or scoped. Tests were inspected, not run. No runtime changes or CI occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
