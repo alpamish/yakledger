@@ -1264,3 +1264,12 @@ This pass confirms three material cross-domain workflow boundaries:
 - Contractor and machinery identity-document uploads include raw fetch or service-specific upload paths; client-generated PDF exports depend on data retrieved through other APIs.
 
 The follow-on scan is still targeted, not the exhaustive 172-file component/hook/PDF import-use graph. Dynamic request construction, all PDF document data sources, complete upload/download route inventory, DTO/error-envelope parity, endpoint-to-test coverage and real browser tests for legacy feature screens remain open. No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 116. PDF data-source and export-path reconciliation
+
+The frontend evidence artifact now maps the principal PDF/report workflows to their source APIs or stores and the corresponding client-side PDF/XLSX renderers. The inspected renderers are generally prop-driven and do not fetch records independently; therefore report scoping, tenant/project authorization, field restrictions and freshness must be enforced at the source data request and export caller, not inferred from PDF rendering or client-side download gating.
+
+The map covers contractor operational and financial reports, contractor operations reports, employee reports, fuel reports, machinery reports, project-cost summary, asset log/list exports, contractor profile financial summaries and generic expense preview/download. It identifies the direct raw `/api/project-cost/summary` request, mixed legacy fuel/machinery/employee/contractor clients, and client-generated PDF/XLSX exports. Payroll and specialized PDF callers still need complete caller tracing; all dynamic fetch construction, upload/download route handlers, method-level DTO parity and the endpoint-to-test crosswalk remain open.
+
+No runtime or test code changed; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
