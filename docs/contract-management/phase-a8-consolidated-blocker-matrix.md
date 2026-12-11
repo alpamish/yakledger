@@ -446,3 +446,17 @@ Evidence: [A8 contractor finance security review](./phase-a8-contractor-advance-
 | P1 | Service boundary / PII | Ledger/outstanding/compliance services rely on route prechecks; contractor detail returns PII to contractors:view. | Scope-aware service entry points and role-based PII minimization. |
 
 Evidence: [A8 contractor profile and nested-resource review](./phase-a8-contractor-profile-nested-resource-security-review.md). Tests were not opened or executed in this pass.
+
+
+## 30. Fuel usage and container stock findings
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Fuel usage single/bulk create | contractorId, machineryId, containerId and linkedExpenseId are not scope-checked; bulk has no reference authorization. | Scope-check every referenced entity and validate company/project relationships inside stock transaction. |
+| P0 | Fuel container content permission | content:fuel-containers bypasses asset and fuel transaction scope and returns global live stock balances. | Separate metadata from stock or apply normal asset/transaction scope. |
+| P1 | Fuel usage update | Replacement contractor/machinery/expense references are not validated against caller scope/relationship. | Validate every changed reference inside update transaction. |
+| P1 | Fuel usage summary | Machinery lookup derived from scoped usage is then queried without machinery scope. | Intersect with scoped machinery visibility. |
+| P1 | Fuel usage audit | Create/update/bulk audit after commit; delete audit before delete transaction. | Atomic audit or durable outbox. |
+| P1 | Bulk/summary semantics | Bulk endpoint has no billable settlement path; stock summary filter population differs from usage summary. | Define and test explicit behavior/metric semantics. |
+
+Evidence: [A8 fuel usage and container scope review](./phase-a8-fuel-usage-container-scope-security-review.md). Tests were inspected by name, not run.
