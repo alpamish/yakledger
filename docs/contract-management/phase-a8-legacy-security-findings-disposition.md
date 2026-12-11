@@ -138,3 +138,35 @@ This Phase A evidence artifact does not:
 - authorize Phase B.
 
 **Disposition: security evidence consolidated; legacy security remediation and runtime proof remain open. A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 7. BFF catch-all, refresh, logout and admin-route current-source revalidation
+
+Current source files inspected:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/bff/[...path]/route.ts` | `42a1e693687ccca83f2d8b175a2cc4a5987732bd` |
+| `src/app/api/bff/auth/refresh/route.ts` | `468e9603cf0f0b254fe11dda16e7737912fa5126` |
+| `src/app/api/bff/auth/logout/route.ts` | `c32c94874768cbb3c5c469b58ddd9d66c1dfdf8c` |
+| `src/app/api/bff/admin/identity-mappings/route.ts` | `9af6462c0fc9fe2b19e864ac6d5de8fc37bb17aa` |
+| `src/app/api/bff/admin/users/route.ts` | `ca5ae731fab84b4f9237ad87fff405905b585368` |
+| `src/app/api/bff/admin/users/[userId]/route.ts` | `03a65b8769fa81cc201ec162c3416d888bac0819` |
+| `src/app/api/bff/admin/users/[userId]/permissions/route.ts` | `aa85676207aacf805ffd974ca3a1f5b86b5e1946` |
+
+### Positive controls
+
+- Catch-all routes Rust-known paths to Rust and forwards the opaque access cookie only to Rust; legacy JWT is forwarded only to legacy Next API paths.
+- Refresh cookie is forwarded only to Rust refresh/logout endpoints; token cookies are HttpOnly and separate Set-Cookie headers are preserved.
+- Identity mapping endpoint requires a canonical Rust session and is_super_admin; requires active users and matching email; explicit mapping only, no automatic email linking.
+- BFF user PATCH fetches canonical company-scoped Rust user before touching legacy compatibility row; origin check and compensation are present.
+- BFF logout returns 502/non-success when Rust logout request fails, while clearing local cookies. This differs from the older legacy logout route finding; do not conflate them.
+
+### Confirmed residual findings
+
+- Refresh route returns `token: legacyToken` in JSON when legacy compatibility is available, even though the token is also set as an HttpOnly cookie and comments state JavaScript should never see tokens. This defeats the intended HttpOnly-only boundary.
+- BFF user PATCH mutates legacy Prisma compatibility profile before canonical Rust PATCH; compensation is best-effort and only logs/returns failure if rollback fails. There is no durable reconciliation record and no visible audit event for the legacy compatibility mutation.
+- BFF identity mapping and user administration routes rely on Rust super-admin/company authorization. Their authorization must remain enforced server-side; BFF origin check is CSRF defense, not an authorization substitute.
+- No dedicated BFF route test file was found in the inspected `tests/api` directory.
+
+Tests were not executed. No authentication or admin operations were invoked.
