@@ -120,3 +120,45 @@ Current route tree contains list/create, detail update/delete, per-ID approve, b
 - Monthly summary is a positive control and should not be conflated with the unscoped create/approve handlers.
 
 Tests were inspected, not executed. The inspected tests do not cover foreign contractor/machinery/contract IDs on single/bulk create or update, cross-tenant direct approve, and audit-failure rollback.
+
+
+## 9. Attendance route-tree and employee scope revalidation
+
+Current route tree contains list/upsert, per-ID edit/delete, bulk upsert, day roster and summary. Exact files:
+
+| Path | Blob SHA |
+|---|---|
+| `src/app/api/attendance/route.ts` | `cd3923b75bd315df4e86efbd3b444498c37eb5b1` |
+| `src/app/api/attendance/[id]/route.ts` | `3a68bd62b71f28b9241e373eda1051d353935dc2` |
+| `src/app/api/attendance/bulk/route.ts` | `47d3ba5d6811ada7908a3b36ef1d67b397cd073f` |
+| `src/app/api/attendance/day/route.ts` | `2be53d1c59a703da2cc3b1037807ef754ba29115` |
+| `src/app/api/attendance/summary/route.ts` | `7162fa465df19b158c642efb4a0a74cd4061766d` |
+| `tests/api/attendance-bulk.test.ts` | `7826c2ae304d871563d41e27d12aa297b539dc0e` |
+| `tests/api/attendance-day.test.ts` | `e8b7738300d0037ef8f416323f94626b5310078b` |
+| `tests/api/attendance-payroll-recalc.test.ts` | `e9e61773e0edd4a9e76217a8a92eda67b5c9fd2b` |
+| `tests/api/attendance-update.test.ts` | `2f3f4df9ff56bb78371dadc2a720884bd7dca597` |
+
+### Positive controls
+
+- Attendance list uses attendance list scope; per-ID update/delete resolve row under attendance scope.
+- Bulk upsert scopes existing attendance rows and rejects overwrite of an existing row outside caller scope.
+- Day roster intentionally uses attendance access scope (so pending records are visible to approvers); attendance summary uses aggregate scope.
+- Approved attendance changes trigger best-effort payroll recalculation; the attendance write is not falsely reported as failed if recalculation fails.
+- Existing tests cover bulk overwrite denial for an existing out-of-scope row, date/time math, attendance payroll recalculation and pending-record visibility.
+
+### Confirmed residual findings
+
+- Single POST upsert looks up employeeId/date globally, but only checks attendance scope when an existing attendance row is found. For a new row, it creates attendance without resolving employeeId under employee scope. A caller with attendance manage/create permission can create attendance for a foreign employee.
+- Bulk POST preloads all referenced employees using an unscoped employee.findMany. It scopes existing attendance rows and rejects out-of-scope existing rows, but does not scope-check the employee IDs for new rows. A foreign employee with no attendance on that date can be assigned attendance by the caller.
+- Day roster `GET /api/attendance/day` loads active employees globally with no employee scope, then combines them with scoped attendance records. It returns employee names, job titles, departments and work schedules for every company/project, and counts foreign employees as unmarked. This is a confirmed global roster disclosure.
+- Bulk payroll recalculation occurs after the attendance transaction and is best-effort. Preserve that operational policy, but expose/retry failures observably; do not silently lose recalculation work.
+- Per-ID attendance update/delete are scoped, but attendance mutation and payroll recalculation are separate operations by design. No attendance audit event is visible in the inspected create/bulk/update/delete routes; confirm the required audit policy for HR changes.
+
+### Existing tests inspected (not run)
+
+- `attendance-bulk.test.ts` covers overwrite denial when an existing row is outside scope, but not creating a new row for a foreign employee with no existing attendance.
+- `attendance-day.test.ts` covers roster content and pending visibility but not company/project roster isolation.
+- `attendance-payroll-recalc.test.ts` covers approved/pending payroll recalculation behavior.
+- `attendance-update.test.ts` covers preserving clock/overtime values, not scope.
+
+Tests were inspected, not executed.
