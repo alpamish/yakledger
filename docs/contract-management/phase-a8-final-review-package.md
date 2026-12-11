@@ -951,3 +951,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 86. Contractor reports and dashboard scope revalidation
 
 A new [A8 contractor reports and dashboard scope review](./phase-a8-contractor-reports-dashboard-scope-review.md) records all portfolio report routes, contractor financial report, dashboard and report service. Positive controls: portfolio reports receive contractor scope; statement resolves scoped contractor; financial report scopes machinery/timesheet/expense/rates. Residuals: dashboard top-contractor name lookup is unscoped after deriving IDs from expense scope; dashboard totals may exceed contractor visibility; financial report includes assigned contractor names and expenses without intersecting contractor scope; report/ledger service functions accept bare contractor IDs. Tests were inventoried by filename, not opened or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 87. Contractor reports adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes dashboard top-contractor scope, machinery-to-contractor report visibility, direct service scope, invalid/reversed date windows and dashboard aggregate scope alignment. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
