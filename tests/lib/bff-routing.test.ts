@@ -82,7 +82,7 @@ describe("isRustRoute", () => {
       "utf8"
     );
     const registeredPaths = [
-      ...routerSource.matchAll(/\\.route\\(\\s*"([^"]+)"/g),
+      ...routerSource.matchAll(/\.route\(\s*"([^"]+)"/g),
     ].map((match) => match[1]);
 
     for (const prefix of RUST_ROUTE_PREFIXES) {
