@@ -652,3 +652,8 @@ Residual findings: users:view returns all legacy users and permission assignment
 ## 51. Payment-authorization current-source revalidation
 
 The existing [A8 payment-authorizations and settings review](./phase-a8-payment-authorizations-and-settings-security-review.md) now records exact source SHAs for all three payment-authorization routes. Contractor scope is applied on list/create/detail/update/revoke prechecks and revoked authorizations are immutable. Confirmed gaps: create and update have no visible audit event; revoke and audit are separate writes; update/revoke do not revalidate scope inside the mutation transaction. No dedicated payment-authorization API test file was found in the inspected API directory. Tests were not executed. No runtime changes or CI occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 52. Top-level API route-family inventory
+
+A new [A8 top-level API route inventory](./phase-a8-top-level-api-route-inventory.md) maps every current `src/app/api` top-level route family to its Phase A8 evidence artifact and records the public root `GET /api` behavior. This is a route-family index only; nested-route, imported-service and frontend-consumer reconciliation remains open. The existence of an evidence link is not proof of exhaustive inspection or closure. No code/tests/CI were run and no runtime changes occurred. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
