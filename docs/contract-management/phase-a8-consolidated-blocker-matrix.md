@@ -131,3 +131,8 @@ Evidence: [A8 user directory and permission admin review](./phase-a8-user-direct
 | P1 | Payment authorizations | Create and update lack visible audit events; revoke and audit are separate writes; update/revoke scope checks occur before, not within, the mutation transaction. | Audit create/update/revoke atomically; revalidate contractor scope in transaction; add lifecycle and audit rollback tests. |
 
 Evidence: [A8 payment-authorizations and settings security review](./phase-a8-payment-authorizations-and-settings-security-review.md). Source inspection only; no tests or CI. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 12. Top-level route-family inventory status
+
+The [top-level API route inventory](./phase-a8-top-level-api-route-inventory.md) now maps every current `src/app/api` top-level route family to one or more Phase A8 evidence artifacts. This is a navigation/completeness aid only. Nested-route, imported-service and frontend-consumer reconciliation remains open; it does not close any individual finding or establish exhaustive coverage. The root `GET /api` route returns only a static greeting. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
