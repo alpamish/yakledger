@@ -372,3 +372,50 @@ This is source-level evidence, not runtime reproduction. Do not weaken auth by a
 ## 37. Expense update reference-scope extension
 
 The single-expense employee/contractor/wallet reference-scope gap also applies to `PUT /expenses/[id]`: the existing expense is scoped and update/audit/wallet ledger changes are transactional, but replacement paidById/paidToId/contractor IDs/walletId are not visibly scope-checked. Apply identical reference validation to both POST and PUT. Expense dashboard aggregate/list scope is a positive control.
+
+
+## 38. Current P0/P1 blocker summary (supersedes the initial table in Section 2)
+
+This summary incorporates all later source revalidations through Section 37. Supporting artifacts contain exact paths, blob SHAs, positive controls and test gaps.
+
+### P0 — must be resolved before A8 approval
+
+| Domain | Current blocker |
+|---|---|
+| BFF/auth | Refresh exposes legacy JWT in JSON; BFF strips Cookie but forwards Bearer while production legacy middleware reads cookie only, breaking legacy fallback authentication. |
+| Record-access grants | Grant GET is not entity-scoped; revoke accepts arbitrary grant ID; recipient company/project membership is not validated. |
+| Generic approvals | Combined queue is globally unscoped; single/bulk approval mutates by ID without entity record scope. |
+| Employee/attendance | Employee picker and bulk action are unscoped; attendance single/bulk can create for foreign employee; day roster exposes global employee PII/work schedules. |
+| Payroll | Nested line/allocations/audit/payment/adjustment routes lack payroll/employee scope; line PATCH ignores URL payroll ID; bulk approval/reconciliation can target global payrolls. |
+| Timesheets | Single/bulk create accepts unscoped contractor/machinery/contract IDs; per-ID approval is unscoped; update accepts foreign replacement references. |
+| Claims/settlements | Claim create and lifecycle services lack actor scope; settlement delete is not bound to URL claim; settlement apply checks contractor but not company/project. |
+| Inventory | Catalog, transactions, adjustments, balances, alerts and valuation lack consistent company/project scope; stock ownership model is undefined. |
+| Expenses/assets | Expense POST and PUT accept unscoped employee/contractor/wallet references; asset assignment accepts unscoped employee ID. |
+| Fuel | Fuel transaction and fuel usage create/update accept unscoped asset/container/contractor/machinery references; stock-by-container lookup is ID-only. |
+| Machinery supplies | All service routes lack actor scope; foreign item/warehouse/machinery/contractor/project references accepted; reports/settlements global; reversal split across transactions. |
+| Cash/loans/wallets | Cash transaction and loan actions accept foreign employee/loan IDs; employee-wallet transfers lack employee scope; company-wallet employee list/access ignores employee assignment constraints. |
+| Project-cost summary | Employee salary query is global; machinery cost timesheets are not intersected with scoped machinery IDs. |
+| Settings | Unauthenticated settings GET returns full AppSettings, including company/tax/contact and signup fields. |
+
+### P1 — required before production/tenant cutover
+
+| Domain | Current blocker |
+|---|---|
+| Uploads | Employee/contractor/machinery identity/contract files are stored publicly; parent scope and private download authorization are incomplete; SVG logo upload is unsafe. |
+| Financial audit/atomicity | Several asset/maintenance/fuel/cash/loan/payment-authorization mutations separate audit from state changes; failed operations can leave partial or unaudited records. |
+| Service boundaries | Contractor, machinery, claim, employee financial and wallet services often accept IDs without actor scope; route prechecks leave direct-call/TOCTOU gaps. |
+| Sync | Process-local lock, full-table fallback, false success on row failures and watermark advance despite failed rows; no tenant/conflict policy. |
+| User administration | Global user listing and target permission changes lack tenant boundary/audit/durable Rust-Prisma reconciliation/delegation ceilings. |
+| Legacy logout | Rust revocation is fire-and-forget while endpoint reports success. |
+| Maintenance/contractor lifecycle | Non-atomic audit and pre-transaction lifecycle checks permit inconsistent state/races. |
+| Payment authorizations | Create/update lack audit; revoke and audit separate; no in-transaction scope revalidation. |
+| Disaster recovery | Offsite encryption/key recovery, RPO/RTO and representative production-sized restore remain incomplete. |
+
+### Evidence status
+
+- All findings above are source-level. Targeted tests were inspected but not executed; no test result is claimed.
+- No application code, tests, migrations, workflows, database or data were changed. No CI, migration rehearsal, import, deployment, merge or cutover was performed.
+- Historical Rust CI failure on code commit `6887aa5` remains unresolved; no current code-head CI is established.
+- Positive controls are listed in the supporting artifacts and must be preserved during any future remediation.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
