@@ -1038,3 +1038,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 98. Project-cost report and salary privacy revalidation
 
 A new [A8 project-cost report scope review](./phase-a8-project-cost-report-scope-security-review.md) records both project-cost endpoints and their tests. Positive controls: main endpoint scopes expenses, fuel, timesheets, cash, assets, employees, attendance, machinery and rates; approved financial rows are used. Critical residual: project-cost summary loads every employee with salary/status/hireDate without employee scope, then returns per-employee salary details. It also includes contractor names through timesheet relations without contractor scope. Main route includes employee/contractor names from expense relations and cash/transfer detail scope compatibility needs proof. Tests were inspected by name, not run. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 99. Project-cost adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes project-cost salary employee-scope isolation, contractor-name scope through timesheets, expense/cash related-entity visibility, date-window validation and explicit cumulative salary-accrual semantics. Planning only; no tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
