@@ -871,3 +871,8 @@ The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) 
 ## 93. Legacy auth route current-source revalidation
 
 The [A8 sync, auth and backup security review](./phase-a8-sync-auth-backup-security-review.md) now records all five legacy auth route SHAs. Positive controls: login delegates to Rust and uses explicit mapped compatibility identity; auth/me validates Rust session and clears stale legacy cookie; self-registration is disabled. Residual: legacy logout ignores Rust non-2xx/network failure, clears local cookies and always reports success, potentially leaving a live server session. This differs from the BFF logout behavior. Auth permissions must remain aligned to canonical Rust permissions. No auth tests were found. Tests were not executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 94. Legacy logout adversarial test additions
+
+The [A8 adversarial test-gap matrix](./phase-a8-adversarial-test-gap-matrix.md) now includes Rust logout failure, post-logout session reuse and BFF-vs-legacy logout consistency tests. Planning only; no auth tests were implemented or executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
