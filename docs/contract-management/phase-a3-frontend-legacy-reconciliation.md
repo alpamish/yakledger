@@ -471,3 +471,12 @@ See A8 frontend evidence §51. Source inspection only; no tests were executed. *
 | Module-level code splitting | Preserve the 20 app-shell lazy module imports and shared PageSkeleton fallback unless bundle/runtime evidence justifies a change. | Reconcile each module target with route authorization and module ownership in the final consumer graph. | Bundle-size/chunk performance optimization until build profiling. | Claim the full lazy/dynamic import graph is complete from app/page.tsx alone. | 20 dynamic module imports verified in the app entrypoint; nested dynamic/PDF imports remain targeted and incomplete. |
 
 See A8 frontend evidence §52. Static source inspection only; no tests/builds/browser workflows executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 39. Employee and contractor report-tab PDF import/data-source disposition (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Employee report PDFs | Preserve selected employee, roster and summary report formats. | Keep salary and employee scope enforced at the API boundary; define roster/export completeness and align PDF row data with scoped server results. | Consolidate report data into dedicated scoped export endpoints. | Treat PDF import laziness or client salary toggle as authorization; treat summary PDF as independent from the bulk financial-summary route. | Three dynamic PDF edges traced; selected report uses detail/wallet data, roster uses unbounded employee list picker, summary uses all-employee financial summary route. P0/P1 dependencies already in §§36, 39, 44. |
+| Contractor machinery PDF | Preserve machinery/contractor report content and date filters. | Fetch all pages or explicitly label first 100 rows; compare output to filtered totals. | Dedicated export endpoint. | Treat pageSize=500 as overriding API cap 100. | Dynamic machinery PDF import consumes caller arrays sourced from timesheet/fuel routes capped at 100. P1 completeness. |
+
+See A8 frontend evidence §53. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
