@@ -656,3 +656,10 @@ The reconciliation route now restricts explicit payroll IDs and the implicit all
 The six purchase/issue/usage Excel/PDF export handlers now traverse every page at the route's supported pageSize=100 through a shared `fetchAllPages` helper. The helper requires totalPages metadata, preserves page order, fails closed on missing metadata and rejects a changing page count. Focused unit tests were added for multi-page traversal, missing metadata, changing page count and empty results.
 
 Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER EXPORT VERIFICATION PENDING.** Contractor and machinery report pagination remain open.
+
+
+## 58. Contractor/machinery PDF pagination disposition
+
+Selected contractor and selected machinery PDF loaders now traverse all pages for timesheets, fuel usage and assigned machinery using the shared fail-closed helper. This replaces the prior pageSize=500 request against 100-row routes and the one-page machinery selector request. The existing date filters and PDF document layouts are preserved.
+
+Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER PDF VERIFICATION PENDING.** Machinery grouped summary exports remain open.
