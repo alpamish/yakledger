@@ -1586,7 +1586,7 @@ Static source/test-file inspection only. No tests, builds, browser workflows or 
 
 ## 52. Application-shell lazy module import graph (2026-12-12)
 
-The Next.js application entry page `src/app/page.tsx` dynamically imports the primary module screens through `next/dynamic`, each with the shared `PageSkeleton` loading fallback. The inspected entrypoint has these 19 lazy module edges:
+The Next.js application entry page `src/app/page.tsx` dynamically imports the primary module screens through `next/dynamic`, each with the shared `PageSkeleton` loading fallback. The inspected entrypoint has these 20 lazy module edges:
 
 | Lazy module | Target |
 |---|---|
