@@ -1873,3 +1873,10 @@ All six FuelReportsTab exports (purchase, issue and usage in Excel/PDF) now fetc
 Caller commit `49ce4d0`; refactor commit `73b4858`; helper commit `d4eb661`; test commit `6460bc6`. A8 evidence commit `8bc6d07c7ccde507854c5f1572725f0892b1860d`; A3 disposition commit `63656d2afcf6c84076fe749a37ed998df9035c0e`.
 
 Status: source remediation and unit tests committed; execution and browser export verification pending. Contractor selected-report and machinery grouped-summary pagination remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 174. Contractor/machinery report PDF pagination remediation
+
+Contractor report callers now traverse all timesheet and fuel-usage pages (100 rows/page) and all assigned-machinery pages (1,000 rows/page) for both contractor and selected-machinery PDF inputs. The shared helper fails closed if page metadata is absent or changes during traversal. Caller commit `3e22b00`; helper/test evidence is in §173.
+
+Status: source remediation committed; unit execution and browser PDF row-count verification pending. Machinery grouped summary exports remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
