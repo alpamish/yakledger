@@ -1,6 +1,6 @@
 import { POST } from "@/app/api/employee-wallet/transfer-to-wallet/route";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest } from "../helpers";
+import { seedUsers, buildRequest, TEST_USER } from "../helpers";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { walletService } from "@/services/wallet.service";
 
@@ -76,6 +76,28 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
     expect(res.status).toBe(403);
   });
 
+  it("requires cashAdvance:approve for forced transfers", async () => {
+    const names = ["cashAdvance:create", "wallets:manage"];
+    const permissions = await db.permission.findMany({ where: { name: { in: names } } });
+    expect(permissions).toHaveLength(2);
+    for (const permission of permissions) {
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission.id } },
+        create: { userId: TEST_USER.id, permissionId: permission.id, granted: true },
+        update: { granted: true },
+      });
+    }
+    try {
+      const res = await POST(buildRequest("/api/employee-wallet/transfer-to-wallet", {
+        token: tokens.userToken,
+        method: "POST",
+        body: { employeeId: tokens.employee.id, walletId, amount: 1, force: true },
+      }));
+      expect(res.status).toBe(403);
+    } finally {
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: { in: permissions.map((p) => p.id) } } });
+    }
+  });
   it("rejects transfer when employee has insufficient balance", async () => {
     const res = await POST(
       buildRequest("/api/employee-wallet/transfer-to-wallet", {
