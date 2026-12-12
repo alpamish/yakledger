@@ -834,7 +834,10 @@ export async function listSupplies(filters: SupplyFilters, user: AuthUser) {
   };
 }
 
-export async function listInstallations(filters: { machineryId?: string; dueBefore?: string } = {}, user: AuthUser) {
+export async function listInstallations(
+  filters: { machineryId?: string; dueBefore?: string; page?: number; pageSize?: number } = {},
+  user: AuthUser
+) {
   const where: Prisma.InstallationRecordWhereInput = {};
   if (filters.machineryId) where.machineryId = filters.machineryId;
   if (filters.dueBefore) {
@@ -844,15 +847,22 @@ export async function listInstallations(filters: { machineryId?: string; dueBefo
   const scopedWhere = withScope(where, {
     supply: { is: await machinerySupplyAccessWhere(user) },
   } as unknown as Record<string, unknown>);
-  return db.installationRecord.findMany({
-    where: scopedWhere,
-    include: {
-      supply: { select: { supplyNumber: true, supplyType: true, unitCostMinor: true, settlementStatus: true } },
-      machinery: { select: { machineryName: true, machineryType: true } },
-    },
-    orderBy: { installDate: "desc" },
-    take: 500,
-  });
+  const page = Math.max(1, filters.page ?? 1);
+  const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 25));
+  const [total, data] = await Promise.all([
+    db.installationRecord.count({ where: scopedWhere }),
+    db.installationRecord.findMany({
+      where: scopedWhere,
+      include: {
+        supply: { select: { supplyNumber: true, supplyType: true, unitCostMinor: true, settlementStatus: true } },
+        machinery: { select: { machineryName: true, machineryType: true } },
+      },
+      orderBy: { installDate: "desc" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+  ]);
+  return { data, total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
 }
 
 export async function listPendingSettlements(contractorsId: string | undefined, user: AuthUser) {
