@@ -2104,3 +2104,113 @@ This pass traces the remaining asset forms and maintenance callers to their rout
 | tests/api/assets-upload.test.ts | 3676196f9766e5a0601c99ae6431870353c5d7d1 |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.
+
+
+## 64. Final machinery, payroll, asset and report caller/import graph continuation (2026-12-12)
+
+This pass completes the remaining named frontend domains by tracing mounted pages, hooks, forms, dialogs, report tabs, dynamic PDF imports, service wrappers and direct fetches to their route handlers. It also follows the newly surfaced payroll mutation callers into their services. The source tree contained 1,320 paths and GitHub reported `truncated=false`; this was a repository-tree inspection plus targeted source tracing, not a claim that every unrelated application component was reviewed.
+
+### Machinery caller graph
+
+- `MachineryPage` mounts the machinery list and the supplies tab behind `machinerySupplies:view`; its create/edit/delete handlers are gated by the corresponding machinery permissions. The financial-report action is gated in the UI by `reports:generatePdf`.
+- Machinery site-operation consumers are `AssignmentsTab`, `DailyLogsTab`, `DowntimeTab` and `FuelVarianceTab`. `machineryOpsApi` maps them to:
+  - `GET/POST /api/machinery/:id/assignments`, `PUT /api/machinery/:id/assignments/:assignmentId`;
+  - `GET/POST /api/machinery/:id/daily-logs`, `PUT/DELETE /api/machinery/:id/daily-logs/:logId`;
+  - `GET/POST /api/machinery/:id/downtime`, `PUT/DELETE /api/machinery/:id/downtime/:recordId`;
+  - `GET /api/machinery/fuel-variance`.
+- Existing route permission and nested contractor/contract binding findings are recorded in §§42 and 62; do not duplicate those root causes. Daily logs consume pagination metadata. Downtime still requests only its first 100 rows while the route can return 200; assignment history has no pagination contract.
+- `TimesheetsTab` uses `timesheetsApi.getAll` and the timesheet route. The route requires `timesheets:view`, scopes through the timesheet list scope, caps pageSize at 100 and returns total/page/pageSize/totalPages. The component's paginated list is distinct from report callers that request a single large page.
+- `TimesheetFormDialog` has a local printable PDF action gated by `reports:generatePdf`; this is a client-rendered template download, not an API export.
+- `BatchFuelUsageForm` requests machinery pageSize=1000 and fuel containers. `/api/machinery` caps pageSize at 1000 and returns pagination metadata, so the request reaches the route cap but does not prove completeness when more than 1,000 machines match.
+- `FuelUsagePage` loads machinery types, contractor list and machinery list for selectors; the main fuel-usage ledger uses pageSize=20 and consumes server pagination, while asset ISSUE transactions are loaded separately with their own page state. Its create/edit/delete controls use fuelUsage permission helpers.
+- `FuelUsageAnalysis` uses the scoped monthly aggregate endpoint and a separate monthly-analysis PDF/HTML response. These aggregate/report endpoints are not the same dataset contract as the paginated fuel ledger.
+- `MachineryReportsTab` uses `machineryApi.getList()` for the full machinery selector/list, Excel exports, and summary data. It requests pageSize=1000 once for contractor, fuel and work-hours summary exports. Each summary route caps at 1000 and returns totalPages; the caller does not traverse later pages. This is a P2 export-completeness/capacity gate for datasets over 1,000.
+- `ContractorReportsTab` selects a contractor then requests timesheets pageSize=500, fuel usage pageSize=500 and machinery pageSize=100; the selected-machine report repeats the 500-row timesheet/fuel requests. Timesheet and fuel routes cap at 100, so the PDF can silently omit older matching rows beyond the first 100. The machinery list request is also one page only.
+- `ContractorOpsReportsTab` calls the server-aggregated utilization, downtime and project-cost report APIs plus the machinery fuel-variance API. These are distinct report endpoints, not client-side traversals of the underlying ledgers. Existing endpoint security dispositions remain controlling.
+- Machinery report PDF renderer imports include machinery financial, utilization, downtime, contractor summary, fuel-per-machinery and work-hours documents. The report-tab dynamic import of `machinery-pdf-document` is used for selected contractor/machinery output.
+
+### Payroll caller graph and newly confirmed route-scope gates
+
+- `PayrollPage` uses `payrollApi.list`, with UI page/pageSize/filter/sort state. `GET /api/payroll` requires `employees:payroll:view`, derives employee IDs from employee access scope, caps pageSize at 100, and returns pagination metadata. Its summary aggregates the whole filtered set rather than only the current page.
+- `PayrollActions` calls approve/revert through `POST /api/employees/:id/payroll`, payment through `POST /api/payroll/:id/payments`, and deletion through `DELETE /api/payroll/:id`. The separate allocation dialog uses `GET/POST /api/payroll/:id/allocations`. Existing allocation/payment child-scope findings are in §61.
+- `PayrollGenerateDialog` calls `GET /api/payroll/period-expenses?employeeId=...` and `POST /api/payroll`. The latter sends explicit employeeIds when the form has a selection.
+- **P0 — payroll generation employee scope:** `POST /api/payroll` checks `employees:payroll:manage`, but applies employee access scope only when employeeIds are omitted. When the browser supplies employeeIds, the route passes them directly to `generatePayroll`; the service resolves the employee globally by ID. The route does not visibly reject IDs outside the caller's employee scope. Add foreign employee ID tests and scope every supplied ID before any payroll, advance, expense or ledger side effect.
+- **P0 — period-expense disclosure:** `GET /api/payroll/period-expenses` checks only `employees:payroll:view`, accepts a caller-supplied employeeId and calls `getPeriodExpensesMinor`, which aggregates expenses by that employee ID without visible employee-scope resolution. Bind the employee to caller scope before returning the amount/count; test a foreign employee ID.
+- **P0 — employee payroll child route:** `GET /api/employees/:id/payroll` checks the coarse payroll-view permission and queries by the path employee ID without visible employee scope. Its POST checks payroll-manage, accepts payrollId in the body, and invokes approve/revert by that payrollId without visibly verifying that it belongs to the path employee or is within caller scope. Bind both employee and payroll parent IDs; reject mismatched and foreign IDs.
+- **P0 — bulk approval scope:** `POST /api/payroll/bulk-approve` checks payroll-manage and queries DRAFT payrolls by submitted IDs globally before approving them. The route does not visibly apply employee access scope. Restrict the candidate query to payrolls whose employees are in the caller's scope and test mixed in-scope/out-of-scope batches.
+- **P0 — payroll line update scope:** `PATCH /api/payroll/:id` checks payroll-manage but passes body lineId to `updatePayrollLine`; the service resolves the payroll line globally and loads its parent payroll without visible actor scope. The route's :id is not used to bind the line to that payroll. Enforce both route-parent and employee scope in the service transaction and test foreign line IDs and mismatched :id/lineId.
+- **P0 — payroll reconciliation scope:** `POST /api/payroll/reconcile-payments` checks payroll-manage and passes optional payrollIds to `reconcilePayrollPaymentsFromExpenses`; the service queries those payroll IDs globally, or all reconcilable payrolls when IDs are omitted. No employee-scope predicate is visible. Restrict reconciliation to the caller's permitted employees and test explicit foreign IDs and the no-ID path.
+- `GET /api/payroll/export` independently requires `employees:payroll:view` and applies employee access scope, but fetches every matching payroll and all lines in one query without pagination/streaming. CSV, Excel and both PDF exports consume that one complete response. This is an unbounded export-capacity concern, not the same scope defect as the mutation routes.
+- Existing manual adjustment, allocation and payment child route findings remain cross-referenced to §61. No new test execution was performed for any of these source-visible gates.
+
+### Asset and asset-log caller graph
+
+- `AssetDetailPage` loads asset detail, maintenance, asset logs and fuel ISSUE transactions. Its bounded 50/20/20 child-history requests and missing child pagination remain as recorded in §60.
+- `AssetsListPage` sends the current asset-store page to its dynamically imported assets-list PDF renderer; it does not fetch all filtered pages. The default store page size is 10, as recorded in §60.
+- `AssetLogForm` and `AssetForm` are the create/edit callers for asset and asset-log references. Assigned employee and operator nested-reference findings remain recorded in §63; asset-log POST parent binding remains recorded in §61.
+- `MaintenancePage` uses the scoped maintenance list API and pagination metadata; asset detail embeds only a bounded history. The create route's asset-parent scope positive control and non-atomic status/audit writes remain recorded in §63.
+- Asset, asset-log and maintenance API surfaces, their UI callers and the corresponding PDF renderers have no additional unreviewed caller edge identified in this pass. Existing upload privacy, parent-binding, orphan cleanup and maintenance atomicity gates remain open.
+
+### Report tabs, direct fetches and dynamic PDF imports
+
+- `ReportsPage` gates report-tab mounting through the relevant domain `canView` checks; individual PDF controls additionally use `reports:generatePdf`. The server route permission remains authoritative.
+- `FuelReportsTab` has six list exports (purchase, issue and fuel usage in Excel and PDF). Each calls the corresponding list API with pageSize=100000 and consumes only `res.data.data`; it never follows totalPages. `GET /api/fuel-transactions` and `GET /api/fuel-usage` both cap pageSize at 100, return pagination metadata and apply their domain access scope. Therefore all six exports are first-page-only and return at most 100 matching rows despite the 100000 request. This is a confirmed P1 report-completeness defect; add >100-row Excel/PDF browser assertions and use all-page traversal or a scoped export endpoint.
+- Fuel report dynamic imports: `fuel-transactions-pdf-document` and `fuel-usage-list-pdf-document`. Other fuel surfaces dynamically import `fuel-analysis-pdf-document`, `fuel-summary-pdf-document` and related stock/financial renderers; their route/report contracts remain separate from the list exports above.
+- `ContractorReportsTab` dynamically imports `machinery-pdf-document`; its contractor/machinery data loading and 100-row cap mismatch are described above.
+- `EmployeeReportsTab` dynamically imports employee, employee-list and employee-summary PDF documents. It loads ACTIVE/ALL employee lists through `/api/employees/list`; that route is an unpaginated scoped picker/list, with salary fields conditional on the separate salary permission. Employee summary uses the bulk financial-summary endpoint; the existing employee salary/row-scope blocker remains open.
+- `ContractorFinanceReportsTab` calls the server-aggregated statement, payable-aging, retention, advance-recovery, deductions, claims/payments and contract-summary endpoints. `ContractorOpsReportsTab` calls utilization, downtime and project-cost aggregates. Their PDF previews use dedicated report document components. Keep each route's own server permission and scope as the authorization boundary; tab visibility or PDF permission is not a substitute.
+- `ProjectCostReportsTab` directly fetches `/api/project-cost/summary` for display and again for PDF generation; its existing salary-scope finding remains cross-referenced rather than duplicated.
+- `MachineryReportsTab` dynamically renders machinery PDF documents and uses the summary endpoints. Summary endpoints return page metadata at a 1,000-row cap; the report caller does not traverse pages. `machineryApi.getList()`, `contractorsApi.getList()` and `employeesApi.getList()` are separate lightweight list endpoints with actor scope but no page/total metadata; large selector/list capacity remains a P2 concern, not a demonstrated authorization bypass.
+- Blob URL cleanup/download completion remains unverified where callers revoke immediately after anchor click; retain the browser-download acceptance gate already recorded in §60 and §59.
+
+### Endpoint-to-test reconciliation
+
+- Existing timesheet, machinery operations, fuel usage and fuel transaction suites cover portions of their route behavior, but no inspected browser test proves the report exports above 100 rows or the machinery summary exports above 1,000 rows.
+- Payroll domain tests cover arithmetic and workflow behavior, while the earlier route suites cover adjustment/allocation/payment behavior. The newly identified generation, period-expense, employee payroll child, bulk-approval, line-update and reconciliation scope gates need dedicated cross-company/project adversarial tests.
+- No dedicated browser tests were identified for the six fuel list exports, selected-contractor PDF completeness, employee list/summary exports, machinery summary page traversal or PDF download completion.
+- The full route-to-test matrix must link these findings to the existing test names and explicitly mark each missing adversarial/browser assertion. Do not interpret an existing arithmetic test as proof of authorization or export completeness.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/machinery/machinery-page.tsx` | `84ceb1feacd4036c45ca3ee446ed182c1d6bbd4c` |
+| `src/components/machinery/timesheets-tab.tsx` | `921971b5d7afd32492864154e49db1496b504720` |
+| `src/components/machinery/timesheet-form-dialog.tsx` | `5e36196582540595f99f7c8cb0d01f524a90446d` |
+| `src/components/machinery/fuel-variance-tab.tsx` | `94effa42206c1a379edf38b4ebb208f9d776870f` |
+| `src/components/payroll/payroll-page.tsx` | `fee903bdb8aa5028597e6f9ba5f0867c43cb56a0` |
+| `src/components/payroll/payroll-actions.tsx` | `7c87fc8e8aad9bcfcc5051e7457add8bdcd83e3b` |
+| `src/components/payroll/payroll-generate-dialog.tsx` | `c74207d2552aae00c7911ada4a5e745e17b86af5` |
+| `src/components/payroll/payroll-export-dropdown.tsx` | `047d55439e24f5e17732e6e04892e43beb6265a1` |
+| `src/services/payroll-api.ts` | `dc513bcc383a0105f9e013aed656ed537a2425c1` |
+| `src/services/hr.service.ts` | `da4cc7de684826a9a8b8227d315dae37ecf2534d` |
+| `src/services/payroll-reconcile.service.ts` | `f55aec18014aa3d666e32fdf691efe58154cf963` |
+| `src/app/api/payroll/route.ts` | `17401a541f12b6e9f6eb2b52930cc12a69e8a131` |
+| `src/app/api/payroll/export/route.ts` | `3f9ca6366cb6a0aedf973613a6205a856553f5fe` |
+| `src/app/api/payroll/period-expenses/route.ts` | `563b517a6c68ba335a2e226942403b749029f29f` |
+| `src/app/api/payroll/bulk-approve/route.ts` | `5f5673fc8996b90c61e5bb5d6b197d028692f83c` |
+| `src/app/api/payroll/reconcile-payments/route.ts` | `9058c1ace44c66ec0041e5435d2124e6060d24a7` |
+| `src/app/api/payroll/[id]/route.ts` | `c4f85bc93ae01d3d80176c39cd69165146932fdd` |
+| `src/app/api/employees/[id]/payroll/route.ts` | `c54e70f352b010b477089c2646020bc063b08adb` |
+| `src/app/api/timesheets/route.ts` | `74aa16ad34ad2896ef292e2ed0c3718bc110f85c` |
+| `src/components/reports/fuel-reports-tab.tsx` | `add4ac420802482fd8c05ea211f36a500e2a2817` |
+| `src/components/reports/contractor-reports-tab.tsx` | `f0cb9fc52ff4edce596e02b9370b372939c6df5c` |
+| `src/components/reports/employee-reports-tab.tsx` | `44b25b3795709eae15f6fd45d7847b6750e380fa` |
+| `src/components/reports/machinery-reports-tab.tsx` | `31543de88179e7d625642a4cc115b3d7bf3e9ecd` |
+| `src/components/reports/contractor-ops-reports-tab.tsx` | `79272c355a37dc419e5a68774cc5d0e612b8d312` |
+| `src/components/reports/contractor-finance-reports-tab.tsx` | `51920a6409b77fe43e6796c1dce1c2e0bf4c4694` |
+| `src/components/reports/project-cost-reports-tab.tsx` | `6c963de11f54500a2cdba8ad601b442964f76870` |
+| `src/components/reports/reports-page.tsx` | `159e1f47e86c9c2c2e09b73c8e55cec08c8b3946` |
+| `src/components/assets/asset-detail-page.tsx` | `133bd73c7a5337887bfd22e89e6914b47ba94be5` |
+| `src/components/assets/assets-list-page.tsx` | `3278de2526acedd81ba2cc027ef22e2ce075f39e` |
+| `src/components/fuel-usage/fuel-usage-page.tsx` | `44704ea69497ce8521f9ae21ef4dd182c663525a` |
+| `src/components/fuel-usage/fuel-usage-analysis.tsx` | `5929af3b542aebd79bc778f3bba7d1cc80ea41fd` |
+| `src/components/fuel-usage/batch-fuel-usage-form.tsx` | `810b91c372ed82b43aa8e325d799154ecd8bf567` |
+| `src/app/api/fuel-transactions/route.ts` | `1ddf6e8ca4abbe6ee6921ab5559346c6b3e9cc10` |
+| `src/app/api/fuel-usage/route.ts` | `395de3a3b1b39f5953393d6ba02dc7060ad135d9` |
+| `src/app/api/machinery/route.ts` | `c305c7f690d448361fc3ae069460e71d9bc38b78` |
+| `src/app/api/machinery/contractor-summary/route.ts` | `3776b44ce2471d49674ea85e1b5a1a2ac6ca54097` |
+| `src/app/api/machinery/fuel-summary/route.ts` | `a7b69f837d2f50f356a9b53d61eaf0d8edb2b290` |
+| `src/app/api/machinery/work-hours-summary/route.ts` | `01dfc3738f149b12caf084d071a32266492d6566` |
+
+Static source inspection only. No runtime/test files, database, migrations, workflows or application behavior were changed. No tests, builds, browser workflows or CI were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
