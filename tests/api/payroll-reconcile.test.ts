@@ -90,6 +90,36 @@ describe("POST /api/payroll/reconcile-payments", () => {
     expect(saved.totalPaidMinor).toBe(1_000_000);
   });
 
+  it("rejects foreign payroll IDs and never reconciles foreign payrolls when IDs are omitted", async () => {
+    const foreignPayroll = await makeApprovedPayroll(s.admin.id);
+
+    const explicit = await POST(
+      buildRequest("/api/payroll/reconcile-payments", {
+        method: "POST",
+        token: s.managerToken,
+        body: { payrollIds: [foreignPayroll.id] },
+      })
+    );
+    expect(explicit.status).toBe(404);
+
+    const implicit = await POST(
+      buildRequest("/api/payroll/reconcile-payments", {
+        method: "POST",
+        token: s.managerToken,
+        body: {},
+      })
+    );
+    expect(implicit.status).toBe(200);
+    const implicitBody = await implicit.json();
+    expect(implicitBody.data.examined).toBe(0);
+
+    const unchanged = await db.payroll.findUniqueOrThrow({
+      where: { id: foreignPayroll.id },
+    });
+    expect(unchanged.status).toBe("APPROVED");
+    expect(unchanged.totalPaidMinor).toBe(0);
+  });
+
   it("does not write in dry-run mode", async () => {
     const payroll = await makeApprovedPayroll(s.admin.id);
 
