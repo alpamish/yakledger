@@ -625,3 +625,10 @@ The explicit-ID payroll generation bypass identified in A8 §64 has a targeted s
 - A manager-scope API regression test covers allowed owned-employee generation and a mixed owned/foreign batch, asserting that the rejected period creates no payroll rows.
 
 Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION PENDING.** This does not close the remaining P0 period-expense, employee-payroll child, bulk-approval, line-update or reconciliation scope findings. No test/build/browser/CI run is claimed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 52. Payroll period-expense preview scope disposition (2026-12-12)
+
+The employee-ID disclosure in `GET /api/payroll/period-expenses` has been addressed in source. The route now resolves the requested employee under `buildAccessScope(user, "employee")` before aggregating expenses; inaccessible and missing employees both return 404. A manager-owned/foreign employee regression test was added to `tests/api/hr-endpoints.test.ts`.
+
+Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION PENDING.** The generation-ID fix is separately recorded in §51. Employee payroll child routes, bulk approval, line update and payment reconciliation remain open. No runtime verification is claimed.
