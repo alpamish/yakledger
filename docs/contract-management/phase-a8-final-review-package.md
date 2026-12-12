@@ -1602,3 +1602,9 @@ The new source fingerprints are indexed in §44–46. This remains targeted call
 A8 frontend evidence §47 confirms that FuelReportsTab requests 100000 rows for purchase, issue and usage exports, while both source list routes cap each response at 100 and the callers do not traverse pages. Treat these exports as truncated beyond 100 rows until all-page or dedicated export behavior is implemented and tested. The payroll CSV direct download also revokes its Blob URL immediately after the click; browser completion remains unverified. The two dynamic imports recorded in §47 are targeted edges only and do not close the full dynamic import graph. No tests were executed.
 
 Source fingerprints are indexed in §47. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 151. Contractor report caller, scope and capacity reconciliation
+
+A8 frontend evidence §48 traces the contractor finance and operations report tabs through the API client, routes, aggregation services and focused API tests. Finance report routes use reports:view and contractor scope; operations routes use reports:view with machinery or contractor scope. Fuel variance separately requires machinery:view, and the UI gate requires both machinery:view and reports:view, so permission composition is aligned. Existing tests cover report reconciliation, date windows and restricted-Watcher scope, but not large-history capacity. The services load unbounded source rows and aggregate in memory; preserve full-history semantics while adding volume/capacity acceptance. No tests were executed.
+
+Source fingerprints are indexed in §48. The full component/import graph remains targeted rather than exhaustive. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
