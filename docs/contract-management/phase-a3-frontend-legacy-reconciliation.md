@@ -632,3 +632,20 @@ Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION PENDING.** This does not clo
 The employee-ID disclosure in `GET /api/payroll/period-expenses` has been addressed in source. The route now resolves the requested employee under `buildAccessScope(user, "employee")` before aggregating expenses; inaccessible and missing employees both return 404. A manager-owned/foreign employee regression test was added to `tests/api/hr-endpoints.test.ts`.
 
 Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION PENDING.** The generation-ID fix is separately recorded in §51. Employee payroll child routes, bulk approval, line update and payment reconciliation remain open. No runtime verification is claimed.
+
+
+## 53. Employee payroll child-route parent binding disposition
+
+GET employee payroll history now resolves the path employee under the actor's employee scope. Approve/revert resolves the same employee and binds the submitted payroll ID to that employee before service mutation. Adversarial tests were added for foreign history and mismatched payroll IDs. **Remediated in source; test execution pending.**
+
+## 54. Payroll bulk-approval scope disposition
+
+Bulk approval now validates every existing selected payroll's employee against the caller's employee scope before approving any draft. Mixed accessible/foreign batches are rejected without partial approval; unknown IDs and non-draft rows preserve their prior skipped behavior. A mixed-batch API regression test was added. **Remediated in source; test execution pending.**
+
+## 55. Payroll line-update scope and parent binding disposition
+
+PATCH /api/payroll/:id now requires the submitted line to belong to the route payroll and resolves the parent employee under actor scope before invoking the update service. A foreign-line/mismatched-parent regression test was added. **Remediated in source; test execution pending.**
+
+## 56. Payroll payment reconciliation scope disposition
+
+The reconciliation route now restricts explicit payroll IDs and the implicit all-candidates path to payrolls belonging to accessible employees. The service treats an explicitly empty ID list as no candidates, preventing a no-access fallback to global reconciliation. A foreign-ID and omitted-ID regression test was added. **Remediated in source; test execution pending.**
