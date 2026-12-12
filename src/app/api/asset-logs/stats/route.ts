@@ -13,54 +13,53 @@ export async function GET(request: NextRequest) {
     const startOfYear = new Date(now.getFullYear(), 0, 1);
 
     const scope = await buildAggregateScope(user, "assetLog");
-    const [totalLogs, monthLogs, yearLogs, assetSummaries] = await Promise.all([
-      db.assetLog.count({ where: scope }).catch((e) => { console.error("totalLogs error:", e); return 0; }),
-      db.assetLog.count({ where: withScope({ date: { gte: startOfMonth } }, scope) }).catch((e) => { console.error("monthLogs error:", e); return 0; }),
-      db.assetLog.findMany({
-        where: withScope({ date: { gte: startOfYear } }, scope),
-        select: {
-          distanceTraveled: true,
-          fuelConsumed: true,
-          engineHoursUsed: true,
-          date: true,
-        },
-      }).catch((e) => { console.error("yearLogs error:", e); return []; }),
+    const yearWhere = withScope({ date: { gte: startOfYear } }, scope);
+    const assetScope = await buildAggregateScope(user, "asset");
+    const monthRanges = Array.from({ length: 12 }, (_, month) => {
+      const from = new Date(now.getFullYear(), month, 1);
+      const to = new Date(now.getFullYear(), month + 1, 1);
+      return { month: from.toISOString().slice(0, 7), from, to };
+    });
+
+    // Fail closed on query errors; returning zero-valued financial/operational
+    // summaries would disguise a database or authorization failure.
+    const [totalLogs, monthLogs, yearTotals, assetSummaries, monthlyAggregates] = await Promise.all([
+      db.assetLog.count({ where: scope }),
+      db.assetLog.count({ where: withScope({ date: { gte: startOfMonth } }, scope) }),
+      db.assetLog.aggregate({
+        where: yearWhere,
+        _sum: { distanceTraveled: true, fuelConsumed: true, engineHoursUsed: true },
+      }),
       db.assetLog.groupBy({
         by: ["assetId"],
         _count: true,
         _sum: { distanceTraveled: true, fuelConsumed: true, engineHoursUsed: true },
-        where: withScope({ date: { gte: startOfYear } }, scope),
-      }).catch((e) => { console.error("assetSummaries error:", e); return []; }),
+        where: yearWhere,
+      }),
+      Promise.all(monthRanges.map(async (range) => ({
+        month: range.month,
+        distance: (await db.assetLog.aggregate({
+          where: withScope({ date: { gte: range.from, lt: range.to } }, scope),
+          _sum: { distanceTraveled: true },
+        }))._sum.distanceTraveled ?? 0,
+      }))),
     ]);
 
-    const totalDistance = yearLogs.reduce((s, l) => s + (l.distanceTraveled || 0), 0);
-    const totalFuel = yearLogs.reduce((s, l) => s + (l.fuelConsumed || 0), 0);
-    const totalEngineHours = yearLogs.reduce((s, l) => s + (l.engineHoursUsed || 0), 0);
-
+    const totalDistance = yearTotals._sum.distanceTraveled ?? 0;
+    const totalFuel = yearTotals._sum.fuelConsumed ?? 0;
+    const totalEngineHours = yearTotals._sum.engineHoursUsed ?? 0;
     const avgFuelEfficiency = totalFuel > 0 ? totalDistance / totalFuel : 0;
+    const monthlyDistance = monthlyAggregates;
 
-    // Monthly breakdown
-    const monthlyMap: Record<string, { distance: number }> = {};
-    for (let i = 0; i < 12; i++) {
-      const d = new Date(now.getFullYear(), i, 1);
-      monthlyMap[d.toISOString().slice(0, 7)] = { distance: 0 };
-    }
-    for (const l of yearLogs) {
-      if (l.distanceTraveled) {
-        const m = l.date.toISOString().slice(0, 7);
-        if (monthlyMap[m]) monthlyMap[m].distance += l.distanceTraveled;
-      }
-    }
-    const monthlyDistance = Object.entries(monthlyMap).map(([month, v]) => ({ month, distance: v.distance }));
-
-    // Asset summaries with names
+    // Asset names are independently scoped; inaccessible parent names are not returned.
     const assetIds = assetSummaries.map((a) => a.assetId);
-    const assets = await db.asset.findMany({
-      where: { id: { in: assetIds } },
-      select: { id: true, name: true },
-    });
+    const assets = assetIds.length
+      ? await db.asset.findMany({
+          where: withScope({ id: { in: assetIds } }, assetScope),
+          select: { id: true, name: true },
+        })
+      : [];
     const assetNameMap = Object.fromEntries(assets.map((a) => [a.id, a.name]));
-
     const assetSummary = assetSummaries.map((a) => ({
       assetId: a.assetId,
       assetName: assetNameMap[a.assetId] || "Unknown",
