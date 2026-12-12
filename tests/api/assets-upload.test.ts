@@ -44,7 +44,8 @@ describe("Asset document upload", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.data.path).toMatch(/^\/uploads\/assets\/asset-.*\.png$/);
+    expect(body.data.path).toContain("/uploads/assets/" + tokens.admin.id + "/asset-");
+    expect(body.data.path).toMatch(/\.png$/);
 
     const saved = path.join(process.cwd(), "public", body.data.path);
     const meta = await sharp(saved).metadata();
@@ -58,7 +59,8 @@ describe("Asset document upload", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.data.path).toMatch(/^\/uploads\/assets\/asset-.*\.pdf$/);
+    expect(body.data.path).toContain("/uploads/assets/" + tokens.admin.id + "/asset-");
+    expect(body.data.path).toMatch(/\.pdf$/);
 
     const saved = path.join(process.cwd(), "public", body.data.path);
     const contents = await (await import("fs/promises")).readFile(saved, "utf8");
