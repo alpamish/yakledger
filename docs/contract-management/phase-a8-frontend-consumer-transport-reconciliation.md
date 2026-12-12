@@ -1544,3 +1544,24 @@ Source fingerprints:
 | `src/app/api/fuel-transactions/financial-summary/route.ts` | `049fe1a2a3201e776d3eeead23f374148873e41e` |
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 50. Contractor profile advances, claims and payments tab pagination reconciliation (2026-12-12)
+
+The contractor profile's Advances, Claims and Payments tabs each request `pageSize=100` for the selected contractor and store the returned first-page array. The advances, claims and payments list routes are paginated and return page metadata; their maximum accepted pageSize is 200. The inspected tab loaders do not request subsequent pages or expose a next-page traversal for these lists. Therefore each profile tab silently represents at most the first 100 matching rows even though the APIs can return additional pages. This is distinct from the contractor finance report services, which aggregate the full scoped portfolio/history.
+
+The three list routes require separate permissions (`contractors:advances:view`, `contractors:claims:view`, `contractors:payments:view`) and apply contractor-derived scope. The caller-supplied contractorId is combined with the route scope, so a foreign contractor ID should not widen the result. Preserve these distinct permission contracts and parent-scope behavior.
+
+Acceptance: either implement pagination in the profile tabs or label them as recent/first-page summaries and provide an explicit full-history view/export. Add 101+ row tests asserting pagination metadata is honored by the caller; add cross-contractor ID tests for each list route. Existing report tests cover aggregate finance reconciliation, but they do not establish profile-tab pagination completeness. No tests were executed.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/services/contractor-financials-api.ts` | `afaa1df57eafb0d78cc710a341fd8469d84ff360` |
+| `src/components/contractor/contractor-advances-tab.tsx` | `bcf11cbcec9b4a45ffddd9505f9f2f6de8504f68` |
+| `src/components/contractor/contractor-claims-tab.tsx` | `5620ab2306afaf669fc33689bb6ce979b9758799` |
+| `src/components/contractor/contractor-payments-tab.tsx` | `55b9f7c58d690d4561612c09a9e193af44c4e669` |
+| `src/app/api/contractor-advances/route.ts` | `24bb8eff599b793a035161b37d8cc79ddb8ab045` |
+| `src/app/api/contractor-claims/route.ts` | `ac5645ecb04639c9c3530c8b080256bfcdebb249` |
+| `src/app/api/contractor-payments/route.ts` | `262f9deab4e6c666084169f6422e7a47faf68c19` |
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
