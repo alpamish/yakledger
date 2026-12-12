@@ -22,11 +22,11 @@ Date: 2026-12-12
 ## Verification still required
 
 - No local typecheck or Vitest run has been executed by this work session.
-- No GitHub Actions run or commit status was reported at the time this checkpoint was written.
+- No GitHub Actions run or commit status was reported for the current implementation branch. The frontend workflow is configured for pushes to `phase1a/**` through `phase2a/**`, but the repository's workflow files are not present on the default branch, so no run has been observed.
 - Confirm the production Next.js runtime cannot bypass the authenticated upload catch-all through direct `public/` static-file serving. Sensitive uploads still reside beneath `public/uploads`; private storage migration remains an open P0 item.
 - Asset uploads remain in a flat shared directory and are currently gated by `assets:view`, not per-asset scope.
 - Machinery installation and pending-settlement history remain capped at 500 rows and need pagination metadata.
-- Machinery reversal still spans separate stock-ledger and supply-finalization transactions; atomic reversal remains open.
+- Machinery supply reversal now executes stock reversal, supply/settlement status changes, draft-claim deduction cleanup, and audit inside one caller transaction; regression coverage is added for blocked reversal on a submitted claim.
 - Re-run typecheck, test typechecking, Vitest and browser acceptance before considering A8 closed or merging.
 
 ## Release decision
