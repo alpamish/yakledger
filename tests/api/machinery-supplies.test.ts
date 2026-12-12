@@ -245,6 +245,30 @@ describe("/api/machinery-supplies — issue & read", () => {
     expect(body.data.aggregates.length).toBeGreaterThan(0);
   });
 
+  it("scopes list and detail reads for a user with view permission but no machinery grant", async () => {
+    const permission = await db.permission.findUnique({ where: { name: "machinerySupplies:view" } });
+    expect(permission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    try {
+      const created = await createSupply(1);
+      const supply = (await created.json()).data;
+      const list = await LIST_SUPPLIES(buildRequest("/api/machinery-supplies", { token: userToken }));
+      expect(list.status).toBe(200);
+      const listBody = await list.json();
+      expect(listBody.data.data.some((row: { id: string }) => row.id === supply.id)).toBe(false);
+      const detail = await GET_SUPPLY(
+        buildRequest("/api/machinery-supplies/" + supply.id, { token: userToken }),
+        { params: Promise.resolve({ id: supply.id }) }
+      );
+      expect(detail.status).toBe(404);
+    } finally {
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+    }
+  });
   it("returns one supply with its settlement", async () => {
     const created = await createSupply(2);
     const supply = (await created.json()).data;
