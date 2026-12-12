@@ -876,3 +876,11 @@ Evidence: A8 frontend consumer/transport reconciliation §48. The suspected fuel
 | P1 | Read-only export visibility | PDF button is nested under canCreate('assets') although the explicit export permission is reports:generatePdf. | Allow assets:view + reports:generatePdf to export without assets:create, or document a deliberate policy. |
 
 Evidence: A8 frontend consumer/transport reconciliation §49. No tests executed.
+
+## 67. Contractor profile financial child-list truncation
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Advances/claims/payments profile tabs | Each selected-contractor tab requests pageSize=100 once; APIs return paginated results and can accept up to 200, but caller does not traverse pages. | Implement page traversal or label first-page/recent subset; test 101+ rows and cross-contractor ID scope. |
+
+Evidence: A8 frontend consumer/transport reconciliation §50. API routes retain distinct view permissions and contractor-derived scope. No tests executed.
