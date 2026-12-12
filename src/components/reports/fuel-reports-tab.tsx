@@ -19,6 +19,26 @@ interface FuelReportsTabProps {
   hasPermission: (action: string) => boolean;
 }
 
+async function fetchAllPages<T>(
+  loadPage: (page: number) => Promise<{ data?: { data?: T[]; totalPages?: number } }>
+): Promise<T[]> {
+  const first = await loadPage(1);
+  const totalPages = first.data?.totalPages;
+  if (typeof totalPages !== "number") {
+    throw new Error("Pagination metadata is missing; refusing to export an incomplete report");
+  }
+
+  const items = [...(first.data?.data ?? [])];
+  for (let page = 2; page <= totalPages; page++) {
+    const result = await loadPage(page);
+    if (result.data?.totalPages !== totalPages) {
+      throw new Error("The report changed while it was being exported; please retry");
+    }
+    items.push(...(result.data?.data ?? []));
+  }
+  return items;
+}
+
 export default function FuelReportsTab({ companyName, hasPermission }: FuelReportsTabProps) {
   const [fuelDateFrom, setFuelDateFrom] = useState('');
   const [fuelDateTo, setFuelDateTo] = useState('');
@@ -28,8 +48,7 @@ export default function FuelReportsTab({ companyName, hasPermission }: FuelRepor
   const handleExportPurchasedFuelExcel = useCallback(async () => {
     setFuelExcelExporting('purchase');
     try {
-      const res = await fuelApi.getAll({ type: 'PURCHASE', dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, pageSize: 100000 });
-      const transactions = res.data?.data ?? [];
+      const transactions = await fetchAllPages((page) => fuelApi.getAll({ type: 'PURCHASE', dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, page, pageSize: 100 }));
       const rows = transactions.map((t) => ({
         Date: t.date?.split('T')[0] ?? '',
         'Fuel Type': t.fuelType,
@@ -52,8 +71,7 @@ export default function FuelReportsTab({ companyName, hasPermission }: FuelRepor
   const handleExportIssuedFuelExcel = useCallback(async () => {
     setFuelExcelExporting('issue');
     try {
-      const res = await fuelApi.getAll({ type: 'ISSUE', dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, pageSize: 100000 });
-      const transactions = res.data?.data ?? [];
+      const transactions = await fetchAllPages((page) => fuelApi.getAll({ type: 'ISSUE', dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, page, pageSize: 100 }));
       const rows = transactions.map((t) => ({
         Date: t.date?.split('T')[0] ?? '',
         'Fuel Type': t.fuelType,
@@ -78,8 +96,7 @@ export default function FuelReportsTab({ companyName, hasPermission }: FuelRepor
   const handleExportFuelUsageExcel = useCallback(async () => {
     setFuelExcelExporting('usage');
     try {
-      const res = await fuelUsageApi.getAll({ dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, pageSize: 100000 });
-      const records = res.data?.data ?? [];
+      const records = await fetchAllPages((page) => fuelUsageApi.getAll({ dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, page, pageSize: 100 }));
       const rows = records.map((r) => ({
         Date: r.date?.split('T')[0] ?? '',
         Contractor: r.contractor?.contractorName ?? '',
@@ -105,8 +122,7 @@ export default function FuelReportsTab({ companyName, hasPermission }: FuelRepor
     setFuelPdfExporting('purchase');
     try {
       const { default: FuelTransactionsPDF } = await import('@/components/pdf/fuel-transactions-pdf-document');
-      const res = await fuelApi.getAll({ type: 'PURCHASE', dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, pageSize: 100000 });
-      const transactions = res.data?.data ?? [];
+      const transactions = await fetchAllPages((page) => fuelApi.getAll({ type: 'PURCHASE', dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, page, pageSize: 100 }));
       if (transactions.length === 0) { toast.error('No purchase records to export'); return; }
       const blob = await pdf(
         <FuelTransactionsPDF
@@ -128,8 +144,7 @@ export default function FuelReportsTab({ companyName, hasPermission }: FuelRepor
     setFuelPdfExporting('issue');
     try {
       const { default: FuelTransactionsPDF } = await import('@/components/pdf/fuel-transactions-pdf-document');
-      const res = await fuelApi.getAll({ type: 'ISSUE', dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, pageSize: 100000 });
-      const transactions = res.data?.data ?? [];
+      const transactions = await fetchAllPages((page) => fuelApi.getAll({ type: 'ISSUE', dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, page, pageSize: 100 }));
       if (transactions.length === 0) { toast.error('No issue records to export'); return; }
       const blob = await pdf(
         <FuelTransactionsPDF
@@ -151,8 +166,7 @@ export default function FuelReportsTab({ companyName, hasPermission }: FuelRepor
     setFuelPdfExporting('usage');
     try {
       const { default: FuelUsageListPDF } = await import('@/components/pdf/fuel-usage-list-pdf-document');
-      const res = await fuelUsageApi.getAll({ dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, pageSize: 100000 });
-      const records = res.data?.data ?? [];
+      const records = await fetchAllPages((page) => fuelUsageApi.getAll({ dateFrom: fuelDateFrom || undefined, dateTo: fuelDateTo || undefined, page, pageSize: 100 }));
       if (records.length === 0) { toast.error('No fuel usage records to export'); return; }
       const blob = await pdf(
         <FuelUsageListPDF
