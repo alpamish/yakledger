@@ -408,6 +408,38 @@ describe("/api/contractor-claims/[id]/supply-settlements", () => {
     expect(settled?.claimId).toBeNull();
   });
 
+  it("cannot detach a settlement through a different accessible claim URL", async () => {
+    const created = await createSupply(2);
+    const supply = (await created.json()).data;
+    const settlementId = (await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    })).id;
+    const actualClaim = await makeClaim(500);
+    const otherClaim = await makeClaim(600);
+
+    const applyRes = await APPLY_SETTLEMENT(
+      buildRequest("/api/contractor-claims/" + actualClaim.id + "/supply-settlements", {
+        token: adminToken,
+        method: "POST",
+        body: { settlementId },
+      }),
+      { params: Promise.resolve({ id: actualClaim.id }) }
+    );
+    expect(applyRes.status).toBe(201);
+
+    const detachRes = await DETACH_SETTLEMENT(
+      buildRequest("/api/contractor-claims/" + otherClaim.id + "/supply-settlements?settlementId=" + settlementId, {
+        token: adminToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: otherClaim.id }) }
+    );
+    expect(detachRes.status).toBe(404);
+    const unchanged = await db.supplySettlement.findUniqueOrThrow({ where: { id: settlementId } });
+    expect(unchanged.claimId).toBe(actualClaim.id);
+    expect(unchanged.status).toBe("APPLIED");
+  });
+
   it("requires the settlementId query parameter on detach", async () => {
     const claim = await makeClaim(500);
     const res = await DETACH_SETTLEMENT(
