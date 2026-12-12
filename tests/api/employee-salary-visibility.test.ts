@@ -1,5 +1,6 @@
 import { GET as getEmployees } from "@/app/api/employees/route";
 import { GET as getEmployeeList } from "@/app/api/employees/list/route";
+import { POST as getFinancialSummary } from "@/app/api/employees/financial-summary/route";
 import { db } from "@/lib/db";
 import { seedUsers, TEST_MANAGER } from "../helpers";
 
@@ -53,10 +54,9 @@ describe("salary visibility gate", () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
+    // A user without content:employees must not see another user's employee in the roster.
     const emp = body.data.find((e: any) => e.id === tokens.employee.id);
-    expect(emp).toBeDefined();
-    expect("salary" in emp).toBe(false);
-    expect("baseSalaryMinor" in emp).toBe(false);
+    expect(emp).toBeUndefined();
   });
 
   it("includes salary for MANAGER on its own employee (has employees:salary:view)", async () => {
@@ -72,6 +72,20 @@ describe("salary visibility gate", () => {
     expect(emp).toBeDefined();
     expect("salary" in emp).toBe(true);
     expect(emp.salary).toBe(7000);
+  });
+
+  it("denies financial summary to USER without employees:salary:view", async () => {
+    const res = await getFinancialSummary(
+      new Request("http://localhost:3000/api/employees/financial-summary", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tokens.userToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ids: [tokens.employee.id] }),
+      }) as never
+    );
+    expect(res.status).toBe(403);
   });
 
   it("omits salary-derived fields for USER on detail", async () => {
