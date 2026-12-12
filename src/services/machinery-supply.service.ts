@@ -169,7 +169,10 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
         throw new InventoryError("Idempotency key is already used", 409);
       }
       const supply = await db.machinerySupply.findFirst({
-        where: { stockTransactionId: replayed.id, createdBy: userId },
+        where: withScope(
+          { stockTransactionId: replayed.id, createdBy: userId },
+          await machinerySupplyAccessWhere(user)
+        ),
       });
       if (supply) return supply;
       throw new InventoryError(
@@ -195,8 +198,17 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
       if (m.status === "ARCHIVED") throw new InventoryError("Machinery is archived", 400);
       machine = { id: m.id, machineryName: m.machineryName };
 
-      // Company-owned machinery: no contractor settlement possible (plan §5.5).
+      // Verify the assigned contractor is also within the actor's scope before
+      // creating a contractor-linked settlement or exposing its identity.
       const isCompanyMachine = m.ownershipType === "COMPANY";
+      if (!isCompanyMachine && m.assignedContractorId) {
+        const contractorScope = await buildAccessScope(user, "contractor");
+        const assignedContractor = await tx.contractor.findFirst({
+          where: withScope({ id: m.assignedContractorId }, contractorScope),
+          select: { id: true },
+        });
+        if (!assignedContractor) throw new InventoryError("Contractor not found", 404);
+      }
       contractorId = m.assignedContractorId;
 
       if (isCompanyMachine) {
