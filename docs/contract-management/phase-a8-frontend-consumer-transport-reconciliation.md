@@ -2343,3 +2343,18 @@ Caller commit: `3e22b009c2f92660671633a4ea82358e374850af`.
 The helper and its unit tests are recorded in §71.
 
 Status: **source remediation committed; test execution and browser PDF row-count verification pending**. This closes the known first-page truncation path for these selected contractor/machinery PDF inputs at source level, but does not verify runtime PDF output. Machinery grouped summary exports remain a separate open pagination item. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 73. Machinery grouped summary export pagination remediation (2026-12-12)
+
+The three PDF exports in `MachineryReportsTab` now use the shared `fetchAllPages` helper:
+- machinery-by-contractor summary;
+- fuel-per-machinery summary;
+- work-hours-per-machinery summary.
+
+Each route is requested with pageSize=1000 (its current maximum), and the caller traverses all returned pages rather than consuming only the first page. Existing PDF document components, calculations, and report titles remain unchanged. The helper fails closed if pagination metadata is missing or the page count changes during traversal.
+
+Caller commit: `c9f3a4f69afc06f67280dd2a92411e659e908f68`.
+Shared helper and unit tests: §71.
+
+Status: **source remediation committed; test execution and large-dataset PDF/browser verification pending**. This removes the known first-1,000-row truncation at source level, but does not verify the final PDFs or address large-memory behavior for extremely large reports. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
