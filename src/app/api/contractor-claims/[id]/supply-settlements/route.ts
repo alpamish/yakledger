@@ -48,7 +48,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       );
     }
 
-    const updated = await applySettlementToClaim(parsed.data.settlementId, id, user.id);
+    const updated = await applySettlementToClaim(parsed.data.settlementId, id, user);
     return NextResponse.json({ success: true, data: updated }, { status: 201 });
   } catch (error) {
     if (error instanceof InventoryError) {
@@ -84,7 +84,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       );
     }
 
-    const updated = await removeSettlementFromClaim(settlementId, id, user.id);
+    const updated = await removeSettlementFromClaim(settlementId, id, user);
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {
     if (error instanceof InventoryError) {
