@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { approvePayroll } from "@/services/hr.service";
 
@@ -47,13 +48,34 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Resolve the employee scope for every existing requested payroll
+    // before approving any row. Missing IDs retain the historical skipped
+    // behavior, but a foreign payroll rejects the entire batch atomically.
+    const requestedPayrolls = await db.payroll.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, employeeId: true, status: true },
+    });
+    const employeeScope = await buildAccessScope(user, "employee");
+    const requestedEmployeeIds = [
+      ...new Set(requestedPayrolls.map((payroll) => payroll.employeeId)),
+    ];
+    const accessibleEmployees = requestedEmployeeIds.length
+      ? await db.employee.findMany({
+          where: withScope({ id: { in: requestedEmployeeIds } }, employeeScope),
+          select: { id: true },
+        })
+      : [];
+    if (accessibleEmployees.length !== requestedEmployeeIds.length) {
+      return NextResponse.json(
+        { success: false, error: "One or more payrolls were not found or are not accessible" },
+        { status: 404 }
+      );
+    }
+
     // Only DRAFT rows are approvable here; anything else is reported skipped
     // rather than attempted (avoids re-running the heavy approval recompute on
     // already-settled records).
-    const drafts = await db.payroll.findMany({
-      where: { id: { in: ids }, status: "DRAFT" },
-      select: { id: true },
-    });
+    const drafts = requestedPayrolls.filter((payroll) => payroll.status === "DRAFT");
     const draftIdSet = new Set<string>(drafts.map((d) => d.id));
     const skipped = ids.length - draftIdSet.size;
 
