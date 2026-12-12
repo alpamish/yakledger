@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
     if ("status" in result) return result;
 
     const contractorId = new URL(request.url).searchParams.get("contractorId") ?? undefined;
-    const data = await listPendingSettlements(contractorId);
+    const data = await listPendingSettlements(contractorId, result.user);
     return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error("GET /api/machinery-supplies/settlements error:", error);
