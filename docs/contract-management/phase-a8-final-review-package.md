@@ -2,7 +2,7 @@
 
 **Repository:** `alpamish/yakledger`  
 **Branch:** `phase2a/contractor-contract-management`  
-**Latest documentation evidence head before this continuation:** `9bde9be97227a6f8b3e865d10a39f43dde17a2f5`  
+**Latest documentation evidence head before this continuation:** `a5b566fc347fdc6c359f2761cd63cd6bc1d68ff4`  
 **Code baseline used for source audits:** `96bc06b107fb18921c5fef343bb13167606d8e8c`  
 **Consolidated blocker matrix commit:** `37610bcda36db44ed43efda152e8e26eb55d6c8a`  
 **Package status:** **PREPARED — NOT APPROVED**  
@@ -1644,9 +1644,9 @@ A8 frontend evidence §54 confirms the selected-employee PDF action is gated by 
 
 The A3 and A8 transport artifacts were continued on the current audit branch:
 
-- A8 transport reconciliation: commit `782851c2c0af2137bdba159c6787626cdc8ff3c2`, adding §56 report-tab → data-source mapping and machinery summary export endpoint evidence.
-- A3 disposition reconciliation: commit `9bde9be97227a6f8b3e865d10a39f43dde17a2f5`, adding §42 report-export preserve/replace/defer decisions.
-- Immediately inspected branch HEAD: `9bde9be97227a6f8b3e865d10a39f43dde17a2f5`.
+- A8 transport reconciliation: commit `697ba8d682ab1f6794dbc374aaf240c1670fd31e`, adding §56 report-tab → data-source mapping, machinery summary export endpoint evidence and §57 endpoint-to-test crosswalk.
+- A3 disposition reconciliation: commit `a5b566fc347fdc6c359f2761cd63cd6bc1d68ff4`, adding §42 report-export and §43 nested endpoint-to-test preserve/replace/defer decisions.
+- Immediately inspected branch HEAD: `a5b566fc347fdc6c359f2761cd63cd6bc1d68ff4`.
 
 ### Newly reconciled caller edges
 
@@ -1665,3 +1665,20 @@ The A3 and A8 transport artifacts were continued on the current audit branch:
 - The new P1/P2 completeness and permission-composition findings require explicit acceptance tests before release. The pre-existing P0 salary-scope, employee/payroll child-scope, upload-parent-binding and other consolidated blockers remain release gates.
 
 **Decision unchanged: A8 is PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.** No Phase B implementation, production import, migration execution, broad frontend cutover, PR merge or deployment is authorized.
+
+
+## 159. Endpoint-to-test crosswalk continuation and current hold (2026-12-12)
+
+A8 frontend evidence §57 now maps the newly traced machinery, payroll, asset, maintenance and report-tab callers to the current test-tree inventory. The crosswalk distinguishes:
+- route-level business tests already present;
+- missing caller/component/browser assertions for pagination and PDF/CSV/XLSX population;
+- missing dedicated asset, asset-log and maintenance route test files in the inspected repository test tree;
+- missing adversarial parent-binding and employee/project-scope cases for nested payroll routes.
+
+The latest evidence commits are:
+- A8 transport/test crosswalk: `697ba8d682ab1f6794dbc374aaf240c1670fd31e`
+- A3 disposition/test crosswalk: `a5b566fc347fdc6c359f2761cd63cd6bc1d68ff4`
+
+The audit branch HEAD at the time of this update is `a5b566fc347fdc6c359f2761cd63cd6bc1d68ff4`. These are documentation commits only. No tests, CI, builds, browser workflows or runtime checks were run. The nested graph is extended but still not certified exhaustive; method-level DTO/authorization parity and the complete endpoint-to-test matrix remain open.
+
+**A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
