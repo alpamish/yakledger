@@ -892,3 +892,13 @@ Evidence: A8 frontend consumer/transport reconciliation §50. API routes retain 
 | P1 | Asset-log PDF completeness/reconciliation | PDF receives current assetLogs page (default 10; API max 100) and separate broader stats; no all-page retrieval. Asset filter selector also fetches only first 100 assets. | Define export population, fetch all pages for full reports, align stats to filtered rows or label separately; test 101+ logs and >100 assets. |
 
 Evidence: A8 frontend consumer/transport reconciliation §51. Blob URL completion remains unverified. No tests executed.
+
+## 69. Employee and contractor report-tab export source dependencies
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Employee report PDF salary data | Employee summary PDF consumes `financialSummary([])`, the all-employee bulk financial-summary endpoint with the salary permission/scope gap already recorded in §§39/44. | Resolve API salary authorization and employee scope before enabling this PDF path. |
+| P1 | Employee roster PDF | ACTIVE/ALL picker uses unbounded employee list route with no visible row-scope predicate; PDF is only as safe/complete as that response. | Scope and bound/paginate picker; apply salary-safe projection server-side. |
+| P1 | Contractor machinery PDF | Dynamic PDF consumes timesheet/fuel arrays requested at pageSize=500 but capped at 100 by the APIs; no page traversal. | Fetch all filtered pages or explicitly label first-page subset; test >100 rows. |
+
+Evidence: A8 frontend consumer/transport reconciliation §53. No tests executed.
