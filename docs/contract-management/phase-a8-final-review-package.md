@@ -2,7 +2,7 @@
 
 **Repository:** `alpamish/yakledger`  
 **Branch:** `phase2a/contractor-contract-management`  
-**Latest documentation evidence head before consolidated blocker matrix:** `377c344e01997c8a0ac0ff013a302d9ba1752df4`  
+**Latest documentation evidence head before this continuation:** `9bde9be97227a6f8b3e865d10a39f43dde17a2f5`  
 **Code baseline used for source audits:** `96bc06b107fb18921c5fef343bb13167606d8e8c`  
 **Consolidated blocker matrix commit:** `37610bcda36db44ed43efda152e8e26eb55d6c8a`  
 **Package status:** **PREPARED — NOT APPROVED**  
@@ -1638,3 +1638,30 @@ A8 frontend evidence §53 adds the EmployeeReportsTab's selected employee, emplo
 ## 157. Employee report PDF wallet permission composition
 
 A8 frontend evidence §54 confirms the selected-employee PDF action is gated by reports:generatePdf but unconditionally requests the employee wallet endpoint, which requires cashAdvance:view. This can make the PDF action visible but unusable for users without wallet permission. Keep the API permission intact; gate the wallet section/fetch or require the combined permission. No tests were executed.
+
+
+## 158. Current nested frontend and report-loader evidence continuation (2026-12-12)
+
+The A3 and A8 transport artifacts were continued on the current audit branch:
+
+- A8 transport reconciliation: commit `782851c2c0af2137bdba159c6787626cdc8ff3c2`, adding §56 report-tab → data-source mapping and machinery summary export endpoint evidence.
+- A3 disposition reconciliation: commit `9bde9be97227a6f8b3e865d10a39f43dde17a2f5`, adding §42 report-export preserve/replace/defer decisions.
+- Immediately inspected branch HEAD: `9bde9be97227a6f8b3e865d10a39f43dde17a2f5`.
+
+### Newly reconciled caller edges
+
+1. Machinery monthly template requests 50 timesheet and 50 fuel-usage rows per selected machine, while both APIs return pagination metadata and permit up to 100; the template does not follow subsequent pages. The printable monthly dataset can therefore be incomplete.
+2. Machinery downtime tab requests 100 rows once, without pagination, despite a paginated route allowing up to 200.
+3. Payroll nested dialogs and row details call employee list, period-expenses, allocation, wallet and payment-history endpoints. The employee/payroll scope and permission findings remain open at their route/service boundaries; parent page visibility is not sufficient authorization.
+4. Asset and maintenance forms load employee/wallet/asset pickers separately. Maintenance asset picker reads one page of 100. Asset document upload is a separate pre-save request with no parent asset ID and an assets:create check even when the form is editing an existing asset.
+5. Report-tab graph now explicitly maps employee, contractor, contractor finance, contractor operations, machinery, fuel, project-cost and expense tabs to their data sources. Machinery grouped PDF routes accept at most 1,000 rows per page; callers do not iterate pages. Existing fuel/contractor detail PDF truncation and project-cost salary-scope blockers remain open.
+
+### Evidence boundary and remaining A8 conditions
+
+- These additions are source inspections and documentation updates only.
+- No tests, typechecks, builds, Playwright workflows, migrations, runtime endpoints or database operations were executed.
+- The nested graph is more complete but is still not an exhaustive AST-derived import/use graph for every source file, every raw request, and every lazy/dynamic edge.
+- The endpoint-to-test matrix remains incomplete for several UI consumers and adversarial cases. Existing legacy tests are not Rust parity tests.
+- The new P1/P2 completeness and permission-composition findings require explicit acceptance tests before release. The pre-existing P0 salary-scope, employee/payroll child-scope, upload-parent-binding and other consolidated blockers remain release gates.
+
+**Decision unchanged: A8 is PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.** No Phase B implementation, production import, migration execution, broad frontend cutover, PR merge or deployment is authorized.
