@@ -2232,3 +2232,18 @@ Code commit: `e84c4b98b4fb8b9ac86e03883d11df62214a9a06`.
 Test commit: `6441496b9af2a1b691e637c83cef165692651ce7`.
 
 This is a source change plus an added test, not a verified test pass. The test/build/browser/CI suite has not been executed in this environment. The P0 generation-ID finding is **remediated in source; verification pending**. Other payroll P0 findings remain open. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 66. Payroll period-expense preview employee-scope remediation (2026-12-12)
+
+The P0 period-expense disclosure finding from §64 was addressed:
+
+- `GET /api/payroll/period-expenses` now builds the caller's employee access scope and resolves the requested employee ID through `withScope` before calling `getPeriodExpensesMinor`.
+- Missing or inaccessible employees receive the same 404 response, avoiding disclosure of whether a foreign employee exists.
+- The aggregate service is not invoked for an inaccessible employee.
+- A regression test was added to `tests/api/hr-endpoints.test.ts`: a MANAGER can preview the period expenses of an employee it owns, while a foreign ADMIN-owned employee returns 404.
+
+Route commit: `010476aea8aa8df61d181f0ec7d46893bd94011e`.
+Test commit: `bffebd29a3fbbe3fd688222eb9f8557b9206bc0e`.
+
+Status: **source remediation and test added; test execution pending**. The payroll generation scope remediation is recorded in §65 and likewise awaits test execution. Other payroll P0 findings remain open. No tests/builds/browser workflows/CI were run. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
