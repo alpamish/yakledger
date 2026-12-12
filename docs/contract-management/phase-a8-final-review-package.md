@@ -1903,3 +1903,10 @@ Status: source remediation committed; test execution/browser acceptance pending.
 Asset detail now traverses all maintenance, asset-log and fuel ISSUE pages. Asset-list PDF now exports every page matching current filters/sort. Asset-log PDF exports all filtered pages and computes summary metrics from those same rows; its asset selector also traverses all pages. Commits: detail `3fa90f0`, asset PDF `d652c8c`, asset-log PDF `ad44111`. Shared helper/unit tests are recorded in §173.
 
 Status: source remediation committed; test execution and browser PDF/download verification pending. Very large client-side PDFs remain a capacity concern. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 178. Asset and inventory selector pagination remediation
+
+Machinery-supplies inventory picker, asset-log form asset picker and maintenance form asset picker now traverse all scoped pages at 100/page. Commits: supplies picker `f9e24d0`, asset-log picker `5c4fd53`, maintenance picker `c732901`.
+
+Status: source remediation committed; tests/UI acceptance pending. Machinery-supplies installations and pending-settlement lists remain capped at 500 without pagination metadata. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
