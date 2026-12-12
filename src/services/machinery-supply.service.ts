@@ -106,6 +106,37 @@ async function machinerySupplyAccessWhere(user: AuthUser): Promise<Prisma.Machin
   };
 }
 
+async function assertSettlementResourceAccess(
+  tx: Tx,
+  settlement: { sourceType: string; machinerySupplyId: string | null; machineryId: string | null; contractorId: string },
+  user: AuthUser
+) {
+  if (settlement.sourceType === "SUPPLY") {
+    if (!settlement.machinerySupplyId) throw new InventoryError("Settlement source is missing", 404);
+    const supply = await tx.machinerySupply.findFirst({
+      where: withScope({ id: settlement.machinerySupplyId }, await machinerySupplyAccessWhere(user)),
+      select: { id: true },
+    });
+    if (!supply) throw new InventoryError("Settlement not found", 404);
+    return;
+  }
+  const contractorScope = await buildAccessScope(user, "contractor");
+  const contractor = await tx.contractor.findFirst({
+    where: withScope({ id: settlement.contractorId }, contractorScope),
+    select: { id: true },
+  });
+  if (!contractor) throw new InventoryError("Settlement not found", 404);
+  if (settlement.machineryId) {
+    const machineryScope = await buildAccessScope(user, "machinery");
+    const machinery = await tx.machinery.findFirst({
+      where: withScope({ id: settlement.machineryId }, machineryScope),
+      select: { id: true },
+    });
+    if (!machinery) throw new InventoryError("Settlement not found", 404);
+  }
+}
+
+
 // ── supply issue ─────────────────────────────────────────────────────────────
 
 export interface SupplyIssueRow extends Record<string, unknown> {
@@ -483,7 +514,8 @@ function isDirect(machineryId: string | null): boolean {
  * Supports a supply (MATERIALS) or a fuel issue (FUEL). Null-safe for the
  * widened SupplySettlement model (exactly one source is set).
  */
-export async function applySettlementToClaim(settlementId: string, claimId: string, userId: string) {
+export async function applySettlementToClaim(settlementId: string, claimId: string, user: AuthUser) {
+  const userId = user.id;
   return db.$transaction(async (tx) => {
     const settlement = await tx.supplySettlement.findUnique({
       where: { id: settlementId },
@@ -493,6 +525,7 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
       },
     });
     if (!settlement) throw new InventoryError("Settlement not found", 404);
+    await assertSettlementResourceAccess(tx, settlement, user);
     if (settlement.status !== "PENDING") {
       throw new InventoryError(`Settlement is ${settlement.status}, not pending`, 409);
     }
@@ -573,13 +606,15 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
 }
 
 /** Detach an APPLIED settlement from its draft claim (both draft-only). */
-export async function removeSettlementFromClaim(settlementId: string, expectedClaimId: string, userId: string) {
+export async function removeSettlementFromClaim(settlementId: string, expectedClaimId: string, user: AuthUser) {
+  const userId = user.id;
   return db.$transaction(async (tx) => {
     const settlement = await tx.supplySettlement.findUnique({ where: { id: settlementId } });
     if (!settlement) throw new InventoryError("Settlement not found", 404);
     if (settlement.status !== "APPLIED" || !settlement.claimId) {
       throw new InventoryError("Settlement is not applied to a claim", 409);
     }
+    await assertSettlementResourceAccess(tx, settlement, user);
     // Bind the mutation to the claim named by the route. This prevents a caller
     // with access to one claim from detaching a settlement on another claim.
     if (settlement.claimId !== expectedClaimId) {
