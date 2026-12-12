@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { writeFile, mkdir } from "fs/promises";
 import path from "path";
 import sharp from "sharp";
@@ -18,6 +20,16 @@ export async function POST(request: NextRequest) {
     const permission = contractorId ? "contractors:edit" : "contractors:create";
     const permResult = await requirePermission(request, permission);
     if ("status" in permResult) return permResult;
+    if (contractorId) {
+      const scope = await buildAccessScope(permResult.user, "contractor");
+      const contractor = await db.contractor.findFirst({
+        where: withScope({ id: contractorId }, scope),
+        select: { id: true },
+      });
+      if (!contractor) {
+        return NextResponse.json({ success: false, error: "Contractor not found" }, { status: 404 });
+      }
+    }
 
     if (!frontFile && !backFile) {
       return NextResponse.json(
