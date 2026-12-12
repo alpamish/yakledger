@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePermission } from "@/lib/permissions";
+import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { walletService } from "@/services/wallet.service";
 
 const createTransferToWalletSchema = z.object({
@@ -30,6 +32,14 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
+    const employeeScope = await buildAccessScope(user, "employee");
+    const employee = await db.employee.findFirst({
+      where: withScope({ id: data.employeeId }, employeeScope),
+      select: { id: true },
+    });
+    if (!employee) {
+      return NextResponse.json({ success: false, error: "Employee not found" }, { status: 404 });
+    }
     if (data.force) {
       const approvalResult = await requirePermission(request, "cashAdvance:approve");
       if ("status" in approvalResult) return approvalResult;
