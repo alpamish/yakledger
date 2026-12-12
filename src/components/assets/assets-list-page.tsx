@@ -8,13 +8,17 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Plus, Download, Loader2 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import type { Asset } from '@/types/asset';
+import { assetsApi } from '@/services/asset-api';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { usePermissions } from '@/hooks/use-permissions';
 import { toast } from 'sonner';
 
 export function AssetsListPage() {
   const { canCreate, canEdit, canDelete, hasPermission } = usePermissions();
-  const assets = useAssetStore((s) => s.assets);
+
   const fetchAssets = useAssetStore((s) => s.fetchAssets);
+  const assetFilters = useAssetStore((s) => s.assetFilters);
+  const assetSorting = useAssetStore((s) => s.assetSorting);
   const setActiveView = useAssetStore((s) => s.setActiveView);
   const deleteAsset = useAssetStore((s) => s.deleteAsset);
   const setViewingAssetId = useAssetStore((s) => s.setViewingAssetId);
@@ -35,9 +39,12 @@ export function AssetsListPage() {
     try {
       const { default: AssetsListPDFDocument } = await import('@/components/pdf/assets-list-pdf-document');
       const { pdf } = await import('@react-pdf/renderer');
+      const allFilteredAssets = await fetchAllPages((page) =>
+        assetsApi.getAll({ ...assetFilters, ...assetSorting, page, pageSize: 100 })
+      );
       const blob = await pdf(
         <AssetsListPDFDocument
-          assets={assets}
+          assets={allFilteredAssets}
           generatedAt={new Date()}
         />
       ).toBlob();
@@ -56,7 +63,7 @@ export function AssetsListPage() {
     } finally {
       setIsPdfGenerating(false);
     }
-  }, [assets, hasPermission]);
+  }, [assetFilters, assetSorting, hasPermission]);
 
   const handleEdit = useCallback(
     (asset: Asset) => {
