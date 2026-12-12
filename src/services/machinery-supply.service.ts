@@ -762,15 +762,18 @@ export async function listSupplies(filters: SupplyFilters, user: AuthUser) {
   };
 }
 
-export async function listInstallations(filters: { machineryId?: string; dueBefore?: string } = {}) {
+export async function listInstallations(filters: { machineryId?: string; dueBefore?: string } = {}, user: AuthUser) {
   const where: Prisma.InstallationRecordWhereInput = {};
   if (filters.machineryId) where.machineryId = filters.machineryId;
   if (filters.dueBefore) {
     const due = new Date(filters.dueBefore);
     where.OR = [{ nextDueDate: { lte: due } }, { nextDueMeter: { not: null } }];
   }
+  const scopedWhere = withScope(where, {
+    supply: { is: await machinerySupplyAccessWhere(user) },
+  } as unknown as Record<string, unknown>);
   return db.installationRecord.findMany({
-    where,
+    where: scopedWhere,
     include: {
       supply: { select: { supplyNumber: true, supplyType: true, unitCostMinor: true, settlementStatus: true } },
       machinery: { select: { machineryName: true, machineryType: true } },
