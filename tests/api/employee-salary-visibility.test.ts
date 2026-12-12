@@ -74,6 +74,24 @@ describe("salary visibility gate", () => {
     expect(emp.salary).toBe(7000);
   });
 
+  it("allows financial summary for a MANAGER with salary permission and scoped employee access", async () => {
+    const res = await getFinancialSummary(
+      new Request("http://localhost:3000/api/employees/financial-summary", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tokens.managerToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ids: [managerEmpId] }),
+      }) as never
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.employees).toHaveLength(1);
+    expect(body.data.employees[0].id).toBe(managerEmpId);
+    expect(body.data.employees[0].salary).toBe(7000);
+  });
+
   it("denies financial summary to USER without employees:salary:view", async () => {
     const res = await getFinancialSummary(
       new Request("http://localhost:3000/api/employees/financial-summary", {
