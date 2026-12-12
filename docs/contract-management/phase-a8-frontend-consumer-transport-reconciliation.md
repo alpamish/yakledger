@@ -2358,3 +2358,19 @@ Caller commit: `c9f3a4f69afc06f67280dd2a92411e659e908f68`.
 Shared helper and unit tests: §71.
 
 Status: **source remediation committed; test execution and large-dataset PDF/browser verification pending**. This removes the known first-1,000-row truncation at source level, but does not verify the final PDFs or address large-memory behavior for extremely large reports. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 74. Machinery timesheet template, downtime and batch-fuel selector pagination remediation (2026-12-12)
+
+Three additional frontend truncation edges now use complete page traversal:
+
+- `MachineryTimesheetTemplate` loads all machinery pages (pageSize 1000) for its selection map and all timesheet/fuel-usage pages (pageSize 100) for each selected machine's printable period.
+- `DowntimeTab` now requests pageSize 200 and traverses the downtime endpoint's `total/page/pageSize` response. Since that endpoint does not expose totalPages, the caller adapts `ceil(total/pageSize)` into the shared helper's pagination contract.
+- `BatchFuelUsageForm` loads all operational/under-maintenance machinery pages (pageSize 1000), instead of only the first page.
+
+Commits:
+- Machinery timesheet template: `c874921417c9aec25d29c238ea0a0ed428db7d40`.
+- Downtime tab: `6cc08aaf900f975446947918b4fb57b51b1b3aaf`.
+- Batch fuel selector: `fa622aada8cc4b1c3aea2f27d6c4e15c857abdf8`.
+
+The shared pagination helper and focused tests are recorded in §71. Status: **source remediation committed; test execution and browser acceptance pending**. The assignment history route remains unpaginated by design/current API contract and is a separate scale review item. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
