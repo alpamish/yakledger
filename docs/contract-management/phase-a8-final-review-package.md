@@ -1814,3 +1814,19 @@ Latest evidence commits:
 This is static source inspection. No runtime code, tests, database, migrations or workflows were changed; no tests, builds, browser workflows or CI were executed. The named machinery/payroll/asset/report caller graph is now reconciled at source level, but A8 is not an approval: the P0/P1 findings and required endpoint-to-test/browser verification remain open.
 
 **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 167. First P0 payroll remediation checkpoint — explicit employee IDs
+
+The first payroll-generation scope gate from §166 has been changed in source and a regression test has been added.
+
+- Runtime route change: `src/app/api/payroll/route.ts` resolves every explicit employee ID under `buildAccessScope(user, "employee")`, de-duplicates IDs and rejects a batch containing any missing/inaccessible employee before starting generation.
+- Regression test: `tests/api/hr-endpoints.test.ts` proves a manager can generate payroll for an owned employee and that a mixed owned/foreign employee batch is rejected with no payroll rows for the attempted period.
+- Runtime code commit: `e84c4b98b4fb8b9ac86e03883d11df62214a9a06`.
+- Test commit: `6441496b9af2a1b691e637c83cef165692651ce7`.
+- A8 source/remediation evidence commit: `3b43c840585d7c9965ffd0b35740ede1af7e12c8`.
+- A3 disposition evidence commit: `b9dbfe49fbcdaf6dd2cdc1cfc31903489e240015`.
+
+Status: **source remediation committed; test execution and build/CI verification pending**. Do not mark the finding verified or close A8 until the isolated API test is run and passes. The other five payroll P0 gates remain open, followed by the separate P1/P2 export and pagination findings.
+
+No database, migration, production environment, deployment or Phase B work was performed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
