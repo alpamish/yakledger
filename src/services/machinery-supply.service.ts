@@ -91,6 +91,21 @@ export const installationSchema = z.object({
 });
 export type InstallationInput = z.infer<typeof installationSchema>;
 
+// A supply is visible only when its recipient resources are visible.
+// Company-owned machinery supplies have no contractor snapshot; direct issues
+// have no machinery relation and are scoped through their contractor.
+async function machinerySupplyAccessWhere(user: AuthUser): Promise<Prisma.MachinerySupplyWhereInput> {
+  const machineryScope = await buildAccessScope(user, "machinery");
+  const contractorScope = await buildAccessScope(user, "contractor");
+  return {
+    OR: [
+      { machinery: { is: machineryScope }, contractorId: null },
+      { machinery: { is: machineryScope }, contractor: { is: contractorScope } },
+      { machineryId: null, contractor: { is: contractorScope } },
+    ],
+  };
+}
+
 // ── supply issue ─────────────────────────────────────────────────────────────
 
 export interface SupplyIssueRow extends Record<string, unknown> {
