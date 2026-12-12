@@ -2247,3 +2247,61 @@ Route commit: `010476aea8aa8df61d181f0ec7d46893bd94011e`.
 Test commit: `bffebd29a3fbbe3fd688222eb9f8557b9206bc0e`.
 
 Status: **source remediation and test added; test execution pending**. The payroll generation scope remediation is recorded in §65 and likewise awaits test execution. Other payroll P0 findings remain open. No tests/builds/browser workflows/CI were run. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 67. Employee payroll history and action parent-scope remediation (2026-12-12)
+
+The employee payroll child-route finding from §64 was addressed in source:
+
+- GET /api/employees/:id/payroll now resolves the path employee under `buildAccessScope(user, "employee")` before listing payroll records.
+- POST approve/revert resolves the path employee under the same scope, then resolves the submitted payrollId with both `id` and `employeeId` predicates before invoking the payroll service.
+- Missing, foreign or mismatched parent resources return 404 before mutation.
+- `tests/api/hr-endpoints.test.ts` adds adversarial coverage for foreign employee history and a payroll ID belonging to another employee; it asserts the foreign payroll remains DRAFT.
+
+Route commit: `c825d12b0264688ce566244e577d3492efda41e7`.
+Test commit: `4fa6de2d323a6c48d12e7ed2bdd5bc336454e318`.
+
+Source remediation and test addition only; test execution pending.
+
+
+## 68. Payroll bulk-approval employee-scope remediation (2026-12-12)
+
+POST /api/payroll/bulk-approve now resolves every existing requested payroll's employee under the caller's employee access scope before approving any draft. If any existing requested payroll belongs to an inaccessible employee, the entire batch returns 404 before the approval loop. Unknown IDs preserve the existing skipped behavior; non-DRAFT rows remain skipped.
+
+`tests/api/payroll-bulk-approve.test.ts` adds a MANAGER batch containing one manager-owned and one ADMIN-owned payroll and asserts the route rejects the batch and both payrolls remain DRAFT.
+
+Route commit: `bc420fa96f4bcdc2032f8af9c79378cad6c24bd6`.
+Test commit: `007b9b897da84e55226fc0d6723596daa3ae287a`.
+
+Source remediation and test addition only; test execution pending.
+
+
+## 69. Payroll line update route-parent and employee-scope remediation (2026-12-12)
+
+PATCH /api/payroll/:id now resolves the submitted payroll line using both `lineId` and the route's payroll ID, then resolves the parent employee under the caller's employee access scope before calling the existing update service. A foreign line or mismatched route parent returns 404 before mutation.
+
+`tests/api/hr-endpoints.test.ts` adds a manager attempt to patch a foreign employee's payroll line through an owned payroll route and asserts 404 plus unchanged line data.
+
+Route commit: `df927fef89bf3f8f92591bdc3118abaf97360775`.
+Test commit: `ddeb2fff08611b75ba5601250d5b852e788d7b30`.
+
+Source remediation and test addition only; test execution pending.
+
+
+## 70. Payroll payment reconciliation employee-scope remediation (2026-12-12)
+
+The reconciliation route now:
+- builds the caller's employee access scope;
+- checks every existing explicitly requested payroll ID against its parent employee and returns 404 before reconciliation if any is inaccessible;
+- when payrollIds is omitted, enumerates only payrolls belonging to accessible employees and passes those IDs to the service;
+- preserves unknown-ID no-match behavior.
+
+The service now treats an explicitly supplied empty payrollIds array as an empty set, not as an instruction to reconcile all payrolls. This is necessary so a scoped caller with no accessible payrolls cannot fall back to a global reconciliation.
+
+`tests/api/payroll-reconcile.test.ts` adds a manager case proving a foreign explicit payroll ID is rejected and an omitted-ID request examines zero foreign payrolls, leaving the foreign payroll APPROVED and unpaid.
+
+Service commit: `05eb9d459d011e98f630468833f1560a646bbf93`.
+Route commit: `c79039998cf26f9a9496707743f5d5a793fe40ef`.
+Test commit: `c4cec7e48c6cb96cd46026a67423d6e0e07d8a23`.
+
+Source remediation and test addition only; test execution pending. All changes require isolated DB test execution and build/CI verification before any P0 is considered verified.
