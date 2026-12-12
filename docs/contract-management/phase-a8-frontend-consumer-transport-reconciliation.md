@@ -1621,3 +1621,23 @@ Source fingerprint:
 | `src/app/page.tsx` | `3d03e725f3a554569e632aae0d215f8eec461c90` |
 
 Static source inspection only. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 53. Employee/contractor report-tab dynamic PDF edges and source datasets (2026-12-12)
+
+The remaining report-tab dynamic PDF import edges inspected in this pass are:
+
+- `EmployeeReportsTab` dynamically imports `employee-pdf-document` for a selected employee report. Its data comes from the selected employee detail response, the employee wallet endpoint, and the expense arrays embedded in the employee response. The existing profile-PDF cap and wallet/expense permission details remain in §38; this report-tab path does not establish full expense history beyond the employee detail endpoint's 20-row child projections.
+- `EmployeeReportsTab` dynamically imports `employee-list-pdf-document` for the employee roster. The picker loads `GET /api/employees/list` for ACTIVE and ALL once; §36 records that this route has no pagination or result cap and no explicit visible employee row scope. Salary display is separately controlled by the client toggle, but that does not replace server-side salary authorization.
+- `EmployeeReportsTab` dynamically imports `employee-summary-pdf-document` after calling `employeesApi.financialSummary([])`, which requests the bulk financial summary for all employees. This is the same sensitive route and salary-scope blocker recorded in §39 and §44; the PDF layer adds no independent authorization.
+- `ContractorReportsTab` dynamically imports `machinery-pdf-document` for a selected contractor's selected machinery. It requests timesheets and fuel usages with pageSize=500, but the source list routes cap responses at 100 and this caller does not traverse pages. This is the same truncation behavior recorded for contractor PDFs in §37.
+- The all-contractor financial report in this tab uses the server financial-report endpoint and a statically imported PDF document; it is not another dynamic import edge.
+
+These edges extend the targeted dynamic import-use graph from §§49 and 52. They do not complete a repository-wide search of all dynamic imports, lazy components, or PDF rendering dependencies. No tests or browser workflows were executed.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/reports/employee-reports-tab.tsx` | `44b25b3795709eae15f6fd45d7847b6750e380fa` |
+| `src/components/reports/contractor-reports-tab.tsx` | `f0cb9fc52ff4edce596e02b9370b372939c6df5c` |
+
+Static source/test-file inspection only. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
