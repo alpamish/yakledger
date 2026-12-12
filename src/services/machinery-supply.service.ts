@@ -876,8 +876,8 @@ export async function listPendingSettlements(
     db.machinery.findMany({ where: machineryScope, select: { id: true } }),
     db.contractor.findMany({ where: contractorScope, select: { id: true } }),
   ]);
-  const where = {
-    status: "PENDING" as const,
+  const where: Prisma.SupplySettlementWhereInput = {
+    status: "PENDING",
     ...(contractorsId ? { contractorId: contractorsId } : {}),
     OR: [
       { sourceType: "SUPPLY" as const, supply: { is: await machinerySupplyAccessWhere(user) } },
