@@ -332,12 +332,13 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
  * Deduction-integrity rule (plan §7.10-11): applied deductions on claims past
  * DRAFT block the reversal; the claim must be corrected first.
  */
-export async function reverseMachinerySupply(supplyId: string, reason: string, userId: string) {
+export async function reverseMachinerySupply(supplyId: string, reason: string, user: AuthUser) {
+  const userId = user.id;
   if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
 
   // Phase 1 — guards (read-only).
-  const supply = await db.machinerySupply.findUnique({
-    where: { id: supplyId },
+  const supply = await db.machinerySupply.findFirst({
+    where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user)),
     include: { settlements: true },
   });
   if (!supply) throw new InventoryError("Supply not found", 404);
@@ -622,9 +623,12 @@ export async function removeSettlementFromClaim(settlementId: string, expectedCl
 const MILLISECONDS_PER_DAY = 86_400_000;
 
 /** Record the installation of an issued supply (1:1) with interval tracking. */
-export async function recordInstallation(input: InstallationInput, userId: string) {
+export async function recordInstallation(input: InstallationInput, user: AuthUser) {
+  const userId = user.id;
   return db.$transaction(async (tx) => {
-    const supply = await tx.machinerySupply.findUnique({ where: { id: input.machinerySupplyId } });
+    const supply = await tx.machinerySupply.findFirst({
+      where: withScope({ id: input.machinerySupplyId }, await machinerySupplyAccessWhere(user)),
+    });
     if (!supply) throw new InventoryError("Supply not found", 404);
     if (supply.status !== "ACTIVE") {
       throw new InventoryError(`${supply.supplyNumber} is reversed — installable supplies must be active`, 409);
@@ -697,7 +701,7 @@ export interface SupplyFilters {
   pageSize?: number;
 }
 
-export async function listSupplies(filters: SupplyFilters) {
+export async function listSupplies(filters: SupplyFilters, user: AuthUser) {
   const where: Prisma.MachinerySupplyWhereInput = {};
   if (filters.machineryId) where.machineryId = filters.machineryId;
   if (filters.contractorId) where.contractorId = filters.contractorId;
@@ -717,13 +721,14 @@ export async function listSupplies(filters: SupplyFilters) {
       { workOrderRef: { contains: filters.search } },
     ];
   }
+  const scopedWhere = withScope(where, await machinerySupplyAccessWhere(user));
   const page = Math.max(1, filters.page ?? 1);
   const pageSize = Math.min(200, Math.max(1, filters.pageSize ?? 25));
 
   const [total, rows, aggregates] = await Promise.all([
-    db.machinerySupply.count({ where }),
+    db.machinerySupply.count({ where: scopedWhere }),
     db.machinerySupply.findMany({
-      where,
+      where: scopedWhere,
       include: {
         machinery: {
           select: { machineryName: true, machineryType: true, ownershipType: true, assignedContractor: { select: { id: true, contractorName: true } } },
@@ -738,7 +743,7 @@ export async function listSupplies(filters: SupplyFilters) {
       by: ["settlementMethod"],
       _sum: { totalCostMinor: true, billingAmountMinor: true },
       _count: true,
-      where,
+      where: scopedWhere,
     }),
   ]);
 
@@ -842,9 +847,9 @@ export async function listPendingSettlements(contractorsId?: string) {
   });
 }
 
-export async function getSupply(supplyId: string) {
-  const supply = await db.machinerySupply.findUnique({
-    where: { id: supplyId },
+export async function getSupply(supplyId: string, user: AuthUser) {
+  const supply = await db.machinerySupply.findFirst({
+    where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user)),
     include: {
       machinery: {
         select: {
@@ -864,7 +869,7 @@ export async function getSupply(supplyId: string) {
 /**
  * Machinery-wise consumption & cost report (server-aggregated, minor units).
  */
-export async function supplyConsumptionReport(filters: { machineryId?: string; from?: string; to?: string } = {}) {
+export async function supplyConsumptionReport(filters: { machineryId?: string; from?: string; to?: string } = {}, user: AuthUser) {
   const where: Prisma.MachinerySupplyWhereInput = {};
   if (filters.machineryId) where.machineryId = filters.machineryId;
   if (filters.from || filters.to) {
@@ -875,7 +880,7 @@ export async function supplyConsumptionReport(filters: { machineryId?: string; f
   }
   const rows = await db.machinerySupply.groupBy({
     by: ["machineryId"],
-    where,
+    where: withScope(where, await machinerySupplyAccessWhere(user)),
     _sum: { totalCostMinor: true, billingAmountMinor: true, quantity: true },
     _count: true,
   });
