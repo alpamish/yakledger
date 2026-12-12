@@ -1626,3 +1626,7 @@ Source fingerprints are indexed in §50. No runtime or test files changed; no te
 A8 frontend evidence §51 confirms the usage-log PDF combines current-page detail rows (default 10; route cap 100) with separately fetched broader statistics, without an all-page export fetch. The asset filter selector likewise loads only the first 100 assets. Require an explicit current-page/full-report contract and align or label detail and summary populations. Existing asset-log stats failure substitution remains a separate blocker in §46. No tests were executed.
 
 Source fingerprints are indexed in §51. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 155. App-shell lazy module graph checkpoint
+
+A8 frontend evidence §52 records 20 app-shell `next/dynamic` imports using the shared PageSkeleton fallback. This establishes the primary module-level lazy edges only; nested dynamic imports, PDF imports and lazy subcomponents remain a separate targeted graph and are not yet exhaustive. No chunk/build/browser behavior was exercised.
