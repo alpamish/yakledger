@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import { sanitizeSalaryFields } from "@/services/hr.service";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 
 // GET /api/employees/list - Simple employee list for dropdowns/selects
 export async function GET(request: NextRequest) {
@@ -18,10 +19,13 @@ export async function GET(request: NextRequest) {
       where.status = statusParam;
     }
 
+    // Picker mode must enforce the same record-level access as the main employee endpoint.
+    const scopedWhere = withScope(where, await buildAccessScope(user, "employee"));
+
     // Picker/roster payload: names only, no salary, ID or contract fields.
     if (lite) {
       const liteEmployees = await db.employee.findMany({
-        where: Object.keys(where).length > 0 ? where : undefined,
+        where: scopedWhere,
         select: {
           id: true,
           fullName: true,
@@ -43,7 +47,7 @@ export async function GET(request: NextRequest) {
     );
 
     const employees = await db.employee.findMany({
-      where: Object.keys(where).length > 0 ? where : undefined,
+      where: scopedWhere,
       select: {
         id: true,
         employeeNumber: true,
