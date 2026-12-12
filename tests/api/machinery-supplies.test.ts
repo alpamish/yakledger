@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest } from "../helpers";
+import { seedUsers, buildRequest, TEST_USER } from "../helpers";
 import { GET as LIST_SUPPLIES, POST as CREATE_SUPPLY } from "@/app/api/machinery-supplies/route";
 import { GET as GET_SUPPLY } from "@/app/api/machinery-supplies/[id]/route";
 import { POST as SUPPLY_ACTION } from "@/app/api/machinery-supplies/[id]/actions/route";
@@ -183,6 +183,31 @@ describe("/api/machinery-supplies — auth & validation", () => {
     expect(res.status).toBe(403);
   });
 
+  it("does not allow an authorized creator to issue stock against another user machinery", async () => {
+    const permission = await db.permission.findUnique({
+      where: { name: "machinerySupplies:create" },
+    });
+    expect(permission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    try {
+      const res = await CREATE_SUPPLY(
+        buildRequest("/api/machinery-supplies", {
+          token: userToken,
+          method: "POST",
+          body: { itemId, warehouseId, machineryId: contractorMachineId, quantity: 1, supplyType: "OIL", settlementMethod: "DEDUCT_FROM_CONTRACTOR" },
+        })
+      );
+      expect(res.status).toBe(404);
+    } finally {
+      await db.userPermission.deleteMany({
+        where: { userId: TEST_USER.id, permissionId: permission!.id },
+      });
+    }
+  });
   it("validates the issue payload", async () => {
     const res = await CREATE_SUPPLY(
       buildRequest("/api/machinery-supplies", {
