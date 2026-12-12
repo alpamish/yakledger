@@ -84,7 +84,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       );
     }
 
-    const updated = await removeSettlementFromClaim(settlementId, user.id);
+    const updated = await removeSettlementFromClaim(settlementId, id, user.id);
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {
     if (error instanceof InventoryError) {
