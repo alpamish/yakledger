@@ -1787,3 +1787,30 @@ Latest documentation commits:
 - A3 §49: f65e8b519629bdd3e099a27d68cfd780d7265647
 
 No runtime code, tests, migrations, workflows or database were changed; no tests/build/browser/CI execution was performed. A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.
+
+
+## 166. Final named frontend graph reconciliation — machinery, payroll, assets and reports (2026-12-12)
+
+A8 transport evidence §64 and A3 disposition §50 now trace the remaining named UI surfaces, service wrappers, direct fetches, dynamic PDF imports and endpoint paths.
+
+The latest pass covers:
+- Machinery page, timesheets, assignments, daily logs, downtime, fuel variance, batch fuel usage, machinery selectors and grouped summary exports.
+- Payroll list, generation, adjustments, inline edits, approval/revert, bulk approval, allocations, payments, reconciliation and CSV/XLSX/PDF exports.
+- Asset list/detail, asset-log and maintenance callers, including their bounded histories and PDF consumers.
+- Fuel, contractor, employee, machinery, contractor finance/operations and project-cost report tabs, including dynamic PDF renderers and direct-fetch paths.
+
+New source-visible release gates:
+- Fuel report exports request pageSize=100000, but fuel transaction and fuel usage routes cap results at 100; all six purchase/issue/usage Excel/PDF exports consume only the first page. P1 completeness defect.
+- Selected contractor and machinery PDFs request 500 timesheet/fuel rows, but both routes cap at 100. Machinery grouped summaries request 1,000 and do not traverse totalPages. P1/P2 completeness/capacity gates.
+- Payroll generation accepts explicit employeeIds without visibly applying employee access scope; period-expense preview accepts an arbitrary employeeId; employee payroll GET/approve/revert lacks visible parent scope; bulk approval globally resolves supplied payroll IDs; PATCH resolves body lineId globally without binding it to the route payroll ID; reconciliation accepts explicit IDs or all payrolls without visible employee scope. These are P0 source-level authorization gates requiring adversarial tests.
+- Payroll list pagination is implemented and scoped; payroll export independently applies employee scope but fetches the entire matching dataset in one unbounded request.
+- Machinery/employee/contractor lightweight list endpoints return scoped data without page metadata; this is recorded as a scale/capacity concern, not an established authorization bypass.
+- Existing asset, asset-log, maintenance, project-cost salary-scope and nested payroll child-route findings remain cross-referenced to §§60–63; no duplicate root causes were created.
+
+Latest evidence commits:
+- A8 frontend caller graph §64: 5cbe496.
+- A3 disposition §50: 3c8babe.
+
+This is static source inspection. No runtime code, tests, database, migrations or workflows were changed; no tests, builds, browser workflows or CI were executed. The named machinery/payroll/asset/report caller graph is now reconciled at source level, but A8 is not an approval: the P0/P1 findings and required endpoint-to-test/browser verification remain open.
+
+**A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
