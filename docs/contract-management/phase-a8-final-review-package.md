@@ -1755,3 +1755,18 @@ Latest evidence commits:
 - A3 §47: `aae6d4b660db70f22fd9b42886d0f5563b6d165b`
 
 No runtime code, tests, migrations, workflows or database were changed; no tests/build/browser/CI execution was performed. **A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
+
+## 164. Machinery transfer and daily-log reference binding continuation (2026-12-12)
+
+A8 frontend evidence §62 and A3 disposition §48 trace machinery assignment and daily-log forms through their nested contractor/contract references.
+
+New evidence:
+- Assignment transfer scopes the machinery parent, but resolves target contractor and optional contract globally; it checks only that the contract belongs to the submitted contractor. Assignment edit verifies assignment-to-machine parent binding, but replacement contractId has no visible relationship validation in the service.
+- Daily-log create scopes the machinery parent, but validates optional contractId only by global existence. The service persists that contract reference without checking it against the machine's assignment/project.
+- Daily-log UI uses pageSize=50 and consumes pagination metadata. Downtime UI requests only 100 rows from a route allowing 200; assignment history is unpaginated. These history completeness issues were cross-referenced with prior §42 rather than treated as new roots.
+
+Latest documentation commits:
+- A8 §62: `2853d038e1caff1bf7c6ee4a47448af20c655f06`
+- A3 §48: `cc6db45e166c939099fe9eec97ddcaec8f3dc433`
+
+These are source-level findings; no adversarial requests were executed. No runtime code, tests, migrations, workflows or database were changed; no tests/build/browser/CI execution was performed. **A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
