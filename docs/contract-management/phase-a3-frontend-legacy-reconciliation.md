@@ -612,3 +612,16 @@ See A8 frontend evidence §63. Static inspection only; no tests were executed. A
 | Report-tab authorization and direct fetches | Preserve per-domain view gating and explicit PDF generation permission. | Verify every server route has its own domain permission and row scope; add browser tests for each export. | Consolidated report data loaders after scope parity. | Treat ReportsPage visibility or reports:generatePdf as a substitute for route authorization. | Fuel, contractor, employee, machinery, contractor finance/ops and project-cost tabs are traced to their dedicated APIs; project-cost salary-scope issue remains open. |
 
 The new P0 payroll findings and P1 fuel export truncation are source-level findings, not reproduced cross-tenant exploits. They require adversarial tests and server-side remediation before A8 can be considered. See A8 §64 for caller-to-route detail and source fingerprints. No tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 51. Payroll generation employee-ID scope disposition (2026-12-12)
+
+The explicit-ID payroll generation bypass identified in A8 §64 has a targeted source remediation:
+
+- POST /api/payroll now resolves all explicit employee IDs under the same employee access scope as the implicit all-accessible path.
+- Duplicate IDs are normalized.
+- Any missing or inaccessible ID rejects the entire batch with 404 before payroll generation begins.
+- The all-accessible path retains its TERMINATED exclusion and existing behavior.
+- A manager-scope API regression test covers allowed owned-employee generation and a mixed owned/foreign batch, asserting that the rejected period creates no payroll rows.
+
+Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION PENDING.** This does not close the remaining P0 period-expense, employee-payroll child, bulk-approval, line-update or reconciliation scope findings. No test/build/browser/CI run is claimed. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
