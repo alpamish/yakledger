@@ -1887,3 +1887,12 @@ Status: source remediation committed; unit execution and browser PDF row-count v
 The three MachineryReportsTab PDF exports (contractor summary, fuel per machinery and work hours per machinery) now traverse all summary-route pages at pageSize=1,000 through the shared fail-closed helper. This removes the first-1,000-row truncation path at source level. Caller commit `c9f3a4f`; helper tests are indexed in §173.
 
 Status: source remediation committed; test execution and large-dataset PDF/browser verification pending. Very large export memory/capacity remains a consideration. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 176. Additional machinery pagination remediation
+
+Machinery monthly template data now traverses all machinery (1,000/page), timesheet (100/page) and fuel-usage (100/page) pages. Downtime history now traverses all pages at 200/page using its total/page/pageSize metadata. Batch fuel usage now loads all operational machinery selector pages at 1,000/page.
+
+Commits: template `c874921`, downtime `6cc08aa`, batch selector `fa622aa`. Shared helper/test evidence is in §173.
+
+Status: source remediation committed; test execution/browser acceptance pending. Assignment history remains an unpaginated API contract. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
