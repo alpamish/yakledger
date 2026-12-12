@@ -14,6 +14,8 @@
  */
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import type { AuthUser } from "@/lib/permissions";
 import { generateBusinessNumber } from "@/lib/business-number";
 import { SUPPLY_NUMBER, STOCK_NUMBER } from "@/lib/inventory-number";
 import { applyMovement } from "@/services/stock-transaction.service";
@@ -103,7 +105,8 @@ export interface SupplyIssueRow extends Record<string, unknown> {
  * Issue stock to a machine. Stock leaves the warehouse at the moving-average
  * cost; a deductible supply gets a PENDING settlement at that snapshot cost.
  */
-export async function issueMachinerySupply(input: SupplyIssueInput, userId: string) {
+export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUser) {
+  const userId = user.id;
   // Idempotent replay: the ISSUE transaction carries the key, so a retried
   // submission returns the supply already created instead of issuing twice.
   if (input.idempotencyKey) {
@@ -112,8 +115,15 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
       select: { id: true },
     });
     if (replayed) {
+      const originalTxn = await db.stockTransaction.findUnique({
+        where: { id: replayed.id },
+        select: { createdBy: true },
+      });
+      if (originalTxn?.createdBy !== userId) {
+        throw new InventoryError("Idempotency key is already used", 409);
+      }
       const supply = await db.machinerySupply.findFirst({
-        where: { stockTransactionId: replayed.id },
+        where: { stockTransactionId: replayed.id, createdBy: userId },
       });
       if (supply) return supply;
       throw new InventoryError(
@@ -130,8 +140,9 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
     let isDirectSale = false;
 
     if (input.machineryId) {
-      const m = await tx.machinery.findUnique({
-        where: { id: input.machineryId },
+      const machineryScope = await buildAccessScope(user, "machinery");
+      const m = await tx.machinery.findFirst({
+        where: withScope({ id: input.machineryId }, machineryScope),
         select: { id: true, machineryName: true, ownershipType: true, assignedContractorId: true, status: true },
       });
       if (!m) throw new InventoryError("Machinery not found", 404);
@@ -154,8 +165,9 @@ export async function issueMachinerySupply(input: SupplyIssueInput, userId: stri
         throw new InventoryError("Machinery has no assigned contractor", 400);
       }
     } else if (input.contractorId) {
-      const c = await tx.contractor.findUnique({
-        where: { id: input.contractorId },
+      const contractorScope = await buildAccessScope(user, "contractor");
+      const c = await tx.contractor.findFirst({
+        where: withScope({ id: input.contractorId }, contractorScope),
         select: { id: true, contractorName: true, status: true },
       });
       if (!c) throw new InventoryError("Contractor not found", 404);
