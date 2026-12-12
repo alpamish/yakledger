@@ -30,6 +30,10 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
+    if (data.force) {
+      const approvalResult = await requirePermission(request, "cashAdvance:approve");
+      if ("status" in approvalResult) return approvalResult;
+    }
 
     const txn = await walletService.transferToCompanyWallet(
       data.employeeId,
