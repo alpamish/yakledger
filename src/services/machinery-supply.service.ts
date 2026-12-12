@@ -865,46 +865,57 @@ export async function listInstallations(
   return { data, total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
 }
 
-export async function listPendingSettlements(contractorsId: string | undefined, user: AuthUser) {
+export async function listPendingSettlements(
+  contractorsId: string | undefined,
+  user: AuthUser,
+  pagination: { page?: number; pageSize?: number } = {}
+) {
   const machineryScope = await buildAccessScope(user, "machinery");
   const contractorScope = await buildAccessScope(user, "contractor");
   const [accessibleMachinery, accessibleContractors] = await Promise.all([
     db.machinery.findMany({ where: machineryScope, select: { id: true } }),
     db.contractor.findMany({ where: contractorScope, select: { id: true } }),
   ]);
-  const rows = await db.supplySettlement.findMany({
-    where: {
-      status: "PENDING",
-      ...(contractorsId ? { contractorId: contractorsId } : {}),
-      OR: [
-        { sourceType: "SUPPLY", supply: { is: await machinerySupplyAccessWhere(user) } },
-        {
-          sourceType: "FUEL",
-          contractorId: { in: accessibleContractors.map((c) => c.id) },
-          OR: [
-            { machineryId: null },
-            { machineryId: { in: accessibleMachinery.map((m) => m.id) } },
-          ],
+  const where = {
+    status: "PENDING" as const,
+    ...(contractorsId ? { contractorId: contractorsId } : {}),
+    OR: [
+      { sourceType: "SUPPLY" as const, supply: { is: await machinerySupplyAccessWhere(user) } },
+      {
+        sourceType: "FUEL" as const,
+        contractorId: { in: accessibleContractors.map((c) => c.id) },
+        OR: [
+          { machineryId: null },
+          { machineryId: { in: accessibleMachinery.map((m) => m.id) } },
+        ],
+      },
+    ],
+  };
+  const page = Math.max(1, pagination.page ?? 1);
+  const pageSize = Math.min(100, Math.max(1, pagination.pageSize ?? 25));
+  const [total, rows] = await Promise.all([
+    db.supplySettlement.count({ where }),
+    db.supplySettlement.findMany({
+      where,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: {
+        supply: {
+          select: {
+            id: true, supplyNumber: true, quantity: true, itemId: true, issueDate: true, totalCostMinor: true,
+            machineryId: true,
+            machinery: { select: { machineryName: true, machineryType: true } },
+            contractor: { select: { contractorName: true } },
+            billingUnitPriceMinor: true, billingAmountMinor: true, settlementMethod: true,
+          },
         },
-      ],
-    },
-    include: {
-      supply: {
-        select: {
-          supplyNumber: true, quantity: true, itemId: true, issueDate: true, totalCostMinor: true,
-          machineryId: true,
-          machinery: { select: { machineryName: true, machineryType: true } },
-          contractor: { select: { contractorName: true } },
-          billingUnitPriceMinor: true, billingAmountMinor: true, settlementMethod: true,
+        fuelTransaction: {
+          select: { fuelType: true, date: true, quantity: true, billingTotal: true },
         },
       },
-      fuelTransaction: {
-        select: { fuelType: true, date: true, quantity: true, billingTotal: true },
-      },
-    },
-    orderBy: { createdAt: "desc" },
-    take: 500,
-  });
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
 
   // Fuel settlements have no direct machinery relation; resolve names in bulk.
   const fuelMachineIds = rows
@@ -918,7 +929,7 @@ export async function listPendingSettlements(contractorsId: string | undefined, 
     : [];
   const fuelMachineName = new Map(fuelMachines.map((m) => [m.id, m.machineryName]));
 
-  return rows.map((r) => {
+  const data = rows.map((r) => {
     if (r.sourceType === "FUEL") {
       const ft = r.fuelTransaction!;
       return {
@@ -947,6 +958,7 @@ export async function listPendingSettlements(contractorsId: string | undefined, 
       machinerySupplyId: supply.id,
     };
   });
+  return { data, total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
 }
 
 export async function getSupply(supplyId: string, user: AuthUser) {
