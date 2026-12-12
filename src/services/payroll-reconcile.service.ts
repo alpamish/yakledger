@@ -59,7 +59,7 @@ export async function reconcilePayrollPaymentsFromExpenses(
 
   const payrolls = await db.payroll.findMany({
     where: {
-      ...(payrollIds && payrollIds.length > 0 ? { id: { in: payrollIds } } : {}),
+      ...(payrollIds !== undefined ? { id: { in: payrollIds } } : {}),
       status: { in: [...RECONCILABLE_STATUSES] },
     },
     select: {
