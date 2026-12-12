@@ -850,3 +850,12 @@ Evidence: A8 frontend consumer/transport reconciliation §45. Existing payroll e
 | P1 | Asset-log stats fail-open analytics | Individual statistics queries catch errors and substitute zeros/empty arrays, then return success-shaped analytics. | Return explicit partial/error status and add fault-injection tests; never report query failure as valid zero totals. |
 
 Evidence: A8 frontend consumer/transport reconciliation §46. No dedicated asset dashboard/stats API test file was found in the inspected tree; fuel tests do not cover inaccessible container IDs. No tests executed.
+
+## 64. Fuel report export truncation and payroll download lifecycle
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Fuel report export truncation | FuelReportsTab requests pageSize=100000 for purchase, issue and usage PDF/XLSX exports, but GET /api/fuel-transactions and GET /api/fuel-usage cap pageSize at 100; caller does not iterate pages. | Use all-page retrieval or dedicated export endpoints; test 101+ filtered rows and exported-count parity. |
+| P1 | Payroll CSV Blob lifecycle | PayrollExportDropdown immediately revokes its object URL after anchor click. | Add browser-level completion/byte-integrity coverage and managed URL cleanup. |
+
+Evidence: A8 frontend consumer/transport reconciliation §47. Existing fuel tests do not establish >100-row report completeness. No tests executed.
