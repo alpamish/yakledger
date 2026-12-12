@@ -1596,3 +1596,9 @@ A8 frontend evidence §45 traces dashboard payroll summary, paginated payroll ta
 A8 frontend evidence §46 traces asset dashboard, fuel-stock widget, maintenance, asset-log and statistics routes. The asset and fuel widget calls have independent permission requirements; the container-specific fuel stock branch returns metadata from an unscoped asset lookup; asset-log stats can convert individual query failures into successful zero-valued results. Add scope, independent-permission and fault-injection tests. No tests were executed.
 
 The new source fingerprints are indexed in §44–46. This remains targeted caller evidence, not an exhaustive repository-wide component/import graph. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 150. Fuel report export truncation and payroll download lifecycle
+
+A8 frontend evidence §47 confirms that FuelReportsTab requests 100000 rows for purchase, issue and usage exports, while both source list routes cap each response at 100 and the callers do not traverse pages. Treat these exports as truncated beyond 100 rows until all-page or dedicated export behavior is implemented and tested. The payroll CSV direct download also revokes its Blob URL immediately after the click; browser completion remains unverified. The two dynamic imports recorded in §47 are targeted edges only and do not close the full dynamic import graph. No tests were executed.
+
+Source fingerprints are indexed in §47. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
