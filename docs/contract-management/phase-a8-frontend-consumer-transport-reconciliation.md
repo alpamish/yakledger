@@ -1517,3 +1517,30 @@ Source fingerprints:
 | `tests/api/contractor-ops-reports.test.ts` | `c016bb6cf71589046b3a01f1f6332e14b9eb7df4` |
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 49. Asset list PDF scope, export visibility and additional dynamic PDF edges (2026-12-12)
+
+The AssetsListPage export uses the `assets` array already held by `useAssetStore`; it does not request another page or compare against the server total. The store initializes asset pagination at page 1, pageSize 10, and `GET /api/assets` caps pageSize at 100. The generated PDF therefore contains only the currently loaded page (normally 10 rows), not the complete filtered asset register. The PDF button is also nested inside the page's `canCreate("assets")` block, even though its own explicit gate is `reports:generatePdf`. A user with assets:view + reports:generatePdf but without assets:create cannot see the export control. Preserve the read-only export use case and make the export scope explicit or load all filtered pages through a dedicated export path.
+
+The same page dynamically imports `assets-list-pdf-document` and `@react-pdf/renderer` at export time, then revokes the Blob URL immediately after the anchor click. This is another unverified browser-download lifecycle path.
+
+Additional targeted dynamic PDF import edges inspected in this pass:
+- `EmployeePage` dynamically imports `employee-list-pdf-document`; its export requests pageSize 5000 once, but the employee list route caps at 100, so the previously documented employee register PDF truncation remains.
+- `EmployeeFinancialSummary` dynamically imports `financial-summary-pdf-document`; it renders the server response from `POST /api/employees/financial-summary`, whose salary permission/scope blocker is documented in §39.
+- `FuelPage` dynamically imports `fuel-summary-pdf-document` and `@react-pdf/renderer`; the PDF uses `GET /api/fuel-transactions/financial-summary`, a separate server aggregate, not the current transaction table page. The summary route loads all scoped matching fuel transactions in memory, so it has the same full-history capacity risk as the other aggregate reports. The direct PDF download also revokes its Blob URL immediately after click.
+- `AssetsListPage` dynamically imports `assets-list-pdf-document` and `@react-pdf/renderer` as described above.
+
+This is a targeted set of verified dynamic import-use edges, not an exhaustive repository-wide dynamic import/lazy-component graph. Existing asset API tests inspected elsewhere do not establish complete asset-list PDF pagination, export visibility for read-only users, or browser download completion. No tests were executed.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/assets/assets-list-page.tsx` | `3278de2526acedd81ba2cc027ef22e2ce075f39e` |
+| `src/hooks/use-asset-store.ts` | `9a9d43d7e016cbafe4796b4952b0217b3e5ea913` |
+| `src/app/api/assets/route.ts` | `01d738bb21b1e23b936ed29f3b9aff5911bd6acb` |
+| `src/components/employee/employee-page.tsx` | `d40a4e9c7a5e2ce9cddc91ecfc765a1fc20486e1` |
+| `src/components/employee/employee-financial-summary.tsx` | `9ba7f00e9dbbe2d59aa0e9f8f4e029b0ae8e8584` |
+| `src/components/fuel/fuel-page.tsx` | `221803909eacec95cf4e027fbb2d5f12d865d2dd` |
+| `src/app/api/fuel-transactions/financial-summary/route.ts` | `049fe1a2a3201e776d3eeead23f374148873e41e` |
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
