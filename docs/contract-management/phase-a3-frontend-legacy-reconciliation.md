@@ -500,3 +500,14 @@ See A8 frontend evidence §54. Source inspection only; no tests were executed. *
 | Asset document upload during edit | Preserve action-specific edit permission and evidence history. | Bind upload to an authorized asset parent and allow assets:edit for an existing asset; clean abandoned uploads. | Background orphan cleanup once private storage lifecycle exists. | Treat assets:create as sufficient for attachment to an existing asset, or store unlinked public files. | AssetForm supports create/edit but upload route requires assets:create and has no parent ID; functional permission mismatch and attachment-lifecycle gate. |
 
 See A8 frontend evidence §55. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 42. Report-tab loader and machinery summary export disposition (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Machinery grouped summary PDFs | Preserve contractor, fuel-per-machine and work-hours summary datasets and existing filters. | Fetch all pages or expose a dedicated export endpoint; assert exported row count equals filtered total. | Async export for very large datasets. | Treat pageSize=1000 as an unlimited result set. | MachineryReportsTab requests 1000 once; summary routes cap at 1000 and return totalPages. P2 capacity/completeness gate. |
+| Contractor and fuel detail PDFs | Preserve selected contractor/machine/date filters and current PDF content. | Fetch all pages or clearly label first-page output; compare output rows with filtered server totals. | Dedicated export endpoint for large histories. | Treat pageSize=500 or 100000 as overriding API caps of 100. | Contractor PDF requests 500 rows from 100-row routes; fuel reports request 100000 from 100-row routes. Existing P1 truncation remains. |
+| Project-cost PDF | Preserve server-computed expense, fuel, machinery and payroll totals. | Enforce salary visibility and employee project scope on the report endpoint before exposing any salary aggregate. | Report redesign after policy parity. | Infer salary permission from projectCost:view or reports:generatePdf. | Raw-fetch PDF caller uses project-cost summary route; missing employee salary scope remains P0. |
+
+See A8 frontend evidence §56. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
