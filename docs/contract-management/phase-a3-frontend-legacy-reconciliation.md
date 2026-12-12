@@ -546,3 +546,14 @@ See A8 frontend evidence §58 and the upload/nested-resource security review. So
 | Payroll export | Preserve CSV/XLSX/PDF formats and employee-scoped payroll filtering. | Add browser export tests and large-volume limits/streaming strategy. | Background export jobs. | Treat UI PDF visibility as the only server authorization. | Export route independently requires employees:payroll:view and applies employee scope; all matching rows are queried without a page cap. |
 
 See A8 frontend evidence §59 and the existing machinery supply/fuel security review. Static inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 46. Asset and asset-log PDF current-page-only disposition (2026-12-12)
+
+| Behavior | Preserve | Replace / verify | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Asset list PDF | Preserve asset filters, ordering and document layout. | Decide and label current-page vs all-filtered export; for full export, use a scoped export endpoint or traverse all pages and assert row count. | Background generation for very large registers. | Present the current 10-row page as the full asset register. | Renderer receives the current Zustand store page; default pageSize=10. |
+| Asset-log PDF | Preserve date/status/asset filters and summary statistics. | Export all filtered logs (or clearly label current-page output); verify row count and aggregate consistency. | Async export for high-volume histories. | Treat the current 10-row table page as the full filtered log report. | Renderer receives current assetLogs page; default pageSize=10. |
+| PDF browser download | Preserve current PDF renderer and explicit reports:generatePdf gate. | Add browser download completion/content assertions and delay URL cleanup until the browser has consumed the Blob. | Shared export helper after behavioral parity. | Assume an anchor click plus immediate URL.revokeObjectURL proves a successful download. | No browser download acceptance evidence identified. |
+
+See A8 frontend evidence §60. Static inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
