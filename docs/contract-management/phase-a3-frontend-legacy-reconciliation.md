@@ -396,3 +396,28 @@ See A8 frontend evidence §42. Source inspection only; no tests were executed. *
 ## 29. Machinery operational source fingerprint cross-reference
 
 The additional machinery operational caller and route blob fingerprints are indexed in A8 frontend evidence §43. The service SHA is recorded in the §43 index. The graph remains targeted, not exhaustive.
+
+## 30. Project Cost Summary salary authorization and scope overlay (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Project Cost Summary salary figures | Preserve machinery/fuel/expense/timesheet calculations and report shape where authorized. | Add explicit employee row scope and salary permission, or omit salary-derived values for callers without that policy; test cross-project rows. | Dedicated salary-report capability if product policy requires it. | Treat projectCost:view, reports:generatePdf or UI tab visibility as implicit employees:salary:view. | Route explicitly scopes other domains but employee.findMany has no visible employee scope and selects salary for active/inactive employees. P0. |
+
+See A8 frontend evidence §44. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 31. Payroll export scalability and CSV safety overlay (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Payroll export | Preserve all-filtered-set export semantics, payroll filters and employee scope. | Add formula-safe CSV cell serialization and bounded/streamed/async export behavior; test restricted employee scopes and large exports. | Background export job if volume warrants it. | Treat quote/delimiter escaping as formula neutralization or unbounded findMany as volume-safe. | Export query loads all filtered payrolls and lines; CSV escape only quotes delimiters/newlines/quotes. P1. |
+
+See A8 frontend evidence §45. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 32. Asset dashboard and fuel container access overlay (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Asset dashboard and fuel stock widgets | Preserve independently scoped asset and fuel aggregates. | Model independent assets:view/fuelUsage:view partial states; scope containerId asset lookup before returning metadata. | Consolidated dashboard endpoint only if it retains distinct permission contracts. | Assume assets:view implies fuelUsage:view; expose container metadata from an unscoped findUnique. | Dashboard route scopes its aggregates; fuel stock containerId branch loads asset metadata without visible asset scope. P1. |
+| Asset-log statistics | Preserve aggregate scope and summary measures. | Surface query failures explicitly instead of returning successful zero/empty substitutes; add fault-injection coverage. | Cached summary materialization. | Present database failures as valid zero-valued analytics. | Individual aggregate queries catch errors and substitute zero/empty results. P1 reliability. |
+
+See A8 frontend evidence §46. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
