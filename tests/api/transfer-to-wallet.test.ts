@@ -104,8 +104,8 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
     expect(permissions).toHaveLength(2);
     for (const permission of permissions) {
       await db.userPermission.upsert({
-        where: { userId_permissionId: { userId: "u_user_api", permissionId: permission.id } },
-        create: { userId: "u_user_api", permissionId: permission.id, granted: true },
+        where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission.id } },
+        create: { userId: TEST_USER.id, permissionId: permission.id, granted: true },
         update: { granted: true },
       });
     }
@@ -116,7 +116,7 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
       }));
       expect(res.status).toBe(404);
     } finally {
-      await db.userPermission.deleteMany({ where: { userId: "u_user_api", permissionId: { in: permissions.map((p) => p.id) } } });
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: { in: permissions.map((p) => p.id) } } });
     }
   });
   it("rejects transfer when employee has insufficient balance", async () => {
