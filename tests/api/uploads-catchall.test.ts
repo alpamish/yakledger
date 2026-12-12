@@ -54,6 +54,10 @@ describe("GET /uploads/[...path] catch-all serving", () => {
     const res = await callGet("/uploads/employees/" + employeeId + "/id/front/id-front-123.jpg");
     expect(res.status).toBe(401);
   });
+  it("does not serve another user employee documents", async () => {
+    const res = await callGet("/uploads/employees/" + employeeId + "/id/front/id-front-123.jpg", tokens.userToken);
+    expect(res.status).toBe(404);
+  });
   it("returns 404 for a missing file", async () => {
     const res = await callGet("/uploads/employees/" + employeeId + "/id/front/does-not-exist.jpg", tokens.adminToken);
     expect(res.status).toBe(404);
