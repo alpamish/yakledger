@@ -1,118 +1,129 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope } from "@/lib/access-control";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
-import {
-  parsePayrollQuery,
-  buildPayrollWhere,
-  buildPayrollOrderBy,
-} from "@/lib/payroll-filters";
+import { parsePayrollQuery, buildPayrollWhere, buildPayrollOrderBy } from "@/lib/payroll-filters";
+
+const PAGE_SIZE = 500;
+
+const header = [
+  "Employee No", "Employee", "Department", "Period Start", "Period End", "Status",
+  "Days/Month Base", "Attendance Days", "Extra Days", "Extra Day Pay (AFN)",
+  "Overtime Hours", "Overtime Pay (AFN)", "Gross (AFN)", "Employee Expenses (AFN)",
+  "Already Received (AFN)", "Previous Debt (AFN)", "Net Payable (AFN)",
+  "Payment Status", "Remaining Debt (AFN)",
+];
+
+function escapeCsv(value: unknown): string {
+  const raw = String(value ?? "");
+  // Excel/LibreOffice treat cells beginning with these characters as formulas.
+  const safe = typeof value === "string" && /^[\\s]*[=+\\-@]/.test(raw) ? "'" + raw : raw;
+  return /[",\\r\\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+function payrollCsvRows(payroll: any): string[] {
+  return (payroll.lines ?? []).map((line: any) => [
+    payroll.employee.employeeNumber ?? "",
+    payroll.employee.fullName,
+    payroll.employee.department ?? "",
+    payroll.periodStart.toISOString().slice(0, 10),
+    payroll.periodEnd.toISOString().slice(0, 10),
+    payroll.status,
+    payroll.daysPerMonth ?? 30,
+    line.attendanceDays ?? 0,
+    line.extraDays ?? 0,
+    (line.extraDaysPayMinor ?? 0) / 100,
+    line.overtimeHours ?? 0,
+    (line.overtimePayMinor ?? 0) / 100,
+    (line.grossPayMinor ?? 0) / 100,
+    (line.expensesPaidMinor ?? 0) / 100,
+    (line.amountAlreadyReceivedMinor ?? 0) / 100,
+    (line.previousDebtMinor ?? 0) / 100,
+    (line.netPayableMinor ?? 0) / 100,
+    line.paymentStatus ?? "",
+    (line.remainingEmployeeDebtMinor ?? 0) / 100,
+  ].map(escapeCsv).join(","));
+}
 
 export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:view");
   if ("status" in result) return result;
   const user = result.user;
-
   const { searchParams } = new URL(request.url);
   const q = parsePayrollQuery(searchParams);
   const format = searchParams.get("format") || "csv";
 
   try {
-    const scope = await buildAccessScope(user, "employee");
-    const employeeIds =
-      Object.keys(scope).length > 0
-        ? await db.employee
-            .findMany({ where: scope, select: { id: true } })
-            .then((rows) => rows.map((r) => r.id))
-        : undefined;
+    const employeeScope = await buildAccessScope(user, "employee");
+    const where = withScope(buildPayrollWhere(q), {
+      employee: { is: withScope({}, employeeScope) },
+    });
+    const orderBy = [buildPayrollOrderBy(q), { id: "asc" }];
+    const encoder = new TextEncoder();
 
-    const where = buildPayrollWhere(q, { employeeIds });
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          const json = format === "json";
+          if (json) controller.enqueue(encoder.encode('{"success":true,"data":['));
+          else controller.enqueue(encoder.encode(header.map(escapeCsv).join(",") + "\\n"));
 
-    const rows = await db.payroll.findMany({
-      where,
-      include: {
-        employee: {
-          select: { id: true, fullName: true, employeeNumber: true, department: true, jobTitle: true },
-        },
-        lines: true,
-        wallet: { select: { id: true, name: true, currency: true } },
-        approvedBy: { select: { id: true, name: true } },
-        createdBy: { select: { id: true, name: true } },
+          let cursor: { id: string } | undefined;
+          let firstJsonRow = true;
+          while (true) {
+            const batch = await db.payroll.findMany({
+              where,
+              include: {
+                employee: { select: { id: true, fullName: true, employeeNumber: true, department: true, jobTitle: true } },
+                lines: true,
+                wallet: { select: { id: true, name: true, currency: true } },
+                approvedBy: { select: { id: true, name: true } },
+                createdBy: { select: { id: true, name: true } },
+              },
+              orderBy,
+              take: PAGE_SIZE,
+              ...(cursor ? { cursor, skip: 1 } : {}),
+            });
+            if (batch.length === 0) break;
+
+            if (json) {
+              for (const payroll of batch) {
+                if (!firstJsonRow) controller.enqueue(encoder.encode(","));
+                controller.enqueue(encoder.encode(JSON.stringify(payroll)));
+                firstJsonRow = false;
+              }
+            } else {
+              const lines = batch.flatMap(payrollCsvRows);
+              if (lines.length) controller.enqueue(encoder.encode(lines.join("\\n") + "\\n"));
+            }
+
+            cursor = { id: batch[batch.length - 1].id };
+            if (batch.length < PAGE_SIZE) break;
+          }
+
+          if (json) controller.enqueue(encoder.encode("]}"));
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        }
       },
-      orderBy: buildPayrollOrderBy(q),
     });
 
     if (format === "json") {
-      return NextResponse.json({ success: true, data: rows });
+      return new NextResponse(stream, {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+      });
     }
-
-    const header = [
-      "Employee No",
-      "Employee",
-      "Department",
-      "Period Start",
-      "Period End",
-      "Status",
-      "Days/Month Base",
-      "Attendance Days",
-      "Extra Days",
-      "Extra Day Pay (AFN)",
-      "Overtime Hours",
-      "Overtime Pay (AFN)",
-      "Gross (AFN)",
-      "Employee Expenses (AFN)",
-      "Already Received (AFN)",
-      "Previous Debt (AFN)",
-      "Net Payable (AFN)",
-      "Payment Status",
-      "Remaining Debt (AFN)",
-    ];
-    const escape = (v: unknown) => {
-      const s = String(v ?? "");
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-
-    const csvLines = rows.flatMap((p) =>
-      (p.lines ?? []).map((l) =>
-        [
-          p.employee.employeeNumber ?? "",
-          p.employee.fullName,
-          p.employee.department ?? "",
-          p.periodStart.toISOString().slice(0, 10),
-          p.periodEnd.toISOString().slice(0, 10),
-          p.status,
-          p.daysPerMonth ?? 30,
-          l.attendanceDays ?? 0,
-          l.extraDays ?? 0,
-          (l.extraDaysPayMinor ?? 0) / 100,
-          l.overtimeHours ?? 0,
-          (l.overtimePayMinor ?? 0) / 100,
-          (l.grossPayMinor ?? 0) / 100,
-          (l.expensesPaidMinor ?? 0) / 100,
-          (l.amountAlreadyReceivedMinor ?? 0) / 100,
-          (l.previousDebtMinor ?? 0) / 100,
-          (l.netPayableMinor ?? 0) / 100,
-          l.paymentStatus ?? "",
-          (l.remainingEmployeeDebtMinor ?? 0) / 100,
-        ]
-          .map(escape)
-          .join(",")
-      )
-    );
-
-    const csv = [header.map(escape).join(","), ...csvLines].join("\n");
-
-    return new NextResponse(csv, {
+    return new NextResponse(stream, {
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": 'attachment; filename="payroll-export.csv"',
+        "Cache-Control": "no-store",
       },
     });
   } catch {
-    return NextResponse.json(
-      { success: false, error: "Failed to export payroll" },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, error: "Failed to export payroll" }, { status: 500 });
   }
 }
