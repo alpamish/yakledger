@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/select';
 import { MAINTENANCE_TYPES, MAINTENANCE_TYPE_LABELS, type Asset, type MaintenanceRecordFormData } from '@/types/asset';
 import { assetsApi, maintenanceApi } from '@/services/asset-api';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { toast } from 'sonner';
 
 const formSchema = z.object({
@@ -48,9 +49,9 @@ export function MaintenanceForm({ onSuccess }: MaintenanceFormProps) {
   const [assets, setAssets] = useState<Asset[]>([]);
 
   useEffect(() => {
-    assetsApi.getAll({ pageSize: 100 }).then((res) => {
-      if (res.data) setAssets(res.data.data);
-    });
+    fetchAllPages((page) => assetsApi.getAll({ page, pageSize: 100 }))
+      .then(setAssets)
+      .catch(() => {});
   }, []);
 
   const form = useForm<FormValues>({
