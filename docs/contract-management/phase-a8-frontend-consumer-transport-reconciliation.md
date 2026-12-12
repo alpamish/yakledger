@@ -1945,3 +1945,53 @@ No component/browser test was identified that:
 | `src/app/api/asset-logs/route.ts` | `ebb428f18db2648988be23acc67d8a79d036bc0d` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 61. Asset-log create parent binding and payroll child-route scope reconciliation (2026-12-12)
+
+This pass traces the asset-log create form and payroll adjustment/allocation/payment dialogs through their route and service boundaries. Findings below are static-source observations; no cross-company exploit was executed.
+
+### Asset-log creation parent binding
+
+- `AssetLogForm` supplies a selected `assetId` and optional `operatorId` to `POST /api/asset-logs`.
+- The POST route requires `assets:create` and validates DTO shape, but unlike GET/PUT it does not call `buildListScope` / `buildAccessScope` to resolve the selected asset or operator before `db.assetLog.create`.
+- The create data persists caller-supplied `assetId` and `operatorId` directly. The route's GET list and detail/update paths are scoped, but that does not prove that create-time foreign parent IDs are rejected.
+- No dedicated asset-log route test file was present in the inspected test tree. Existing asset upload tests do not exercise this relationship.
+- Disposition: P0/P1 parent-binding security gate pending adversarial verification. Add tests using an asset and employee/operator outside the caller's company/project scope; enforce authorized parent resolution in the create transaction before writing.
+
+### Payroll child routes: exact authorization boundary
+
+| Caller / action | Route and service path | Source behavior | Current evidence disposition |
+|---|---|---|---|
+| Payroll adjustment dialog: create adjustment for selected employee | `POST /api/payroll/adjustments` → `createPayrollAdjustment(employeeId)` | Route checks `employees:payroll:manage`, but does not build employee access scope. Service resolves employee with global `findUnique(id)`, creates adjustment, and recalculates that employee's open payrolls. | Foreign employee ID is not visibly rejected at route or service boundary. P0 employee-scope gate; add adversarial cross-company/project tests. |
+| Payroll allocation dialog: read/write allocations | `GET/POST /api/payroll/[id]/allocations` → `getProjectAllocations` / `setProjectAllocations` | Routes check payroll view/manage permission only. Services load payroll by global ID and read/write allocations by payrollId without employee/company/project scope. | Child payroll ID is treated as sufficient locator after coarse permission. P0 payroll-parent scope gate. |
+| Payroll row details: record payment / view payment history | `POST/GET /api/payroll/[id]/payments` → `recordPayrollPayment` / direct payment and payroll queries | POST checks manage permission, then service loads payroll globally by ID and writes payments. GET checks view permission, queries payments by payrollId, then loads payroll globally. No scoped parent resolution is visible in either direction. | Foreign payroll ID may cross employee/company/project boundary for a user with the coarse payroll permission. P0 payroll-parent scope gate. |
+
+The distinction between the scoped adjustments GET and unscoped POST is important: the list route uses `buildAccessScope(user, "employee")`, but the create route does not inherit that filter. Likewise, the top-level payroll list's row scope does not authorize a separately supplied child ID.
+
+### Existing tests and uncovered adversarial cases
+
+- `tests/api/payroll-adjustments.test.ts` covers adjustment calculations, posting/release behavior and permission denial, but the inspected suite does not create a second company/project and attempt an adjustment against its employee.
+- `tests/api/payroll-allocations.test.ts` covers normalization, exact gross reconciliation, clearing, audit entries, payment freeze and coarse permission denial; no foreign payroll parent test was identified.
+- `tests/api/payroll-payment.test.ts` covers approval/payment chronology, partial payments, overpayment/draft rejection, payment history and coarse permission denial; no foreign payroll parent test was identified.
+- No dedicated `tests/api/asset-logs*.test.ts` file was present in the inspected tree.
+- These are missing test proofs plus source-visible scope omissions; actual cross-tenant access was not attempted.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/assets/asset-form.tsx` | `1d7707663a937834d6759b2d44784d675056d35f` |
+| `src/components/asset-logs/asset-log-form.tsx` | `77af9a2b24c8cec87fbb791d4e52b4fc845d5223` |
+| `src/app/api/asset-logs/route.ts` | `ebb428f18db2648988be23acc67d8a79d036bc0d` |
+| `src/components/payroll/payroll-adjustment-dialog.tsx` | `be4856250e90680503d7f361514f81549eef5699` |
+| `src/components/payroll/payroll-allocation-dialog.tsx` | `70a4567f38a6980956be2ee4cc3649b39682a37f` |
+| `src/components/payroll/payroll-row-details.tsx` | `177d3605a220752e5ff11b5463beda12b3a08078` |
+| `src/app/api/payroll/adjustments/route.ts` | `9bef34e4e84b77be727833a725038943f2f847c3` |
+| `src/app/api/payroll/[id]/allocations/route.ts` | `cfebb1ea656792194a8813bf2ea1d50745d3b53a` |
+| `src/app/api/payroll/[id]/payments/route.ts` | `a93cec43378f7726fe4ce87edf640d670ba4f003` |
+| `src/services/hr.service.ts` | `da4cc7de684826a9a8b8227d315dae37ecf2534d` |
+| `tests/api/payroll-adjustments.test.ts` | `550e25379e864f7611fece53ae4adcbd4f9d8a38` |
+| `tests/api/payroll-allocations.test.ts` | `ecc3df2d139796c15435d1f04b771d5c4ef8318f` |
+| `tests/api/payroll-payment.test.ts` | `49da08c187b36b97e0c6bc46c857099f5cb90bcb` |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
