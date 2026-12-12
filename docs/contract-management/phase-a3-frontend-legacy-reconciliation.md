@@ -447,3 +447,11 @@ See A8 frontend evidence §48. Source inspection only; no tests were executed. *
 | Asset register PDF | Preserve scoped asset fields and PDF layout. | Export all filtered pages or use a dedicated export endpoint; expose export to assets:view + reports:generatePdf users without requiring assets:create. Label current-page export if intentionally retained. | Async export for very large asset registers. | Treat the currently loaded page as the full register or make asset creation permission a prerequisite for read-only export. | Store defaults to 10 rows, route caps at 100, PDF uses current store array; button is nested under canCreate('assets'). P1 completeness and UX authorization blocker. |
 
 See A8 frontend evidence §49. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 36. Contractor profile financial child-list pagination disposition (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Contractor advances/claims/payments profile tabs | Preserve separate permissions and contractor parent scope for each list. | Traverse pages or explicitly label the UI as a first-page/recent subset and link to full history; test >100 records and foreign contractor IDs. | Dedicated full-history exports. | Treat pageSize=100 response as complete lifetime history. | Each tab requests only pageSize=100 once; APIs paginate up to 200 and return page metadata; no page traversal in loaders. P1 completeness. |
+
+See A8 frontend evidence §50. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
