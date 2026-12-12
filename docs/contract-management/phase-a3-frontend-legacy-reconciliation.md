@@ -649,3 +649,10 @@ PATCH /api/payroll/:id now requires the submitted line to belong to the route pa
 ## 56. Payroll payment reconciliation scope disposition
 
 The reconciliation route now restricts explicit payroll IDs and the implicit all-candidates path to payrolls belonging to accessible employees. The service treats an explicitly empty ID list as no candidates, preventing a no-access fallback to global reconciliation. A foreign-ID and omitted-ID regression test was added. **Remediated in source; test execution pending.**
+
+
+## 57. Fuel report export pagination disposition
+
+The six purchase/issue/usage Excel/PDF export handlers now traverse every page at the route's supported pageSize=100 through a shared `fetchAllPages` helper. The helper requires totalPages metadata, preserves page order, fails closed on missing metadata and rejects a changing page count. Focused unit tests were added for multi-page traversal, missing metadata, changing page count and empty results.
+
+Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER EXPORT VERIFICATION PENDING.** Contractor and machinery report pagination remain open.
