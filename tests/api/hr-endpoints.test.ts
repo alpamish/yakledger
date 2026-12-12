@@ -11,6 +11,7 @@ import * as EmployeePayrollRoute from "@/app/api/employees/[id]/payroll/route";
 import * as AlertsRoute from "@/app/api/employees/alerts/route";
 import * as LeaveTypesRoute from "@/app/api/leave-types/route";
 import * as PayrollRoute from "@/app/api/payroll/route";
+import * as PeriodExpensesRoute from "@/app/api/payroll/period-expenses/route";
 import * as PayrollExportRoute from "@/app/api/payroll/export/route";
 import { generatePayroll } from "@/services/hr.service";
 
@@ -235,6 +236,25 @@ describe("HR sub-resource ADMIN access (unrestricted)", () => {
 });
 
 describe("HR access for MANAGER on its own employee", () => {
+  it("allows period-expense preview only for employees within the manager's access scope", async () => {
+    const own = await PeriodExpensesRoute.GET(
+      buildRequest(
+        `/api/payroll/period-expenses?employeeId=${mgrEmpId}&periodStart=2026-08-01&periodEnd=2026-08-31`,
+        { token: tokens.managerToken }
+      )
+    );
+    expect(own.status).toBe(200);
+
+    const foreign = await PeriodExpensesRoute.GET(
+      buildRequest(
+        `/api/payroll/period-expenses?employeeId=${adminEmpId}&periodStart=2026-08-01&periodEnd=2026-08-31`,
+        { token: tokens.managerToken }
+      )
+    );
+    expect(foreign.status).toBe(404);
+    expect((await foreign.json()).error).toContain("not accessible");
+  });
+
   it("allows scoped payroll generation but rejects a mixed in-scope/foreign employee batch before any payroll is created", async () => {
     await db.employee.updateMany({
       where: { id: { in: [mgrEmpId, adminEmpId] } },
