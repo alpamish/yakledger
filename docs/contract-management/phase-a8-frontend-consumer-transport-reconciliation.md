@@ -1719,3 +1719,59 @@ This pass extends the caller graph below the previously mapped page and service 
 | `tests/api/payroll-payment.test.ts` | `49da08c187b36b97e0c6bc46c857099f5cb90bcb` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 56. Report-tab loader and machinery summary PDF endpoint reconciliation (2026-12-12)
+
+This pass traces the remaining report-tab composition and the server data sources used by the machinery report exports. It revalidates the earlier report/PDF disposition against current source and records only additional caller/endpoint evidence.
+
+### Report page → report-tab graph
+
+| Mounted report tab | Consumer/data source | Transport and permission boundary |
+|---|---|---|
+| Employee reports | `EmployeeReportsTab` calls `employeesApi.getList('ACTIVE'/'ALL')`, selected employee detail, employee wallet ledger and bulk financial summary; it dynamically imports employee, employee-list and employee-summary PDF renderers. | Employee list/detail and wallet are separate legacy endpoints with independent permissions and scope requirements. Preserve the previously recorded unscoped/unpaginated employee picker, bulk salary-scope and PDF wallet permission-composition findings (§§36, 39, 44, 53–54). |
+| Contractor reports | `ContractorReportsTab` loads contractor detail, timesheets, fuel usage and assigned machinery for the selected contractor; it also loads all-contractor finance report data. It dynamically imports the machinery PDF renderer. | Timesheet and fuel list callers request pageSize=500 while the corresponding list routes cap pageSize=100; machinery list request is pageSize=100. The selected-contractor PDF therefore remains first-page-only for time/fuel histories above 100 rows. The all-contractor finance report is a separate server aggregate and must not be conflated with the detail PDF. |
+| Contractor finance reports | `ContractorFinanceReportsTab` loads statement, payable-aging, retention, advance-recovery, deductions, claims/payments and contract-summary datasets through `contractorReportsApi`; its PDF renderers are statically imported. | Preserve the route-specific reports:view and contractor scope checks already mapped in §48. The caller does not add a new dynamic import edge. Full-history service aggregation remains a capacity/large-history test requirement. |
+| Contractor operations reports | `ContractorOpsReportsTab` loads utilization, downtime, fuel variance and contractor project-cost datasets; PDF renderers are statically imported. | Preserve the independent machinery:view requirement for fuel variance and the existing parent reports:view gate. Existing report tests cover selected calculations and restricted-Watcher scope, not large-history capacity. |
+| Machinery reports | `MachineryReportsTab` loads the machinery picker with `machineryApi.getList()`; PDF actions request contractor summary, fuel-per-machinery and work-hours-per-machinery with pageSize=1000. | Each summary route requires machinery:view, applies machinery/aggregate scope and caps pageSize at 1000 while returning page metadata. The caller consumes the one requested page and does not iterate. Reports above 1,000 grouped rows are truncated. Existing work-hours summary tests use pageSize=1000 but do not assert behavior beyond the cap. |
+| Fuel reports | `FuelReportsTab` uses fuel transaction and fuel-usage list clients for CSV/Excel/PDF; PDF renderer imports are dynamic. | Existing §47 finding remains: callers request pageSize=100000, while source list routes cap each response at 100. No page traversal occurs; exports are truncated beyond 100 matching rows. |
+| Project-cost reports | `ProjectCostReportsTab` uses raw `fetch('/api/project-cost/summary')` for preview and PDF, reading the legacy bearer from localStorage. | Route requires projectCost:view and scopes expense/fuel/machinery/timesheet inputs, but the employee salary query remains the P0 missing-scope/permission blocker in §44. Keep the direct transport and the server salary policy visible in the same caller row. |
+| Expense reports | `ExpenseReportsTab` consumes the existing expense store rather than a dedicated report service call; PDF controls use the report permission. | Trace the store to its expense query/API route; do not count the tab's client-side aggregation as an independent server report endpoint. |
+
+### Machinery summary endpoint contract
+
+| Endpoint | Caller request | Server behavior |
+|---|---|---|
+| `GET /api/machinery/contractor-summary` | `pageSize=1000` from the PDF export; pageSize=10 from the interactive summary widget. | Requires machinery:view, applies machinery scope to machine rows and returns paginated `data/total/page/pageSize/totalPages`. Max pageSize 1000. |
+| `GET /api/machinery/fuel-summary` | `pageSize=1000` from PDF export; pageSize=10 from the interactive summary widget. | Requires machinery:view, applies machinery and aggregate fuel scope and returns pagination metadata. Max pageSize 1000. |
+| `GET /api/machinery/work-hours-summary` | `pageSize=1000` from PDF export. | Requires machinery:view, applies machinery/timesheet/rate scopes and returns pagination metadata. Max pageSize 1000. |
+| `GET /api/machinery/list` | `machineryApi.getList()` for report picker. | Requires machinery:view or content:machinery and applies machinery scope; this is an unpaginated dropdown list. |
+
+### Test evidence and gaps
+
+- `tests/api/machinery-work-hours-summary.test.ts` covers rate resolution and requests pageSize=1000; it does not test a result set larger than 1,000 or verify an export's count against totalPages.
+- `tests/api/machinery.test.ts` covers machinery auth/create/detail/default-rate behavior; it does not establish the three summary-export endpoints' pagination completeness.
+- `tests/api/contractor-ops-reports.test.ts` covers selected utilization, downtime, fuel variance, project-cost calculations and restricted-Watcher scope; it does not establish export capacity for large histories.
+- The contractor and fuel report API tests remain legacy route tests. They do not prove PDF/Excel caller pagination or browser download completion.
+- No tests were executed in this pass.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/reports/machinery-reports-tab.tsx` | `31543de88179e7d625642a4cc115b3d7bf3e9ecd` |
+| `src/components/reports/contractor-reports-tab.tsx` | `f0cb9fc52ff4edce596e02b9370b372939c6df5c` |
+| `src/components/reports/employee-reports-tab.tsx` | `44b25b3795709eae15f6fd45d7847b6750e380fa` |
+| `src/components/reports/project-cost-reports-tab.tsx` | `6c963de11f54500a2cdba8ad601b442964f76870` |
+| `src/components/reports/contractor-finance-reports-tab.tsx` | `51920a6409b77fe43e6796c1dce1c2e0bf4c4694` |
+| `src/components/reports/contractor-ops-reports-tab.tsx` | `79272c355a37dc419e5a68774cc5d0e612b8d312` |
+| `src/app/api/machinery/contractor-summary/route.ts` | `3776b44ce2471d49674ea85e5b1a2ac6ca54097e` |
+| `src/app/api/machinery/fuel-summary/route.ts` | `a7b69f837d2f50f356a9b53d61eaf0d8edb2b290` |
+| `src/app/api/machinery/work-hours-summary/route.ts` | `01dfc3738f149b12caf084d071a32266492d6566` |
+| `src/app/api/machinery/list/route.ts` | `d96d7693e348bd4a21a89bed22b222586aebf673` |
+| `src/app/api/project-cost/summary/route.ts` | `a021a9f596d4016d96f4759b86a71204a74ce20a` |
+| `tests/api/machinery.test.ts` | `678c6ab35ac733eb0d2eb21751548e693f6d7ddc` |
+| `tests/api/machinery-work-hours-summary.test.ts` | `550d2a53af96d006a21e5afb8bd288e577fea6d4` |
+| `tests/api/contractor-ops-reports.test.ts` | `c016bb6cf71589046b3a01f1f6332e14b9eb7df4` |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
