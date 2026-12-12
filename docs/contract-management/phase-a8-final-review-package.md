@@ -1719,3 +1719,21 @@ Documentation commits:
 The audit branch HEAD before this final-package update is `a4477dca6872b40c6bdc9bb182885cb816ef6598`. These are documentation-only updates. No tests, builds, browser workflows, CI, migrations, runtime checks or database operations were executed. The broader frontend import/use graph and method-level endpoint-to-test matrix remain unfinished.
 
 **A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 162. Asset export population and supply-option caller crosswalk (2026-12-12)
+
+A8 transport evidence §§59–60 and A3 dispositions §§45–46 now add these caller-specific details:
+
+- Machinery supplies UI: inventory item picker requests 500 but receives at most 100; installation and pending settlement history each return at most 500 without pagination; supply ledger itself is paginated at 25 rows/page.
+- Asset-list PDF receives only the current asset-store page (default 10 rows).
+- Asset-log PDF receives only the current asset-log page (default 10 rows), plus aggregate statistics. Both handlers immediately revoke their Blob URLs after initiating the download; browser completion remains unverified.
+- Existing security findings remain controlling: machinery supply services lack company/project scope contracts, asset upload requires parent-bound authorization, and employee/payroll report loaders retain the previously documented salary/row-scope blockers.
+
+Latest evidence commits:
+- A8 transport continuation through §§59–60: `9d80481e70f0bf90724efd0233643954f6bfa406`
+- A3 disposition continuation through §§45–46: `9c5d2d6c5aa78c6b2bceb1cfb3dd24467e244a83`
+
+The audit branch HEAD before this package update is `9c5d2d6c5aa78c6b2bceb1cfb3dd24467e244a83`. No runtime code, tests, migrations, workflows or database were changed; no test/build/browser/CI execution was performed. The frontend graph remains targeted rather than exhaustive, and endpoint-to-test coverage is still open.
+
+**A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
