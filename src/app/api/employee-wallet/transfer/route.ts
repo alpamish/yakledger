@@ -69,6 +69,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const employeeScope = await buildAccessScope(user, "employee");
+    const [fromEmployee, toEmployee] = await Promise.all([
+      db.employee.findFirst({ where: withScope({ id: data.fromEmployeeId }, employeeScope), select: { id: true } }),
+      db.employee.findFirst({ where: withScope({ id: data.toEmployeeId }, employeeScope), select: { id: true } }),
+    ]);
+    if (!fromEmployee || !toEmployee) {
+      return NextResponse.json({ success: false, error: "One or both employees were not found" }, { status: 404 });
+    }
+
     const transfer = await walletService.createTransfer(
       data.fromEmployeeId,
       data.toEmployeeId,
