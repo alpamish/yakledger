@@ -101,12 +101,16 @@ export async function saveEmployeeUpload(
  * where possible. Returns the public URL path.
  */
 export async function saveAssetUpload(
+  userId: string,
   file: File,
   prefix = "asset"
 ): Promise<string> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(userId)) {
+    throw new Error("Invalid uploader ID");
+  }
   const { buffer, ext } = await processUpload(file);
 
-  const uploadsDir = path.join(process.cwd(), "public", "uploads", "assets");
+  const uploadsDir = path.join(process.cwd(), "public", "uploads", "assets", userId);
   await mkdir(uploadsDir, { recursive: true });
 
   const safePrefix = prefix.replace(/[^a-z0-9_-]/gi, "_").toLowerCase();
@@ -114,5 +118,5 @@ export async function saveAssetUpload(
   const filePath = path.join(uploadsDir, uniqueName);
   await writeFile(filePath, buffer);
 
-  return `/uploads/assets/${uniqueName}`;
+  return `/uploads/assets/${userId}/${uniqueName}`;
 }
