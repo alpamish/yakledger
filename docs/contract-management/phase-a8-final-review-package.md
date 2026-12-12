@@ -1634,3 +1634,7 @@ A8 frontend evidence §52 records 20 app-shell `next/dynamic` imports using the 
 ## 156. Employee/contractor report PDF import-use reconciliation
 
 A8 frontend evidence §53 adds the EmployeeReportsTab's selected employee, employee roster and all-employee summary PDF imports, plus the ContractorReportsTab machinery PDF import. The selected/summary employee PDFs inherit the existing wallet/detail and bulk salary-scope blockers; the roster PDF inherits the unbounded employee picker issue; the contractor machinery PDF inherits the 100-row timesheet/fuel caps. These are targeted caller/import edges, not a complete repository-wide graph. No tests or browser workflows were executed.
+
+## 157. Employee report PDF wallet permission composition
+
+A8 frontend evidence §54 confirms the selected-employee PDF action is gated by reports:generatePdf but unconditionally requests the employee wallet endpoint, which requires cashAdvance:view. This can make the PDF action visible but unusable for users without wallet permission. Keep the API permission intact; gate the wallet section/fetch or require the combined permission. No tests were executed.
