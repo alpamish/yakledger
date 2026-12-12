@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
       to: p.get("to") ?? undefined,
       page: p.get("page") ? Number(p.get("page")) : undefined,
       pageSize: p.get("pageSize") ? Number(p.get("pageSize")) : undefined,
-    });
+    }, result.user);
     return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error("GET /api/machinery-supplies error:", error);
