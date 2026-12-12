@@ -1907,9 +1907,9 @@ This pass links the previously reviewed supply/fuel service boundary to its actu
 | `src/app/api/machinery-supplies/[id]/actions/route.ts` | `93cc0a78c4b89c65667deedc5cbbb6535ef315ac` |
 | `src/app/api/inventory/items/route.ts` | `015fd8f3862ba2e7752cad476125ff550a319717` |
 | `src/app/api/inventory/warehouses/route.ts` | `53b54772aa7fa3b311c6a315a53e8e654a7569b1` |
-| `src/components/fuel-usage/fuel-usage-page.tsx` | `[verified in current tree; SHA not copied in this pass]` |
-| `src/components/fuel-usage/fuel-usage-analysis.tsx` | `[verified in current tree; SHA not copied in this pass]` |
-| `src/components/payroll/payroll-export-dropdown.tsx` | `[verified in current tree; SHA not copied in this pass]` |
-| `src/app/api/payroll/export/route.ts` | `[verified in current tree; SHA not copied in this pass]` |
+| `src/components/fuel-usage/fuel-usage-page.tsx` | `44704ea69497ce8521f9ae21ef4dd182c663525a` |
+| `src/components/fuel-usage/fuel-usage-analysis.tsx` | `5929af3b542aebd79bc778f3bba7d1cc80ea41fd` |
+| `src/components/payroll/payroll-export-dropdown.tsx` | `047d55439e24f5e17732e6e04892e43beb6265a1` |
+| `src/app/api/payroll/export/route.ts` | `3f9ca6366cb6a0aedf973613a6205a856553f5fe` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
