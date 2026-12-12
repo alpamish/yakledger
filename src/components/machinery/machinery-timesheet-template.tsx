@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { format, addDays, getDaysInMonth } from "date-fns";
 import { machineryApi, timesheetsApi, fuelUsageApi } from "@/services/contractor-api";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { settingsApi, type AppSettings } from "@/services/settings-api";
 import type { Machinery, Timesheet, FuelUsage, DailyEntry, FuelEntry } from "@/types/contractor";
 import { FUEL_TYPE_LABELS, type FuelType } from "@/types/contractor";
@@ -339,17 +340,15 @@ export function MachineryTimesheetTemplate({ onBack, initialMachineryIds }: Mach
 
   useEffect(() => {
     Promise.all([
-      machineryApi.getAll({ pageSize: 1000 }),
+      fetchAllPages((page) => machineryApi.getAll({ page, pageSize: 1000 })),
       settingsApi.get(),
     ])
-      .then(([machRes, settingsRes]) => {
-        if (machRes.data?.data) {
-          const map = new Map<string, Machinery>();
-          for (const m of machRes.data.data) {
-            map.set(m.id, m);
-          }
-          setMachineryMap(map);
+      .then(([machinery, settingsRes]) => {
+        const map = new Map<string, Machinery>();
+        for (const m of machinery) {
+          map.set(m.id, m);
         }
+        setMachineryMap(map);
         if (settingsRes.data) setCompanySettings(settingsRes.data);
       })
       .catch(() => toast.error("Failed to load data"))
@@ -408,13 +407,10 @@ export function MachineryTimesheetTemplate({ onBack, initialMachineryIds }: Mach
         const m = machineryMap.get(mid);
         if (!m) continue;
 
-        const [tsRes, fuelRes] = await Promise.all([
-          timesheetsApi.getAll({ machineryId: mid, dateFrom, dateTo, pageSize: 50 }),
-          fuelUsageApi.getAll({ machineryId: mid, dateFrom, dateTo, pageSize: 50 }),
+        const [ts, fu] = await Promise.all([
+          fetchAllPages((page) => timesheetsApi.getAll({ machineryId: mid, dateFrom, dateTo, page, pageSize: 100 })),
+          fetchAllPages((page) => fuelUsageApi.getAll({ machineryId: mid, dateFrom, dateTo, page, pageSize: 100 })),
         ]);
-
-        const ts = tsRes.data?.data ?? [];
-        const fu = fuelRes.data?.data ?? [];
 
         results.set(mid, {
           machinery: m,
