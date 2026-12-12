@@ -17,8 +17,8 @@ const header = [
 function escapeCsv(value: unknown): string {
   const raw = String(value ?? "");
   // Excel/LibreOffice treat cells beginning with these characters as formulas.
-  const safe = typeof value === "string" && /^[\\s]*[=+\\-@]/.test(raw) ? "'" + raw : raw;
-  return /[",\\r\\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  const safe = typeof value === "string" && /^[\s]*[=+\-@]/.test(raw) ? "'" + raw : raw;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 function payrollCsvRows(payroll: any): string[] {
@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
         try {
           const json = format === "json";
           if (json) controller.enqueue(encoder.encode('{"success":true,"data":['));
-          else controller.enqueue(encoder.encode(header.map(escapeCsv).join(",") + "\\n"));
+          else controller.enqueue(encoder.encode(header.map(escapeCsv).join(",") + "\n"));
 
           let cursor: { id: string } | undefined;
           let firstJsonRow = true;
@@ -94,7 +94,7 @@ export async function GET(request: NextRequest) {
               }
             } else {
               const lines = batch.flatMap(payrollCsvRows);
-              if (lines.length) controller.enqueue(encoder.encode(lines.join("\\n") + "\\n"));
+              if (lines.length) controller.enqueue(encoder.encode(lines.join("\n") + "\n"));
             }
 
             cursor = { id: batch[batch.length - 1].id };
