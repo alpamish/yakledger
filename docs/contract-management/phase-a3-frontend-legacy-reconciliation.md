@@ -684,3 +684,10 @@ Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER ACCEPTANCE PENDI
 Asset detail now loads all maintenance, asset-log and fuel ISSUE pages. Asset-list PDF exports all filtered asset pages rather than the current table page. Asset-log PDF exports all filtered log pages and computes its summary totals from the same filtered rows. Asset-log asset picker now traverses all asset pages.
 
 Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER PDF/DOWNLOAD VERIFICATION PENDING.** Very large PDF memory/performance remains a capacity concern.
+
+
+## 62. Asset and machinery-supplies picker pagination disposition
+
+Machinery supplies inventory picker, asset-log form vehicle/machinery picker and maintenance form asset picker now traverse all pages at the corresponding API caps. The shared fail-closed pagination helper is used by all three.
+
+Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND UI ACCEPTANCE PENDING.** Machinery-supplies installations and pending settlements remain capped at 500 without pagination metadata and require a separate API-level pagination decision.
