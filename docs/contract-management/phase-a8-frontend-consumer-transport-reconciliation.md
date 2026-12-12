@@ -1408,3 +1408,64 @@ Supplement to §41; exact Git blob SHAs for the operational machinery caller pat
 | `src/app/api/machinery/list/route.ts` | `d96d7693e348bd4a21a89bed22b222586aebf673` |
 
 The service fingerprint was not captured in this pass; the path and exact method mapping were inspected, but do not invent a SHA. These fingerprints remain source snapshots, not test results.
+
+## 44. Project Cost Summary employee scope and salary disclosure reconciliation (2026-12-12)
+
+The ProjectCostReportsTab loads and downloads the same `GET /api/project-cost/summary` endpoint. The route requires `projectCost:view` and visibly builds scopes for expense, fuel transaction, machinery, machinery rate and timesheet records. Those scoped predicates are applied to the corresponding financial queries. The employee salary section is materially different: it calls `db.employee.findMany` for `id`, `fullName`, `salary`, `status` and `hireDate` with no visible employee `buildAccessScope` or `where` predicate. It computes active salary accruals for every returned active employee and includes inactive employees' salary-paid totals derived from scoped expense rows. The response therefore contains salary totals and employee-derived details without an explicit employee row-scope check in this handler.
+
+The tab is displayed by the ReportsPage `canView('projectCost')` UI gate; the PDF button uses `reports:generatePdf`; the data endpoint independently requires `projectCost:view`. Those are distinct checks and neither visible UI condition establishes salary authorization. The route's employee query also does not visibly enforce `employees:salary:view`. Treat this as a P0 authorization/scope blocker pending confirmation of any global company boundary and an explicit approved salary-report policy.
+
+Existing `tests/api/project-cost.test.ts` verifies linked/default machinery tier calculations and report reconciliation. It does not establish employee project scope or salary permission. Add route tests for users with projectCost:view but without employees:salary:view, employee rows outside the caller's project scope, and mixed-scope salary totals/details. If Project Cost is intended to include salary, require an explicit permission and employee scope; otherwise return salary-free aggregates.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/reports/project-cost-reports-tab.tsx` | `6c963de11f54500a2cdba8ad601b442964f76870` |
+| `src/components/reports/reports-page.tsx` | `159e1f47e86c9c2c2e09b73c8e55cec08c8b3946` |
+| `src/app/api/project-cost/summary/route.ts` | `a021a9f596d4016d96f4759b86a71204a74ce20a` |
+| `tests/api/project-cost.test.ts` | `fcb562ab2a705950e10dea82d5cc32c0b423b4d2` |
+
+## 45. Payroll dashboard and export caller reconciliation (2026-12-12)
+
+The dashboard payroll headline is gated in the UI by `employees:payroll:view` and calls `GET /api/payroll/summary`. The route independently requires the same permission and derives employee IDs from `buildAccessScope(user, "employee")` when that scope is nonempty. It aggregates approved/partially-paid payroll liabilities using scalar payroll projections and grouped line sums. Existing `tests/api/payroll-summary.test.ts` covers outstanding liability arithmetic, draft/paid exclusion and denial without payroll-view permission; it does not explicitly exercise cross-project employee scope or a user with a restricted employee scope.
+
+The main PayrollPage requests one page at a time (page sizes 10/25/50/100) through `payrollApi.list` → `GET /api/payroll`; the route caps pageSize at 100 and returns pagination metadata and server-side whole-filtered-set summary aggregates. The export dropdown uses `payrollApi.export` (separate endpoint). `GET /api/payroll/export` applies the same employee scope construction and filter builder, but loads all matching payroll rows and lines in one unpaginated `findMany` for JSON or CSV. The export's all-filtered-set semantics are useful and should be preserved, but large exports are unbounded in memory and response size; define a volume guard, streaming or asynchronous export strategy.
+
+The CSV serializer quotes values containing commas, quotes or newlines but does not neutralize values beginning with spreadsheet formula characters (for example `=`, `+`, `-` or `@`). Employee names and other exported text fields can therefore be interpreted as formulas by spreadsheet software. Existing `tests/api/payroll-export.test.ts` covers filters, format, employee selection and permission; it does not cover formula-injection payloads, large result volumes or restricted employee-scope export. Add formula-prefix tests and a safe CSV-cell policy, plus restricted-scope and large-export acceptance. No tests were executed.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/dashboard/dashboard-page.tsx` | `96afea824d8a3cc1f567941fb583f76844df4bcc` |
+| `src/components/payroll/payroll-page.tsx` | `fee903bdb8aa5028597e6f9ba5f0867c43cb56a0` |
+| `src/services/payroll-api.ts` | `dc513bcc383a0105f9e013aed656ed537a2425c1` |
+| `src/app/api/payroll/summary/route.ts` | `4dfdf4bbe0831cdcfd4138b4f07f2aefc99828c0` |
+| `src/app/api/payroll/route.ts` | `17401a541f12b6e9f6eb2b52930cc12a69e8a131` |
+| `src/app/api/payroll/export/route.ts` | `3f9ca6366cb6a0aedf973613a6205a856553f5fe` |
+| `tests/api/payroll-summary.test.ts` | `32bce804caa996e3378e900cfbc894094e09238a` |
+| `tests/api/payroll-export.test.ts` | `0625399d4d2d93ee06eb4ec5858a12abcefa2975` |
+
+## 46. Asset dashboard, maintenance, asset-log and fuel-stock loader reconciliation (2026-12-12)
+
+The asset dashboard widget issues two independent requests: `assetsApi.getDashboard()` → `GET /api/assets/dashboard`, and `fuelApi.getStock()` → `GET /api/fuel-transactions/stock`. The dashboard route requires `assets:view` and applies asset, maintenance and fuel-transaction scopes to its aggregates. The fuel stock route independently requires `fuelUsage:view`; the widget does not visibly gate the second request separately or catch its rejection. Treat the two permission policies as independent and test the dashboard's partial-failure state rather than assuming assets:view implies fuelUsage:view.
+
+The general fuel-stock route scopes transaction aggregates and the full container list. Its optional `containerId` branch, however, resolves the requested container with `db.asset.findUnique({ where: { id: containerId } })` without a visible asset scope or category restriction, then returns container metadata alongside the scoped transaction-derived balance. A caller who can invoke the fuel-stock endpoint but cannot view that asset may receive its name/location/capacity metadata; the balance is computed only from the caller's scoped transactions. Require the requested container to be an accessible FUEL asset before returning any metadata or balance. Existing `tests/api/fuel.test.ts` covers company/container balance arithmetic and stock rules, but not cross-project container ID substitution.
+
+The maintenance list route requires `assets:view`, applies maintenance scope, caps pageSize at 100 and verifies the selected asset through asset scope on create. The asset-log list route requires `assets:view`, applies asset-log list scope and caps pageSize at 100. The asset-log stats route uses aggregate scope for asset logs, but catches individual query failures and substitutes zero/empty values, which can present an incomplete report as a successful zero-valued report. Its secondary asset-name lookup is by IDs derived from the scoped aggregate; retain the scope provenance and add failure-state tests so partial database failures cannot silently appear as valid totals.
+
+Asset dashboard and asset-log statistics have no matching dedicated API test file in the inspected test tree. Existing fuel tests cover selected stock behavior but not unauthorized container IDs. Acceptance: add asset dashboard permission/scope tests; fuel stock container parent-scope and FUEL-category tests; maintenance/log pagination and cross-parent tests; and asset-log stats fault-injection tests that require explicit partial/error status rather than fabricated zero success.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/assets/asset-dashboard-widgets.tsx` | `e3688fce7440d69e9b329ce07fadef647063c221` |
+| `src/services/asset-api.ts` | `a674a79f80d7388bc141b0593a698487c513a99e` |
+| `src/hooks/use-asset-store.ts` | `9a9d43d7e016cbafe4796b4952b0217b3e5ea913` |
+| `src/app/api/assets/dashboard/route.ts` | `f329d1bc16e504f050ebd2fcf877e2c0c8ae588c` |
+| `src/app/api/fuel-transactions/stock/route.ts` | `7c6075b64dd444877fcb17612fc9a1f71fe9f892` |
+| `src/app/api/maintenance/route.ts` | `d57c038fd90eb084fbc4f1e04d0cc1f78f82f85e` |
+| `src/app/api/asset-logs/route.ts` | `ebb428f18db2648988be23acc67d8a79d036bc0d` |
+| `src/app/api/asset-logs/stats/route.ts` | `c385075a9535efff4de112403eb06825fc6d8ecb` |
+| `tests/api/fuel.test.ts` | `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa` |
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
