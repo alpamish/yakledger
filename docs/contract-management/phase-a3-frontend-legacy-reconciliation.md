@@ -421,3 +421,12 @@ See A8 frontend evidence §45. Source inspection only; no tests were executed. *
 | Asset-log statistics | Preserve aggregate scope and summary measures. | Surface query failures explicitly instead of returning successful zero/empty substitutes; add fault-injection coverage. | Cached summary materialization. | Present database failures as valid zero-valued analytics. | Individual aggregate queries catch errors and substitute zero/empty results. P1 reliability. |
 
 See A8 frontend evidence §46. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 33. Fuel report export completeness and payroll Blob lifecycle overlay (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Fuel purchase/issue/usage exports | Preserve date filters, scoped report rows and existing PDF/XLSX formats. | Fetch every filtered page or use an export endpoint; assert exported count equals filtered server total. | Async export for very large histories. | Treat pageSize=100000 as overriding the API's 100-row cap. | FuelReportsTab requests 100000 once for both Excel and PDF; fuel transaction and usage routes cap at 100. P1 completeness blocker. |
+| Payroll CSV direct download | Preserve CSV content and filename behavior. | Manage object URL lifetime and verify browser download completion. | Shared download helper. | Assume immediate URL revocation after anchor click is byte-safe. | PayrollExportDropdown revokes the URL immediately; browser completion unverified. |
+
+See A8 frontend evidence §47. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
