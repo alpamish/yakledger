@@ -98,6 +98,27 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
       await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: { in: permissions.map((p) => p.id) } } });
     }
   });
+  it("does not transfer from an employee outside the actor scope", async () => {
+    const names = ["cashAdvance:create", "wallets:manage"];
+    const permissions = await db.permission.findMany({ where: { name: { in: names } } });
+    expect(permissions).toHaveLength(2);
+    for (const permission of permissions) {
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: "u_user_api", permissionId: permission.id } },
+        create: { userId: "u_user_api", permissionId: permission.id, granted: true },
+        update: { granted: true },
+      });
+    }
+    try {
+      const res = await POST(buildRequest("/api/employee-wallet/transfer-to-wallet", {
+        token: tokens.userToken, method: "POST",
+        body: { employeeId: tokens.employee.id, walletId, amount: 1 },
+      }));
+      expect(res.status).toBe(404);
+    } finally {
+      await db.userPermission.deleteMany({ where: { userId: "u_user_api", permissionId: { in: permissions.map((p) => p.id) } } });
+    }
+  });
   it("rejects transfer when employee has insufficient balance", async () => {
     const res = await POST(
       buildRequest("/api/employee-wallet/transfer-to-wallet", {
