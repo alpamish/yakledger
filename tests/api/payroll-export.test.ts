@@ -164,6 +164,18 @@ describe("GET /api/payroll/export", () => {
     expect(text).toContain("Test Employee");
   });
 
+  it("neutralizes formula-leading employee text in CSV exports", async () => {
+    const original = await db.employee.findUniqueOrThrow({ where: { id: tokens.employee.id }, select: { fullName: true } });
+    try {
+      await db.employee.update({ where: { id: tokens.employee.id }, data: { fullName: "=HYPERLINK(\"https://example.invalid\")" } });
+      const res = await GET(buildRequest("/api/payroll/export", { token: tokens.adminToken }));
+      expect(res.status).toBe(200);
+      const csv = await res.text();
+      expect(csv).toContain("'=HYPERLINK(");
+    } finally {
+      await db.employee.update({ where: { id: tokens.employee.id }, data: { fullName: original.fullName } });
+    }
+  });
   it("denies a user without payroll view permission", async () => {
     const res = await GET(
       buildRequest("/api/payroll/export?format=json", { token: tokens.userToken })
