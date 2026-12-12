@@ -455,3 +455,11 @@ See A8 frontend evidence §49. Source inspection only; no tests were executed. *
 | Contractor advances/claims/payments profile tabs | Preserve separate permissions and contractor parent scope for each list. | Traverse pages or explicitly label the UI as a first-page/recent subset and link to full history; test >100 records and foreign contractor IDs. | Dedicated full-history exports. | Treat pageSize=100 response as complete lifetime history. | Each tab requests only pageSize=100 once; APIs paginate up to 200 and return page metadata; no page traversal in loaders. P1 completeness. |
 
 See A8 frontend evidence §50. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 37. Asset usage-log PDF population consistency (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Asset usage-log PDF | Preserve scoped log details, filters and statistics. | Define current-page versus full-filtered export; align detail-row population and summary population or label them separately. Load all filtered pages for a full report. | Dedicated export endpoint and larger asset-picker search if needed. | Present 10 current-page rows as a complete history while displaying whole-year/all-time stats as if populations match. | Store defaults to 10; PDF receives current page and independently fetched broader stats. Asset picker fetches only first 100. P1 completeness. |
+
+See A8 frontend evidence §51. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
