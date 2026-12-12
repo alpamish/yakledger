@@ -1656,3 +1656,66 @@ Source fingerprints:
 | `src/services/api.ts` | `40448bc3c5750a870e1bc0a53bba7f7553eafce5` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 55. Nested machinery template, maintenance picker and payroll dialog consumer continuation (2026-12-12)
+
+This pass extends the caller graph below the previously mapped page and service boundaries. It is source inspection only; the route/test evidence below was inspected, not executed.
+
+### Machinery timesheet template and operational tabs
+
+| Caller | Data path and observed behavior | Reconciliation |
+|---|---|---|
+| `MachineryPage` → `MachineryTimesheetTemplate` | Loads `machineryApi.getAll({ pageSize: 1000 })` plus settings. For each selected machine it calls `timesheetsApi.getAll({ machineryId, dateFrom, dateTo, pageSize: 50 })` and `fuelUsageApi.getAll({ machineryId, dateFrom, dateTo, pageSize: 50 })`. It consumes only `data.data` and computes daily rows, fuel rows and total hours from those arrays. | Both source list routes cap pageSize at 100 and return pagination metadata. The template does not follow `totalPages`; any machine with more than 50 matching timesheets or fuel-usage rows has an incomplete printable monthly template. The machinery picker itself is capped at 1,000 by the caller and is not paged. P1 completeness gate for monthly template output. |
+| `TimesheetsTab` | Calls `timesheetsApi.getAll` with machine ID, current page and a fixed page size; renders total and current-page hours and exposes page navigation. | Correctly page-oriented for the visible table; do not confuse this with the separate template's first-page-only export behavior. |
+| `DowntimeTab` | Calls `machineryOpsApi.listDowntime(machineId, { pageSize: "100" })` once and stores only returned rows. | Route accepts page/pageSize and caps pageSize at 200. The component has no page state or next-page loop, so histories above 100 rows are not fully visible. This is a bounded UI-history limitation, not evidence of a route authorization bypass. |
+| `MachinerySummary` | Contractor and fuel summaries send page/pageSize=10, consume total/totalPages and expose pagination; overall summary uses a separate aggregate endpoint. | Pagination is present in the two list summaries. Preserve the separate aggregate contract and test its scope independently. |
+| `AssignmentsTab` | Loads all assignments for the scoped machine, obtains contractor options from `contractorsApi.getList()`, then loads active contracts for the selected contractor. | The parent machine is checked by the assignment route. The contract/contractor IDs still require same-company and parent relationship tests; the UI selection is not authorization. |
+
+### Payroll nested dialog and row-detail graph
+
+| Caller | Child request(s) | Route/permission and test reconciliation |
+|---|---|---|
+| `PayrollAdjustmentDialog` | `employeesApi.list()`, then `payrollApi.createAdjustment()`. | Employee picker calls `GET /api/employees/list` without `lite`, status or pagination. The route requires employees:view or content:employees and returns the full employee list; salary fields are separately sanitized by employees:salary:view. The route has no visible employee project/record scope. This caller therefore inherits the employee-picker scope and permission-composition blocker already recorded in the employee directory review. |
+| `PayrollGenerateDialog` | `walletApi.list()`; for a single selected employee, `payrollApi.periodExpenses(employeeId, periodStart, periodEnd)`; then `payrollApi.generate()`. | Wallet listing is a separate permission dependency. Period-expenses requires payroll:view but the route passes the supplied employee ID to the HR service without a visible employee-scope lookup. Keep the existing P0 scope finding; do not infer employee authorization from the parent payroll page. |
+| `PayrollAllocationDialog` | `payrollApi.getAllocations(payrollId)` and `setAllocations(payrollId, payload)`. | Uses `GET/POST /api/payroll/:id/allocations` with payroll:view/manage. Route delegates by payroll ID without visible employee scope or project membership validation. Existing allocation tests cover normalization and financial guards, not foreign-payroll/project adversarial cases. |
+| `PayrollActions` | Uses payroll approve/revert/pay/delete and wallet listing; mounts the allocation dialog. | Preserve approval/payment separation and wallet permission checks. Every ID-based action needs the payroll-to-employee scope and actor checks recorded in the payroll lifecycle review. |
+| `PayrollRowDetails` → `LazyPayments` | Lazily calls `payrollApi.payments(payrollId)` when a row is expanded. | `GET /api/payroll/:id/payments` requires payroll:view but queries payment rows by payrollId before a scoped payroll lookup. Existing payment tests cover payment behavior and permission, but the nested detail path needs foreign-payroll scope coverage. |
+
+### Asset and maintenance form child loaders
+
+- `AssetForm` loads `employeesApi.list()` and `walletApi.list()` for assignment/payment controls and uploads a document through `assetsApi.uploadDocument(file)`. The upload is a separate request before the asset form save; the upload route accepts no asset ID, requires `assets:create`, and returns a stored path for later attachment. On the edit form this means an assets:edit-only user cannot complete the upload action, and abandoning the form can leave an unattached file. The server must bind attachment upload to an authorized parent/action and clean up abandoned uploads; the client MIME/size check is not a security control.
+- `MaintenanceForm` loads assets once with `assetsApi.getAll({ pageSize: 100 })`; the asset list route caps pageSize at 100. The form does not page the selector, so assets beyond the first 100 are not selectable through this dialog. The maintenance create route does resolve the chosen asset through the caller's asset scope; preserve that server-side parent check.
+
+### Existing tests inspected; not executed
+
+- `tests/api/machinery-ops.test.ts` covers selected assignment, daily-log and downtime API behavior; `tests/api/machinery-work-hours-summary.test.ts` covers work-hours summary behavior. Neither is a component/browser test for the monthly template's 50-row truncation.
+- `tests/api/payroll-adjustments.test.ts`, `tests/api/payroll-allocations.test.ts` and `tests/api/payroll-payment.test.ts` cover selected route/business behavior. They do not establish that nested dialogs load the intended scoped data or that a row expansion cannot request a foreign payroll ID.
+- No component-level or browser acceptance test was identified in this pass for the maintenance asset picker, asset edit-upload permission composition, payroll dialog loaders or machinery monthly template completeness.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/machinery/machinery-timesheet-template.tsx` | `a81661b77364261a9bb227170d3d1240d2e0e67f` |
+| `src/components/machinery/downtime-tab.tsx` | `6f70dd7c0394340523eccafd95cc9a3b73754a2a` |
+| `src/app/api/timesheets/route.ts` | `74aa16ad34ad2896ef292e2ed0c3718bc110f85c` |
+| `src/app/api/fuel-usage/route.ts` | `395de3a3b1b39f5953393d6ba02dc7060ad135d9` |
+| `src/components/payroll/payroll-adjustment-dialog.tsx` | `be4856250e90680503d7f361514f81549eef5699` |
+| `src/components/payroll/payroll-allocation-dialog.tsx` | `70a4567f38a6980956be2ee4cc3649b39682a37f` |
+| `src/components/payroll/payroll-generate-dialog.tsx` | `c74207d2552aae00c7911ada4a5e745e17b86af5` |
+| `src/components/payroll/payroll-actions.tsx` | `7c87fc8e8aad9bcfcc5051e7457add8bdcd83e3b` |
+| `src/components/payroll/payroll-row-details.tsx` | `177d3605a220752e5ff11b5463beda12b3a08078` |
+| `src/components/maintenance/maintenance-form.tsx` | `48f4fb2a326b824f1cc2d2feb300bf1beb50ff29` |
+| `src/app/api/maintenance/route.ts` | `d57c038fd90eb084fbc4f1e04d0cc1f78f82f85e` |
+| `src/app/api/employees/list/route.ts` | `d471bed94468e0bd66ab6316a3167e3101e48373` |
+| `src/app/api/payroll/period-expenses/route.ts` | `563b517a6c68ba335a2e226942403b749029f29f` |
+| `src/app/api/payroll/[id]/allocations/route.ts` | `cfebb1ea656792194a8813bf2ea1d50745d3b53a` |
+| `src/app/api/payroll/[id]/payments/route.ts` | `a93cec43378f7726fe4ce87edf640d670ba4f003` |
+| `tests/api/machinery-ops.test.ts` | `68fafd0aa7b9dc695e9328275b65e6224f951874` |
+| `tests/api/machinery-work-hours-summary.test.ts` | `550d2a53af96d006a21e5afb8bd288e577fea6d4` |
+| `tests/api/payroll-adjustments.test.ts` | `550e25379e864f7611fece53ae4adcbd4f9d8a38` |
+| `tests/api/payroll-allocations.test.ts` | `ecc3df2d139796c15435d1f04b771d5c4ef8318f` |
+| `tests/api/payroll-payment.test.ts` | `49da08c187b36b97e0c6bc46c857099f5cb90bcb` |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
