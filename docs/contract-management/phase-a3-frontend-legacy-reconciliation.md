@@ -522,3 +522,14 @@ See A8 frontend evidence §56. Source inspection only; no tests were executed. *
 | Asset and maintenance routes | Preserve scoped parent asset references and maintenance history. | Add focused route tests for CRUD, asset-log parent scope, maintenance, file parent binding and picker completeness. | UI picker virtualization. | Treat upload-only tests as full asset/maintenance security coverage. | Current test tree has upload tests but no dedicated asset/asset-log/maintenance route test files. |
 
 See A8 frontend evidence §57. Source/test-tree inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 44. Asset detail child history and machinery driver-ID upload disposition (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Asset detail child histories | Preserve maintenance, usage-log and fuel-issue history with server scope. | Add page navigation or an explicit recent-history label; compare child counts to API totals. | Virtualized histories for high-volume assets. | Treat pageSize=20/50 as full asset history. | Asset detail loads first 20 logs, first 20 fuel issues and first 50 maintenance rows without paging. P2 completeness. |
+| Asset-log employee/asset picker | Preserve asset/operator relationship validation at the API. | Use a scoped searchable/paginated picker and verify employee/asset references server-side. | Picker virtualization. | Assume first 100 assets or unpaginated employee list is an authorized complete set. | Form uses one 100-row asset page and the legacy employee list; scope remains a server-side gate. |
+| Machinery driver-ID upload | Preserve private, auditable driver identity evidence and correct image orientation/format. | Resolve the target machine under company/project scope; distinguish create from edit permission; generate opaque storage keys; prove path containment; coordinate file/DB lifecycle. | Orphan-file cleanup worker after secure storage exists. | Trust multipart machineryId for a public filesystem path or use machinery:create as edit authorization. | Upload route requires machinery:create for all targets, does not visibly scope the parent and embeds the supplied ID in a public storage path. P0/P1 security gate pending adversarial verification. |
+
+See A8 frontend evidence §58 and the upload/nested-resource security review. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
