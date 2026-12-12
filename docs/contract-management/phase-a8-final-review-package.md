@@ -1864,3 +1864,12 @@ Payroll line PATCH now binds lineId to the route payroll ID and checks the paren
 Reconciliation now validates explicit payroll IDs against employee scope and constrains the omitted-ID path to payrolls of accessible employees. An explicitly empty ID list means no candidates in the service. Regression coverage asserts foreign payrolls remain unchanged. Service commit `05eb9d4`, route commit `c790399`, test commit `c4cec7e`. Test execution pending.
 
 All five new route/service fixes and the first two payroll fixes are source changes with tests added, not verified passes. Run the isolated payroll API suites and build/CI before closing any finding. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 173. P1 fuel-report export pagination remediation
+
+All six FuelReportsTab exports (purchase, issue and usage in Excel/PDF) now fetch every page using a shared fail-closed pagination helper instead of requesting 100,000 rows from APIs capped at 100. The helper rejects missing pagination metadata or a page-count change during traversal. Unit tests cover page ordering, missing metadata, page-count changes and empty results.
+
+Caller commit `49ce4d0`; refactor commit `73b4858`; helper commit `d4eb661`; test commit `6460bc6`. A8 evidence commit `8bc6d07c7ccde507854c5f1572725f0892b1860d`; A3 disposition commit `63656d2afcf6c84076fe749a37ed998df9035c0e`.
+
+Status: source remediation and unit tests committed; execution and browser export verification pending. Contractor selected-report and machinery grouped-summary pagination remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
