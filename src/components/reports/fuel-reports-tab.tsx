@@ -5,6 +5,7 @@ import { pdf } from '@react-pdf/renderer';
 import { fuelApi } from '@/services/asset-api';
 import { fuelUsageApi } from '@/services/contractor-api';
 import { downloadPdfBlob } from '@/lib/pdf-utils';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
@@ -19,25 +20,6 @@ interface FuelReportsTabProps {
   hasPermission: (action: string) => boolean;
 }
 
-async function fetchAllPages<T>(
-  loadPage: (page: number) => Promise<{ data?: { data?: T[]; totalPages?: number } }>
-): Promise<T[]> {
-  const first = await loadPage(1);
-  const totalPages = first.data?.totalPages;
-  if (typeof totalPages !== "number") {
-    throw new Error("Pagination metadata is missing; refusing to export an incomplete report");
-  }
-
-  const items = [...(first.data?.data ?? [])];
-  for (let page = 2; page <= totalPages; page++) {
-    const result = await loadPage(page);
-    if (result.data?.totalPages !== totalPages) {
-      throw new Error("The report changed while it was being exported; please retry");
-    }
-    items.push(...(result.data?.data ?? []));
-  }
-  return items;
-}
 
 export default function FuelReportsTab({ companyName, hasPermission }: FuelReportsTabProps) {
   const [fuelDateFrom, setFuelDateFrom] = useState('');
