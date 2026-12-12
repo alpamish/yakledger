@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { writeFile, mkdir } from "fs/promises";
 import path from "path";
 import sharp from "sharp";
@@ -15,6 +17,16 @@ export async function POST(request: NextRequest) {
     const frontFile = formData.get("front") as File | null;
     const backFile = formData.get("back") as File | null;
     const machineryId = formData.get("machineryId") as string | null;
+    if (machineryId) {
+      const scope = await buildAccessScope(permResult.user, "machinery");
+      const machinery = await db.machinery.findFirst({
+        where: withScope({ id: machineryId }, scope),
+        select: { id: true },
+      });
+      if (!machinery) {
+        return NextResponse.json({ success: false, error: "Machinery not found" }, { status: 404 });
+      }
+    }
 
     if (!frontFile && !backFile) {
       return NextResponse.json(
