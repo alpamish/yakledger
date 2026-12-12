@@ -884,3 +884,11 @@ Evidence: A8 frontend consumer/transport reconciliation §49. No tests executed.
 | P1 | Advances/claims/payments profile tabs | Each selected-contractor tab requests pageSize=100 once; APIs return paginated results and can accept up to 200, but caller does not traverse pages. | Implement page traversal or label first-page/recent subset; test 101+ rows and cross-contractor ID scope. |
 
 Evidence: A8 frontend consumer/transport reconciliation §50. API routes retain distinct view permissions and contractor-derived scope. No tests executed.
+
+## 68. Asset usage-log PDF population mismatch
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Asset-log PDF completeness/reconciliation | PDF receives current assetLogs page (default 10; API max 100) and separate broader stats; no all-page retrieval. Asset filter selector also fetches only first 100 assets. | Define export population, fetch all pages for full reports, align stats to filtered rows or label separately; test 101+ logs and >100 assets. |
+
+Evidence: A8 frontend consumer/transport reconciliation §51. Blob URL completion remains unverified. No tests executed.
