@@ -1641,3 +1641,18 @@ Source fingerprints:
 | `src/components/reports/contractor-reports-tab.tsx` | `f0cb9fc52ff4edce596e02b9370b372939c6df5c` |
 
 Static source/test-file inspection only. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 54. Employee report PDF wallet permission composition (2026-12-12)
+
+The selected-employee PDF handler in EmployeeReportsTab is exposed when the tab's PDF controls pass `reports:generatePdf`. Before rendering the PDF it always calls `cashAdvanceApi.getEmployeeWallet(selectedEmployee.id)` to obtain the wallet ledger and balance, regardless of whether the user has enabled the PDF's ledger section. The wallet endpoint independently requires `cashAdvance:view`. The component does not receive/check that permission before showing the PDF action or before making the wallet request. A user with employees:view + reports:generatePdf but without cashAdvance:view can therefore see the action but have PDF generation fail at the wallet request. This is a UI/API permission-composition defect, not a reason to weaken the wallet route.
+
+Acceptance: either gate the wallet-dependent PDF sections and wallet fetch on cashAdvance:view (and render a clear omitted-section state), or require the combined permission before enabling this PDF action. Add tests for reports:generatePdf with and without cashAdvance:view and verify no wallet data is fetched for a user lacking the permission. Preserve the separate employee salary permission checks and employee detail scope.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/reports/employee-reports-tab.tsx` | `44b25b3795709eae15f6fd45d7847b6750e380fa` |
+| `src/app/api/employee-wallet/route.ts` | `d91ddcc9981c1048c9d3a3d743b98cbb1fc99dff` |
+| `src/services/api.ts` | `40448bc3c5750a870e1bc0a53bba7f7553eafce5` |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
