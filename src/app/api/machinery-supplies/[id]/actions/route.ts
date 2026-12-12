@@ -54,7 +54,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     if ("status" in result) return result;
     const record = await recordInstallation(
       installationSchema.parse({ machinerySupplyId: id, ...parsed.data }),
-      result.user.id
+      result.user
     );
     return NextResponse.json({ success: true, data: record }, { status: 201 });
   } catch (error) {
