@@ -2392,3 +2392,17 @@ Commits:
 - Asset-log PDF and selector: `ad4411157867e8e09bdfb4de4860ccabde31390d`.
 
 Status: **source remediation committed; helper test execution and browser PDF row-count/download verification pending**. Large all-record PDFs remain a browser memory/performance concern; an asynchronous server-side export may be required at scale. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 76. Additional asset and machinery-supplies picker pagination remediation (2026-12-12)
+
+Two more first-page-only pickers now traverse their complete scoped datasets:
+- Machinery supplies inventory-item picker uses `fetchAllPages` at pageSize 100, matching the inventory route cap.
+- Asset-log form vehicle/machinery picker and maintenance form asset picker use `fetchAllPages` at pageSize 100, matching the asset list route cap.
+
+Commits:
+- Machinery supplies picker: `f9e24d042e8cf7533325be82e9c556795c8897eb`.
+- Asset-log form picker: `5c4fd53cbc773318f8109735d4b9ce83ac2422c1`.
+- Maintenance form picker: `c732901b78bca87865ccbc74ec2ccdb6f0dce242`.
+
+The shared helper's pagination metadata and changing-page-count checks apply to these loaders. Status: **source remediation committed; test execution and UI acceptance pending**. Machinery-supplies installation and pending-settlement services still expose capped 500-row unpaginated lists and remain a separate API pagination concern. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
