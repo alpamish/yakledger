@@ -430,3 +430,12 @@ See A8 frontend evidence §46. Source inspection only; no tests were executed. *
 | Payroll CSV direct download | Preserve CSV content and filename behavior. | Manage object URL lifetime and verify browser download completion. | Shared download helper. | Assume immediate URL revocation after anchor click is byte-safe. | PayrollExportDropdown revokes the URL immediately; browser completion unverified. |
 
 See A8 frontend evidence §47. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 34. Contractor finance and operations report service disposition (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Contractor finance reports | Preserve full-history statement, portfolio reports, AFN 1,000 adjustment and report-to-ledger reconciliation; retain reports:view plus contractor scope. | Add high-volume capacity strategy without truncating totals/statement lines; test large histories and bounded execution. | Streaming/background report generation if required by measured volume. | Assume full unbounded findMany aggregation is capacity-safe; weaken contractor parent scope. | Services aggregate scoped child rows in memory; tests cover reconciliation and restricted-Watcher scope, not scale. P1 capacity risk. |
+| Contractor operations reports | Preserve machinery/contractor parent scope, date-window semantics, utilization/downtime/fuel variance and finance reconciliation. | Add large-history capacity strategy and performance/volume acceptance. | Precomputed summaries if needed. | Treat reports:view as replacing machinery:view for fuel variance; current UI requires both reports:view and machinery:view, aligned with API. | UI permission composition verified against usePermissions; service uses scoped machinery-derived IDs. P1 capacity risk only. |
+
+See A8 frontend evidence §48. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
