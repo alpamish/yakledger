@@ -2041,3 +2041,66 @@ Disposition: P0/P1 nested-reference binding gate pending adversarial tests. Reso
 | `tests/api/machinery-ops.test.ts` | `68fafd0aa7b9dc695e9328275b65e6224f951874` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 63. Asset assignment, asset-log operator, maintenance and document-upload caller reconciliation (2026-12-12)
+
+This pass traces the remaining asset forms and maintenance callers to their route-level scope behavior. It distinguishes correctly scoped maintenance parent validation from unvalidated nested references in asset and asset-log writes.
+
+### Asset create/edit assigned employee reference
+
+- AssetForm loads the employee picker through employeesApi.list() and submits assignedToId to POST /api/assets and PUT /api/assets/:id.
+- Asset create requires assets:create and creates the asset, but persists assignedToId directly. No employee lookup under actor employee scope is visible before create.
+- Asset edit first resolves the existing asset under asset access scope, but then copies the submitted assignedToId into the update without resolving the target employee under employee access scope.
+- The picker does not provide authorization. A crafted request can name an employee outside the actor's employee record access. No dedicated assets route test file was found; the only matching API test file is the upload test.
+- Disposition: P1 nested-reference gate. Resolve the employee under the actor's applicable employee access policy before asset create/edit; add cross-scope assignedToId tests and verify null/unassign behavior.
+
+### Asset-log operator reference
+
+- AssetLogForm loads assets with pageSize=100 and employees through employeesApi.list(); it submits assetId/operatorId for create and operatorId for edit.
+- POST /api/asset-logs still has the unscoped asset/operator parent-binding issue recorded in §61.
+- PUT /api/asset-logs/:id correctly resolves the existing log under assetLog edit scope, but copies a supplied operatorId directly into the update. No employee scope check is visible. This is a distinct mutation path from create and needs a foreign-operator test.
+- The route's PATCH approval/status action does not accept operatorId; it is not part of this nested-reference finding.
+
+### Maintenance positive-control and pagination findings
+
+- MaintenanceForm loads assets with pageSize=100. POST /api/maintenance checks the submitted asset using buildAccessScope(user, "asset") before creating the maintenance record; this is a positive parent-binding control.
+- GET /api/maintenance requires assets:view, scopes records using maintenance access, and returns page/totalPages with a hard pageSize cap of 100. Maintenance page consumes the pagination metadata for the main list; the asset detail page requests only pageSize=50 for its embedded maintenance history.
+- GET/PUT/DELETE /api/maintenance/:id resolve the maintenance record under maintenance scope. PUT does not change assetId, so no replacement asset reference is accepted by that route.
+- However, the maintenance POST writes the maintenance record, asset status change and audit log as separate operations rather than one transaction. A later status/audit failure can leave a partially completed create. This is a transactional integrity concern, not a parent authorization bypass.
+- Existing test inventory contained no tests/api/maintenance*.test.ts; no dedicated maintenance route lifecycle or pagination tests were found.
+
+### Asset purchase, employee and wallet nested references
+
+- Asset create optionally creates a purchase expense in the same Prisma transaction when createExpense=true; it checks expenses:create and requires purchase price/payment method.
+- The submitted walletId is passed to createPurchaseExpense, which creates the expense and invokes companyWalletService.deductForExpense when payNow=true. That service checks wallet existence, active state and balance, but the inspected path does not call the wallet user-access check before deduction.
+- This means the UI wallet picker and general expenses:create permission are not sufficient proof that the caller may spend from the submitted wallet. Treat wallet ownership/access binding as a P0/P1 financial authorization gate; add unauthorized-wallet tests with zero wallet/expense/ledger side effects.
+- Asset assignedToId is independently unvalidated as described above. paidBy and paidTo are free-text values, not identity foreign keys.
+
+### Asset document upload
+
+- Asset form uploads a file before saving the asset metadata, then stores the returned public path in the asset images field.
+- POST /api/assets/upload requires assets:create, accepts a file and writes it under public/uploads/assets; it has no assetId/record parent binding. The upload helper enforces 10 MB and MIME allowlist and resizes supported images, but PDF/GIF bytes are not signature-verified in the inspected helper.
+- Files are publicly served by their /uploads/assets/... path; no authenticated retrieval route or per-asset authorization is involved. Confirm that asset attachments are intended to be public. If any asset documents may contain private identity, title, invoice or contract information, they must not be stored in this public directory.
+- The asset form uploads before metadata create/update; if the subsequent asset write fails, the file can remain orphaned. The existing upload test covers generic upload permission/type/size/path behavior, not parent binding, file-signature validation, authenticated retrieval, public-cache policy or orphan compensation.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| src/components/assets/asset-form.tsx | 1d7707663a937834d6759b2d44784d675056d35f |
+| src/components/asset-logs/asset-log-form.tsx | 77af9a2b24c8cec87fbb791d4e52b4fc845d5223 |
+| src/components/maintenance/maintenance-form.tsx | 48f4fb2a326b824f1cc2d2feb300bf1beb50ff29 |
+| src/components/maintenance/maintenance-page.tsx | 523ae071e3d945bea190a4d00efa3e5461dfc9bb |
+| src/app/api/assets/route.ts | 01d738bb21b1e23b936ed29f3b9aff5911bd6acb |
+| src/app/api/assets/[id]/route.ts | b60fe560223dcccfc216e822e3602989ce0ae9d1 |
+| src/app/api/assets/upload/route.ts | 50d2ddccbd56d3479df21fb3ca654e0ffd6b3841 |
+| src/app/api/asset-logs/route.ts | ebb428f18db2648988be23acc67d8a79d036bc0d |
+| src/app/api/asset-logs/[id]/route.ts | 31e301eae5b9ac2c818b7f40e30941f6ddc609ef |
+| src/app/api/maintenance/route.ts | d57c038fd90eb084fbc4f1e04d0cc1f78f82f85e |
+| src/app/api/maintenance/[id]/route.ts | 4bd4a6b8449e8490297f9912acb355e03a4c9a3c |
+| src/lib/uploads.ts | 4dc6e9bb53887f54bfe47e2f021504672e8ad5cd |
+| src/services/purchase-expense.service.ts | 6e90a6895967380d84593cf713b73490d148a56a |
+| src/services/company-wallet.service.ts | 01418a45a04c20ba1286928355abbb3b89772e71 |
+| tests/api/assets-upload.test.ts | 3676196f9766e5a0601c99ae6431870353c5d7d1 |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.
