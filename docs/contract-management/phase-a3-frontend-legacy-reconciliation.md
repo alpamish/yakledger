@@ -439,3 +439,11 @@ See A8 frontend evidence §47. Source inspection only; no tests were executed. *
 | Contractor operations reports | Preserve machinery/contractor parent scope, date-window semantics, utilization/downtime/fuel variance and finance reconciliation. | Add large-history capacity strategy and performance/volume acceptance. | Precomputed summaries if needed. | Treat reports:view as replacing machinery:view for fuel variance; current UI requires both reports:view and machinery:view, aligned with API. | UI permission composition verified against usePermissions; service uses scoped machinery-derived IDs. P1 capacity risk only. |
 
 See A8 frontend evidence §48. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 35. Asset register PDF completeness and read-only export visibility (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Asset register PDF | Preserve scoped asset fields and PDF layout. | Export all filtered pages or use a dedicated export endpoint; expose export to assets:view + reports:generatePdf users without requiring assets:create. Label current-page export if intentionally retained. | Async export for very large asset registers. | Treat the currently loaded page as the full register or make asset creation permission a prerequisite for read-only export. | Store defaults to 10 rows, route caps at 100, PDF uses current store array; button is nested under canCreate('assets'). P1 completeness and UX authorization blocker. |
+
+See A8 frontend evidence §49. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
