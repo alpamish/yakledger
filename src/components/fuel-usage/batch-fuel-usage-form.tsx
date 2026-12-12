@@ -57,6 +57,7 @@ import {
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { fuelUsageApi, machineryApi } from '@/services/contractor-api';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { fuelApi } from '@/services/asset-api';
 import type {
   FuelType,
@@ -216,13 +217,11 @@ export function BatchFuelUsageForm({ open, onOpenChange, onSuccess }: BatchFuelU
       setIsLoadingData(true);
 
       Promise.all([
-        machineryApi.getAll({ pageSize: 1000, statuses: ['OPERATIONAL', 'UNDER_MAINTENANCE'] }),
+        fetchAllPages((page) => machineryApi.getAll({ page, pageSize: 1000, statuses: ['OPERATIONAL', 'UNDER_MAINTENANCE'] })),
         fuelApi.getContainers(),
       ])
-        .then(([machRes, contRes]) => {
-          if (machRes.data?.data) {
-            setMachineryList(machRes.data.data as unknown as MachineryOption[]);
-          }
+        .then(([machinery, contRes]) => {
+          setMachineryList(machinery as unknown as MachineryOption[]);
           if (contRes.data) {
             setContainers(
               (contRes.data as unknown as Array<{ id: string; name: string; isMainContainer: boolean; fuelType?: string }>)
