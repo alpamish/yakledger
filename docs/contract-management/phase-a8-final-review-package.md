@@ -2,7 +2,7 @@
 
 **Repository:** `alpamish/yakledger`  
 **Branch:** `phase2a/contractor-contract-management`  
-**Latest documentation evidence head before this continuation:** `a5b566fc347fdc6c359f2761cd63cd6bc1d68ff4`  
+**Latest documentation evidence head before this continuation:** `07d92a756f4257eedbae7779cd13a2cf3737ec08`  
 **Code baseline used for source audits:** `96bc06b107fb18921c5fef343bb13167606d8e8c`  
 **Consolidated blocker matrix commit:** `37610bcda36db44ed43efda152e8e26eb55d6c8a`  
 **Package status:** **PREPARED — NOT APPROVED**  
@@ -1676,9 +1676,26 @@ A8 frontend evidence §57 now maps the newly traced machinery, payroll, asset, m
 - missing adversarial parent-binding and employee/project-scope cases for nested payroll routes.
 
 The latest evidence commits are:
-- A8 transport/test crosswalk: `697ba8d682ab1f6794dbc374aaf240c1670fd31e`
-- A3 disposition/test crosswalk: `a5b566fc347fdc6c359f2761cd63cd6bc1d68ff4`
+- A8 transport/test crosswalk: `06b782bfdea255a33ced93ebd4883181b2055abb`
+- A3 disposition/test crosswalk: `07d92a756f4257eedbae7779cd13a2cf3737ec08`
 
-The audit branch HEAD at the time of this update is `a5b566fc347fdc6c359f2761cd63cd6bc1d68ff4`. These are documentation commits only. No tests, CI, builds, browser workflows or runtime checks were run. The nested graph is extended but still not certified exhaustive; method-level DTO/authorization parity and the complete endpoint-to-test matrix remain open.
+The audit branch HEAD at the time of this update is `07d92a756f4257eedbae7779cd13a2cf3737ec08`. These are documentation commits only. No tests, CI, builds, browser workflows or runtime checks were run. The nested graph is extended but still not certified exhaustive; method-level DTO/authorization parity and the complete endpoint-to-test matrix remain open.
+
+**A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 160. Asset detail and machinery upload security caller evidence (2026-12-12)
+
+A8 frontend evidence §58 and A3 disposition §44 add the following current-source findings:
+
+- Asset detail loads only the first 50 maintenance, 20 asset-log and 20 fuel-issue rows for an asset; the corresponding APIs are paginated, but the detail component does not traverse pages.
+- Asset-log form loads one page of 100 vehicle/machinery options and an unpaginated employee list.
+- Machinery driver-ID upload is called from the edit-capable MachineryForm using multipart `machineryId`, but the upload route always requires `machinery:create`, does not visibly resolve the machine under caller scope, and incorporates the supplied ID into a public upload path. Parent binding, path containment, create/edit permission parity and file/DB lifecycle require adversarial verification.
+
+Latest documentation commits:
+- A8 transport §58: `06b782bfdea255a33ced93ebd4883181b2055abb`
+- A3 disposition §44: `07d92a756f4257eedbae7779cd13a2cf3737ec08`
+
+No runtime/test code or database was changed; no tests, builds, browser workflows or CI were executed. This evidence adds to the blockers; it does not close the nested import-use graph or authorize remediation/cutover.
 
 **A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
