@@ -480,3 +480,11 @@ See A8 frontend evidence §52. Static source inspection only; no tests/builds/br
 | Contractor machinery PDF | Preserve machinery/contractor report content and date filters. | Fetch all pages or explicitly label first 100 rows; compare output to filtered totals. | Dedicated export endpoint. | Treat pageSize=500 as overriding API cap 100. | Dynamic machinery PDF import consumes caller arrays sourced from timesheet/fuel routes capped at 100. P1 completeness. |
 
 See A8 frontend evidence §53. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 40. Employee PDF wallet permission composition disposition (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Selected employee report PDF wallet section | Preserve cashAdvance:view at the wallet API and the existing employee row scope. | Gate wallet-dependent section/fetch on cashAdvance:view or require the combined permission before showing the PDF action; test allowed/denied behavior. | Omit wallet section for users without wallet permission. | Treat reports:generatePdf as implicit cashAdvance:view or weaken wallet API authorization. | PDF action is gated only by reports:generatePdf but always calls employee wallet route requiring cashAdvance:view. P1 functional permission mismatch. |
+
+See A8 frontend evidence §54. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
