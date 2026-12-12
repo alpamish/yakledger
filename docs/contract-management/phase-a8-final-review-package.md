@@ -1896,3 +1896,10 @@ Machinery monthly template data now traverses all machinery (1,000/page), timesh
 Commits: template `c874921`, downtime `6cc08aa`, batch selector `fa622aa`. Shared helper/test evidence is in §173.
 
 Status: source remediation committed; test execution/browser acceptance pending. Assignment history remains an unpaginated API contract. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 177. Asset history and PDF export pagination remediation
+
+Asset detail now traverses all maintenance, asset-log and fuel ISSUE pages. Asset-list PDF now exports every page matching current filters/sort. Asset-log PDF exports all filtered pages and computes summary metrics from those same rows; its asset selector also traverses all pages. Commits: detail `3fa90f0`, asset PDF `d652c8c`, asset-log PDF `ad44111`. Shared helper/unit tests are recorded in §173.
+
+Status: source remediation committed; test execution and browser PDF/download verification pending. Very large client-side PDFs remain a capacity concern. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
