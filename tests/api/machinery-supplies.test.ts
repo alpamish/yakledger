@@ -184,15 +184,17 @@ describe("/api/machinery-supplies — auth & validation", () => {
   });
 
   it("does not allow an authorized creator to issue stock against another user machinery", async () => {
-    const permission = await db.permission.findUnique({
-      where: { name: "machinerySupplies:create" },
+    const permissions = await db.permission.findMany({
+      where: { name: { in: ["machinerySupplies:create", "inventory:view", "inventory:issue"] } },
     });
-    expect(permission).toBeTruthy();
-    await db.userPermission.upsert({
-      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
-      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
-      update: { granted: true },
-    });
+    expect(permissions).toHaveLength(3);
+    for (const permission of permissions) {
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission.id } },
+        create: { userId: TEST_USER.id, permissionId: permission.id, granted: true },
+        update: { granted: true },
+      });
+    }
     try {
       const res = await CREATE_SUPPLY(
         buildRequest("/api/machinery-supplies", {
@@ -204,7 +206,7 @@ describe("/api/machinery-supplies — auth & validation", () => {
       expect(res.status).toBe(404);
     } finally {
       await db.userPermission.deleteMany({
-        where: { userId: TEST_USER.id, permissionId: permission!.id },
+        where: { userId: TEST_USER.id, permissionId: { in: permissions.map((permission) => permission.id) } },
       });
     }
   });
