@@ -2305,3 +2305,24 @@ Route commit: `c79039998cf26f9a9496707743f5d5a793fe40ef`.
 Test commit: `c4cec7e48c6cb96cd46026a67423d6e0e07d8a23`.
 
 Source remediation and test addition only; test execution pending. All changes require isolated DB test execution and build/CI verification before any P0 is considered verified.
+
+
+## 71. Fuel report export all-page traversal remediation (2026-12-12)
+
+The six fuel report exports in `FuelReportsTab` (purchase, issue and fuel-usage Excel/PDF) no longer request pageSize=100000 and consume only the first response. They now use `fetchAllPages` with pageSize=100 and traverse the server's `totalPages` metadata.
+
+A shared helper was added at `src/lib/fetch-all-pages.ts`. It:
+- loads pages sequentially in stable order;
+- requires pagination metadata and fails closed rather than silently exporting the first page;
+- rejects if totalPages changes during traversal, avoiding a knowingly inconsistent export;
+- handles a valid zero-page result.
+
+A focused helper test was added at `tests/lib/fetch-all-pages.test.ts` for multi-page ordering, missing metadata, changing page count and empty results. The six export handlers use the helper. Existing server list routes and their authorization/scope logic are unchanged.
+
+Commits:
+- Fuel report caller: `49ce4d0e943d2386d425fcd84f79eaf69ef90927`.
+- Shared helper import refactor: `73b4858ce4d4e3a05d2b6c37d1691315b28667be`.
+- Helper implementation: `d4eb661336107585bcfc43400600888ffdebb0dd`.
+- Helper tests: `6460bc6c24c712280b888e2773b7a0616867fec1`.
+
+Status: **source remediation and focused unit test added; test execution pending**. Component-level Excel/PDF output and large-dataset browser acceptance remain required. This does not resolve contractor PDF or machinery summary pagination. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
