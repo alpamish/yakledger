@@ -821,3 +821,32 @@ Evidence: A8 frontend consumer/transport reconciliation §42. Source inspection 
 ## 60. Machinery operational source evidence traceability
 
 The exact machinery operational caller/route fingerprints are indexed in A8 frontend evidence §43. The machinery-ops service blob SHA is recorded in the §43 index; all listed hashes are exact inspected blobs.
+
+## 61. Project Cost Summary employee salary scope blocker
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P0 | Project Cost salary disclosure and employee scope | `GET /api/project-cost/summary` requires projectCost:view and scopes expense/fuel/machinery/rates/timesheets, but its employee query selects salary/name/status/hireDate without a visible employee access-scope predicate or employees:salary:view check. | Define approved salary-report permission; scope employee rows; test unauthorized salary access, cross-project and mixed-scope totals/details. |
+
+Evidence: A8 frontend consumer/transport reconciliation §44. Existing Project Cost tests cover machinery-rate calculation/reconciliation, not employee salary authorization. No tests executed.
+
+
+## 62. Payroll export volume and CSV formula-safety blockers
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Payroll export unbounded query | `GET /api/payroll/export` loads every matching payroll and line in one findMany with no page/volume bound. | Preserve full-filtered-set semantics through streaming, volume guard or asynchronous export; test large datasets. |
+| P1 | Payroll CSV formula injection | CSV escape quotes delimiters, quotes and newlines but does not neutralize spreadsheet formula prefixes in exported text cells. | Apply a documented safe-cell policy for formula-leading values and add tests for =, +, - and @ prefixes. |
+
+Evidence: A8 frontend consumer/transport reconciliation §45. Existing payroll export tests cover filters, formats, employee selection and permission, not formula prefixes or large-volume behavior. No tests executed.
+
+
+## 63. Asset dashboard and fuel container scope blockers
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Fuel stock container metadata scope | `GET /api/fuel-transactions/stock?containerId=...` loads the container through an unscoped asset findUnique and returns its metadata; transaction rows remain scoped. | Resolve container through asset access scope and require category FUEL before returning metadata/balance; test cross-project IDs. |
+| P1 | Asset dashboard independent permission state | Widget calls asset dashboard and fuel stock independently; routes require assets:view and fuelUsage:view respectively, while the widget has no visible independent gate/error state. | Keep permission contracts distinct and test partial denial/failure behavior. |
+| P1 | Asset-log stats fail-open analytics | Individual statistics queries catch errors and substitute zeros/empty arrays, then return success-shaped analytics. | Return explicit partial/error status and add fault-injection tests; never report query failure as valid zero totals. |
+
+Evidence: A8 frontend consumer/transport reconciliation §46. No dedicated asset dashboard/stats API test file was found in the inspected tree; fuel tests do not cover inaccessible container IDs. No tests executed.
