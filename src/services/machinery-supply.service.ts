@@ -379,131 +379,156 @@ export async function reverseMachinerySupply(supplyId: string, reason: string, u
   const userId = user.id;
   if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
 
-  // Phase 1 — guards (read-only).
-  const supply = await db.machinerySupply.findFirst({
-    where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user)),
-    include: { settlements: true },
-  });
-  if (!supply) throw new InventoryError("Supply not found", 404);
-  if (supply.status !== "ACTIVE") {
-    throw new InventoryError(`${supply.supplyNumber} is already reversed`, 409);
-  }
-  const settlement = supply.settlements[0];
-  if (settlement?.claimId && settlement.status === "APPLIED") {
-    const claim = await db.contractorClaim.findUnique({
-      where: { id: settlement.claimId },
-      select: { claimNumber: true, status: true },
-    });
-    if (claim && claim.status !== "DRAFT") {
-      throw new InventoryError(
-        `Cannot reverse: this supply is deducted on claim ${claim.claimNumber} (${claim.status}). ` +
-          "Remove the deduction from the draft claim first.",
-        409
-      );
-    }
-  }
-
-  // Phase 2 — stock returns to the store via the guarded ledger reversal.
-  const { reverseStockTransaction } = await import("@/services/stock-transaction.service");
-  const { original: reversedTxn, reversal: stockReversal } = await reverseStockTransaction(
-    supply.stockTransactionId,
-    `Machinery supply reversal: ${reason}`,
-    userId
-  );
-
-  // Phase 3 — bookkeeping.
-  const finalized = await finalizeMachinerySupplyReversal(supplyId, reason, userId, stockReversal.id);
-  return { ...finalized, stockTxnReversed: reversedTxn.txnNumber, stockReversal: stockReversal.txnNumber };
-}
-
-async function finalizeMachinerySupplyReversal(supplyId: string, reason: string, userId: string, stockReversalTxnId: string) {
+  // Stock, supply, settlement, claim deduction and audit changes share one
+  // transaction. A failure in any stage rolls the entire reversal back.
   return db.$transaction(async (tx) => {
-    const supply = await tx.machinerySupply.findUnique({
-      where: { id: supplyId },
+    const supply = await tx.machinerySupply.findFirst({
+      where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user)),
       include: { settlements: true },
     });
     if (!supply) throw new InventoryError("Supply not found", 404);
     if (supply.status !== "ACTIVE") {
-      throw new InventoryError(`${supply.supplyNumber} was reversed concurrently`, 409);
+      throw new InventoryError(`${supply.supplyNumber} is already reversed`, 409);
     }
 
     const settlement = supply.settlements[0];
-    const reversalNumber = await generateBusinessNumber(tx, SUPPLY_NUMBER);
-    const reversed = await tx.machinerySupply.create({
-      data: {
-        supplyNumber: reversalNumber,
-        // Points at the stock REVERSAL transaction (unique-satisfied: the
-        // original owns the ISSUE txn). Informational linkage only.
-        stockTransactionId: stockReversalTxnId,
-        machineryId: supply.machineryId,
-        contractorId: supply.contractorId,
-        itemId: supply.itemId,
-        warehouseId: supply.warehouseId,
-        quantity: supply.quantity,
-        unitCostMinor: supply.unitCostMinor,
-        totalCostMinor: supply.totalCostMinor,
-        billingUnitPriceMinor: supply.billingUnitPriceMinor,
-        billingAmountMinor: supply.billingAmountMinor,
-        supplyType: supply.supplyType,
-        purpose: supply.purpose,
-        settlementMethod: supply.settlementMethod,
-        settlementStatus: supply.settlementStatus === "NOT_APPLICABLE" ? "NOT_APPLICABLE" : "REVERSED",
-        issueDate: new Date(),
-        projectId: supply.projectId,
-        workOrderRef: supply.workOrderRef,
-        notes: `Reversal of ${supply.supplyNumber}: ${reason}`,
-        status: "REVERSED",
-        reversalOfId: supply.id,
-        createdBy: userId,
-      },
-    });
-
-    await tx.machinerySupply.update({
-      where: { id: supply.id },
-      data: { status: "REVERSED", settlementStatus: supply.settlementStatus === "NOT_APPLICABLE" ? "NOT_APPLICABLE" : "REVERSED" },
-    });
-
-    if (settlement) {
-      await tx.supplySettlement.update({
-        where: { id: settlement.id },
-        data: { status: "REVERSED" },
+    if (settlement?.claimId && settlement.status === "APPLIED") {
+      const claim = await tx.contractorClaim.findUnique({
+        where: { id: settlement.claimId },
+        select: { claimNumber: true, status: true },
       });
-      // If the deduction was applied to a draft claim, retire it there too.
-      if (settlement.claimId) {
-        const deduction = await tx.contractorDeduction.findFirst({
-          where: { supplySettlementId: settlement.id, claimId: settlement.claimId },
-        });
-        if (deduction) {
-          const claim = await tx.contractorClaim.findUnique({ where: { id: settlement.claimId }, select: { status: true, claimNumber: true } });
-          if (claim?.status !== "DRAFT") {
-            throw new InventoryError(
-              `Cannot reverse: the deduction is locked on claim ${claim?.claimNumber} (${claim?.status})`,
-              409
-            );
-          }
-          await tx.contractorDeduction.delete({ where: { id: deduction.id } });
-          const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
-          await recomputeClaimTotals(settlement.claimId, tx);
-        }
+      if (claim && claim.status !== "DRAFT") {
+        throw new InventoryError(
+          `Cannot reverse: this supply is deducted on claim ${claim.claimNumber} (${claim.status}). Remove the deduction from the draft claim first.`,
+          409
+        );
       }
     }
 
-    await audit(
-      tx,
+    const { reverseStockTransaction } = await import("@/services/stock-transaction.service");
+    const { original: reversedTxn, reversal: stockReversal } = await reverseStockTransaction(
+      supply.stockTransactionId,
+      `Machinery supply reversal: ${reason}`,
       userId,
-      "REVERSE",
-      "MachinerySupply",
-      supply.id,
-      `Reversed ${supply.supplyNumber} with ${reversed.supplyNumber}: ${reason} (ledger reversal ${stockReversalTxnId})`
+      tx
     );
-
-    return { original: { ...supply, status: "REVERSED", settlementStatus: "REVERSED" }, reversal: reversed };
+    const finalized = await finalizeMachinerySupplyReversal(
+      tx,
+      supplyId,
+      reason,
+      userId,
+      stockReversal.id
+    );
+    return {
+      ...finalized,
+      stockTxnReversed: reversedTxn.txnNumber,
+      stockReversal: stockReversal.txnNumber,
+    };
   }).catch((e) => {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       throw new InventoryError("This supply has already been reversed", 409);
     }
     throw e;
   });
+}
+
+async function finalizeMachinerySupplyReversal(
+  tx: Tx,
+  supplyId: string,
+  reason: string,
+  userId: string,
+  stockReversalTxnId: string
+) {
+  const supply = await tx.machinerySupply.findUnique({
+    where: { id: supplyId },
+    include: { settlements: true },
+  });
+  if (!supply) throw new InventoryError("Supply not found", 404);
+  if (supply.status !== "ACTIVE") {
+    throw new InventoryError(`${supply.supplyNumber} was reversed concurrently`, 409);
+  }
+
+  const settlement = supply.settlements[0];
+  const reversalNumber = await generateBusinessNumber(tx, SUPPLY_NUMBER);
+  const reversed = await tx.machinerySupply.create({
+    data: {
+      supplyNumber: reversalNumber,
+      stockTransactionId: stockReversalTxnId,
+      machineryId: supply.machineryId,
+      contractorId: supply.contractorId,
+      itemId: supply.itemId,
+      warehouseId: supply.warehouseId,
+      quantity: supply.quantity,
+      unitCostMinor: supply.unitCostMinor,
+      totalCostMinor: supply.totalCostMinor,
+      billingUnitPriceMinor: supply.billingUnitPriceMinor,
+      billingAmountMinor: supply.billingAmountMinor,
+      supplyType: supply.supplyType,
+      purpose: supply.purpose,
+      settlementMethod: supply.settlementMethod,
+      settlementStatus: supply.settlementStatus === "NOT_APPLICABLE" ? "NOT_APPLICABLE" : "REVERSED",
+      issueDate: new Date(),
+      projectId: supply.projectId,
+      workOrderRef: supply.workOrderRef,
+      notes: `Reversal of ${supply.supplyNumber}: ${reason}`,
+      status: "REVERSED",
+      reversalOfId: supply.id,
+      createdBy: userId,
+    },
+  });
+
+  await tx.machinerySupply.update({
+    where: { id: supply.id },
+    data: {
+      status: "REVERSED",
+      settlementStatus: supply.settlementStatus === "NOT_APPLICABLE" ? "NOT_APPLICABLE" : "REVERSED",
+    },
+  });
+
+  if (settlement) {
+    await tx.supplySettlement.update({
+      where: { id: settlement.id },
+      data: { status: "REVERSED" },
+    });
+    if (settlement.claimId) {
+      const deduction = await tx.contractorDeduction.findFirst({
+        where: { supplySettlementId: settlement.id, claimId: settlement.claimId },
+      });
+      if (deduction) {
+        const claim = await tx.contractorClaim.findUnique({
+          where: { id: settlement.claimId },
+          select: { status: true, claimNumber: true },
+        });
+        if (claim?.status !== "DRAFT") {
+          throw new InventoryError(
+            `Cannot reverse: the deduction is locked on claim ${claim?.claimNumber} (${claim?.status})`,
+            409
+          );
+        }
+        await tx.contractorDeduction.delete({ where: { id: deduction.id } });
+        const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
+        await recomputeClaimTotals(settlement.claimId, tx);
+      }
+    }
+  }
+
+  await audit(
+    tx,
+    userId,
+    "REVERSE",
+    "MachinerySupply",
+    supply.id,
+    `Reversed ${supply.supplyNumber} with ${reversed.supplyNumber}: ${reason} (ledger reversal ${stockReversalTxnId})`
+  );
+
+  return {
+    original: {
+      ...supply,
+      status: "REVERSED",
+      settlementStatus: supply.settlementStatus === "NOT_APPLICABLE" ? "NOT_APPLICABLE" : "REVERSED",
+    },
+    reversal: reversed,
+  };
 }
 
 // ── settlement lifecycle ─────────────────────────────────────────────────────
