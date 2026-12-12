@@ -677,3 +677,10 @@ Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND LARGE-DATASET PDF VERIFI
 The machinery monthly template now traverses all machinery, timesheet and fuel-usage pages; downtime history traverses its total/page/pageSize response (adapted to the shared pagination helper); and batch fuel usage loads all machinery selector pages. The shared helper's fail-closed page metadata behavior applies to the first and third paths.
 
 Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER ACCEPTANCE PENDING.** Assignment history remains unpaginated at the API contract and requires a separate decision.
+
+
+## 61. Asset detail and PDF export pagination disposition
+
+Asset detail now loads all maintenance, asset-log and fuel ISSUE pages. Asset-list PDF exports all filtered asset pages rather than the current table page. Asset-log PDF exports all filtered log pages and computes its summary totals from the same filtered rows. Asset-log asset picker now traverses all asset pages.
+
+Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER PDF/DOWNLOAD VERIFICATION PENDING.** Very large PDF memory/performance remains a capacity concern.
