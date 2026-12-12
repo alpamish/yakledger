@@ -1995,3 +1995,49 @@ The distinction between the scoped adjustments GET and unscoped POST is importan
 | `tests/api/payroll-payment.test.ts` | `49da08c187b36b97e0c6bc46c857099f5cb90bcb` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 62. Machinery assignment and daily-log nested-reference validation (2026-12-12)
+
+This pass extends the machinery detail-tab graph from §42 through the transfer and daily-log mutation inputs. The parent machinery is scoped, but nested contractor/contract references are not consistently bound to that parent or the actor's access scope.
+
+### Assignment transfer and edit
+
+- `AssignmentsTab` loads all transfer history from `GET /api/machinery/:id/assignments`; the route verifies the machinery under `buildAccessScope(user, "machinery")`, then calls `listAssignments(id)`. The service returns all rows without pagination. This unbounded history was already identified in §42; it is not a new root cause.
+- Transfer creation checks the parent machinery under scope, but resolves the submitted `contractorId` with global `contractor.findUnique({id})`. If a `contractId` is supplied, it resolves that contract globally and checks only that its `contractorId` matches the submitted contractor. No actor-scoped contractor/contract lookup or project/company relationship to the machinery is visible.
+- The UI contractor and contract pickers are convenience filters, not authorization. A caller can submit IDs other than those returned by the pickers.
+- Assignment edit correctly verifies that the assignment belongs to the scoped parent machine, but its service accepts replacement `contractId` and updates it without visible parent-contract validation. This needs the same parent relationship check as transfer creation.
+
+### Daily-log contract reference
+
+- `DailyLogsTab` uses pageSize=50 and consumes pagination metadata; the route caps at 200 and scopes the parent machinery. This caller is paginated, unlike the downtime tab's first-100-only request (already identified in §42).
+- Daily-log POST verifies the parent machine under machinery scope, but a supplied `contractId` is checked only with global `contractorContract.findUnique({id})`. It is not visibly checked against the machine's current/dated contractor assignment, project, or actor's contract scope.
+- The daily-log service independently loads machinery by global ID, then writes the supplied contractId. The route's scoped parent check protects the machinery ID, but it does not bind the optional contract to that machine.
+
+### Existing test relationship
+
+`tests/api/machinery-ops.test.ts` covers assignment history/transfer behavior, contract mismatch to target contractor, daily-log validation and duplicate date, downtime and fuel variance. The inspected cases do not attempt:
+- a contractor or contract outside the actor's access scope as the transfer target;
+- a contract belonging to a different machine/project or unrelated to the machine's assignment in a daily log;
+- a replacement contract ID outside the parent relationship on assignment edit;
+- assignment history beyond the expected operational volume or downtime results beyond the first 100 UI rows.
+
+Disposition: P0/P1 nested-reference binding gate pending adversarial tests. Resolve contractor and contract parents under actor scope and validate the intended machinery↔contractor↔contract relationship inside the write transaction. Keep the already-correct parent machinery and assignment-to-machine checks.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/machinery/machinery-detail-modal.tsx` | `70c8dbddcdb29093ccb7a8d0ee5f3bae91463262` |
+| `src/components/machinery/assignments-tab.tsx` | `79833ab1fd1fe2fbba9e0d020e982b53105a2c18` |
+| `src/components/machinery/daily-logs-tab.tsx` | `43d115ba19a7c24e7d289f363ced6e5677511d73` |
+| `src/components/machinery/downtime-tab.tsx` | `6f70dd7c0394340523eccafd95cc9a3b73754a2a` |
+| `src/app/api/machinery/[id]/assignments/route.ts` | `91d657a5bd4b3fa20f5ae1a7dbb218c22718d26f` |
+| `src/app/api/machinery/[id]/assignments/[assignmentId]/route.ts` | `7451b8536fe2c551357e37b3e36dc748b8c85033` |
+| `src/services/machinery-assignment.service.ts` | `28c74fde498b4c7fd835f118513ea8208fa62a78` |
+| `src/app/api/machinery/[id]/daily-logs/route.ts` | `36f713c78b40299dbc93cddb963b32de81b2fcfa` |
+| `src/services/machinery-log.service.ts` | `88de872db340c06f1b9c84906f30a2b0a0bb4649` |
+| `src/app/api/machinery/[id]/downtime/route.ts` | `3fa6c34a39780b11dd1bcc65aa7319c2b6abc2b7` |
+| `src/app/api/machinery/fuel-variance/route.ts` | `536ae53ebbe35a6f4e9701f9430d4cf95166cafe` |
+| `tests/api/machinery-ops.test.ts` | `68fafd0aa7b9dc695e9328275b65e6224f951874` |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
