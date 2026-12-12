@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { machineryOpsApi } from "@/services/machinery-ops-api";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import type { DowntimeRecord, Machinery } from "@/types/contractor";
 import { AlertOctagon, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -84,8 +85,19 @@ export function DowntimeTab({ machinery, canCreate, canEdit }: Props) {
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await machineryOpsApi.listDowntime(machinery.id, { pageSize: "100" });
-      setRecords(res.data);
+      const records = await fetchAllPages(async (page) => {
+        const res = await machineryOpsApi.listDowntime(machinery.id, {
+          page: String(page),
+          pageSize: "200",
+        });
+        return {
+          data: {
+            data: res.data,
+            totalPages: Math.ceil(res.total / res.pageSize),
+          },
+        };
+      });
+      setRecords(records);
     } catch {
       toast.error("Failed to load downtime records");
     } finally {
