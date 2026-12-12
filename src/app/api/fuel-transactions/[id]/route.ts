@@ -69,6 +69,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         quantity: true,
         unitPrice: true,
         totalCost: true,
+        assetId: true,
         containerId: true,
         destinationContainerId: true,
         contractorId: true,
@@ -148,6 +149,41 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       const effectiveFuelType = data.fuelType ?? existing.fuelType;
       const effectiveSourceId = data.containerId !== undefined ? data.containerId : existing.containerId;
       const effectiveQuantity = data.quantity ?? existing.quantity;
+      const effectiveAssetId = data.assetId !== undefined ? data.assetId : existing.assetId;
+      const effectiveDestinationId = data.destinationContainerId !== undefined ? data.destinationContainerId : existing.destinationContainerId;
+      const effectiveContractorId = data.contractorId !== undefined ? data.contractorId : existing.contractorId;
+      const effectiveMachineryId = data.machineryId !== undefined ? data.machineryId : existing.machineryId;
+
+      const assetScope = await buildAccessScope(user, "asset");
+      for (const resourceId of [effectiveAssetId, effectiveSourceId, effectiveDestinationId]) {
+        if (!resourceId) continue;
+        const resource = await tx.asset.findFirst({
+          where: withScope({ id: resourceId }, assetScope),
+          select: { id: true },
+        });
+        if (!resource) throw new InventoryError("Fuel asset or container not found", 404);
+      }
+
+      if (effectiveContractorId) {
+        const contractorScope = await buildAccessScope(user, "contractor");
+        const contractor = await tx.contractor.findFirst({
+          where: withScope({ id: effectiveContractorId }, contractorScope),
+          select: { id: true },
+        });
+        if (!contractor) throw new InventoryError("Contractor not found", 404);
+      }
+
+      if (effectiveMachineryId) {
+        const machineryScope = await buildAccessScope(user, "machinery");
+        const machinery = await tx.machinery.findFirst({
+          where: withScope({ id: effectiveMachineryId }, machineryScope),
+          select: { id: true, assignedContractorId: true },
+        });
+        if (!machinery) throw new InventoryError("Machinery not found", 404);
+        if (effectiveContractorId && machinery.assignedContractorId !== effectiveContractorId) {
+          throw new InventoryError("Machinery does not belong to the selected contractor", 400);
+        }
+      }
 
       if ((effectiveType === "ISSUE" || effectiveType === "TRANSFER") && effectiveSourceId) {
         await ensureSufficientStock(tx, effectiveSourceId, effectiveQuantity, effectiveFuelType, id);
@@ -197,16 +233,14 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         });
       }
 
+      // Keep the settlement and audit atomic with the fuel row and usage.
+      if (linkedSettlement && charge) {
+        await syncFuelSettlement(existing.id, charge.chargeMinor, user.id, tx);
+      }
+      await tx.auditLog.create({
+        data: { action: "UPDATE", entity: "FuelTransaction", entityId: id, details: "Updated fuel transaction", userId: user.id },
+      });
       return updated;
-    });
-
-    // Re-sync the pending settlement. APPLIED/POSTED settlements are locked (409).
-    if (linkedSettlement && charge) {
-      await syncFuelSettlement(existing.id, charge.chargeMinor, user.id);
-    }
-
-    await db.auditLog.create({
-      data: { action: "UPDATE", entity: "FuelTransaction", entityId: id, details: `Updated fuel transaction`, userId: user.id },
     });
 
     return NextResponse.json({ success: true, data: transaction, message: "Fuel transaction updated successfully" });
