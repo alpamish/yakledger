@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { approvePayroll, revertPayroll } from "@/services/hr.service";
 
@@ -11,8 +12,20 @@ export async function GET(
   const result = await requirePermission(request, "employees:payroll:view");
   if ("status" in result) return result;
   try {
+    const scope = await buildAccessScope(result.user, "employee");
+    const employee = await db.employee.findFirst({
+      where: withScope({ id }, scope),
+      select: { id: true },
+    });
+    if (!employee) {
+      return NextResponse.json(
+        { success: false, error: "Employee not found or not accessible" },
+        { status: 404 }
+      );
+    }
+
     const payroll = await db.payroll.findMany({
-      where: { employeeId: id },
+      where: { employeeId: employee.id },
       include: {
         lines: true,
         wallet: { select: { id: true, name: true, currency: true } },
@@ -44,14 +57,38 @@ export async function POST(
       action?: string;
       reason?: string;
     };
-    if (action === "approve" && payrollId) {
+    if ((action === "approve" || action === "revert") && payrollId) {
+      const scope = await buildAccessScope(user, "employee");
+      const employee = await db.employee.findFirst({
+        where: withScope({ id }, scope),
+        select: { id: true },
+      });
+      if (!employee) {
+        return NextResponse.json(
+          { success: false, error: "Employee not found or not accessible" },
+          { status: 404 }
+        );
+      }
+
+      // Bind the body payroll ID to the path employee before invoking a
+      // service that performs a global payroll lookup.
+      const payroll = await db.payroll.findFirst({
+        where: { id: payrollId, employeeId: employee.id },
+        select: { id: true },
+      });
+      if (!payroll) {
+        return NextResponse.json(
+          { success: false, error: "Payroll not found for this employee" },
+          { status: 404 }
+        );
+      }
+
       // Approval only (§2 action 6): payment is recorded separately through
       // POST /api/payroll/[id]/payments.
-      const updated = await approvePayroll(payrollId, user.id);
-      return NextResponse.json({ success: true, data: updated });
-    }
-    if (action === "revert" && payrollId) {
-      const updated = await revertPayroll(payrollId, user.id, reason);
+      const updated =
+        action === "approve"
+          ? await approvePayroll(payroll.id, user.id)
+          : await revertPayroll(payroll.id, user.id, reason);
       return NextResponse.json({ success: true, data: updated });
     }
     return NextResponse.json(
