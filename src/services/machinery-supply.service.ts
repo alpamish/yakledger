@@ -545,14 +545,19 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
 }
 
 /** Detach an APPLIED settlement from its draft claim (both draft-only). */
-export async function removeSettlementFromClaim(settlementId: string, userId: string) {
+export async function removeSettlementFromClaim(settlementId: string, expectedClaimId: string, userId: string) {
   return db.$transaction(async (tx) => {
     const settlement = await tx.supplySettlement.findUnique({ where: { id: settlementId } });
     if (!settlement) throw new InventoryError("Settlement not found", 404);
     if (settlement.status !== "APPLIED" || !settlement.claimId) {
       throw new InventoryError("Settlement is not applied to a claim", 409);
     }
-    const claim = await tx.contractorClaim.findUnique({ where: { id: settlement.claimId } });
+    // Bind the mutation to the claim named by the route. This prevents a caller
+    // with access to one claim from detaching a settlement on another claim.
+    if (settlement.claimId !== expectedClaimId) {
+      throw new InventoryError("Settlement does not belong to this claim", 404);
+    }
+    const claim = await tx.contractorClaim.findUnique({ where: { id: expectedClaimId } });
     if (!claim || claim.status !== "DRAFT") {
       throw new InventoryError("Machinery charge deductions can only be changed while the claim is a draft", 409);
     }
