@@ -1858,3 +1858,58 @@ This is a source-level security finding, not a claim of runtime exploit reproduc
 | `tests/api/uploads-catchall.test.ts` | `6e30853678f33dca00779f570cc3cbd585b6c57d` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 59. Machinery supplies tab, installation picker and fuel-analysis export caller graph (2026-12-12)
+
+This pass links the previously reviewed supply/fuel service boundary to its actual mounted frontend consumers and checks caller pagination against service limits.
+
+### Machinery supplies tab
+
+| Consumer action | Caller request | Endpoint/service behavior | Reconciliation |
+|---|---|---|---|
+| Option loading | `machineryApi.getAll()`, `inventoryItemsApi.getAll({ pageSize: 500 })`, `warehousesApi.getAll()`, `contractorsApi.getList('ACTIVE')`. | Inventory item list caps pageSize at 100 and returns pagination metadata. Warehouse list is unpaginated. | Supply issue form silently has at most 100 item options even though it requests 500. It does not consume totalPages. |
+| Supply ledger | `machinerySuppliesApi.getAll({ page, pageSize: 25, filters })`. | `listSupplies` caps pageSize at 200 and returns total/page/totalPages plus aggregates. | Main ledger is paginated; verify its UI consumes all returned pagination fields and preserve server aggregates. |
+| Installation history | `machinerySuppliesApi.getInstallations()`. | `listInstallations` returns at most 500 records; no pagination metadata. | Caller receives a bounded installation history with no indication that older rows were omitted. |
+| Pending settlements | `machinerySuppliesApi.getPendingSettlements()`. | `listPendingSettlements` returns at most 500 rows; optional contractor filter only. | Pending settlement view is bounded to the newest 500; no pagination or explicit cap indicator. |
+| Consumption report | `machinerySuppliesApi.getConsumptionReport({ from, to })`. | Service groups the full filtered supply table by machinery and returns aggregate rows. | No page traversal required for this aggregate; tenant/project scoping remains the P0 service-boundary finding in the dedicated fuel/supplies security review. |
+| Apply settlement | Loads contractor claims for the selected contractor with pageSize=50, then applies a selected settlement to a claim. | Claim list route/service applies its own caller scope; settlement service itself accepts settlement/claim IDs and loads both globally by ID. | UI filtering is not authorization; keep claim and settlement parent binding enforced inside the mutation transaction. |
+
+### Fuel usage page and analysis
+
+- The main `FuelUsagePage` correctly uses page=pageSize=20 for the fuel-usage ledger and separately paginates asset ISSUE transactions, consuming totalPages for both.
+- Filter option loaders call `machineryApi.getList()` and `contractorsApi.getList()` without page state. Their route policies and result limits must be treated separately from the paginated record tables.
+- `FuelUsageAnalysis` loads monthly analysis through the dedicated server endpoint; the analysis summary's pagination is client-side over the returned aggregate rows. The HTML report download calls a separate endpoint, which independently requires fuelUsage:view and applies machinery plus fuel-usage aggregate scope.
+- `BatchFuelUsageForm` requests machinery with pageSize=1000. Confirm the machinery route's actual maximum before treating the form as a complete fleet selector; this is a bounded option-loader risk, not evidence that the batch-write route lacks per-row parent validation.
+
+### Payroll export transport cross-check
+
+`PayrollExportDropdown` fetches the JSON export once and uses that dataset for Excel and PDF; CSV uses the same export route's CSV representation. The route requires employees:payroll:view, applies employee access scope by deriving permitted employee IDs, then queries all matching payroll rows without pagination. This is a complete filtered export by query shape (not a page-size truncation), but it is unbounded in memory/response size and needs large-volume capacity testing. The PDF controls are separately hidden unless reports:generatePdf; the server-side export endpoint still independently enforces employees:payroll:view.
+
+### Existing tests and caller-level gaps
+
+- `tests/api/machinery-supplies.test.ts` exists and covers auth/validation, issue/list/detail, pending settlement, install/reverse, consumption report and claim settlement lifecycle.
+- Its inspected cases do not create a second company/project and prove that list/detail/installations/pending settlements/consumption report/issue/action IDs cannot cross the caller's scope. This matches the existing P0 finding in `phase-a8-fuel-supplies-settlements-security-review.md`; the new evidence here does not create a separate root-cause finding.
+- No component/browser test was identified for the 100-item picker truncation, 500-row installation/settlement limits or complete settlement/claim selection.
+- Payroll export route scope is present in source, but no browser test was identified that downloads CSV/XLSX/PDF and reconciles exported row count to the caller-scoped payroll total.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/machinery/machinery-supplies-tab.tsx` | `351e9fef82785a06c517944ea54234d8295fa066` |
+| `src/services/machinery-supply.service.ts` | `2066dd3d74c2f9c0a1c8c57b146ff14ea25165d8` |
+| `src/app/api/machinery-supplies/route.ts` | `d67cb6604523b5b7c53067357dc49cda3768a3ee` |
+| `src/app/api/machinery-supplies/installations/route.ts` | `2fcc65dedc85247d15cd3f183a5ca763b3e20778` |
+| `src/app/api/machinery-supplies/settlements/route.ts` | `a823eab9503b143a1ab5450505d4f27d939e310c` |
+| `src/app/api/machinery-supplies/reports/consumption/route.ts` | `5fa6a4cfa05f98033b9e0e0c3422ba752df9219b` |
+| `src/app/api/machinery-supplies/[id]/route.ts` | `bd63efd603dc7230d167a97eb379afb834b2c267` |
+| `src/app/api/machinery-supplies/[id]/actions/route.ts` | `93cc0a78c4b89c65667deedc5cbbb6535ef315ac` |
+| `src/app/api/inventory/items/route.ts` | `015fd8f3862ba2e7752cad476125ff550a319717` |
+| `src/app/api/inventory/warehouses/route.ts` | `53b54772aa7fa3b311c6a315a53e8e654a7569b1` |
+| `src/components/fuel-usage/fuel-usage-page.tsx` | `[verified in current tree; SHA not copied in this pass]` |
+| `src/components/fuel-usage/fuel-usage-analysis.tsx` | `[verified in current tree; SHA not copied in this pass]` |
+| `src/components/payroll/payroll-export-dropdown.tsx` | `[verified in current tree; SHA not copied in this pass]` |
+| `src/app/api/payroll/export/route.ts` | `[verified in current tree; SHA not copied in this pass]` |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
