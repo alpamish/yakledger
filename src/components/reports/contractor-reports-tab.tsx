@@ -6,6 +6,7 @@ import { contractorsApi, timesheetsApi, fuelUsageApi, machineryApi } from '@/ser
 import type { Contractor, Timesheet, FuelUsage, Machinery, ContractorType } from '@/types/contractor';
 import { CONTRACTOR_TYPE_LABELS } from '@/types/contractor';
 import { downloadPdfBlob, filterTimesheetsByDate, filterFuelUsagesByDate } from '@/lib/pdf-utils';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { formatCurrency } from '@/lib/utils';
 import ContractorPDFDocument from '@/components/pdf/contractor-pdf-document';
 import ContractorFinancialReportPDFDocument from '@/components/pdf/contractor-financial-report-pdf-document';
@@ -97,16 +98,16 @@ export function ContractorReportsTab({
     setSelectedContractorId(contractorId);
     setCtrIsLoadingProfile(true);
     try {
-      const [ctrRes, tsRes, fuRes, machRes] = await Promise.all([
+      const [ctrRes, timesheets, fuelUsages, machinery] = await Promise.all([
         contractorsApi.getById(contractorId),
-        timesheetsApi.getAll({ contractorId, pageSize: 500 }),
-        fuelUsageApi.getAll({ contractorId, pageSize: 500 }),
-        machineryApi.getAll({ assignedContractorId: contractorId, pageSize: 100 }),
+        fetchAllPages((page) => timesheetsApi.getAll({ contractorId, page, pageSize: 100 })),
+        fetchAllPages((page) => fuelUsageApi.getAll({ contractorId, page, pageSize: 100 })),
+        fetchAllPages((page) => machineryApi.getAll({ assignedContractorId: contractorId, page, pageSize: 1000 })),
       ]);
       if (ctrRes.data) setSelectedContractor(ctrRes.data);
-      if (tsRes.data) setContractorTimesheets(tsRes.data.data);
-      if (fuRes.data) setContractorFuelUsages(fuRes.data.data);
-      if (machRes.data) setMachineryList(machRes.data.data ?? []);
+      setContractorTimesheets(timesheets);
+      setContractorFuelUsages(fuelUsages);
+      setMachineryList(machinery);
     } catch {
       toast.error('Failed to load contractor data');
     } finally {
@@ -193,14 +194,14 @@ export function ContractorReportsTab({
     setSelectedMachineryId(machineryId);
     setMachineryIsLoading(true);
     try {
-      const [machRes, tsRes, fuRes] = await Promise.all([
+      const [machRes, timesheets, fuelUsages] = await Promise.all([
         machineryApi.getById(machineryId),
-        timesheetsApi.getAll({ contractorId: selectedContractorId, machineryId, pageSize: 500 }),
-        fuelUsageApi.getAll({ contractorId: selectedContractorId, machineryId, pageSize: 500 }),
+        fetchAllPages((page) => timesheetsApi.getAll({ contractorId: selectedContractorId, machineryId, page, pageSize: 100 })),
+        fetchAllPages((page) => fuelUsageApi.getAll({ contractorId: selectedContractorId, machineryId, page, pageSize: 100 })),
       ]);
       if (machRes.data) setSelectedMachinery(machRes.data);
-      if (tsRes.data) setMachineryTimesheets(tsRes.data.data);
-      if (fuRes.data) setMachineryFuelUsages(fuRes.data.data);
+      setMachineryTimesheets(timesheets);
+      setMachineryFuelUsages(fuelUsages);
     } catch {
       toast.error('Failed to load machinery data');
     } finally {
