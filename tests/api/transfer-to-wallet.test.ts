@@ -1,4 +1,5 @@
 import { POST } from "@/app/api/employee-wallet/transfer-to-wallet/route";
+import { POST as transferEmployees } from "@/app/api/employee-wallet/transfer/route";
 import { db } from "@/lib/db";
 import { seedUsers, buildRequest, TEST_USER } from "../helpers";
 import { companyWalletService } from "@/services/company-wallet.service";
@@ -6,9 +7,17 @@ import { walletService } from "@/services/wallet.service";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let walletId: string;
+let secondEmployeeId = "";
 
 beforeAll(async () => {
   tokens = await seedUsers();
+  const secondEmployee = await db.employee.create({
+    data: {
+      fullName: "Transfer Destination", fatherName: "Test", phoneNumber: "0700000002",
+      jobTitle: "Worker", department: "OPERATIONS", hireDate: new Date(), createdBy: tokens.admin.id,
+    },
+  });
+  secondEmployeeId = secondEmployee.id;
   const wallet = await companyWalletService.create({
     name: "Route Test Wallet",
     createdBy: tokens.admin.id,
@@ -28,6 +37,42 @@ beforeAll(async () => {
     },
   });
   await walletService.recomputeBalance(tokens.employee.id);
+});
+
+describe("POST /api/employee-wallet/transfer", () => {
+  it("transfers between two accessible employees atomically", async () => {
+    const res = await transferEmployees(buildRequest("/api/employee-wallet/transfer", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { fromEmployeeId: tokens.employee.id, toEmployeeId: secondEmployeeId, amount: 25, note: "test" },
+    }));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.fromEmployeeId).toBe(tokens.employee.id);
+    expect(body.data.toEmployeeId).toBe(secondEmployeeId);
+    const audit = await db.auditLog.findFirst({ where: { entityId: body.data.id, userId: tokens.admin.id } });
+    expect(audit).toBeTruthy();
+  });
+
+  it("rejects transfer when either employee is outside the actor scope", async () => {
+    const permission = await db.permission.findUnique({ where: { name: "cashAdvance:create" } });
+    expect(permission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    try {
+      const res = await transferEmployees(buildRequest("/api/employee-wallet/transfer", {
+        token: tokens.userToken,
+        method: "POST",
+        body: { fromEmployeeId: tokens.employee.id, toEmployeeId: secondEmployeeId, amount: 5 },
+      }));
+      expect(res.status).toBe(404);
+    } finally {
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+    }
+  });
 });
 
 describe("POST /api/employee-wallet/transfer-to-wallet", () => {
