@@ -10,7 +10,7 @@ import {
 } from "@/lib/access-control";
 import { ALLOCATING_PAYROLL_STATUSES } from "@/lib/payroll-status";
 
-type Actor = AuthUser;
+type Actor = { id: string; role: string };
 
 const APPROVED = "APPROVED" as const;
 
@@ -445,7 +445,7 @@ export const walletService = {
       throw new Error("Amount must be positive");
     }
 
-    const employeeScope = await buildAccessScope(user, "employee");
+    const employeeScope = await buildAccessScope(user as AuthUser, "employee");
     return db.$transaction(async (tx) => {
       const [fromEmployee, toEmployee] = await Promise.all([
         tx.employee.findFirst({
