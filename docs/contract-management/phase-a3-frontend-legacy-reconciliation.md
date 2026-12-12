@@ -511,3 +511,14 @@ See A8 frontend evidence §55. Source inspection only; no tests were executed. *
 | Project-cost PDF | Preserve server-computed expense, fuel, machinery and payroll totals. | Enforce salary visibility and employee project scope on the report endpoint before exposing any salary aggregate. | Report redesign after policy parity. | Infer salary permission from projectCost:view or reports:generatePdf. | Raw-fetch PDF caller uses project-cost summary route; missing employee salary scope remains P0. |
 
 See A8 frontend evidence §56. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 43. Endpoint-to-test coverage disposition for nested callers (2026-12-12)
+
+| Domain | Preserve | Replace / verify | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Machinery template and report exports | Preserve monthly machine/time/fuel content and financial calculations. | Add component/browser row-count tests for 51+, 101+ and 1,001+ datasets; assert output equals filtered totals. | Async exports for very large histories. | Treat route-level calculation tests as proof of PDF completeness. | Existing machinery API tests do not exercise the monthly template's first-page-only loader or all grouped PDF exports. |
+| Payroll nested child routes | Preserve current payroll arithmetic, payment chronology and action-specific permissions. | Add foreign payroll/employee ID tests for allocations, payments, period expenses and row expansion; verify child-to-parent binding. | Common scoped payroll data loader after service parity. | Trust payroll list scope or parent page visibility to authorize child IDs. | Existing payroll tests cover domain behavior but leave the nested route scope gaps documented in A8. |
+| Asset and maintenance routes | Preserve scoped parent asset references and maintenance history. | Add focused route tests for CRUD, asset-log parent scope, maintenance, file parent binding and picker completeness. | UI picker virtualization. | Treat upload-only tests as full asset/maintenance security coverage. | Current test tree has upload tests but no dedicated asset/asset-log/maintenance route test files. |
+
+See A8 frontend evidence §57. Source/test-tree inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
