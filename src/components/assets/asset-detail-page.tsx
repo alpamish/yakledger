@@ -15,6 +15,7 @@ import {
   type Asset,
 } from '@/types/asset';
 import { assetsApi, maintenanceApi, assetLogApi, fuelApi } from '@/services/asset-api';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import type { MaintenanceRecord, AssetLog, FuelTransaction } from '@/types/asset';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
@@ -39,15 +40,15 @@ export function AssetDetailPage() {
     setLoading(true);
     Promise.all([
       assetsApi.getById(viewingAssetId),
-      maintenanceApi.getAll({ assetId: viewingAssetId, pageSize: 50 }),
-      assetLogApi.getAll({ assetId: viewingAssetId, pageSize: 20 }),
-      fuelApi.getAll({ assetId: viewingAssetId, type: 'ISSUE', pageSize: 20 }),
+      fetchAllPages((page) => maintenanceApi.getAll({ assetId: viewingAssetId, page, pageSize: 100 })),
+      fetchAllPages((page) => assetLogApi.getAll({ assetId: viewingAssetId, page, pageSize: 100 })),
+      fetchAllPages((page) => fuelApi.getAll({ assetId: viewingAssetId, type: 'ISSUE', page, pageSize: 100 })),
     ])
-      .then(([assetRes, maintRes, logRes, fuelRes]) => {
+      .then(([assetRes, maintenanceRecords, assetLogs, fuelTransactions]) => {
         if (assetRes.data) setAsset(assetRes.data as Asset);
-        if (maintRes.data) setMaintenance(maintRes.data.data);
-        if (logRes.data) setLogs(logRes.data.data);
-        if (fuelRes.data) setFuelIssues(fuelRes.data.data);
+        setMaintenance(maintenanceRecords);
+        setLogs(assetLogs);
+        setFuelIssues(fuelTransactions);
       })
       .finally(() => setLoading(false));
   }, [viewingAssetId]);
