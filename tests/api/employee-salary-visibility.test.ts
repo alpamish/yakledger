@@ -46,7 +46,7 @@ describe("salary visibility gate", () => {
     expect(emp.salary).toBe(5000);
   });
 
-  it("omits salary for USER (lacks employees:salary:view)", async () => {
+  it("scopes employee roster for USER without content:employees", async () => {
     const res = await getEmployeeList(
       new Request("http://localhost:3000/api/employees/list", {
         headers: { Authorization: `Bearer ${tokens.userToken}` },
@@ -88,17 +88,23 @@ describe("salary visibility gate", () => {
     expect(res.status).toBe(403);
   });
 
-  it("omits salary-derived fields for USER on detail", async () => {
-    const res = await getEmployees(
-      new Request(`http://localhost:3000/api/employees/${tokens.employee.id}`, {
+  it("applies employee scope to lite picker mode", async () => {
+    const res = await getEmployeeList(
+      new Request("http://localhost:3000/api/employees/list?lite=1", {
         headers: { Authorization: `Bearer ${tokens.userToken}` },
       }) as never
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect("salary" in body.data).toBe(false);
-    expect("baseSalaryMinor" in body.data).toBe(false);
-    expect("totalSalaryPaid" in body.data).toBe(false);
-    expect("overtimePay" in body.data).toBe(false);
+    expect(body.data.some((e: any) => e.id === tokens.employee.id)).toBe(false);
+  });
+
+  it("denies detail access to USER for an employee outside their scope", async () => {
+    const res = await getEmployees(
+      new Request(`http://localhost:3000/api/employees/${tokens.employee.id}`, {
+        headers: { Authorization: `Bearer ${tokens.userToken}` },
+      }) as never
+    );
+    expect(res.status).toBe(404);
   });
 });
