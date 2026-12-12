@@ -1583,3 +1583,41 @@ Source fingerprints:
 | `src/app/api/asset-logs/stats/route.ts` | `c385075a9535efff4de112403eb06825fc6d8ecb` |
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 52. Application-shell lazy module import graph (2026-12-12)
+
+The Next.js application entry page `src/app/page.tsx` dynamically imports the primary module screens through `next/dynamic`, each with the shared `PageSkeleton` loading fallback. The inspected entrypoint has these 19 lazy module edges:
+
+| Lazy module | Target |
+|---|---|
+| DashboardPage | `@/components/dashboard/dashboard-page` |
+| ExpensePage | `@/components/expense/expense-page` |
+| EmployeePage | `@/components/employee/employee-page` |
+| PayrollPage | `@/components/payroll/payroll-page` |
+| WalletsPage | `@/components/wallet/wallets-page` |
+| ContractorPage | `@/components/contractor/contractor-page` |
+| MachineryPage | `@/components/machinery/machinery-page` |
+| TimesheetPage | `@/components/timesheet/timesheet-page` |
+| FuelUsagePage | `@/components/fuel-usage/fuel-usage-page` |
+| FuelStockPage | `@/components/fuel/fuel-page` |
+| ProjectsPage | `@/components/projects/projects-page` |
+| CostCentersPage | `@/components/cost-centers/cost-centers-page` |
+| ProjectCostPage | `@/components/project-cost/project-cost-page` |
+| ReportsPage | `@/components/reports/reports-page` |
+| CashAdvancePage | `@/components/cash-advance/cash-advance-page` |
+| ApprovalsPage | `@/components/approvals/approvals-page` |
+| SettingsPage | `@/components/settings/settings-page` |
+| AssetsPage | `@/components/assets/assets-page` |
+| InventoryPage | `@/components/inventory/inventory-page` |
+| UsersPage | `@/components/users/users-page` |
+
+The list contains 20 target modules (Dashboard through Users); the entrypoint has 20 dynamic imports. The source was re-read from the current branch. This confirms the app-shell lazy-loading edges and shared fallback, but does not prove that nested components, hooks, PDF renderers or other source files contain no additional dynamic/lazy imports. The PDF-specific dynamic import edges already captured in §49 remain a separate targeted set.
+
+No runtime behavior or chunk loading was exercised. No tests/builds/browser workflows were executed.
+
+Source fingerprint:
+| Source path | Blob SHA |
+|---|---|
+| `src/app/page.tsx` | `3d03e725f3a554569e632aae0d215f8eec461c90` |
+
+Static source inspection only. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
