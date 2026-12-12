@@ -2214,3 +2214,21 @@ This pass completes the remaining named frontend domains by tracing mounted page
 | `src/app/api/machinery/work-hours-summary/route.ts` | `01dfc3738f149b12caf084d071a32266492d6566` |
 
 Static source inspection only. No runtime/test files, database, migrations, workflows or application behavior were changed. No tests, builds, browser workflows or CI were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 65. Payroll generation explicit employee-ID scope remediation (2026-12-12)
+
+The P0 source finding from §64 was addressed in `src/app/api/payroll/route.ts`:
+
+- The POST route now builds the employee access scope once before selecting generation targets.
+- Explicit employee IDs are de-duplicated and resolved using `withScope({ id: { in: employeeIds } }, scope)`.
+- If any requested ID is missing or inaccessible, the route returns 404 before invoking `generatePayroll` for any employee. This prevents a mixed authorized/foreign batch from partially generating payrolls.
+- The implicit all-accessible path continues to use the same scope and preserves its existing TERMINATED exclusion.
+- Administrator/content-permission full-access behavior continues to follow `buildAccessScope`.
+
+An adversarial API test was added to `tests/api/hr-endpoints.test.ts`: a MANAGER can generate for an owned employee, but a batch containing both that employee and an ADMIN-owned employee is rejected, and the test asserts no payroll rows were created for that attempted period.
+
+Code commit: `e84c4b98b4fb8b9ac86e03883d11df62214a9a06`.
+Test commit: `6441496b9af2a1b691e637c83cef165692651ce7`.
+
+This is a source change plus an added test, not a verified test pass. The test/build/browser/CI suite has not been executed in this environment. The P0 generation-ID finding is **remediated in source; verification pending**. Other payroll P0 findings remain open. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
