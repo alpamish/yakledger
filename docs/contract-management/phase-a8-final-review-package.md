@@ -1582,3 +1582,17 @@ No tests, builds, browser workflows or runtime checks were executed. No runtime 
 ## 146. Machinery operational source fingerprint note
 
 A8 frontend evidence §43 indexes the machinery operational tab, store and route fingerprints. The service file SHA is now recorded in the §43 index. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+## 147. Project Cost Summary salary scope blocker
+
+A8 frontend evidence §44 traces the Project Cost Summary caller and route. Although the handler scopes expense, fuel, machinery, machinery-rate and timesheet data, its employee salary query has no visible employee access-scope predicate or employees:salary:view check. Existing tests cover machinery pricing/reconciliation rather than salary authorization. This is a P0 blocker: explicit salary-report policy and employee scope must be verified with cross-project and mixed-scope tests before A8 can be considered. No tests were executed.
+
+## 148. Payroll export volume and CSV safety
+
+A8 frontend evidence §45 traces dashboard payroll summary, paginated payroll table and the all-filtered-set export. The export preserves employee scope and filters but loads the full result in memory and its CSV escaping does not neutralize spreadsheet formula prefixes. Require a bounded/streamed/async export strategy and formula-safe CSV tests. Existing export tests do not close these gaps. No tests were executed.
+
+## 149. Asset dashboard and fuel container scope reconciliation
+
+A8 frontend evidence §46 traces asset dashboard, fuel-stock widget, maintenance, asset-log and statistics routes. The asset and fuel widget calls have independent permission requirements; the container-specific fuel stock branch returns metadata from an unscoped asset lookup; asset-log stats can convert individual query failures into successful zero-valued results. Add scope, independent-permission and fault-injection tests. No tests were executed.
+
+The new source fingerprints are indexed in §44–46. This remains targeted caller evidence, not an exhaustive repository-wide component/import graph. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
