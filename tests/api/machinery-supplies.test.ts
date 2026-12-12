@@ -348,6 +348,35 @@ describe("/api/machinery-supplies/[id]/actions", () => {
     expect(body.data.original.settlementStatus).toBe("REVERSED");
   });
 
+  it("keeps stock and supply unchanged when reversal is blocked by a posted claim", async () => {
+    const created = await createSupply(2);
+    const supply = (await created.json()).data;
+    const settlement = await db.supplySettlement.findUniqueOrThrow({ where: { machinerySupplyId: supply.id } });
+    const claim = await makeClaim(500);
+    const applied = await APPLY_SETTLEMENT(
+      buildRequest("/api/contractor-claims/" + claim.id + "/supply-settlements", {
+        token: adminToken, method: "POST", body: { settlementId: settlement.id },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(applied.status).toBe(201);
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: "SUBMITTED" } });
+    const stockBefore = await db.stockTransaction.findUniqueOrThrow({ where: { id: supply.stockTransactionId } });
+
+    const reversed = await SUPPLY_ACTION(
+      buildRequest("/api/machinery-supplies/" + supply.id + "/actions", {
+        token: adminToken, method: "POST", body: { action: "REVERSE", reason: "claim already submitted" },
+      }),
+      { params: Promise.resolve({ id: supply.id }) }
+    );
+    expect(reversed.status).toBe(409);
+    const [stockAfter, supplyAfter] = await Promise.all([
+      db.stockTransaction.findUniqueOrThrow({ where: { id: supply.stockTransactionId } }),
+      db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } }),
+    ]);
+    expect(stockAfter.status).toBe(stockBefore.status);
+    expect(supplyAfter.status).toBe("ACTIVE");
+  });
   it("rejects an unknown action", async () => {
     const created = await createSupply(1);
     const supply = (await created.json()).data;
