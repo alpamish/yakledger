@@ -1880,3 +1880,10 @@ Status: source remediation and unit tests committed; execution and browser expor
 Contractor report callers now traverse all timesheet and fuel-usage pages (100 rows/page) and all assigned-machinery pages (1,000 rows/page) for both contractor and selected-machinery PDF inputs. The shared helper fails closed if page metadata is absent or changes during traversal. Caller commit `3e22b00`; helper/test evidence is in §173.
 
 Status: source remediation committed; unit execution and browser PDF row-count verification pending. Machinery grouped summary exports remain open. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 175. Machinery grouped summary export pagination remediation
+
+The three MachineryReportsTab PDF exports (contractor summary, fuel per machinery and work hours per machinery) now traverse all summary-route pages at pageSize=1,000 through the shared fail-closed helper. This removes the first-1,000-row truncation path at source level. Caller commit `c9f3a4f`; helper tests are indexed in §173.
+
+Status: source remediation committed; test execution and large-dataset PDF/browser verification pending. Very large export memory/capacity remains a consideration. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
