@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import type { AuthUser } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
 import { companyWalletService } from "@/services/company-wallet.service";
 import type { LedgerEntry } from "@/types/expense";
@@ -8,7 +10,7 @@ import {
 } from "@/lib/access-control";
 import { ALLOCATING_PAYROLL_STATUSES } from "@/lib/payroll-status";
 
-type Actor = { id: string; role: string };
+type Actor = AuthUser;
 
 const APPROVED = "APPROVED" as const;
 
@@ -443,34 +445,56 @@ export const walletService = {
       throw new Error("Amount must be positive");
     }
 
-    const fromAccount = await getOrCreateAccount(fromEmployeeId);
-    const toAccount = await getOrCreateAccount(toEmployeeId);
+    const employeeScope = await buildAccessScope(user, "employee");
+    return db.$transaction(async (tx) => {
+      const [fromEmployee, toEmployee] = await Promise.all([
+        tx.employee.findFirst({
+          where: withScope({ id: fromEmployeeId }, employeeScope),
+          select: { id: true },
+        }),
+        tx.employee.findFirst({
+          where: withScope({ id: toEmployeeId }, employeeScope),
+          select: { id: true },
+        }),
+      ]);
+      if (!fromEmployee || !toEmployee) {
+        throw new Error("One or both employees were not found or are outside your access scope");
+      }
 
-    const referenceNumber = `TRF-${Date.now()}`;
+      await getOrCreateAccount(fromEmployeeId, tx);
+      await getOrCreateAccount(toEmployeeId, tx);
+      const referenceNumber = `TRF-${Date.now()}`;
+      const approvalStatus = resolveApprovalStatusOnCreate(user);
+      const transfer = await tx.transfer.create({
+        data: {
+          fromEmployeeId,
+          toEmployeeId,
+          amount,
+          note: note ?? null,
+          referenceNumber,
+          createdBy: user.id,
+          approvalStatus,
+          approvedById: approvalStatus === APPROVED ? user.id : null,
+          approvedAt: approvalStatus === APPROVED ? new Date() : null,
+        },
+      });
 
-    const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const transfer = await db.transfer.create({
-      data: {
-        fromEmployeeId,
-        toEmployeeId,
-        amount,
-        note: note ?? null,
-        referenceNumber,
-        createdBy: user.id,
-        approvalStatus,
-        approvedById: approvalStatus === APPROVED ? user.id : null,
-        approvedAt: approvalStatus === APPROVED ? new Date() : null,
-      },
+      if (approvalStatus === APPROVED) {
+        await recalculateBalance(fromEmployeeId, tx);
+        await recalculateBalance(toEmployeeId, tx);
+      }
+
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "Transfer",
+          entityId: transfer.id,
+          details: `Transfer of ${amount} from ${fromEmployeeId} to ${toEmployeeId}`,
+          userId: user.id,
+        },
+      });
+      return transfer;
     });
-
-    if (approvalStatus === APPROVED) {
-      await recalculateBalance(fromEmployeeId);
-      await recalculateBalance(toEmployeeId);
-    }
-
-    await createAuditLog(user.id, transfer.id, "CREATE", `Transfer of ${amount} from ${fromEmployeeId} to ${toEmployeeId}`);
-
-    return transfer;
   },
 
   async createSalaryPayment(
@@ -729,8 +753,14 @@ export const walletService = {
     force?: boolean,
   ) {
     if (amount <= 0) throw new Error("Amount must be positive");
+    const employeeScope = await buildAccessScope(user, "employee");
 
     const txn = await db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new Error("Employee not found or outside your access scope");
       const account = await tx.employeeCashAccount.findUnique({
         where: { employeeId },
       });
@@ -767,16 +797,18 @@ export const walletService = {
       );
 
       await recalculateBalance(employeeId, tx);
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: returned.id,
+          details: `Cash of ${amount} transferred from employee ${employeeId} to wallet ${walletId}${force ? " (forced)" : ""}`,
+          userId: user.id,
+        },
+      });
 
       return returned;
     });
-
-    await createAuditLog(
-      user.id,
-      txn.id,
-      "CREATE",
-      `Cash of ${amount} transferred from employee ${employeeId} to wallet ${walletId}${force ? " (forced)" : ""}`
-    );
 
     return txn;
   },
