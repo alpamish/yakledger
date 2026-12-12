@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: errors.join(", ") }, { status: 400 });
     }
 
-    const supply = await issueMachinerySupply(parsed.data, user.id);
+    const supply = await issueMachinerySupply(parsed.data, user);
     return NextResponse.json({ success: true, data: supply }, { status: 201 });
   } catch (error) {
     if (error instanceof InventoryError) {
