@@ -2326,3 +2326,20 @@ Commits:
 - Helper tests: `6460bc6c24c712280b888e2773b7a0616867fec1`.
 
 Status: **source remediation and focused unit test added; test execution pending**. Component-level Excel/PDF output and large-dataset browser acceptance remain required. This does not resolve contractor PDF or machinery summary pagination. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 72. Contractor and selected-machinery PDF pagination remediation (2026-12-12)
+
+`ContractorReportsTab` now uses the shared `fetchAllPages` helper for:
+- selected contractor timesheets (pageSize 100; route cap 100);
+- selected contractor fuel usage (pageSize 100; route cap 100);
+- assigned machinery selector data (pageSize 1000; machinery route cap 1000);
+- selected machinery timesheets (pageSize 100);
+- selected machinery fuel usage (pageSize 100).
+
+The PDF date filters still apply after the complete scoped dataset is loaded. The existing report document components and download behavior are unchanged. The helper's missing-metadata and changing-page-count fail-closed behavior applies to all these calls.
+
+Caller commit: `3e22b009c2f92660671633a4ea82358e374850af`.
+The helper and its unit tests are recorded in §71.
+
+Status: **source remediation committed; test execution and browser PDF row-count verification pending**. This closes the known first-page truncation path for these selected contractor/machinery PDF inputs at source level, but does not verify runtime PDF output. Machinery grouped summary exports remain a separate open pagination item. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
