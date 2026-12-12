@@ -1806,3 +1806,55 @@ This section reconciles the caller edges from §55–56 against the current test
 8. Add browser tests for PDF/CSV/XLSX downloads that verify the downloaded file content, row counts and completion before Blob URL cleanup.
 
 The test-tree inventory is source evidence, not a claim that no external or untracked tests exist. Static inspection only; no tests or CI were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 58. Asset detail, asset-log picker and machinery driver-ID upload caller reconciliation (2026-12-12)
+
+### Asset detail child datasets
+
+`AssetDetailPage` loads the asset detail plus three child histories in parallel:
+
+- maintenance records: pageSize=50;
+- asset usage logs: pageSize=20;
+- fuel ISSUE transactions: pageSize=20.
+
+The corresponding list APIs are paginated and allow up to 100 rows. The detail page consumes the returned first-page arrays and does not maintain page/total state for these child lists. A machine/asset with longer history therefore shows a bounded subset without an explicit "recent records" label. The server routes apply their respective asset/maintenance, assetLog and fuelTransaction access scopes; the caller limitation is completeness, not a demonstrated authorization bypass.
+
+### Asset-log form picker
+
+`AssetLogForm` loads vehicles/machinery using `assetsApi.getAll({ categories: ['VEHICLE', 'MACHINERY'], pageSize: 100 })` and loads employees using `employeesApi.list()`. The asset endpoint caps the request at 100; the employee picker is unpaginated and uses the legacy employee-list permission/scope behavior already recorded in §§36 and 55. Asset-log create/update continues through `assetLogApi`; server-side asset/operator relationship checks remain the security boundary and need cross-project relationship tests.
+
+### Machinery driver-ID upload path
+
+`MachineryForm` only enables driver-ID upload after a machine exists. It sends a multipart request to `POST /api/machinery/upload` with the selected front/back image and a caller-supplied `machineryId`, then separately updates the machinery record with the returned public path.
+
+The route currently requires `machinery:create` regardless of whether the target machine already exists. It does not visibly load the target machine under the caller's company/project scope before writing the file. The helper incorporates the supplied machinery ID into a path beneath `public/uploads/machinery`; no visible canonical-parent validation or resolved-path containment check is performed in this route. Consequences to preserve as explicit blockers:
+- edit-only users cannot upload a driver-ID image to an existing machine;
+- a caller with create permission can submit an arbitrary machinery ID without the route proving ownership/scope;
+- path construction must not trust the multipart ID; require an authorized parent lookup, opaque server-generated storage key and canonical containment check before any write;
+- the upload and subsequent machinery update are separate requests, so failed update/abandoned form handling can leave an unreferenced public file.
+
+This is a source-level security finding, not a claim of runtime exploit reproduction. The existing upload security review's parent-binding/private-storage requirements remain controlling.
+
+### Existing tests and remaining coverage
+
+- `tests/api/assets-upload.test.ts` and `tests/api/uploads-catchall.test.ts` cover selected upload/file-serving behavior, but no test was identified for the machinery driver-ID route's create-vs-edit permission, foreign-machine ID, path containment or upload/update orphan lifecycle.
+- The inspected test tree still has no dedicated asset/asset-log/maintenance route test file. Existing `tests/api/machinery-ops.test.ts` is not a substitute for the machinery image upload route.
+- No component/browser test was identified for asset detail child-history completeness or the asset-log form's 100-row asset picker.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/assets/asset-detail-page.tsx` | `133bd73c7a5337887bfd22e89e6914b47ba94be5` |
+| `src/components/asset-logs/asset-log-form.tsx` | `77af9a2b24c8cec87fbb791d4e52b4fc845d5223` |
+| `src/components/machinery/machinery-form.tsx` | `214a6f4745bdd9d9f066551905b381b965ab7851` |
+| `src/app/api/machinery/upload/route.ts` | `deaafab70cbb48fd2e0514e550853b2062b02f65` |
+| `src/app/api/asset-logs/route.ts` | `ebb428f18db2648988be23acc67d8a79d036bc0d` |
+| `src/app/api/fuel-transactions/route.ts` | `1ddf6e8ca4abbe6ee6921ab5559346c6b3e9cc10` |
+| `src/app/api/fuel-usage/route.ts` | `395de3a3b1b39f5953393d6ba02dc7060ad135d9` |
+| `src/app/api/maintenance/route.ts` | `d57c038fd90eb084fbc4f1e04d0cc1f78f82f85e` |
+| `tests/api/assets-upload.test.ts` | `3676196f9766e5a0601c99ae6431870353c5d7d1` |
+| `tests/api/uploads-catchall.test.ts` | `6e30853678f33dca00779f570cc3cbd585b6c57d` |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
