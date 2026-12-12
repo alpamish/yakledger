@@ -57,7 +57,8 @@ import {
   Loader2,
 } from 'lucide-react';
 import { AssetLogForm } from './asset-log-form';
-import { assetsApi } from '@/services/asset-api';
+import { assetsApi, assetLogApi } from '@/services/asset-api';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { ApprovalStatusBadge } from '@/components/common/approval-status-badge';
@@ -108,8 +109,8 @@ export function AssetLogsPage() {
 
   useEffect(() => {
     loadData();
-    assetsApi.getAll({ pageSize: 100 }).then((res) => {
-      if (res.data) setAssets(res.data.data);
+    fetchAllPages((page) => assetsApi.getAll({ page, pageSize: 100 })).then(setAssets).catch(() => {
+      toast.error('Failed to load asset options');
     });
     settingsApi.get().then((res) => {
       if (res.data?.companyName) setCompanyName(res.data.companyName);
@@ -164,13 +165,32 @@ export function AssetLogsPage() {
   };
 
   const handleDownloadPdf = async () => {
-    if (assetLogs.length === 0) return;
     setIsGeneratingPdf(true);
     try {
+      const logs = await fetchAllPages((page) =>
+        assetLogApi.getAll({
+          assetId: assetFilter || undefined,
+          status: statusFilter || undefined,
+          dateFrom: dateFrom || undefined,
+          dateTo: dateTo || undefined,
+          page,
+          pageSize: 100,
+        })
+      );
+      if (logs.length === 0) {
+        toast.error('No asset logs to export');
+        return;
+      }
+      const exportStats = {
+        totalLogs: logs.length,
+        totalDistance: logs.reduce((sum, log) => sum + (log.distanceTraveled ?? 0), 0),
+        totalFuelConsumed: logs.reduce((sum, log) => sum + (log.fuelConsumed ?? 0), 0),
+        totalEngineHours: logs.reduce((sum, log) => sum + (log.engineHoursUsed ?? 0), 0),
+      };
       const blob = await pdf(
         <AssetLogsPDFDocument
-          logs={assetLogs}
-          stats={logStats}
+          logs={logs}
+          stats={exportStats}
           filters={{
             assetId: assetFilter || undefined,
             status: statusFilter || undefined,
