@@ -83,8 +83,18 @@ export async function GET(
         if (!expense) return new NextResponse("Not Found", { status: 404 });
       }
     } else if (area === "assets") {
-      if (!(await checkUserPermission(user.id, user.role, "assets:view"))) {
-        return new NextResponse("Not Found", { status: 404 });
+      const fileUrl = "/uploads/" + segments.join("/");
+      if (recordId === user.id) {
+        const canUploadOrView = await checkUserPermission(user.id, user.role, "assets:create")
+          || await checkUserPermission(user.id, user.role, "assets:view");
+        if (!canUploadOrView) return new NextResponse("Not Found", { status: 404 });
+      } else {
+        const scope = await buildAccessScope(user, "asset");
+        const asset = await db.asset.findFirst({
+          where: withScope({ images: { contains: fileUrl } }, scope),
+          select: { id: true },
+        });
+        if (!asset) return new NextResponse("Not Found", { status: 404 });
       }
     } else if (segments.length === 1) {
       // Legacy expense attachments were stored directly under /uploads.
