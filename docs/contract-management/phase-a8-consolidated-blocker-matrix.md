@@ -902,3 +902,11 @@ Evidence: A8 frontend consumer/transport reconciliation §51. Blob URL completio
 | P1 | Contractor machinery PDF | Dynamic PDF consumes timesheet/fuel arrays requested at pageSize=500 but capped at 100 by the APIs; no page traversal. | Fetch all filtered pages or explicitly label first-page subset; test >100 rows. |
 
 Evidence: A8 frontend consumer/transport reconciliation §53. No tests executed.
+
+## 70. Employee PDF wallet permission mismatch
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Selected employee PDF wallet dependency | PDF action is shown based on reports:generatePdf but always fetches employee wallet; endpoint requires cashAdvance:view. | Gate wallet-dependent section/fetch or require combined permission; test reports-only denial and no unauthorized wallet request. |
+
+Evidence: A8 frontend consumer/transport reconciliation §54. No tests executed.
