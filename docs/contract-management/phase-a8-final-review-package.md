@@ -1830,3 +1830,18 @@ The first payroll-generation scope gate from §166 has been changed in source an
 Status: **source remediation committed; test execution and build/CI verification pending**. Do not mark the finding verified or close A8 until the isolated API test is run and passes. The other five payroll P0 gates remain open, followed by the separate P1/P2 export and pagination findings.
 
 No database, migration, production environment, deployment or Phase B work was performed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 168. Second P0 payroll remediation checkpoint — period-expense preview
+
+The period-expense employee-ID disclosure identified in §166 has been addressed in source and a regression test has been added.
+
+- Route change: `src/app/api/payroll/period-expenses/route.ts` resolves the requested employee under the caller's employee access scope before invoking the aggregate service.
+- Inaccessible/missing employee IDs return 404 with a common message.
+- Test: `tests/api/hr-endpoints.test.ts` asserts a manager can preview an owned employee and receives 404 for an ADMIN-owned employee outside its scope.
+- Route commit: `010476aea8aa8df61d181f0ec7d46893bd94011e`.
+- Test commit: `bffebd29a3fbbe3fd688222eb9f8557b9206bc0e`.
+- A8 evidence commit: `ee088a2be4925e90650c016b9ade24742ef361b9`.
+- A3 disposition commit: `f1ff9633ce771efb13e03312f90bb4b0fd2250bf`.
+
+Status: **source remediation committed; test execution/build/CI verification pending**. Neither this finding nor the first generation-ID finding is considered verified until the isolated test suite passes. Remaining payroll P0 gates are still open. No database, migration, deployment or Phase B work was performed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
