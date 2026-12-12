@@ -463,3 +463,11 @@ See A8 frontend evidence §50. Source inspection only; no tests were executed. *
 | Asset usage-log PDF | Preserve scoped log details, filters and statistics. | Define current-page versus full-filtered export; align detail-row population and summary population or label them separately. Load all filtered pages for a full report. | Dedicated export endpoint and larger asset-picker search if needed. | Present 10 current-page rows as a complete history while displaying whole-year/all-time stats as if populations match. | Store defaults to 10; PDF receives current page and independently fetched broader stats. Asset picker fetches only first 100. P1 completeness. |
 
 See A8 frontend evidence §51. Source inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 38. Application-shell lazy-loading disposition (2026-12-12)
+
+| Behavior | Preserve | Replace | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Module-level code splitting | Preserve the 20 app-shell lazy module imports and shared PageSkeleton fallback unless bundle/runtime evidence justifies a change. | Reconcile each module target with route authorization and module ownership in the final consumer graph. | Bundle-size/chunk performance optimization until build profiling. | Claim the full lazy/dynamic import graph is complete from app/page.tsx alone. | 20 dynamic module imports verified in the app entrypoint; nested dynamic/PDF imports remain targeted and incomplete. |
+
+See A8 frontend evidence §52. Static source inspection only; no tests/builds/browser workflows executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
