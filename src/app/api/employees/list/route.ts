@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import { sanitizeSalaryFields } from "@/services/hr.service";
@@ -14,7 +15,7 @@ export async function GET(request: NextRequest) {
     const statusParam = searchParams.get("status");
     const lite = searchParams.get("lite") === "1";
 
-    const where: Record<string, string> = {};
+    const where: Prisma.EmployeeWhereInput = {};
     if (statusParam && statusParam !== "ALL") {
       where.status = statusParam;
     }
