@@ -1699,3 +1699,23 @@ Latest documentation commits:
 No runtime/test code or database was changed; no tests, builds, browser workflows or CI were executed. This evidence adds to the blockers; it does not close the nested import-use graph or authorize remediation/cutover.
 
 **A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 161. Machinery supplies, fuel-analysis and payroll-export caller continuation (2026-12-12)
+
+The latest A8 transport artifact now includes §59, linking the machinery-supply security review to the actual mounted UI and checking option/history pagination. A3 disposition now includes §45.
+
+New caller-level evidence:
+- Machinery supplies tab requests 500 inventory items, but the inventory items endpoint caps at 100; its issue picker is incomplete beyond the first 100 items.
+- The supply ledger uses pageSize=25 and is properly paginated; installation and pending-settlement services return at most 500 rows without pagination metadata.
+- The supply consumption report is a full aggregate query, but its service boundary remains unscoped as recorded in the existing P0 fuel/supplies review. UI filtering does not close that authorization gap.
+- Fuel usage record and asset-issue tables are server-paginated; monthly analysis and its downloadable report use separate aggregate/report endpoints.
+- Payroll export applies employee access scope and requires employees:payroll:view, but fetches the complete matching payroll dataset in one unbounded query. Browser export/content reconciliation and large-volume capacity tests remain missing.
+
+Documentation commits:
+- A8 nested caller graph and fingerprints: `a4477dca6872b40c6bdc9bb182885cb816ef6598`
+- A3 supply/fuel/export disposition: `7c65226dfeda6356d6f5cd786ad6af726ab304e2`
+
+The audit branch HEAD before this final-package update is `a4477dca6872b40c6bdc9bb182885cb816ef6598`. These are documentation-only updates. No tests, builds, browser workflows, CI, migrations, runtime checks or database operations were executed. The broader frontend import/use graph and method-level endpoint-to-test matrix remain unfinished.
+
+**A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
