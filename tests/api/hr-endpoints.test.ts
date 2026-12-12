@@ -11,6 +11,7 @@ import * as EmployeePayrollRoute from "@/app/api/employees/[id]/payroll/route";
 import * as AlertsRoute from "@/app/api/employees/alerts/route";
 import * as LeaveTypesRoute from "@/app/api/leave-types/route";
 import * as PayrollRoute from "@/app/api/payroll/route";
+import * as PayrollDetailRoute from "@/app/api/payroll/[id]/route";
 import * as PeriodExpensesRoute from "@/app/api/payroll/period-expenses/route";
 import * as PayrollExportRoute from "@/app/api/payroll/export/route";
 import { generatePayroll } from "@/services/hr.service";
@@ -236,6 +237,53 @@ describe("HR sub-resource ADMIN access (unrestricted)", () => {
 });
 
 describe("HR access for MANAGER on its own employee", () => {
+  it("rejects a payroll-line ID that does not belong to the route payroll", async () => {
+    await db.employee.updateMany({
+      where: { id: { in: [mgrEmpId, adminEmpId] } },
+      data: { baseSalaryMinor: 2500000 },
+    });
+    await db.salaryHistory.deleteMany({
+      where: { employeeId: { in: [mgrEmpId, adminEmpId] } },
+    });
+    for (const employeeId of [mgrEmpId, adminEmpId]) {
+      await db.salaryHistory.create({
+        data: {
+          employeeId,
+          amountMinor: 2500000,
+          currency: "AFN",
+          effectiveFrom: new Date("2026-01-01"),
+        },
+      });
+    }
+
+    const { payroll: ownPayroll } = await generatePayroll({
+      employeeId: mgrEmpId,
+      periodStart: new Date("2026-11-01"),
+      periodEnd: new Date("2026-11-30"),
+      createdById: tokens.manager.id,
+    });
+    const { payroll: foreignPayroll } = await generatePayroll({
+      employeeId: adminEmpId,
+      periodStart: new Date("2026-11-01"),
+      periodEnd: new Date("2026-11-30"),
+      createdById: tokens.admin.id,
+    });
+    const foreignLineId = foreignPayroll.lines[0].id;
+
+    const res = await PayrollDetailRoute.PATCH(
+      buildRequest(`/api/payroll/${ownPayroll.id}`, {
+        token: tokens.managerToken,
+        method: "PATCH",
+        body: { lineId: foreignLineId, allowancesMinor: 500 },
+      }),
+      ctx(ownPayroll.id)
+    );
+    expect(res.status).toBe(404);
+
+    const unchanged = await db.payrollLine.findUnique({ where: { id: foreignLineId } });
+    expect(unchanged?.allowancesMinor).toBe(0);
+  });
+
   it("scopes employee payroll history and binds approve/revert to the path employee", async () => {
     await db.employee.update({
       where: { id: adminEmpId },
