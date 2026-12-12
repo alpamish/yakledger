@@ -1737,3 +1737,21 @@ Latest evidence commits:
 The audit branch HEAD before this package update is `9c5d2d6c5aa78c6b2bceb1cfb3dd24467e244a83`. No runtime code, tests, migrations, workflows or database were changed; no test/build/browser/CI execution was performed. The frontend graph remains targeted rather than exhaustive, and endpoint-to-test coverage is still open.
 
 **A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
+
+## 163. Asset-log and payroll child-route scope reconciliation (2026-12-12)
+
+A8 frontend evidence §61 and A3 disposition §47 now link the asset-log create form and payroll adjustment/allocation/payment dialogs to their exact route and service authorization boundaries.
+
+New source-visible release gates:
+- Asset-log POST accepts selected assetId/operatorId after DTO validation and does not visibly resolve either parent under caller scope before insert.
+- Payroll adjustment POST checks employees:payroll:manage but does not apply the employee scope used by its GET counterpart; the service resolves the supplied employee globally and recalculates that employee's payrolls.
+- Payroll allocation GET/POST and payment GET/POST check coarse payroll permissions but resolve payroll IDs globally in their services/routes. No scoped parent binding is visible.
+- Existing tests cover arithmetic, lifecycle and coarse permission denial, but not cross-company/project employee or payroll IDs. No dedicated asset-log route test file was found in the inspected tree.
+
+These are source-level findings, not reproduced cross-tenant exploits. The next verification must add adversarial isolated-company/project tests and enforce parent resolution at the service/transaction boundary. Do not treat UI selectors or parent list scope as authorization.
+
+Latest evidence commits:
+- A8 §61: `3d1a5fbdc22c7eed1126f6a5566cb7103fe59170`
+- A3 §47: `aae6d4b660db70f22fd9b42886d0f5563b6d165b`
+
+No runtime code, tests, migrations, workflows or database were changed; no tests/build/browser/CI execution was performed. **A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
