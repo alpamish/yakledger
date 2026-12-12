@@ -4,7 +4,7 @@ import { PUT as PUT_TRANSACTION } from "@/app/api/fuel-transactions/[id]/route";
 import { POST as POST_USAGE } from "@/app/api/fuel-usage/route";
 import { GET as GET_USAGE } from "@/app/api/fuel-usage/[id]/route";
 import { db } from "@/lib/db";
-import { seedUsers, TEST_ADMIN, buildRequest } from "../helpers";
+import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 
@@ -202,6 +202,41 @@ describe("/api/fuel-transactions — no negative stock", () => {
   });
 });
 
+describe("/api/fuel-transactions/[id] — parent resource scope", () => {
+  it("rejects replacing a container with one outside the actor scope", async () => {
+    const originalContainer = await createContainer("Scoped Original Tank", "DIESEL", 1000);
+    const replacementContainer = await createContainer("Scoped Foreign Tank", "DIESEL", 1000);
+    const created = await (await txn({
+      type: "PURCHASE", fuelType: "DIESEL", quantity: 100, unitPrice: 50, totalCost: 5000, containerId: originalContainer.id,
+    })).json();
+    const id = created.data.id as string;
+    const [editPermission] = await db.permission.findMany({ where: { name: "fuelUsage:edit" } });
+    expect(editPermission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: editPermission.id } },
+      create: { userId: TEST_USER.id, permissionId: editPermission.id, granted: true },
+      update: { granted: true },
+    });
+    await db.recordAccess.createMany({
+      data: [
+        { entity: "fuelTransaction", entityId: id, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+        { entity: "asset", entityId: originalContainer.id, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+      ],
+    });
+    try {
+      const res = await PUT_TRANSACTION(
+        buildRequest("/api/fuel-transactions/" + id, { token: tokens.userToken, method: "PUT", body: { containerId: replacementContainer.id } }),
+        { params: Promise.resolve({ id }) }
+      );
+      expect(res.status).toBe(404);
+      const unchanged = await db.fuelTransaction.findUniqueOrThrow({ where: { id } });
+      expect(unchanged.containerId).toBe(originalContainer.id);
+    } finally {
+      await db.recordAccess.deleteMany({ where: { userId: TEST_USER.id, entityId: { in: [id, originalContainer.id] } } });
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: editPermission.id } });
+    }
+  });
+});
 describe("/api/fuel-transactions — PUT recomputes totalCost", () => {
   it("changing quantity updates totalCost automatically", async () => {
     const a = await createContainer("Edit Tank", "DIESEL", 1000);
