@@ -1620,3 +1620,9 @@ Source fingerprints are indexed in §49. No runtime or test files changed; no te
 A8 frontend evidence §50 traces the advances, claims and payments profile tabs to their list APIs. Each caller requests only pageSize=100 once; the API routes are paginated and return page metadata, but the tab loaders do not fetch subsequent pages. The routes retain separate permissions and contractor-derived scope. Require all-page loading or explicit first-page/recent labeling, plus 101+ row and cross-contractor tests. No tests were executed.
 
 Source fingerprints are indexed in §50. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 154. Asset usage-log PDF data-population reconciliation
+
+A8 frontend evidence §51 confirms the usage-log PDF combines current-page detail rows (default 10; route cap 100) with separately fetched broader statistics, without an all-page export fetch. The asset filter selector likewise loads only the first 100 assets. Require an explicit current-page/full-report contract and align or label detail and summary populations. Existing asset-log stats failure substitution remains a separate blocker in §46. No tests were executed.
+
+Source fingerprints are indexed in §51. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
