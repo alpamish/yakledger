@@ -1490,3 +1490,30 @@ Source fingerprints:
 | `tests/api/fuel.test.ts` | `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa` |
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 48. Contractor finance/operations report aggregation and permission composition (2026-12-12)
+
+The Contractor Finance Reports tab calls seven `contractorReportsApi` endpoints. Each route requires `reports:view`; portfolio reports pass `buildAccessScope(user, "contractor")` into the read-only aggregation service. The statement route first resolves the requested contractor through contractor access scope, then calls the statement service with that verified contractor ID. The service's statement ledger queries are keyed by that ID. The finance aggregation service consistently filters child claims/contracts/releases/deductions/payments through the in-scope contractor relation. This is positive parent-scope provenance, distinct from a separate predicate on every child table.
+
+The Contractor Operations Reports tab calls utilization, downtime and project-cost routes under `reports:view`; utilization/downtime receive machinery scope, while project-cost receives contractor scope. Fuel variance is a separate `GET /api/machinery/fuel-variance` endpoint requiring `machinery:view`. The ReportsPage tab gate is `canView("machinery") && hasPermission("reports:view")`; `canView("machinery")` resolves exactly to `machinery:view` in `usePermissions`. Therefore the UI and endpoint permission composition is aligned for this tab; do not record this as a permission mismatch. The fuel-variance service scopes FuelUsage by the scoped machinery relation, derives machinery IDs from those scoped usage rows, then queries machines and daily logs by those derived IDs.
+
+The report services return full aggregate result sets rather than paginated pages. They use unbounded `findMany` calls for source rows (including full statement ledger lines, claims, releases, contracts, daily logs, downtime and fuel-usage rows) and perform portions of aggregation in application memory. This is consistent with current full-report semantics but has no visible volume guard, streaming, or bounded export strategy. Treat large-history memory/latency as a P1 capacity risk. Preserve the full-history/portfolio semantics while adding date-window expectations, volume tests, or a bounded/streamed report strategy. Do not silently truncate financial statements or portfolio totals.
+
+Existing `tests/api/contractor-reports.test.ts` covers statement-to-ledger reconciliation, payable aging, retention, advances, deductions, claims/payments, contract summary, date windows, unauthenticated denial and restricted-Watcher contractor scope. It also verifies the AFN 1,000 receivable adjustment across reports. Existing `tests/api/contractor-ops-reports.test.ts` covers utilization, downtime clipping, fuel variance, project-cost reconciliation, date windows, unauthenticated denial and restricted-Watcher scope. These are meaningful source-level test coverage; they were inspected, not executed. They do not establish large-history capacity, query bounds, streaming, or deterministic performance under high row counts.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/reports/reports-page.tsx` | `159e1f47e86c9c2c2e09b73c8e55cec08c8b3946` |
+| `src/components/reports/contractor-finance-reports-tab.tsx` | `51920a6409b77fe43e6796c1dce1c2e0bf4c4694` |
+| `src/components/reports/contractor-ops-reports-tab.tsx` | `79272c355a37dc419e5a68774cc5d0e612b8d312` |
+| `src/hooks/use-permissions.ts` | `dce74124661fdbb7d21d0e5b60f6f4c44b4e6573` |
+| `src/services/contractor-reports-api.ts` | `e8d5a42af891dd6abd85fd9e3f7c886a3e7c251a` |
+| `src/services/contractor-reports.service.ts` | `e41e4f9ca1de406b8203808b08d7471d72bb2848` |
+| `src/services/contractor-ops-report.service.ts` | `e6446be28962bc2236b1585650969d10087183bb` |
+| `src/app/api/machinery/fuel-variance/route.ts` | `536ae53ebbe35a6f4e9701f9430d4cf95166cafe` |
+| `src/services/fuel-variance.service.ts` | `7fbf289ce381a32b165ea4aca0f04c5f3acedd8e` |
+| `tests/api/contractor-reports.test.ts` | `b40eb6f6ebee1350914c79ed76f0432e25f35f15` |
+| `tests/api/contractor-ops-reports.test.ts` | `c016bb6cf71589046b3a01f1f6332e14b9eb7df4` |
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
