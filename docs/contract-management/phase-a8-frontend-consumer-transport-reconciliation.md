@@ -1913,3 +1913,35 @@ This pass links the previously reviewed supply/fuel service boundary to its actu
 | `src/app/api/payroll/export/route.ts` | `3f9ca6366cb6a0aedf973613a6205a856553f5fe` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 60. Asset-list and asset-log PDF export population reconciliation (2026-12-12)
+
+This pass resolves the actual dataset size passed to the two asset PDF renderers rather than leaving it as a generic pagination caveat.
+
+| PDF caller | Dataset source | Effective population |
+|---|---|---|
+| `AssetsListPage` → `assets-list-pdf-document` | `useAssetStore.fetchAssets()` | Store default pageSize is 10; PDF receives only the current `assets` page. The page component does not fetch all pages before generating the PDF. |
+| `AssetLogsPage` → `asset-logs-pdf-document` | `useAssetStore.fetchAssetLogs()` | Store default assetLogPagination pageSize is 10; PDF receives only the current `assetLogs` page plus aggregate stats. Changing table page changes the subset exported. |
+
+Both source routes return pagination metadata and apply their existing asset/assetLog scope. This is a client export completeness issue, not a route scope bypass. The existing A8 finding that the assets-list PDF button is nested under an assets:create UI gate remains unchanged. Both PDF handlers immediately revoke their Blob URL after the click; browser completion and downloaded content remain unverified.
+
+### Verification gap
+
+No component/browser test was identified that:
+- seeds more than 10 assets or asset logs and verifies the PDF contains all filtered rows;
+- checks whether the export intentionally means “current page” or “all filtered records”;
+- verifies report-only users can access the export control independent of create permission;
+- waits for and validates the downloaded PDF before Blob URL cleanup.
+
+### Source fingerprints
+
+| Source path | Blob SHA |
+|---|---|
+| `src/components/assets/assets-list-page.tsx` | `3278de2526acedd81ba2cc027ef22e2ce075f39e` |
+| `src/components/asset-logs/asset-logs-page.tsx` | `85167a695634bd70a42c611d62195711c86707c5` |
+| `src/hooks/use-asset-store.ts` | `9a9d43d7e016cbafe4796b4952b0217b3e5ea913` |
+| `src/app/api/assets/route.ts` | `01d738bb21b1e23b936ed29f3b9aff5911bd6acb` |
+| `src/app/api/asset-logs/route.ts` | `ebb428f18db2648988be23acc67d8a79d036bc0d` |
+
+Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
