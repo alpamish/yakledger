@@ -117,6 +117,22 @@ describe("POST /api/payroll/bulk-approve", () => {
     expect(tooMany.status).toBe(400);
   });
 
+  it("rejects a mixed in-scope and foreign payroll batch before approving either payroll", async () => {
+    const ownEmployee = await makeEmployee(s.manager.id, 7);
+    const foreignEmployee = await makeEmployee(s.admin.id, 8);
+    const ownDraft = await juneDraft(ownEmployee.id, s.manager.id);
+    const foreignDraft = await juneDraft(foreignEmployee.id, s.admin.id);
+
+    const res = await post(s.managerToken, [ownDraft.id, foreignDraft.id]);
+    expect(res.status).toBe(404);
+
+    const after = await db.payroll.findMany({
+      where: { id: { in: [ownDraft.id, foreignDraft.id] } },
+    });
+    expect(after).toHaveLength(2);
+    expect(after.every((payroll) => payroll.status === "DRAFT")).toBe(true);
+  });
+
   it("requires employees:payroll:manage", async () => {
     const res = await post(s.userToken, ["whatever"]);
     expect(res.status).toBe(403);
