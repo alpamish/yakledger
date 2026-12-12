@@ -99,8 +99,8 @@ async function machinerySupplyAccessWhere(user: AuthUser): Promise<Prisma.Machin
   const contractorScope = await buildAccessScope(user, "contractor");
   return {
     OR: [
-      { machinery: { is: machineryScope }, contractorId: null },
-      { machinery: { is: machineryScope }, contractor: { is: contractorScope } },
+      { machinery: { is: withScope({}, machineryScope) }, contractorId: null },
+      { machinery: { is: machineryScope }, contractor: { is: withScope({}, contractorScope) } },
       { machineryId: null, contractor: { is: contractorScope } },
     ],
   };
