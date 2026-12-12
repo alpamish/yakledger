@@ -1845,3 +1845,22 @@ The period-expense employee-ID disclosure identified in §166 has been addressed
 - A3 disposition commit: `f1ff9633ce771efb13e03312f90bb4b0fd2250bf`.
 
 Status: **source remediation committed; test execution/build/CI verification pending**. Neither this finding nor the first generation-ID finding is considered verified until the isolated test suite passes. Remaining payroll P0 gates are still open. No database, migration, deployment or Phase B work was performed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 169. Third payroll P0 remediation — employee payroll child route
+
+The employee payroll child route now scopes GET by the path employee and binds approve/revert payroll IDs to that same employee before invoking the service. Regression coverage was added for foreign history and mismatched payroll IDs. Route commit `c825d12`; test commit `4fa6de2`. Test execution pending.
+
+## 170. Fourth payroll P0 remediation — bulk approval
+
+Bulk approval now validates all existing selected payrolls against the caller's employee scope before processing any draft. A mixed-scope test asserts rejection and no partial approval. Route commit `bc420fa`; test commit `007b9b8`. Test execution pending.
+
+## 171. Fifth payroll P0 remediation — payroll line update
+
+Payroll line PATCH now binds lineId to the route payroll ID and checks the parent employee scope before calling the mutation service. A foreign-line test asserts rejection and unchanged line data. Route commit `df927fe`; test commit `ddeb2ff`. Test execution pending.
+
+## 172. Sixth payroll P0 remediation — payment reconciliation
+
+Reconciliation now validates explicit payroll IDs against employee scope and constrains the omitted-ID path to payrolls of accessible employees. An explicitly empty ID list means no candidates in the service. Regression coverage asserts foreign payrolls remain unchanged. Service commit `05eb9d4`, route commit `c790399`, test commit `c4cec7e`. Test execution pending.
+
+All five new route/service fixes and the first two payroll fixes are source changes with tests added, not verified passes. Run the isolated payroll API suites and build/CI before closing any finding. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
