@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import { db } from "@/lib/db";
 import { getPeriodExpensesMinor } from "@/services/hr.service";
 import { fromMinor } from "@/lib/money";
 
@@ -27,6 +29,18 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const scope = await buildAccessScope(result.user, "employee");
+    const employee = await db.employee.findFirst({
+      where: withScope({ id: employeeId }, scope),
+      select: { id: true },
+    });
+    if (!employee) {
+      return NextResponse.json(
+        { success: false, error: "Employee not found or not accessible" },
+        { status: 404 }
+      );
+    }
+
     const { totalMinor, count } = await getPeriodExpensesMinor(
       employeeId,
       periodStart,
