@@ -61,14 +61,14 @@ export async function POST(request: NextRequest) {
     const uniqueName = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}${fileExtension}`;
 
     // Ensure uploads directory exists
-    const uploadsDir = path.join(process.cwd(), "public", "uploads");
+    const uploadsDir = path.join(process.cwd(), "public", "uploads", "expenses", user.id);
     await mkdir(uploadsDir, { recursive: true });
 
     // Write file
     const filePath = path.join(uploadsDir, uniqueName);
     await writeFile(filePath, buffer);
 
-    const publicPath = `/uploads/${uniqueName}`;
+    const publicPath = `/uploads/expenses/${user.id}/${uniqueName}`;
 
     return NextResponse.json({
       success: true,
