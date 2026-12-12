@@ -39,17 +39,18 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, data: { account, ledger } });
     }
 
-    const accounts = await walletService.getAllAccounts();
-    const scopedAccounts = await Promise.all(
-      accounts.map(async (acct) => {
-        const emp = await db.employee.findFirst({
-          where: withScope({ id: acct.employeeId }, scope),
-          select: { id: true },
-        });
-        return emp ? acct : null;
-      })
-    );
-    return NextResponse.json({ success: true, data: scopedAccounts.filter(Boolean) });
+    // Apply employee scope in the database instead of loading every wallet
+    // and issuing one employee lookup per account.
+    const scopedAccounts = await db.employeeCashAccount.findMany({
+      where: { employee: { is: scope } },
+      include: {
+        employee: {
+          select: { id: true, fullName: true, jobTitle: true, department: true, status: true },
+        },
+      },
+      orderBy: { updatedAt: "desc" },
+    });
+    return NextResponse.json({ success: true, data: scopedAccounts });
   } catch (error) {
     console.error("Get employee wallets error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch wallets" }, { status: 500 });
