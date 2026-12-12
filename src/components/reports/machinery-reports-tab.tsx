@@ -8,6 +8,7 @@ import { MACHINERY_STATUS_LABELS, FUEL_TYPE_LABELS, CONTRACTOR_TYPE_LABELS } fro
 import { formatCurrency } from '@/lib/utils';
 import { round2 } from '@/lib/money';
 import { buildMachinerySummaryExcelData, type ReportItem } from '@/lib/machinery-summary-excel';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { fmtExportDate, fmtExportLabel } from '@/lib/format';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -241,14 +242,14 @@ export default function MachineryReportsTab({
     if (filteredMachineryList.length === 0) return;
     setMachineryDropdownPdfLoading(true);
     try {
-      const res = await machineryApi.getContractorSummary({ pageSize: 1000 });
-      if (!res.data?.data) {
+      const items = await fetchAllPages((page) => machineryApi.getContractorSummary({ page, pageSize: 1000 }));
+      if (items.length === 0) {
         toast.error('No contractor summary data available');
         return;
       }
       const blob = await pdf(
         <MachineryContractorSummaryPDFDocument
-          data={res.data.data}
+          data={items}
           companyName={companyName}
         />
       ).toBlob();
@@ -273,9 +274,8 @@ export default function MachineryReportsTab({
     if (filteredMachineryList.length === 0) return;
     setMachineryDropdownPdfLoading(true);
     try {
-      const res = await machineryApi.getFuelSummary({ pageSize: 1000 });
-      const items = res.data?.data;
-      if (!items || !Array.isArray(items)) {
+      const items = await fetchAllPages((page) => machineryApi.getFuelSummary({ page, pageSize: 1000 }));
+      if (items.length === 0) {
         toast.error('No fuel usage summary data available');
         return;
       }
@@ -306,9 +306,8 @@ export default function MachineryReportsTab({
     if (filteredMachineryList.length === 0) return;
     setMachineryDropdownPdfLoading(true);
     try {
-      const res = await machineryApi.getWorkHoursSummary({ pageSize: 1000 });
-      const items = res.data?.data;
-      if (!items || !Array.isArray(items)) {
+      const items = await fetchAllPages((page) => machineryApi.getWorkHoursSummary({ page, pageSize: 1000 }));
+      if (items.length === 0) {
         toast.error('No work hours summary data available');
         return;
       }
