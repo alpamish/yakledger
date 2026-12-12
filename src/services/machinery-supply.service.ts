@@ -783,11 +783,28 @@ export async function listInstallations(filters: { machineryId?: string; dueBefo
   });
 }
 
-export async function listPendingSettlements(contractorsId?: string) {
+export async function listPendingSettlements(contractorsId: string | undefined, user: AuthUser) {
+  const machineryScope = await buildAccessScope(user, "machinery");
+  const contractorScope = await buildAccessScope(user, "contractor");
+  const [accessibleMachinery, accessibleContractors] = await Promise.all([
+    db.machinery.findMany({ where: machineryScope, select: { id: true } }),
+    db.contractor.findMany({ where: contractorScope, select: { id: true } }),
+  ]);
   const rows = await db.supplySettlement.findMany({
     where: {
       status: "PENDING",
       ...(contractorsId ? { contractorId: contractorsId } : {}),
+      OR: [
+        { sourceType: "SUPPLY", supply: { is: await machinerySupplyAccessWhere(user) } },
+        {
+          sourceType: "FUEL",
+          contractorId: { in: accessibleContractors.map((c) => c.id) },
+          OR: [
+            { machineryId: null },
+            { machineryId: { in: accessibleMachinery.map((m) => m.id) } },
+          ],
+        },
+      ],
     },
     include: {
       supply: {
