@@ -1775,3 +1775,34 @@ This pass traces the remaining report-tab composition and the server data source
 | `tests/api/contractor-ops-reports.test.ts` | `c016bb6cf71589046b3a01f1f6332e14b9eb7df4` |
 
 Static source inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime/test files or database were changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+
+## 57. Endpoint-to-test crosswalk for the newly traced nested callers (2026-12-12)
+
+This section reconciles the caller edges from §55–56 against the current test-tree inventory and selected test source. It records test presence and gaps only; no tests were executed.
+
+| Caller / endpoint family | Existing test evidence in tree | What that evidence does not establish |
+|---|---|---|
+| Machinery monthly template → timesheets and fuel usage | `tests/api/machinery-ops.test.ts`, `tests/api/machinery-work-hours-summary.test.ts`, `tests/api/contractor-ops-reports.test.ts` | No test drives the template caller with more than 50 rows per machine, asserts all-page PDF population, or compares rendered rows/totals with the filtered API total. |
+| Machinery downtime tab | `tests/api/machinery-ops.test.ts` | No test establishes the UI's first-100-row behavior, pagination metadata consumption, or a 101+ record history acceptance contract. |
+| Machinery summary report exports | `tests/api/machinery.test.ts`, `tests/api/machinery-work-hours-summary.test.ts`, `tests/api/contractor-ops-reports.test.ts` | Work-hours tests cover rate/cost resolution and a pageSize=1000 request, but no >1,000 row export or page traversal/count assertion was identified. Separate contractor/fuel summary PDF caller tests were not identified. |
+| Payroll adjustment dialog / employee picker | `tests/api/payroll-adjustments.test.ts`, `tests/api/employee-salary-visibility.test.ts` | Adjustment route tests do not prove the picker is project-scoped, bounded or compatible with payroll-manage-only users. Salary visibility tests do not establish employee row scope for the list route. |
+| Payroll generation / period expenses | `tests/api/payroll-filters.test.ts`, `tests/api/expense-payroll-guard.test.ts`, `tests/hr/payroll-expense-reconcile.test.ts` | No adversarial employeeId-outside-caller-scope case was identified for `GET /api/payroll/period-expenses` or the Generate dialog caller. |
+| Payroll allocations and payment-history row expansion | `tests/api/payroll-allocations.test.ts`, `tests/api/payroll-payment.test.ts`, `tests/api/payroll-audit.test.ts` | Existing tests cover allocation/payment behavior, but do not close the foreign payroll/employee parent-binding gap for allocation, payment history or row expansion. |
+| Asset form upload | `tests/api/assets-upload.test.ts`, `tests/api/uploads-catchall.test.ts` | Upload tests cover file/auth handling, not upload-to-authorized-asset parent binding, edit-only permission, orphan cleanup, or authenticated download authorization. |
+| Maintenance form and maintenance routes | No dedicated `tests/api/maintenance*.test.ts` file was found in the current test tree. | Parent asset scope, create/edit/delete authorization, picker completeness, atomic audit behavior and cross-project references lack a focused API test file in the inspected tree. |
+| Asset list, asset detail and asset-log lifecycle | No dedicated `tests/api/assets*.test.ts` or `tests/api/asset-logs*.test.ts` file was found; `tests/api/assets-upload.test.ts` is the upload-specific exception. | Asset CRUD scope, asset-log parent binding, aggregate-stat failure behavior and PDF population do not have focused route/component test evidence in the current tree. |
+| Contractor, fuel and project-cost reports | `tests/api/contractor-reports.test.ts`, `tests/api/contractor-ops-reports.test.ts`, `tests/api/project-cost.test.ts`, `tests/api/financial-report-rate-alignment.test.ts` | Route calculation/scope tests do not establish client pagination, complete PDF/Excel row populations, or browser download completion. Project-cost salary scope remains P0. |
+
+### Required acceptance additions
+
+1. Add a component or browser test for the machinery monthly template with 51+ timesheets and fuel rows per selected machine; assert that output count and totals equal the filtered server total.
+2. Add 101+ downtime rows and prove the tab either pages all rows or labels the bounded subset explicitly.
+3. Add a machinery grouped-report fixture exceeding 1,000 groups and verify all-page/dedicated-export behavior or a deliberate capped-result contract.
+4. Add cross-project/foreign-employee cases for the employee picker and payroll period-expenses; include a payroll-manage-only user without employees:view.
+5. Add foreign payroll IDs for allocation GET/POST and payment-history GET; bind child records to the URL payroll and authorized employee.
+6. Add maintenance and asset/asset-log route tests for parent binding, action-specific permission, tenant/project scope and 101+ picker/report rows.
+7. Add upload tests for edit-only attachment, unauthorized parent, orphan cleanup, actual file-content validation and authorized file retrieval.
+8. Add browser tests for PDF/CSV/XLSX downloads that verify the downloaded file content, row counts and completion before Blob URL cleanup.
+
+The test-tree inventory is source evidence, not a claim that no external or untracked tests exist. Static inspection only; no tests or CI were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
