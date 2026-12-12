@@ -670,3 +670,10 @@ Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER PDF VERIFICATION
 The contractor, fuel-per-machinery and work-hours-per-machinery PDF callers now traverse all pages from their summary routes at pageSize=1000 using the shared fail-closed helper. This replaces the prior single-page request. PDF document layout and server-side aggregation remain unchanged.
 
 Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND LARGE-DATASET PDF VERIFICATION PENDING.** Very large export memory/performance remains a capacity consideration.
+
+
+## 60. Machinery template, downtime and batch selector pagination disposition
+
+The machinery monthly template now traverses all machinery, timesheet and fuel-usage pages; downtime history traverses its total/page/pageSize response (adapted to the shared pagination helper); and batch fuel usage loads all machinery selector pages. The shared helper's fail-closed page metadata behavior applies to the first and third paths.
+
+Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER ACCEPTANCE PENDING.** Assignment history remains unpaginated at the API contract and requires a separate decision.
