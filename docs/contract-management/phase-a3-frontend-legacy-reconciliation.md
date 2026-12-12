@@ -663,3 +663,10 @@ Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER EXPORT VERIFICAT
 Selected contractor and selected machinery PDF loaders now traverse all pages for timesheets, fuel usage and assigned machinery using the shared fail-closed helper. This replaces the prior pageSize=500 request against 100-row routes and the one-page machinery selector request. The existing date filters and PDF document layouts are preserved.
 
 Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND BROWSER PDF VERIFICATION PENDING.** Machinery grouped summary exports remain open.
+
+
+## 59. Machinery grouped summary export pagination disposition
+
+The contractor, fuel-per-machinery and work-hours-per-machinery PDF callers now traverse all pages from their summary routes at pageSize=1000 using the shared fail-closed helper. This replaces the prior single-page request. PDF document layout and server-side aggregation remain unchanged.
+
+Disposition: **REMEDIATED IN SOURCE; TEST EXECUTION AND LARGE-DATASET PDF VERIFICATION PENDING.** Very large export memory/performance remains a capacity consideration.
