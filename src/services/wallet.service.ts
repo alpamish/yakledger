@@ -487,7 +487,7 @@ export const walletService = {
       await tx.auditLog.create({
         data: {
           action: "CREATE",
-          entity: "Transfer",
+          entity: "CashTransaction",
           entityId: transfer.id,
           details: `Transfer of ${amount} from ${fromEmployeeId} to ${toEmployeeId}`,
           userId: user.id,
