@@ -74,6 +74,9 @@ export async function saveEmployeeUpload(
   file: File,
   prefix: string
 ): Promise<string> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(employeeId)) {
+    throw new Error("Invalid employee ID");
+  }
   const { buffer, ext } = await processUpload(file);
 
   const uploadsDir = path.join(
