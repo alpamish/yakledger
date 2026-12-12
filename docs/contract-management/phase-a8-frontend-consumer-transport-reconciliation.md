@@ -1565,3 +1565,21 @@ Source fingerprints:
 | `src/app/api/contractor-payments/route.ts` | `262f9deab4e6c666084169f6422e7a47faf68c19` |
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 51. Asset usage-log PDF row scope versus aggregate-stat scope (2026-12-12)
+
+AssetLogsPage's PDF document receives the currently loaded `assetLogs` store array plus `logStats`. The asset-log store shares the default page size of 10; `GET /api/asset-logs` is paginated and caps pageSize at 100. The page does not fetch all filtered pages before generating the PDF. Therefore the PDF's detail rows represent only the current page (normally 10), while the supplied stats endpoint independently aggregates all scoped rows for the current year and total/month counts. The PDF can consequently juxtapose a page-limited detail table with broader aggregate figures without clearly declaring the different populations. The PDF control is gated by `reports:generatePdf`; row retrieval separately requires `assets:view`.
+
+The page also loads the asset filter options with `assetsApi.getAll({ pageSize: 100 })` once. The asset list route caps at 100; projects with more than 100 assets may not have every accessible asset available in the filter selector.
+
+Acceptance: choose and label a current-page versus full-filtered-report contract. If full report, fetch all filtered log pages or use a dedicated export endpoint and ensure the summary totals cover exactly the same filtered population. If current-page, label the row subset and clearly separate all-period statistics. Add 101+ log and >100 asset picker tests, plus PDF row-count/summary reconciliation. Browser download completion remains unverified because the handler revokes the Blob URL immediately after click (previously captured in §37).
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/asset-logs/asset-logs-page.tsx` | `85167a695634bd70a42c611d62195711c86707c5` |
+| `src/hooks/use-asset-store.ts` | `9a9d43d7e016cbafe4796b4952b0217b3e5ea913` |
+| `src/app/api/asset-logs/route.ts` | `ebb428f18db2648988be23acc67d8a79d036bc0d` |
+| `src/app/api/asset-logs/stats/route.ts` | `c385075a9535efff4de112403eb06825fc6d8ecb` |
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
