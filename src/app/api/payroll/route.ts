@@ -160,15 +160,31 @@ export async function POST(request: NextRequest) {
     }
     const d = parsed.data;
 
-    // Determine target employees
-    let employeeIds: string[] = d.employeeIds ?? [];
-    if (!employeeIds || employeeIds.length === 0) {
-      const scope = await buildAccessScope(user, "employee");
+    // Resolve every target employee under the caller's access scope before
+    // starting any payroll generation. Explicit IDs must not bypass the
+    // same record-level boundary used by the implicit "all accessible" path.
+    const scope = await buildAccessScope(user, "employee");
+    let employeeIds: string[] = [...new Set(d.employeeIds ?? [])];
+    if (employeeIds.length === 0) {
       const all = await db.employee.findMany({
         where: withScope({ status: { not: "TERMINATED" } }, scope),
         select: { id: true },
       });
       employeeIds = all.map((e) => e.id);
+    } else {
+      const accessible = await db.employee.findMany({
+        where: withScope({ id: { in: employeeIds } }, scope),
+        select: { id: true },
+      });
+      if (accessible.length !== employeeIds.length) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "One or more selected employees were not found or are not accessible",
+          },
+          { status: 404 }
+        );
+      }
     }
 
     const created: any[] = [];
