@@ -1469,3 +1469,24 @@ Source fingerprints:
 | `tests/api/fuel.test.ts` | `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa` |
 
 Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 47. Fuel report export page-cap and payroll download lifecycle reconciliation (2026-12-12)
+
+FuelReportsTab's purchase, issue and usage Excel exports each request `pageSize: 100000`. The corresponding PDF actions also request that size; purchase and issue PDF handlers dynamically import `@/components/pdf/fuel-transactions-pdf-document` at action time. The fuel-usage PDF follows the same report-tab pattern and dynamically loads its PDF document. Both `GET /api/fuel-transactions` and `GET /api/fuel-usage` clamp pageSize to 100 and return paginated results. None of these export handlers iterates pages or compares returned row count with the route's total. Therefore the large requested pageSize does not produce a complete report: each export is limited to at most 100 matching rows while its UI labels it as a report export. Existing `tests/api/fuel.test.ts` does not establish report completeness above 100 rows.
+
+Acceptance: either use dedicated export endpoints with a documented volume strategy or iterate all pages; verify exported row count equals the server's filtered total for purchase, issue and usage. Test 101+ rows, date filters and row-scope continuity. Keep export permission and data-route permission independently enforced.
+
+The payroll export dropdown is another direct Blob download path: it fetches CSV, creates an object URL, clicks an anchor and immediately revokes the URL. This repeats the lifecycle risk already identified for other direct PDF downloads; browser completion/byte integrity is not established by source inspection. Add browser-level completion coverage and use a managed cleanup strategy.
+
+Dynamic import edges confirmed in this pass are the two action-time imports of the fuel-transactions PDF document from FuelReportsTab. This is a local edge inventory only; it does not establish that all repository dynamic imports, lazy components or PDF imports have been enumerated.
+
+Source fingerprints:
+| Source path | Blob SHA |
+|---|---|
+| `src/components/reports/fuel-reports-tab.tsx` | `add4ac420802482fd8c05ea211f36a500e2a2817` |
+| `src/app/api/fuel-transactions/route.ts` | `1ddf6e8ca4abbe6ee6921ab5559346c6b3e9cc10` |
+| `src/app/api/fuel-usage/route.ts` | `395de3a3b1b39f5953393d6ba02dc7060ad135d9` |
+| `src/components/payroll/payroll-export-dropdown.tsx` | `047d55439e24f5e17732e6e04892e43beb6265a1` |
+| `tests/api/fuel.test.ts` | `a908db06f7ce9245de3ae7aa73f2b29aaa8571aa` |
+
+Static source/test-file inspection only. No tests, builds, browser workflows or runtime checks were executed. No runtime or test files changed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
