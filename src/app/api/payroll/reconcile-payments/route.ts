@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope } from "@/lib/access-control";
+import { db } from "@/lib/db";
 import { reconcilePayrollPaymentsFromExpenses } from "@/services/payroll-reconcile.service";
 
 /**
@@ -33,9 +35,43 @@ export async function POST(request: NextRequest) {
         )
       : undefined;
 
+    const employeeScope = await buildAccessScope(result.user, "employee");
+    const accessibleEmployees = await db.employee.findMany({
+      where: employeeScope as any,
+      select: { id: true },
+    });
+    const accessibleEmployeeIds = accessibleEmployees.map((employee) => employee.id);
+
+    let scopedPayrollIds: string[];
+    if (payrollIds !== undefined) {
+      const requestedPayrolls = payrollIds.length
+        ? await db.payroll.findMany({
+            where: { id: { in: payrollIds } },
+            select: { id: true, employeeId: true },
+          })
+        : [];
+      const accessibleEmployeeSet = new Set(accessibleEmployeeIds);
+      if (requestedPayrolls.some((payroll) => !accessibleEmployeeSet.has(payroll.employeeId))) {
+        return NextResponse.json(
+          { success: false, error: "One or more payrolls were not found or are not accessible" },
+          { status: 404 }
+        );
+      }
+      // Unknown IDs preserve the service's existing no-match behavior.
+      scopedPayrollIds = requestedPayrolls.map((payroll) => payroll.id);
+    } else {
+      const scopedPayrolls = accessibleEmployeeIds.length
+        ? await db.payroll.findMany({
+            where: { employeeId: { in: accessibleEmployeeIds } },
+            select: { id: true },
+          })
+        : [];
+      scopedPayrollIds = scopedPayrolls.map((payroll) => payroll.id);
+    }
+
     const summary = await reconcilePayrollPaymentsFromExpenses({
       dryRun: payload.dryRun === true,
-      payrollIds,
+      payrollIds: scopedPayrollIds,
     });
 
     return NextResponse.json({ success: true, data: summary });
