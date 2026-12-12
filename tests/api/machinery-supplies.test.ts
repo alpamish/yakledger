@@ -295,14 +295,17 @@ describe("/api/machinery-supplies — issue & read", () => {
 
   it("lists pending settlements for the contractor", async () => {
     const res = await LIST_SETTLEMENTS(
-      buildRequest(`/api/machinery-supplies/settlements?contractorId=${contractorId}`, {
+      buildRequest(`/api/machinery-supplies/settlements?contractorId=${contractorId}&page=1&pageSize=1`, {
         token: adminToken,
       })
     );
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.data.length).toBeGreaterThan(0);
+    expect(body.data).toHaveLength(1);
+    expect(body.pagination.total).toBeGreaterThan(0);
+    expect(body.pagination.page).toBe(1);
+    expect(body.pagination.pageSize).toBe(1);
     expect(body.data.every((s: { status: string }) => s.status === "PENDING")).toBe(true);
   });
 });
@@ -413,13 +416,15 @@ describe("/api/machinery-supplies/[id]/actions", () => {
     );
 
     const res = await LIST_INSTALLATIONS(
-      buildRequest(`/api/machinery-supplies/installations?machineryId=${contractorMachineId}`, {
+      buildRequest(`/api/machinery-supplies/installations?machineryId=${contractorMachineId}&page=1&pageSize=1`, {
         token: adminToken,
       })
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.data.length).toBeGreaterThan(0);
+    expect(body.data).toHaveLength(1);
+    expect(body.pagination.total).toBeGreaterThan(0);
+    expect(body.pagination.pageSize).toBe(1);
     expect(body.data[0].machinery.machineryName).toBe("Truck T300");
     expect(body.data[0].nextDueMeter).toBe(750);
   });
