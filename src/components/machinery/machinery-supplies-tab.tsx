@@ -44,6 +44,7 @@ import {
   type MachinerySupplyIssuePayload,
   type MachinerySupplyFilters,
 } from '@/services/inventory-api';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { machineryApi, contractorsApi } from '@/services/contractor-api';
 import { contractorFinancialsApi } from '@/services/contractor-financials-api';
 import { emitRefresh } from '@/lib/live-refresh';
@@ -151,16 +152,15 @@ export function MachinerySuppliesTab({ onRefreshSignal }: Props) {
 
   const loadOptions = useCallback(async () => {
     try {
-      const [machineryRes, itemsRes, whRes, contractorsRes] = await Promise.all([
+      const [machineryRes, items, whRes, contractorsRes] = await Promise.all([
         machineryApi.getAll(),
-        inventoryItemsApi.getAll({ pageSize: 500 }),
+        fetchAllPages((page) => inventoryItemsApi.getAll({ page, pageSize: 100 })),
         warehousesApi.getAll(),
         contractorsApi.getList('ACTIVE'),
       ]);
       const m = machineryRes.data ?? [];
       setMachineOptions(Array.isArray(m) ? m : m.data ?? []);
-      const items = itemsRes.data?.data ?? itemsRes.data ?? [];
-      setItemOptions(Array.isArray(items) ? items : []);
+      setItemOptions(items);
       setWarehouses(whRes.data ?? []);
       setContractorOptions(contractorsRes.data ?? []);
     } catch (e) {
