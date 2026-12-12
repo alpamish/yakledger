@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import path from "path";
 import { readFile } from "fs/promises";
+import { getAuthenticatedUser } from "@/lib/auth-middleware";
+import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import { checkUserPermission } from "@/lib/permissions";
 
 // GET /uploads/[...path] - Serve files uploaded at runtime.
 //
@@ -17,7 +21,58 @@ export async function GET(
   try {
     const { path: segments } = await params;
 
+    const user = await getAuthenticatedUser(request);
+    if (!user) return new NextResponse("Unauthorized", { status: 401 });
+
     if (!segments || segments.length === 0) {
+      return new NextResponse("Not Found", { status: 404 });
+    }
+
+    const [area, recordId] = segments;
+    if (area === "employees") {
+      if (recordId === "temp") {
+        if (!(await checkUserPermission(user.id, user.role, "employees:create"))) {
+          return new NextResponse("Not Found", { status: 404 });
+        }
+      } else {
+        const scope = await buildAccessScope(user, "employee");
+        const record = await db.employee.findFirst({
+          where: withScope({ id: recordId }, scope),
+          select: { id: true },
+        });
+        if (!record) return new NextResponse("Not Found", { status: 404 });
+      }
+    } else if (area === "machinery") {
+      if (recordId === "temp") {
+        if (!(await checkUserPermission(user.id, user.role, "machinery:create"))) {
+          return new NextResponse("Not Found", { status: 404 });
+        }
+      } else {
+        const scope = await buildAccessScope(user, "machinery");
+        const record = await db.machinery.findFirst({
+          where: withScope({ id: recordId }, scope),
+          select: { id: true },
+        });
+        if (!record) return new NextResponse("Not Found", { status: 404 });
+      }
+    } else if (area === "contractors") {
+      if (recordId === "temp") {
+        if (!(await checkUserPermission(user.id, user.role, "contractors:create"))) {
+          return new NextResponse("Not Found", { status: 404 });
+        }
+      } else {
+        const scope = await buildAccessScope(user, "contractor");
+        const record = await db.contractor.findFirst({
+          where: withScope({ id: recordId }, scope),
+          select: { id: true },
+        });
+        if (!record) return new NextResponse("Not Found", { status: 404 });
+      }
+    } else if (area === "assets") {
+      if (!(await checkUserPermission(user.id, user.role, "assets:view"))) {
+        return new NextResponse("Not Found", { status: 404 });
+      }
+    } else {
       return new NextResponse("Not Found", { status: 404 });
     }
 
@@ -51,7 +106,7 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": contentType,
-        "Cache-Control": "public, max-age=31536000, immutable",
+        "Cache-Control": "private, no-store",
       },
     });
   } catch {
