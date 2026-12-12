@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { InventoryError } from "@/services/inventory.service";
 import {
   issueMachinerySupply,
@@ -39,6 +39,14 @@ export async function POST(request: NextRequest) {
     const result = await requirePermission(request, "machinerySupplies:create");
     if ("status" in result) return result;
     const user = result.user;
+    const canViewInventory = await checkUserPermission(user.id, user.role, "inventory:view");
+    const canIssueInventory = await checkUserPermission(user.id, user.role, "inventory:issue");
+    if (!canViewInventory || !canIssueInventory) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: inventory view and issue permissions are required" },
+        { status: 403 }
+      );
+    }
 
     const body = await request.json();
     const parsed = supplyIssueSchema.safeParse(body);
