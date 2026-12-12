@@ -235,6 +235,67 @@ describe("HR sub-resource ADMIN access (unrestricted)", () => {
 });
 
 describe("HR access for MANAGER on its own employee", () => {
+  it("allows scoped payroll generation but rejects a mixed in-scope/foreign employee batch before any payroll is created", async () => {
+    await db.employee.updateMany({
+      where: { id: { in: [mgrEmpId, adminEmpId] } },
+      data: { baseSalaryMinor: 2500000 },
+    });
+    await db.salaryHistory.deleteMany({
+      where: { employeeId: { in: [mgrEmpId, adminEmpId] } },
+    });
+    await db.salaryHistory.create({
+      data: {
+        employeeId: mgrEmpId,
+        amountMinor: 2500000,
+        currency: "AFN",
+        effectiveFrom: new Date("2026-01-01"),
+      },
+    });
+    await db.salaryHistory.create({
+      data: {
+        employeeId: adminEmpId,
+        amountMinor: 2500000,
+        currency: "AFN",
+        effectiveFrom: new Date("2026-01-01"),
+      },
+    });
+
+    const allowed = await PayrollRoute.POST(
+      buildRequest("/api/payroll", {
+        token: tokens.managerToken,
+        method: "POST",
+        body: {
+          periodStart: "2026-08-01",
+          periodEnd: "2026-08-31",
+          employeeIds: [mgrEmpId],
+        },
+      })
+    );
+    expect(allowed.status).toBe(200);
+
+    const mixed = await PayrollRoute.POST(
+      buildRequest("/api/payroll", {
+        token: tokens.managerToken,
+        method: "POST",
+        body: {
+          periodStart: "2026-09-01",
+          periodEnd: "2026-09-30",
+          employeeIds: [mgrEmpId, adminEmpId],
+        },
+      })
+    );
+    expect(mixed.status).toBe(404);
+    expect((await mixed.json()).error).toContain("not accessible");
+
+    const mixedPeriodPayrolls = await db.payroll.findMany({
+      where: {
+        employeeId: { in: [mgrEmpId, adminEmpId] },
+        periodStart: new Date("2026-09-01"),
+      },
+    });
+    expect(mixedPeriodPayrolls).toHaveLength(0);
+  });
+
   it("MANAGER can read salary history of an employee it owns", async () => {
     const get = await SalaryHistoryRoute.GET(
       buildRequest(`/api/employees/${mgrEmpId}/salary-history`, { token: tokens.managerToken }),
