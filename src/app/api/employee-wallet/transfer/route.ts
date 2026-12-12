@@ -25,8 +25,8 @@ export async function GET(request: NextRequest) {
       where: {
         AND: [
           withScope({}, transferScope),
-          { fromEmployee: { is: employeeScope } },
-          { toEmployee: { is: employeeScope } },
+          { fromEmployee: { is: withScope({}, employeeScope) } },
+          { toEmployee: { is: withScope({}, employeeScope) } },
         ],
       },
       include: {
