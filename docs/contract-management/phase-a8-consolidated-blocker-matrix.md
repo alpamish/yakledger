@@ -859,3 +859,11 @@ Evidence: A8 frontend consumer/transport reconciliation §46. No dedicated asset
 | P1 | Payroll CSV Blob lifecycle | PayrollExportDropdown immediately revokes its object URL after anchor click. | Add browser-level completion/byte-integrity coverage and managed URL cleanup. |
 
 Evidence: A8 frontend consumer/transport reconciliation §47. Existing fuel tests do not establish >100-row report completeness. No tests executed.
+
+## 65. Contractor finance and operations report capacity risk
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Full-history report aggregation capacity | Contractor finance and operations services use unbounded findMany source-row loads and in-memory aggregation. Existing tests cover reconciliation and restricted-Watcher scope, not large-history volume, memory or latency. | Preserve full-history/portfolio semantics while defining date-window expectations, large-volume acceptance and streaming/bounded/background strategy where required. Do not silently truncate statements or totals. |
+
+Evidence: A8 frontend consumer/transport reconciliation §48. The suspected fuel-variance permission mismatch was checked and is not a blocker: UI requires both machinery:view and reports:view, while API requires machinery:view. No tests executed.
