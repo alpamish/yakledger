@@ -1770,3 +1770,20 @@ Latest documentation commits:
 - A3 §48: `cc6db45e166c939099fe9eec97ddcaec8f3dc433`
 
 These are source-level findings; no adversarial requests were executed. No runtime code, tests, migrations, workflows or database were changed; no tests/build/browser/CI execution was performed. **A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.**
+
+## 165. Asset, maintenance and document upload reconciliation (2026-12-12)
+
+A8 §63 and A3 §49 record the remaining asset forms and maintenance routes.
+
+New release gates:
+- Asset create/edit accepts assignedToId without visible employee-scope resolution.
+- Asset-log PUT accepts operatorId without visible employee-scope resolution; POST parent binding remains separately recorded in §61/§47.
+- Asset purchase can pass a caller-supplied walletId to expense creation; the wallet deduction helper checks existence, active state and balance but the inspected path does not verify caller wallet access.
+- Maintenance create correctly resolves the selected asset under asset access scope and maintenance detail/list routes are scoped. However record creation, asset status transition and audit log are separate writes; no dedicated maintenance API tests were found.
+- Asset documents are written to public/uploads/assets after assets:create permission only, without asset parent binding or authenticated retrieval. Form uploads before metadata save, so failed metadata saves may orphan files. Confirm intended public visibility and add signature, privacy and compensation tests.
+
+Latest documentation commits:
+- A8 §63: f38e55dca8c3bd9b3c7b08f5d146e024eec6cbb0
+- A3 §49: f65e8b519629bdd3e099a27d68cfd780d7265647
+
+No runtime code, tests, migrations, workflows or database were changed; no tests/build/browser/CI execution was performed. A8 remains PREPARED FOR OWNER REVIEW, NOT APPROVED. Phase B remains FROZEN.
