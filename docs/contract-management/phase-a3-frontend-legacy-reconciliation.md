@@ -557,3 +557,14 @@ See A8 frontend evidence §59 and the existing machinery supply/fuel security re
 | PDF browser download | Preserve current PDF renderer and explicit reports:generatePdf gate. | Add browser download completion/content assertions and delay URL cleanup until the browser has consumed the Blob. | Shared export helper after behavioral parity. | Assume an anchor click plus immediate URL.revokeObjectURL proves a successful download. | No browser download acceptance evidence identified. |
 
 See A8 frontend evidence §60. Static inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 47. Asset-log and payroll nested-child authorization disposition (2026-12-12)
+
+| Behavior | Preserve | Replace / verify | Defer | Unsupported / prohibited | Current evidence disposition |
+|---|---|---|---|---|---|
+| Asset-log create | Preserve odometer/engine-hour derivation, approval initialization and audit event. | Resolve asset and operator under the caller's company/project scope in the create transaction; add foreign-parent tests. | Scoped searchable picker after API enforcement. | Trust the selected assetId/operatorId from the browser or infer create authorization from list-page scope. | POST checks assets:create and DTO shape but does not visibly scope either parent reference before inserting the log. No dedicated asset-log route test file identified. P0/P1 parent-binding gate. |
+| Payroll adjustment create | Preserve adjustment sign semantics, recalculation of open payrolls and audit history. | Resolve employee under caller employee scope before service mutation; prove cross-company/project rejection. | Shared scoped payroll command service. | Treat employees:payroll:manage as permission to mutate any employee ID. | GET adjustments applies employee scope; POST only checks coarse permission and service uses global employee findUnique. P0. |
+| Payroll allocations | Preserve normalized allocation totals, audit history and post-payment immutability. | Resolve payroll parent under caller scope for GET and POST; add foreign payroll ID tests. | Consolidated scoped payroll loader. | Treat a payroll ID as authorization or rely on the parent page's scoped list. | Both routes check coarse payroll permission only; service loads payroll globally by ID. P0. |
+| Payroll payment and history | Preserve approval/payment separation, partial payments and chronological settlement. | Resolve payroll parent under caller scope before payment writes and before exposing history; add foreign payroll ID tests. | Common scoped payroll payment service. | Expose payment rows or post cash/accounting entries from an unscoped child ID. | GET and POST check coarse payroll permission only; service/direct queries load by global payrollId. P0. |
+
+See A8 frontend evidence §61. Static inspection only; no tests were executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
