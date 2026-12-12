@@ -1630,3 +1630,7 @@ Source fingerprints are indexed in §51. No runtime or test files changed; no te
 ## 155. App-shell lazy module graph checkpoint
 
 A8 frontend evidence §52 records 20 app-shell `next/dynamic` imports using the shared PageSkeleton fallback. This establishes the primary module-level lazy edges only; nested dynamic imports, PDF imports and lazy subcomponents remain a separate targeted graph and are not yet exhaustive. No chunk/build/browser behavior was exercised.
+
+## 156. Employee/contractor report PDF import-use reconciliation
+
+A8 frontend evidence §53 adds the EmployeeReportsTab's selected employee, employee roster and all-employee summary PDF imports, plus the ContractorReportsTab machinery PDF import. The selected/summary employee PDFs inherit the existing wallet/detail and bulk salary-scope blockers; the roster PDF inherits the unbounded employee picker issue; the contractor machinery PDF inherits the 100-row timesheet/fuel caps. These are targeted caller/import edges, not a complete repository-wide graph. No tests or browser workflows were executed.
