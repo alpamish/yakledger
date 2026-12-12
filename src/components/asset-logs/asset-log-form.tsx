@@ -39,6 +39,7 @@ import { ChevronDown, Check, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { type Asset, type AssetLog } from '@/types/asset';
 import { assetsApi, assetLogApi } from '@/services/asset-api';
+import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { employeesApi } from '@/services/api';
 import { toast } from 'sonner';
 import { useAssetStore } from '@/hooks/use-asset-store';
@@ -75,9 +76,9 @@ export function AssetLogForm({ onSuccess, log }: AssetLogFormProps) {
   const isEdit = !!log;
 
   useEffect(() => {
-    assetsApi.getAll({ categories: ['VEHICLE', 'MACHINERY'], pageSize: 100 }).then((res) => {
-      if (res.data) setVehicles(res.data.data);
-    });
+    fetchAllPages((page) => assetsApi.getAll({ categories: ['VEHICLE', 'MACHINERY'], page, pageSize: 100 }))
+      .then(setVehicles)
+      .catch(() => {});
     employeesApi.list().then((res) => {
       if (res.data) setEmployees(res.data);
     }).catch(() => {});
