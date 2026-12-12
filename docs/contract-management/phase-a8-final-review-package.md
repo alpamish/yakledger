@@ -1614,3 +1614,9 @@ Source fingerprints are indexed in §48. The full component/import graph remains
 A8 frontend evidence §49 records that the asset register PDF renders only the current store page (default 10; API cap 100) and its button is nested under assets:create despite the explicit reports:generatePdf check. It also adds targeted dynamic PDF import edges for asset list, employee register, employee financial summary and fuel summary. The employee register's 5000-row request remains capped at 100. Fuel financial summary is a separate all-matching server aggregate with unbounded in-memory source-row loading. Blob URL cleanup remains unverified for the direct-download handlers. These findings extend, but do not complete, the dynamic import/lazy-component graph. No tests were executed.
 
 Source fingerprints are indexed in §49. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
+
+## 153. Contractor profile financial tab pagination
+
+A8 frontend evidence §50 traces the advances, claims and payments profile tabs to their list APIs. Each caller requests only pageSize=100 once; the API routes are paginated and return page metadata, but the tab loaders do not fetch subsequent pages. The routes retain separate permissions and contractor-derived scope. Require all-page loading or explicit first-page/recent labeling, plus 101+ row and cross-contractor tests. No tests were executed.
+
+Source fingerprints are indexed in §50. No runtime or test files changed; no tests/builds/browser workflows/migrations executed. **A8 remains HOLD / NOT APPROVED. Phase B remains FROZEN.**
