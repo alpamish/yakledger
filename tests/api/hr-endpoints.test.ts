@@ -236,6 +236,53 @@ describe("HR sub-resource ADMIN access (unrestricted)", () => {
 });
 
 describe("HR access for MANAGER on its own employee", () => {
+  it("scopes employee payroll history and binds approve/revert to the path employee", async () => {
+    await db.employee.update({
+      where: { id: adminEmpId },
+      data: { baseSalaryMinor: 2500000 },
+    });
+    await db.salaryHistory.deleteMany({ where: { employeeId: adminEmpId } });
+    await db.salaryHistory.create({
+      data: {
+        employeeId: adminEmpId,
+        amountMinor: 2500000,
+        currency: "AFN",
+        effectiveFrom: new Date("2026-01-01"),
+      },
+    });
+    const { payroll: foreignPayroll } = await generatePayroll({
+      employeeId: adminEmpId,
+      periodStart: new Date("2026-10-01"),
+      periodEnd: new Date("2026-10-31"),
+      createdById: tokens.admin.id,
+    });
+
+    const ownHistory = await EmployeePayrollRoute.GET(
+      buildRequest(`/api/employees/${mgrEmpId}/payroll`, { token: tokens.managerToken }),
+      ctx(mgrEmpId)
+    );
+    expect(ownHistory.status).toBe(200);
+
+    const foreignHistory = await EmployeePayrollRoute.GET(
+      buildRequest(`/api/employees/${adminEmpId}/payroll`, { token: tokens.managerToken }),
+      ctx(adminEmpId)
+    );
+    expect(foreignHistory.status).toBe(404);
+
+    const mismatchedAction = await EmployeePayrollRoute.POST(
+      buildRequest(`/api/employees/${mgrEmpId}/payroll`, {
+        token: tokens.managerToken,
+        method: "POST",
+        body: { action: "approve", payrollId: foreignPayroll.id },
+      }),
+      ctx(mgrEmpId)
+    );
+    expect(mismatchedAction.status).toBe(404);
+
+    const unchanged = await db.payroll.findUnique({ where: { id: foreignPayroll.id } });
+    expect(unchanged?.status).toBe("DRAFT");
+  });
+
   it("allows period-expense preview only for employees within the manager's access scope", async () => {
     const own = await PeriodExpensesRoute.GET(
       buildRequest(
