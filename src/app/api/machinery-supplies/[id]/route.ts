@@ -12,7 +12,7 @@ export async function GET(_request: NextRequest, { params }: Params) {
     if ("status" in result) return result;
 
     const { id } = await params;
-    const supply = await getSupply(id);
+    const supply = await getSupply(id, result.user);
     return NextResponse.json({ success: true, data: supply });
   } catch (error) {
     if (error instanceof InventoryError) {
