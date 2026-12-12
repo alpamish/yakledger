@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import { db } from "@/lib/db";
 import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
 import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
@@ -23,6 +25,29 @@ export async function PATCH(
     }
 
     const d = parsed.data;
+    const line = await db.payrollLine.findFirst({
+      where: { id: d.lineId, payrollId: id },
+      select: { payroll: { select: { employeeId: true } } },
+    });
+    if (!line) {
+      return NextResponse.json(
+        { success: false, error: "Payroll line not found for this payroll" },
+        { status: 404 }
+      );
+    }
+
+    const scope = await buildAccessScope(result.user, "employee");
+    const employee = await db.employee.findFirst({
+      where: withScope({ id: line.payroll.employeeId }, scope),
+      select: { id: true },
+    });
+    if (!employee) {
+      return NextResponse.json(
+        { success: false, error: "Payroll not found or not accessible" },
+        { status: 404 }
+      );
+    }
+
     const updated = await updatePayrollLine(d.lineId, {
       ...(d.overtimeHours !== undefined && { overtimeHours: d.overtimeHours }),
       ...(d.allowancesMinor !== undefined && { allowancesMinor: toMinor(d.allowancesMinor) }),
