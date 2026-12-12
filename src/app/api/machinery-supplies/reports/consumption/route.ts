@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
       machineryId: p.get("machineryId") ?? undefined,
       from: p.get("from") ?? undefined,
       to: p.get("to") ?? undefined,
-    });
+    }, result.user);
     return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error("GET /api/machinery-supplies/reports/consumption error:", error);
