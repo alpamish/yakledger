@@ -867,3 +867,12 @@ Evidence: A8 frontend consumer/transport reconciliation §47. Existing fuel test
 | P1 | Full-history report aggregation capacity | Contractor finance and operations services use unbounded findMany source-row loads and in-memory aggregation. Existing tests cover reconciliation and restricted-Watcher scope, not large-history volume, memory or latency. | Preserve full-history/portfolio semantics while defining date-window expectations, large-volume acceptance and streaming/bounded/background strategy where required. Do not silently truncate statements or totals. |
 
 Evidence: A8 frontend consumer/transport reconciliation §48. The suspected fuel-variance permission mismatch was checked and is not a blocker: UI requires both machinery:view and reports:view, while API requires machinery:view. No tests executed.
+
+## 66. Asset register PDF truncation and export visibility
+
+| Priority | Domain | Confirmed source-level issue / missing evidence | Required resolution |
+|---|---|---|---|
+| P1 | Asset register PDF truncation | AssetsListPage renders the current asset store page; store default is 10 and API caps at 100. No all-page retrieval. | Fetch all filtered pages or use a dedicated export endpoint; test >100 assets and compare export count to server total. |
+| P1 | Read-only export visibility | PDF button is nested under canCreate('assets') although the explicit export permission is reports:generatePdf. | Allow assets:view + reports:generatePdf to export without assets:create, or document a deliberate policy. |
+
+Evidence: A8 frontend consumer/transport reconciliation §49. No tests executed.
