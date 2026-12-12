@@ -2374,3 +2374,21 @@ Commits:
 - Batch fuel selector: `fa622aada8cc4b1c3aea2f27d6c4e15c857abdf8`.
 
 The shared pagination helper and focused tests are recorded in §71. Status: **source remediation committed; test execution and browser acceptance pending**. The assignment history route remains unpaginated by design/current API contract and is a separate scale review item. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
+
+
+## 75. Asset detail histories and filtered PDF export pagination remediation (2026-12-12)
+
+Additional asset consumers now use the shared page loader:
+
+- Asset detail loads all maintenance, asset-log and fuel ISSUE pages (100/page), replacing bounded 50/20/20 requests.
+- Asset-list PDF now fetches all pages matching the current asset filters and sort order (100/page), rather than rendering only the current 10-row table page.
+- Asset-log PDF now fetches every page matching the current asset/status/date filters (100/page), rather than rendering only the current table page.
+- Asset-log PDF summary totals are calculated from the same filtered rows included in the PDF (count, distance, fuel and engine hours), aligning the detail and summary populations.
+- Asset-log asset selector now traverses all asset pages instead of loading only the first 100.
+
+Commits:
+- Asset detail histories: `3fa90f07211f6df21d536e003749d58373113dd8`.
+- Asset-list PDF: `d652c8c6d8eedf0fd169d85a2efa7445a1a83c43`.
+- Asset-log PDF and selector: `ad4411157867e8e09bdfb4de4860ccabde31390d`.
+
+Status: **source remediation committed; helper test execution and browser PDF row-count/download verification pending**. Large all-record PDFs remain a browser memory/performance concern; an asynchronous server-side export may be required at scale. A8 remains HOLD / NOT APPROVED; Phase B remains FROZEN.
