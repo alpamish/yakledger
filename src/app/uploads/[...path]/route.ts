@@ -68,10 +68,33 @@ export async function GET(
         });
         if (!record) return new NextResponse("Not Found", { status: 404 });
       }
+    } else if (area === "expenses") {
+      // Before an expense is saved, its uploader may preview their own file.
+      // Once linked to an expense, any actor with scoped expense access may view it.
+      const ownerId = recordId;
+      const isOwner = ownerId === user.id;
+      if (!isOwner) {
+        const scope = await buildAccessScope(user, "expense");
+        const expensePath = "/uploads/" + segments.join("/");
+        const expense = await db.expense.findFirst({
+          where: withScope({ attachment: expensePath }, scope),
+          select: { id: true },
+        });
+        if (!expense) return new NextResponse("Not Found", { status: 404 });
+      }
     } else if (area === "assets") {
       if (!(await checkUserPermission(user.id, user.role, "assets:view"))) {
         return new NextResponse("Not Found", { status: 404 });
       }
+    } else if (segments.length === 1) {
+      // Legacy expense attachments were stored directly under /uploads.
+      const scope = await buildAccessScope(user, "expense");
+      const legacyPath = "/uploads/" + segments[0];
+      const expense = await db.expense.findFirst({
+        where: withScope({ attachment: legacyPath }, scope),
+        select: { id: true },
+      });
+      if (!expense) return new NextResponse("Not Found", { status: 404 });
     } else {
       return new NextResponse("Not Found", { status: 404 });
     }
