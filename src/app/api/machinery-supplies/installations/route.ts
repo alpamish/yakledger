@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
     const data = await listInstallations({
       machineryId: p.get("machineryId") ?? undefined,
       dueBefore: p.get("dueBefore") ?? undefined,
-    });
+    }, result.user);
     return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error("GET /api/machinery-supplies/installations error:", error);
