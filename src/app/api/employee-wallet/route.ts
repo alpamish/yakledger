@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
     // Apply employee scope in the database instead of loading every wallet
     // and issuing one employee lookup per account.
     const scopedAccounts = await db.employeeCashAccount.findMany({
-      where: { employee: { is: scope } },
+      where: { employee: { is: withScope({}, scope) } },
       include: {
         employee: {
           select: { id: true, fullName: true, jobTitle: true, department: true, status: true },
