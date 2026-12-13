@@ -184,17 +184,27 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const user = result.user;
 
     const { id } = await params;
-    const existing = await db.asset.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "asset")),
-      select: { name: true },
-    });
-    if (!existing) return NextResponse.json({ success: false, error: "Asset not found" }, { status: 404 });
+    const assetScope = await buildAccessScope(user, "asset");
+    const deleted = await db.$transaction(async (tx) => {
+      const existing = await tx.asset.findFirst({
+        where: withScope({ id }, assetScope),
+        select: { id: true, name: true },
+      });
+      if (!existing) return false;
 
-    await db.asset.delete({ where: { id } });
-
-    await db.auditLog.create({
-      data: { action: "DELETE", entity: "Asset", entityId: id, details: `Deleted asset: ${existing.name}`, userId: user.id },
+      await tx.asset.delete({ where: { id: existing.id } });
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE",
+          entity: "Asset",
+          entityId: existing.id,
+          details: `Deleted asset: ${existing.name}`,
+          userId: user.id,
+        },
+      });
+      return true;
     });
+    if (!deleted) return NextResponse.json({ success: false, error: "Asset not found" }, { status: 404 });
 
     return NextResponse.json({ success: true, message: "Asset deleted successfully" });
   } catch (error) {
