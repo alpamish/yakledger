@@ -31,7 +31,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (employeeId) {
-    await rm(path.join(process.cwd(), "public", "uploads", "employees", employeeId), {
+    await rm(path.join(process.cwd(), "var", "uploads", "employees", employeeId), {
       recursive: true,
       force: true,
     }).catch(() => {});
@@ -85,7 +85,7 @@ describe("Document upload", () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    const saved = path.join(process.cwd(), "public", body.data.fileUrl);
+    const saved = path.join(process.cwd(), "var", "uploads", "employees", employeeId, path.basename(body.data.fileUrl));
     const meta = await sharp(saved).metadata();
     expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(1920);
   });
