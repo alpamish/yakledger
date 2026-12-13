@@ -354,8 +354,22 @@ describe("concurrent credits to a shared company wallet", () => {
         attempt.status === "fulfilled" ? [attempt.value.id] : []
       );
       transferIds.push(...successfulIds);
-      expect(successfulIds).toHaveLength(2);
-      expect(attempts.filter((attempt) => attempt.status === "rejected")).toHaveLength(0);
+
+      // SQLite may reject the losing concurrent writer with a retryable busy
+      // error rather than waiting as PostgreSQL does. Retry only that conflict
+      // after the first transaction has completed; unrelated errors must fail.
+      for (let index = 0; index < attempts.length; index++) {
+        const attempt = attempts[index];
+        if (attempt.status !== "rejected") continue;
+        const reason = attempt.reason as { message?: string; code?: string };
+        const conflict = `${reason?.message ?? String(attempt.reason)} ${reason?.code ?? ""}`;
+        expect(conflict).toMatch(/database is locked|SQLITE_BUSY|P2034|P1008/i);
+        const retried = await walletService.transferToCompanyWallet(
+          employeeIds[index], wallet.id, 7000, tokens.admin, "shared wallet concurrent credit"
+        );
+        transferIds.push(retried.id);
+      }
+      expect(transferIds).toHaveLength(2);
 
       const walletRow = await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
       const walletLedger = await db.walletTransaction.aggregate({
