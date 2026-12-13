@@ -106,10 +106,20 @@ export async function PATCH(
     });
   } catch (error) {
     console.error("Update cash transaction error:", error);
-    return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : "Failed to update transaction" },
-      { status: 500 }
-    );
+    const message = error instanceof Error ? error.message : "Failed to update transaction";
+    const errorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code ?? "")
+        : "";
+    const status =
+      /transaction not found/i.test(message)
+        ? 404
+        : /changed while being edited|database is locked|SQLITE_BUSY|P2034|P1008/i.test(`${message} ${errorCode}`)
+          ? 409
+          : /only cash advances|amount must be positive/i.test(message)
+            ? 400
+            : 500;
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }
 
@@ -184,6 +194,12 @@ export async function DELETE(
     return NextResponse.json({ success: true, message: "Transaction deleted successfully" });
   } catch (error) {
     console.error("Delete cash transaction error:", error);
-    return NextResponse.json({ success: false, error: "Failed to delete transaction" }, { status: 500 });
+    const message = error instanceof Error ? error.message : "Failed to delete transaction";
+    const status = /transaction not found/i.test(message)
+      ? 404
+      : /paid advances cannot be deleted/i.test(message)
+        ? 409
+        : 500;
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }
