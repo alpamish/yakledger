@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await rm(path.join(process.cwd(), "public", "uploads", "assets"), {
+  await rm(path.join(process.cwd(), "var", "uploads", "assets"), {
     recursive: true,
     force: true,
   }).catch(() => {});
@@ -47,7 +47,7 @@ describe("Asset document upload", () => {
     expect(body.data.path).toContain("/uploads/assets/" + tokens.admin.id + "/asset-");
     expect(body.data.path).toMatch(/\.png$/);
 
-    const saved = path.join(process.cwd(), "public", body.data.path);
+    const saved = path.join(process.cwd(), "var", "uploads", "assets", tokens.admin.id, path.basename(body.data.path));
     const meta = await sharp(saved).metadata();
     expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(1920);
   });
