@@ -53,7 +53,7 @@ describe("API session refresh", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const { employeesApi } = await import("@/services/api");
-    await employeesApi.getAll();
+    await employeesApi.list();
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[1][0])).toBe("/api/bff/auth/refresh");
