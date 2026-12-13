@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
 import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
+import { findScopedPayroll } from "@/lib/payroll-access";
 
 export async function PATCH(
   request: NextRequest,
@@ -80,6 +81,10 @@ export async function DELETE(
   const user = result.user;
 
   try {
+    const payroll = await findScopedPayroll(user, id);
+    if (!payroll) {
+      return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
+    }
     await deletePayroll(id, user.id, user.role);
     return NextResponse.json({
       success: true,
