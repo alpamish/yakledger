@@ -26,7 +26,7 @@ Before deploying this change to an environment that already has files in
 3. Run a dry run:
 
    ```sh
-   bunx tsx scripts/migrate-public-uploads.ts
+   bun run uploads:migrate
    ```
 
 4. Review the reported copy count, conflicts, and skipped symlinks. Resolve
@@ -34,7 +34,7 @@ Before deploying this change to an environment that already has files in
 5. Copy files without deleting the source:
 
    ```sh
-   bunx tsx scripts/migrate-public-uploads.ts --apply
+   bun run uploads:migrate -- --apply
    ```
 
 6. Verify representative employee ID, contractor ID, machinery ID, asset,
