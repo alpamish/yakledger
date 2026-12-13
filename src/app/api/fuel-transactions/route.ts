@@ -166,6 +166,45 @@ export async function POST(request: NextRequest) {
       const approvedById = approvalStatus === APPROVED ? user.id : null;
       const approvedAt = approvalStatus === APPROVED ? new Date() : null;
 
+      // Validate every referenced parent record before the transaction is
+      // created. The create route must enforce the same record scopes as PUT.
+      const assetScope = await buildAccessScope(user, "asset");
+      for (const assetId of [data.assetId, data.containerId, data.destinationContainerId]) {
+        if (!assetId) continue;
+        const asset = await tx.asset.findFirst({
+          where: withScope({ id: assetId }, assetScope),
+          select: { id: true },
+        });
+        if (!asset) throw new InventoryError("Fuel asset or container not found", 404);
+      }
+
+      let assignedContractorId: string | null = null;
+      if (data.contractorId) {
+        const contractorScope = await buildAccessScope(user, "contractor");
+        const contractor = await tx.contractor.findFirst({
+          where: withScope({ id: data.contractorId }, contractorScope),
+          select: { id: true },
+        });
+        if (!contractor) throw new InventoryError("Contractor not found", 404);
+      }
+
+      if (data.machineryId) {
+        const machineryScope = await buildAccessScope(user, "machinery");
+        const machinery = await tx.machinery.findFirst({
+          where: withScope({ id: data.machineryId }, machineryScope),
+          select: { id: true, assignedContractorId: true },
+        });
+        if (!machinery) throw new InventoryError("Machinery not found", 404);
+        assignedContractorId = machinery.assignedContractorId;
+      }
+
+      // Match the relationship rule already enforced by the PUT route: when a
+      // fuel issue explicitly names both resources, the contractor must be the
+      // machinery's assigned contractor.
+      if (data.contractorId && data.machineryId && assignedContractorId !== data.contractorId) {
+        throw new InventoryError("Machinery does not belong to the selected contractor", 400);
+      }
+
       // Never draw a container below zero.
       if (data.type === "ISSUE" || data.type === "TRANSFER") {
         await ensureSufficientStock(tx, data.containerId, data.quantity, data.fuelType);
@@ -290,6 +329,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof InsufficientStockError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+    if (error instanceof InventoryError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("Create fuel transaction error:", error);
     return NextResponse.json({ success: false, error: "Failed to create fuel transaction" }, { status: 500 });
