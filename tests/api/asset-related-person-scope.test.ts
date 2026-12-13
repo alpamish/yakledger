@@ -8,6 +8,9 @@ let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let foreignEmployeeId = "";
 let assetId = "";
 let assetLogId = "";
+let foreignAssetId = "";
+let logWithForeignAssetId = "";
+let foreignCreatedLogId = "";
 const permissionIds: string[] = [];
 
 async function grant(name: string) {
@@ -61,11 +64,41 @@ beforeAll(async () => {
     },
   });
   assetLogId = log.id;
+
+  const foreignAsset = await db.asset.create({
+    data: {
+      name: "Inaccessible Linked Asset",
+      category: "OTHER",
+      purchaseDate: new Date(),
+      purchasePrice: 100,
+      currentValue: 100,
+      createdBy: TEST_ADMIN.id,
+    },
+  });
+  foreignAssetId = foreignAsset.id;
+
+  const linkedLog = await db.assetLog.create({
+    data: {
+      assetId: foreignAssetId,
+      date: new Date(),
+      createdBy: TEST_USER.id,
+    },
+  });
+  logWithForeignAssetId = linkedLog.id;
+
+  const hiddenLog = await db.assetLog.create({
+    data: {
+      assetId,
+      date: new Date(Date.now() + 1000),
+      createdBy: TEST_ADMIN.id,
+    },
+  });
+  foreignCreatedLogId = hiddenLog.id;
 });
 
 afterAll(async () => {
-  await db.assetLog.deleteMany({ where: { id: assetLogId } });
-  await db.asset.deleteMany({ where: { id: assetId } });
+  await db.assetLog.deleteMany({ where: { id: { in: [assetLogId, logWithForeignAssetId, foreignCreatedLogId] } } });
+  await db.asset.deleteMany({ where: { id: { in: [assetId, foreignAssetId] } } });
   await db.employee.deleteMany({ where: { id: foreignEmployeeId } });
   await db.userPermission.deleteMany({
     where: { userId: TEST_USER.id, permissionId: { in: permissionIds } },
@@ -81,7 +114,18 @@ describe("related employee privacy on asset endpoints", () => {
     expect(response.status).toBe(200);
     const payload = await response.json();
     expect(payload.data.assignedTo).toBeNull();
+    expect(payload.data.assetLogs).toHaveLength(1);
     expect(payload.data.assetLogs[0].operator).toBeNull();
+  });
+
+  it("redacts an inaccessible linked asset from asset-log detail", async () => {
+    const response = await GET_ASSET_LOG(
+      buildRequest(`/api/asset-logs/${logWithForeignAssetId}`, { token: tokens.userToken }),
+      { params: Promise.resolve({ id: logWithForeignAssetId }) }
+    );
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.data.asset).toBeNull();
   });
 
   it("redacts inaccessible operators from asset-log detail", async () => {
