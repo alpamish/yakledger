@@ -59,8 +59,9 @@ export async function GET(request: NextRequest) {
     const order = sortOrder === "asc" ? "asc" : "desc";
 
     const scopedWhere = withScope(where, await buildListScope(user, "assetLog"));
+    const employeeScope = await buildAccessScope(user, "employee");
 
-    const [logs, total] = await Promise.all([
+    const [logs, total, visibleEmployees] = await Promise.all([
       db.assetLog.findMany({
         where: scopedWhere,
         include: {
@@ -73,11 +74,17 @@ export async function GET(request: NextRequest) {
         take: pageSize,
       }),
       db.assetLog.count({ where: scopedWhere }),
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
     ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeLogs = logs.map((log) => ({
+      ...log,
+      operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+    }));
 
     return NextResponse.json({
       success: true,
-      data: { data: logs, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
+      data: { data: safeLogs, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
     });
   } catch (error) {
     console.error("Get asset logs error:", error);
