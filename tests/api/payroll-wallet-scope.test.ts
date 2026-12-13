@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { PATCH as PATCH_PAYROLL } from "@/app/api/payroll/[id]/route";
 import { generatePayroll } from "@/services/hr.service";
+import { companyWalletService } from "@/services/company-wallet.service";
 import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN } from "../helpers";
 
 let tokens: SeedResult;
@@ -91,5 +92,21 @@ describe("PATCH /api/payroll/[id] wallet employee scope", () => {
     expect(response.status).toBe(404);
     const unchanged = await db.payroll.findUniqueOrThrow({ where: { id: payrollId } });
     expect(unchanged.walletId).toBeNull();
+  });
+});
+
+
+describe("payroll wallet authorization revalidation", () => {
+  it("rejects a wallet assigned to a different employee inside the transaction", async () => {
+    const allowed = await db.$transaction((tx) =>
+      companyWalletService.hasPayrollPaymentAccess(
+        tx,
+        walletId,
+        tokens.user.id,
+        tokens.user.role,
+        employeeId
+      )
+    );
+    expect(allowed).toBe(false);
   });
 });
