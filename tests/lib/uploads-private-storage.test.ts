@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, symlink, writeFile } from "fs/promises";
 import path from "path";
 import {
   getPrivateUploadsRoot,
+  readPrivateUpload,
   resolvePrivateUploadPath,
   writePrivateUpload,
 } from "@/lib/uploads";
@@ -58,9 +59,7 @@ describe("private upload storage", () => {
     await writeFile(outside, "secret");
     await symlink(outside, link);
     try {
-      await expect(import("@/lib/uploads").then(({ readPrivateUpload }) =>
-        readPrivateUpload(["__tests__", "symlink-file.txt"])
-      )).rejects.toThrow("Invalid upload file");
+      await expect(readPrivateUpload(["__tests__", "symlink-file.txt"])).rejects.toThrow("Invalid upload file");
     } finally {
       await rm(link, { force: true });
       await rm(outside, { force: true });
