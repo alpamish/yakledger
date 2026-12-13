@@ -42,13 +42,13 @@ export async function POST(request: NextRequest) {
     const fileExtension = path.extname(file.name) || ".png";
     const uniqueName = `logo-${Date.now()}${fileExtension}`;
 
-    const uploadsDir = path.join(process.cwd(), "public", "uploads");
+    const uploadsDir = path.join(process.cwd(), "public", "company-logos");
     await mkdir(uploadsDir, { recursive: true });
 
     const filePath = path.join(uploadsDir, uniqueName);
     await writeFile(filePath, buffer);
 
-    const publicPath = `/uploads/${uniqueName}`;
+    const publicPath = `/company-logos/${uniqueName}`;
 
     return NextResponse.json({
       success: true,
