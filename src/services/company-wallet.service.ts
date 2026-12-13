@@ -135,6 +135,32 @@ export const companyWalletService = {
     return wallet.users.some((wu) => wu.userId === userId);
   },
 
+  async hasEmployeeWalletAccess(
+    tx: Tx,
+    walletId: string,
+    userId: string,
+    role: string,
+    employeeId: string
+  ): Promise<boolean> {
+    const where: Prisma.WalletWhereInput = {
+      id: walletId,
+      isActive: true,
+      OR: [
+        { employees: { none: {} } },
+        { employees: { some: { employeeId } } },
+      ],
+    };
+    if (!ADMIN_ROLES.includes(role)) {
+      where.AND = [{
+        OR: [
+          { users: { none: {} } },
+          { users: { some: { userId } } },
+        ],
+      }];
+    }
+    return (await tx.wallet.findFirst({ where, select: { id: true } })) !== null;
+  },
+
   async hasPayrollPaymentAccess(
     tx: Tx,
     walletId: string,
