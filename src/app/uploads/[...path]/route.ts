@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import path from "path";
 import { readFile } from "fs/promises";
 import { getAuthenticatedUser } from "@/lib/auth-middleware";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { checkUserPermission } from "@/lib/permissions";
+import { resolvePrivateUploadPath } from "@/lib/uploads";
 
 // GET /uploads/[...path] - Serve files uploaded at runtime.
 //
@@ -109,15 +109,7 @@ export async function GET(
       return new NextResponse("Not Found", { status: 404 });
     }
 
-    const uploadsRoot = path.join(process.cwd(), "public", "uploads");
-    const relativePath = segments.join(path.sep);
-    const filePath = path.resolve(uploadsRoot, relativePath);
-
-    // Guard against path traversal: the resolved path must stay inside the
-    // uploads root directory.
-    if (filePath !== uploadsRoot && !filePath.startsWith(uploadsRoot + path.sep)) {
-      return new NextResponse("Not Found", { status: 404 });
-    }
+    const filePath = resolvePrivateUploadPath(segments);
 
     const buffer = await readFile(filePath);
 
