@@ -5,6 +5,7 @@ import {
   setProjectAllocations,
 } from "@/services/hr.service";
 import { projectAllocationsSchema } from "@/lib/validations/hr";
+import { findScopedPayroll } from "@/lib/payroll-access";
 
 export async function GET(
   request: NextRequest,
@@ -15,6 +16,8 @@ export async function GET(
   if ("status" in result) return result;
 
   try {
+    const payroll = await findScopedPayroll(result.user, id);
+    if (!payroll) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     const allocations = await getProjectAllocations(id);
     return NextResponse.json({ success: true, data: allocations });
   } catch (e: any) {
@@ -34,6 +37,8 @@ export async function POST(
   if ("status" in result) return result;
 
   try {
+    const payroll = await findScopedPayroll(result.user, id);
+    if (!payroll) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     const body = await request.json();
     const parsed = projectAllocationsSchema.safeParse(body);
     if (!parsed.success) {
