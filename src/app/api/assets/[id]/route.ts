@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 
+class AssetReferenceScopeError extends Error {}
+
 const updateAssetSchema = z.object({
   name: z.string().min(1).optional(),
   category: z.enum(["VEHICLE", "FUEL", "FURNITURE", "LAPTOP", "ELECTRONICS", "MACHINERY", "OFFICE_EQUIPMENT", "OTHER"]).optional(),
@@ -101,18 +103,31 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (data.fuelLocation !== undefined) updateData.fuelLocation = data.fuelLocation ?? null;
     if (data.isMainContainer !== undefined) updateData.isMainContainer = data.isMainContainer;
 
-    const asset = await db.asset.update({
-      where: { id },
-      data: updateData,
-      include: { assignedTo: { select: { id: true, fullName: true, jobTitle: true } } },
-    });
-
-    await db.auditLog.create({
-      data: { action: "UPDATE", entity: "Asset", entityId: id, details: `Updated asset: ${asset.name}`, userId: user.id },
+    const employeeScope = await buildAccessScope(user, "employee");
+    const asset = await db.$transaction(async (tx) => {
+      if (data.assignedToId) {
+        const employee = await tx.employee.findFirst({
+          where: withScope({ id: data.assignedToId }, employeeScope),
+          select: { id: true },
+        });
+        if (!employee) throw new AssetReferenceScopeError("Assigned employee not found");
+      }
+      const updated = await tx.asset.update({
+        where: { id },
+        data: updateData,
+        include: { assignedTo: { select: { id: true, fullName: true, jobTitle: true } } },
+      });
+      await tx.auditLog.create({
+        data: { action: "UPDATE", entity: "Asset", entityId: id, details: `Updated asset: ${updated.name}`, userId: user.id },
+      });
+      return updated;
     });
 
     return NextResponse.json({ success: true, data: asset, message: "Asset updated successfully" });
   } catch (error) {
+    if (error instanceof AssetReferenceScopeError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
     console.error("Update asset error:", error);
     return NextResponse.json({ success: false, error: "Failed to update asset" }, { status: 500 });
   }
