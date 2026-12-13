@@ -924,13 +924,27 @@ export const walletService = {
         select: { id: true },
       });
       if (!employee) throw new Error("Employee not found or outside your access scope");
+
+      // Serialize balance-consuming transfers for this employee. The no-op
+      // UPDATE acquires a write/row lock on both supported database providers;
+      // only after the lock is held do we rebuild the balance from the ledger.
+      // This prevents two concurrent requests from both spending the same
+      // cached EmployeeCashAccount.currentBalance.
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) {
+        throw new Error("Employee not found or outside your access scope");
+      }
+
       const account = await tx.employeeCashAccount.findUnique({
         where: { employeeId },
       });
       if (!account) {
         throw new Error("Employee does not have a wallet");
       }
-      if (!force && account.currentBalance < amount) {
+      const currentBalance = await recalculateBalance(employeeId, tx);
+      if (!force && currentBalance < amount) {
         throw new Error("Insufficient employee wallet balance");
       }
 
