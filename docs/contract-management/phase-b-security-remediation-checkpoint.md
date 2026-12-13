@@ -85,3 +85,13 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Latest implementation head before this documentation update: `e7b0092dc4737b64167b423113362248cfc14e0a`.
 - No automated tests, typecheck, lint, build, or browser suite has been run. Filtered Prisma relation counts and the new regression cases still require execution in a local checkout or working CI.
 - Direct GitHub tree inspection reconfirmed public legacy uploads remain: one logo PNG and two machinery ID images. They have not been deleted or migrated. This remains a P0 blocker.
+
+
+## Expense detail and nested asset expense scope — 2026-12-13
+
+- Expense detail now independently scopes paid-by/paid-to employees and paid-by/paid-to contractors, redacting every inaccessible relation.
+- Added `tests/api/expenses-related-person-scope.test.ts` to verify all four related-person fields are redacted for a caller without access to those records.
+- Asset list responses now scope nested expenses to the caller's expense visibility and apply approval-aware list scopes to nested expense and asset-log data.
+- Asset detail uses the approval-aware asset-log list scope for nested logs; maintenance and fuel transaction relations remain independently scoped.
+- Latest implementation head before this documentation update: `7d0c1766425ce80165ed0fba8125ce4a8f670659`.
+- Automated verification remains outstanding. The latest code includes Prisma filtered relation counts and new detail-endpoint tests that must be run before these changes can be considered verified.
