@@ -90,7 +90,7 @@ async function migrateLegacyLogos(): Promise<{ copied: number; identical: number
     throw error;
   }
   for (const entry of entries) {
-    if (!entry.isFile() || !/^logo-[A-Za-z0-9._-]+\\.(?:png|jpe?g|gif|webp|svg)$/i.test(entry.name)) continue;
+    if (!entry.isFile() || !/^logo-[A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp|svg)$/i.test(entry.name)) continue;
     const from = path.join(sourceRoot, entry.name);
     const to = path.join(process.cwd(), "public", "company-logos", entry.name);
     try {
