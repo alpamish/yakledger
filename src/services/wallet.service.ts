@@ -317,7 +317,10 @@ export const walletService = {
       walletId?: string | null;
     }
   ) {
-    const existing = await db.cashTransaction.findUnique({ where: { id: txnId } });
+    const scope = await buildAccessScope(user as AuthUser, "cashTransaction");
+    const existing = await db.cashTransaction.findFirst({
+      where: withScope({ id: txnId }, scope),
+    });
     if (!existing) throw new Error("Transaction not found");
     if (existing.type !== "ADVANCE") {
       throw new Error("Only cash advances can be edited");
@@ -362,10 +365,30 @@ export const walletService = {
     }
 
     const updated = await db.$transaction(async (tx) => {
+      const current = await tx.cashTransaction.findFirst({
+        where: withScope({ id: txnId }, scope),
+      });
+      if (!current || current.type !== "ADVANCE") throw new Error("Transaction not found");
+      if (
+        current.updatedAt.getTime() !== existing.updatedAt.getTime() ||
+        current.amount !== existing.amount ||
+        current.approvalStatus !== existing.approvalStatus
+      ) {
+        throw new Error("Cash advance changed while being edited; retry the update");
+      }
+
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${current.employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
+
       const u = await tx.cashTransaction.update({
         where: { id: txnId },
         data: { ...data, editedById: user.id, editedAt: new Date() },
       });
+      if (current.approvalStatus === APPROVED) {
+        await recalculateBalance(current.employeeId, tx);
+      }
       await tx.auditLog.create({
         data: {
           action: "UPDATE",
@@ -380,10 +403,6 @@ export const walletService = {
       return u;
     });
 
-    if (existing.approvalStatus === APPROVED) {
-      await recalculateBalance(existing.employeeId);
-    }
-
     return {
       transaction: updated,
       amountChanged: changes.amount !== undefined,
@@ -391,7 +410,6 @@ export const walletService = {
       newAmountMinor,
     };
   },
-
   async createReturn(
     employeeId: string,
     amount: number,
