@@ -210,3 +210,79 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
     expect(wallet!.balance).toBe(employeeBalance + 500 + 2500);
   });
 });
+
+describe("concurrent employee-to-company-wallet transfers", () => {
+  it("does not allow two transfers to spend the same employee balance", async () => {
+    const employee = await db.employee.create({
+      data: {
+        fullName: "Concurrent Transfer Employee",
+        fatherName: "Test",
+        phoneNumber: "0700000099",
+        jobTitle: "Worker",
+        department: "OPERATIONS",
+        hireDate: new Date(),
+        createdBy: tokens.admin.id,
+      },
+    });
+    const wallet = await db.wallet.create({
+      data: { name: "Concurrent Transfer Wallet" },
+    });
+
+    try {
+      await db.employeeCashAccount.create({ data: { employeeId: employee.id } });
+      await db.cashTransaction.create({
+        data: {
+          employeeId: employee.id,
+          type: "ADVANCE",
+          amount: 10000,
+          approvalStatus: "APPROVED",
+          createdBy: tokens.admin.id,
+          approvedById: tokens.admin.id,
+          approvedAt: new Date(),
+        },
+      });
+      await walletService.recomputeBalance(employee.id);
+
+      const attempts = await Promise.allSettled([
+        walletService.transferToCompanyWallet(
+          employee.id, wallet.id, 7000, tokens.admin, "concurrent transfer test"
+        ),
+        walletService.transferToCompanyWallet(
+          employee.id, wallet.id, 7000, tokens.admin, "concurrent transfer test"
+        ),
+      ]);
+
+      expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
+      expect(attempts.filter((attempt) => attempt.status === "rejected")).toHaveLength(1);
+
+      const account = await db.employeeCashAccount.findUniqueOrThrow({
+        where: { employeeId: employee.id },
+      });
+      expect(account.currentBalance).toBe(3000);
+
+      const returns = await db.cashTransaction.count({
+        where: {
+          employeeId: employee.id,
+          type: "RETURN",
+          note: "concurrent transfer test",
+        },
+      });
+      expect(returns).toBe(1);
+
+      const walletBalance = await db.walletTransaction.aggregate({
+        _sum: { amount: true },
+        where: { walletId: wallet.id },
+      });
+      expect(walletBalance._sum.amount ?? 0).toBe(7000);
+    } finally {
+      await db.cashTransaction.deleteMany({ where: { employeeId: employee.id } });
+      await db.employeeCashAccount.deleteMany({ where: { employeeId: employee.id } });
+      await db.auditLog.deleteMany({
+        where: { entity: "CashTransaction", entityId: { not: "" } },
+      });
+      await db.walletTransaction.deleteMany({ where: { walletId: wallet.id } });
+      await db.employee.delete({ where: { id: employee.id } });
+      await db.wallet.delete({ where: { id: wallet.id } });
+    }
+  });
+});
