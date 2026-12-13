@@ -86,17 +86,27 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const user = result.user;
 
     const { id } = await params;
-    const existing = await db.maintenanceRecord.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "maintenance")),
-      select: { id: true },
-    });
-    if (!existing) return NextResponse.json({ success: false, error: "Maintenance record not found" }, { status: 404 });
+    const maintenanceScope = await buildAccessScope(user, "maintenance");
+    const deleted = await db.$transaction(async (tx) => {
+      const existing = await tx.maintenanceRecord.findFirst({
+        where: withScope({ id }, maintenanceScope),
+        select: { id: true },
+      });
+      if (!existing) return false;
 
-    await db.maintenanceRecord.delete({ where: { id } });
-
-    await db.auditLog.create({
-      data: { action: "DELETE", entity: "MaintenanceRecord", entityId: id, details: `Deleted maintenance record`, userId: user.id },
+      await tx.maintenanceRecord.delete({ where: { id: existing.id } });
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE",
+          entity: "MaintenanceRecord",
+          entityId: existing.id,
+          details: "Deleted maintenance record",
+          userId: user.id,
+        },
+      });
+      return true;
     });
+    if (!deleted) return NextResponse.json({ success: false, error: "Maintenance record not found" }, { status: 404 });
 
     return NextResponse.json({ success: true, message: "Maintenance record deleted successfully" });
   } catch (error) {
