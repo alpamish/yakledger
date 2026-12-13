@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { seedUsers, buildRequest, TEST_ADMIN, TEST_USER, type SeedResult } from "../helpers";
+import { seedUsers, buildRequest, TEST_ADMIN, TEST_USER, TEST_MANAGER, type SeedResult } from "../helpers";
 import { POST as createListTransaction } from "@/app/api/cash-transactions/route";
 import { PATCH, DELETE } from "@/app/api/cash-transactions/[id]/route";
 import { POST as APPROVE } from "@/app/api/approvals/[entity]/[id]/route";
@@ -455,6 +455,69 @@ describe("Approving a pending advance", () => {
 
   beforeEach(async () => {
     s = await seedUsers();
+  });
+
+  it("does not let an approver approve a cash transaction outside their record scope", async () => {
+    const employee = await createUserOwnedEmployee();
+    const advance = await issueAdvance(s.userToken, {
+      employeeId: employee.id,
+      amount: 5000,
+    });
+    const permission = await db.permission.findUnique({
+      where: { name: "cashAdvance:approve" },
+    });
+    expect(permission).toBeTruthy();
+    const previous = await db.userPermission.findUnique({
+      where: {
+        userId_permissionId: {
+          userId: TEST_MANAGER.id,
+          permissionId: permission!.id,
+        },
+      },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: TEST_MANAGER.id,
+          permissionId: permission!.id,
+        },
+      },
+      create: { userId: TEST_MANAGER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+
+    try {
+      const response = await APPROVE(
+        buildRequest(`/api/approvals/cashTransaction/${advance.id}`, {
+          token: s.managerToken,
+          method: "POST",
+          body: { action: "approve" },
+        }),
+        { params: Promise.resolve({ entity: "cashTransaction", id: advance.id }) }
+      );
+      expect(response.status).toBe(404);
+      const unchanged = await db.cashTransaction.findUniqueOrThrow({
+        where: { id: advance.id },
+      });
+      expect(unchanged.approvalStatus).toBe("PENDING");
+      expect(unchanged.paidAt).toBeNull();
+    } finally {
+      if (previous) {
+        await db.userPermission.update({
+          where: {
+            userId_permissionId: {
+              userId: TEST_MANAGER.id,
+              permissionId: permission!.id,
+            },
+          },
+          data: { granted: previous.granted },
+        });
+      } else {
+        await db.userPermission.deleteMany({
+          where: { userId: TEST_MANAGER.id, permissionId: permission!.id },
+        });
+      }
+    }
   });
 
   it("pays the advance once and does not double count the wallet balance", async () => {
