@@ -99,7 +99,6 @@ describe("API session refresh", () => {
         await Promise.resolve();
         return jsonResponse({
           success: true,
-          token: null,
           user_id: "rust-user",
           company_id: "company-1",
         });
@@ -163,7 +162,6 @@ describe("API session refresh", () => {
         refreshCalls += 1;
         return Promise.resolve(jsonResponse({
           success: true,
-          token: null,
           user_id: "rust-user",
           company_id: "company-1",
         }));
