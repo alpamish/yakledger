@@ -2608,39 +2608,52 @@ export async function deletePayrollAdjustment(
   adjustmentId: string,
   userId: string
 ) {
-  const adjustment = await db.payrollAdjustment.findUnique({
-    where: { id: adjustmentId },
-  });
-  if (!adjustment) throw new Error("Adjustment not found");
-  if (adjustment.payrollId) {
-    throw new Error(
-      "This adjustment is already posted to a payroll; revert that payroll to release it"
-    );
-  }
+  const adjustment = await db.$transaction(async (tx) => {
+    const existing = await tx.payrollAdjustment.findFirst({
+      where: { id: adjustmentId, payrollId: null },
+    });
+    if (!existing) {
+      const current = await tx.payrollAdjustment.findUnique({
+        where: { id: adjustmentId },
+        select: { id: true },
+      });
+      if (!current) throw new Error("Adjustment not found");
+      throw new Error(
+        "This adjustment is already posted to a payroll; revert that payroll to release it"
+      );
+    }
 
-  await db.payrollAdjustment.delete({ where: { id: adjustmentId } });
-  await db.employeeAuditEvent.create({
-    data: {
-      employeeId: adjustment.employeeId,
-      action: "PAYROLL_ADJUSTMENT_DELETED",
-      newValue: adjustmentId,
-      reason: adjustment.reason,
-      performedById: userId,
-    },
-  });
-  await logPayrollChange(db, {
-    payrollId: null,
-    employeeId: adjustment.employeeId,
-    action: "ADJUSTMENT_DELETED",
-    summary: `Removed adjustment of ${fromMinor(adjustment.amountMinor)} AFN — ${adjustment.reason}`,
-    oldValues: {
-      adjustmentId,
-      kind: adjustment.kind,
-      direction: adjustment.direction,
-      amountMinor: adjustment.amountMinor,
-    },
-    reason: adjustment.reason,
-    userId,
+    const deleted = await tx.payrollAdjustment.deleteMany({
+      where: { id: adjustmentId, payrollId: null },
+    });
+    if (deleted.count !== 1) {
+      throw new Error("Adjustment changed while it was being deleted; retry the request");
+    }
+
+    await tx.employeeAuditEvent.create({
+      data: {
+        employeeId: existing.employeeId,
+        action: "PAYROLL_ADJUSTMENT_DELETED",
+        newValue: adjustmentId,
+        reason: existing.reason,
+        performedById: userId,
+      },
+    });
+    await logPayrollChange(tx, {
+      payrollId: null,
+      employeeId: existing.employeeId,
+      action: "ADJUSTMENT_DELETED",
+      summary: `Removed adjustment of ${fromMinor(existing.amountMinor)} AFN — ${existing.reason}`,
+      oldValues: {
+        adjustmentId,
+        kind: existing.kind,
+        direction: existing.direction,
+        amountMinor: existing.amountMinor,
+      },
+      reason: existing.reason,
+      userId,
+    });
+    return existing;
   });
 
   await recalculatePayrollsForAdjustments({
