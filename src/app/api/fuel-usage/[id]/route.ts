@@ -40,8 +40,25 @@ export async function GET(
 
     const { id } = await params;
 
+    const [usageScope, contractorScope, machineryScope, expenseScope, fuelTransactionScope] = await Promise.all([
+      buildListScope(user, "fuelUsage"),
+      buildAccessScope(user, "contractor"),
+      buildAccessScope(user, "machinery"),
+      buildAccessScope(user, "expense"),
+      buildAccessScope(user, "fuelTransaction"),
+    ]);
     const fuelUsage = await db.fuelUsage.findFirst({
-      where: withScope({ id }, await buildListScope(user, "fuelUsage")),
+      where: withScope(
+        withScope({ id }, usageScope),
+        {
+          AND: [
+            { contractor: { is: withScope({}, contractorScope) } },
+            { OR: [{ machineryId: null }, { machinery: { is: withScope({}, machineryScope) } }] },
+            { OR: [{ linkedExpenseId: null }, { linkedExpense: { is: withScope({}, expenseScope) } }] },
+            { OR: [{ fuelTransactionId: null }, { fuelTransaction: { is: withScope({}, fuelTransactionScope) } }] },
+          ],
+        }
+      ),
       include: {
         contractor: {
           select: { id: true, contractorName: true, contractorType: true },
