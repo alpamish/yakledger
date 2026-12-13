@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { buildAccessScope, buildListScope, withScope } from "@/lib/access-control";
 
 class AssetReferenceScopeError extends Error {}
 
@@ -35,7 +35,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const [employeeScope, maintenanceScope, assetLogScope, fuelTransactionScope] = await Promise.all([
       buildAccessScope(user, "employee"),
       buildAccessScope(user, "maintenance"),
-      buildAccessScope(user, "assetLog"),
+      buildListScope(user, "assetLog"),
       buildAccessScope(user, "fuelTransaction"),
     ]);
     const asset = await db.asset.findFirst({
