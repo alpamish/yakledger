@@ -62,7 +62,7 @@ describe("Asset document upload", () => {
     expect(body.data.path).toContain("/uploads/assets/" + tokens.admin.id + "/asset-");
     expect(body.data.path).toMatch(/\.pdf$/);
 
-    const saved = path.join(process.cwd(), "public", body.data.path);
+    const saved = path.join(process.cwd(), "var", "uploads", "assets", tokens.admin.id, path.basename(body.data.path));
     const contents = await (await import("fs/promises")).readFile(saved, "utf8");
     expect(contents).toContain("%PDF");
   });
