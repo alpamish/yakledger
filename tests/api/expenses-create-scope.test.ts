@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { POST } from "@/app/api/expenses/route";
+import { PUT } from "@/app/api/expenses/[id]/route";
 import { buildRequest, seedUsers, TEST_ADMIN, TEST_USER } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
@@ -98,6 +99,24 @@ describe("POST /api/expenses referenced-record access", () => {
     const response = await createExpense({ paidById: ownEmployeeId, paidToContractorId: contractorId });
     expect(response.status).toBe(404);
     expect(await db.expense.count({ where: { title: "Single Expense Scope Test" } })).toBe(0);
+  });
+
+  it("rejects changing an expense to a contractor outside the caller's scope", async () => {
+    const created = await createExpense({ paidById: ownEmployeeId, title: "Expense Update Scope Test" });
+    expect(created.status).toBe(201);
+    const expenseId = (await created.json()).data.id as string;
+    const response = await PUT(
+      buildRequest(`/api/expenses/${expenseId}`, {
+        token: tokens.userToken,
+        method: "PUT",
+        body: { paidToContractorId: contractorId },
+      }),
+      { params: Promise.resolve({ id: expenseId }) }
+    );
+    expect(response.status).toBe(404);
+    const unchanged = await db.expense.findUniqueOrThrow({ where: { id: expenseId } });
+    expect(unchanged.paidToContractorId).toBeNull();
+    await db.expense.delete({ where: { id: expenseId } });
   });
 
   it("rejects a company wallet assigned to another user", async () => {
