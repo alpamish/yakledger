@@ -426,7 +426,7 @@ export const walletService = {
     });
   },
 
-    async createAdjustment(
+  async createAdjustment(
     employeeId: string,
     amount: number,
     user: Actor,
@@ -474,7 +474,7 @@ export const walletService = {
     });
   },
 
-    async createTransfer(
+  async createTransfer(
     fromEmployeeId: string,
     toEmployeeId: string,
     amount: number,
