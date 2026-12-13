@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { buildAccessScope, buildListScope, withScope } from "@/lib/access-control";
 import { createPurchaseExpense, assetCategoryToExpenseCategory } from "@/services/purchase-expense.service";
 import { PAYMENT_METHODS } from "@/types/expense";
 
@@ -94,9 +94,9 @@ export async function GET(request: NextRequest) {
     const [employeeScope, maintenanceScope, assetLogScope, fuelTransactionScope, expenseScope] = await Promise.all([
       buildAccessScope(user, "employee"),
       buildAccessScope(user, "maintenance"),
-      buildAccessScope(user, "assetLog"),
+      buildListScope(user, "assetLog"),
       buildAccessScope(user, "fuelTransaction"),
-      buildAccessScope(user, "expense"),
+      buildListScope(user, "expense"),
     ]);
     const [assets, total, visibleEmployees] = await Promise.all([
       db.asset.findMany({
