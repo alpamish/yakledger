@@ -82,7 +82,9 @@ describe("GET /uploads/[...path] catch-all serving", () => {
   });
 
   it("returns 404 for an empty path", async () => {
-    const res = await callGet(`/uploads`);
+    // Authenticated so the request reaches the empty-path branch; an
+    // unauthenticated request is rejected with 401 first (by design).
+    const res = await callGet(`/uploads`, tokens.adminToken);
     expect(res.status).toBe(404);
   });
 });

@@ -185,14 +185,15 @@ describe("/api/machinery-supplies — auth & validation", () => {
 
   it("does not allow an authorized creator to issue stock against another user machinery", async () => {
     const permissions = await db.permission.findMany({
-      where: { name: { in: ["machinerySupplies:create", "inventory:view", "inventory:issue"] } },
+      where: { name: { in: ["machinerySupplies:create", "inventory:view", "inventory:issue", "content:machinery"] } },
     });
-    expect(permissions).toHaveLength(3);
+    expect(permissions).toHaveLength(4);
     for (const permission of permissions) {
+      const granted = permission.name !== "content:machinery";
       await db.userPermission.upsert({
         where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission.id } },
-        create: { userId: TEST_USER.id, permissionId: permission.id, granted: true },
-        update: { granted: true },
+        create: { userId: TEST_USER.id, permissionId: permission.id, granted },
+        update: { granted },
       });
     }
     try {
@@ -250,10 +251,21 @@ describe("/api/machinery-supplies — issue & read", () => {
   it("scopes list and detail reads for a user with view permission but no machinery grant", async () => {
     const permission = await db.permission.findUnique({ where: { name: "machinerySupplies:view" } });
     expect(permission).toBeTruthy();
+    // The USER role receives content:machinery via timesheets/fuel dependencies;
+    // deny it so this actor really has no machinery grant.
+    const contentPermission = await db.permission.findUnique({
+      where: { name: "content:machinery" },
+    });
+    expect(contentPermission).toBeTruthy();
     await db.userPermission.upsert({
       where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
       create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
       update: { granted: true },
+    });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: contentPermission!.id } },
+      create: { userId: TEST_USER.id, permissionId: contentPermission!.id, granted: false },
+      update: { granted: false },
     });
     try {
       const created = await createSupply(1);
@@ -269,6 +281,7 @@ describe("/api/machinery-supplies — issue & read", () => {
       expect(detail.status).toBe(404);
     } finally {
       await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: contentPermission!.id } });
     }
   });
   it("returns one supply with its settlement", async () => {

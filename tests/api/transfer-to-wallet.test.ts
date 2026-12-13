@@ -77,6 +77,11 @@ describe("POST /api/employee-wallet/transfer", () => {
 
 describe("POST /api/employee-wallet/transfer-to-wallet", () => {
   it("transfers cash from an employee wallet to a company wallet", async () => {
+    const accountBefore = await db.employeeCashAccount.findUnique({
+      where: { employeeId: tokens.employee.id },
+    });
+    const walletBefore = await db.wallet.findUnique({ where: { id: walletId } });
+
     const res = await POST(
       buildRequest("/api/employee-wallet/transfer-to-wallet", {
         token: tokens.adminToken,
@@ -93,10 +98,12 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
     const account = await db.employeeCashAccount.findUnique({
       where: { employeeId: tokens.employee.id },
     });
-    expect(account!.currentBalance).toBe(7500);
+    // The employee is debited exactly the transferred amount, wherever the
+    // balance stood after earlier tests in this file.
+    expect(account!.currentBalance).toBe(accountBefore!.currentBalance - 2500);
 
     const wallet = await db.wallet.findUnique({ where: { id: walletId } });
-    expect(wallet!.balance).toBe(2500);
+    expect(wallet!.balance).toBe(walletBefore!.balance + 2500);
   });
 
   it("rejects invalid amount", async () => {
@@ -122,6 +129,19 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
   });
 
   it("requires cashAdvance:approve for forced transfers", async () => {
+    // Owned by the USER so the employee-scope check passes and the forced
+    // transfer reaches the cashAdvance:approve gate under test.
+    const ownEmployee = await db.employee.create({
+      data: {
+        fullName: "Forced Transfer Employee",
+        fatherName: "Test",
+        phoneNumber: "0700000010",
+        jobTitle: "Worker",
+        department: "OPERATIONS",
+        hireDate: new Date(),
+        createdBy: TEST_USER.id,
+      },
+    });
     const names = ["cashAdvance:create", "wallets:manage"];
     const permissions = await db.permission.findMany({ where: { name: { in: names } } });
     expect(permissions).toHaveLength(2);
@@ -136,11 +156,12 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
       const res = await POST(buildRequest("/api/employee-wallet/transfer-to-wallet", {
         token: tokens.userToken,
         method: "POST",
-        body: { employeeId: tokens.employee.id, walletId, amount: 1, force: true },
+        body: { employeeId: ownEmployee.id, walletId, amount: 1, force: true },
       }));
       expect(res.status).toBe(403);
     } finally {
       await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: { in: permissions.map((p) => p.id) } } });
+      await db.employee.deleteMany({ where: { id: ownEmployee.id } });
     }
   });
   it("does not transfer from an employee outside the actor scope", async () => {

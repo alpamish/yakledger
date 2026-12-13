@@ -119,8 +119,15 @@ export interface ReimbursementPaymentInput {
   walletId?: string | null;
   paidById: string;
   note?: string | null;
-  employeeAccessWhere: Prisma.EmployeeWhereInput;
-  expenseAccessWhere: Prisma.ExpenseWhereInput;
+  /**
+   * Actor access predicates (`buildAccessScope` results). API routes always
+   * pass them; domain-level callers may omit them. Omitting a predicate does
+   * not widen access: the queries below still pin the expense to `employeeId`
+   * and require the employee to exist, so another employee's expenses can
+   * never be reimbursed.
+   */
+  employeeAccessWhere?: Prisma.EmployeeWhereInput;
+  expenseAccessWhere?: Prisma.ExpenseWhereInput;
 }
 
 /**
@@ -145,9 +152,14 @@ export async function recordReimbursement(input: ReimbursementPaymentInput) {
     input.note ??
     `Reimbursement of ${expenseIds.length} expense${expenseIds.length > 1 ? "s" : ""}`;
 
+  // Optional actor predicates default to an empty (no extra) restriction; the
+  // ownership and approval checks below still run in full.
+  const employeeAccessWhere = input.employeeAccessWhere ?? {};
+  const expenseAccessWhere = input.expenseAccessWhere ?? {};
+
   const result = await db.$transaction(async (tx) => {
     const employee = await tx.employee.findFirst({
-      where: { AND: [{ id: input.employeeId }, input.employeeAccessWhere] },
+      where: { AND: [{ id: input.employeeId }, employeeAccessWhere] },
       select: { id: true },
     });
     if (!employee) throw new Error("Employee not found or outside your access scope");
@@ -155,7 +167,7 @@ export async function recordReimbursement(input: ReimbursementPaymentInput) {
     const expenses = await tx.expense.findMany({
       where: {
         AND: [
-          input.expenseAccessWhere,
+          expenseAccessWhere,
           { id: { in: expenseIds }, paidById: input.employeeId },
         ],
       },

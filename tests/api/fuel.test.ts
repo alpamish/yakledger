@@ -348,6 +348,12 @@ describe("/api/fuel-usage/[id] — edit parent resource scope", () => {
     const usage = (await created.json()).data;
     const usageId = usage.id as string;
     const fuelTransactionId = usage.fuelTransactionId as string;
+    // Admin-created usage is auto-approved. Reset it to PENDING so this test
+    // exercises the contractor-scope guard, not the approved-record 403.
+    await db.fuelUsage.update({
+      where: { id: usageId },
+      data: { approvalStatus: "PENDING" },
+    });
 
     const permission = await db.permission.findUnique({ where: { name: "fuelUsage:edit" } });
     expect(permission).toBeTruthy();
@@ -355,6 +361,17 @@ describe("/api/fuel-usage/[id] — edit parent resource scope", () => {
       where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
       create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
       update: { granted: true },
+    });
+    // content:contractors is a reference dependency of fuelUsage:create/edit.
+    // Deny it so only the explicitly granted contractor is in scope.
+    const contentPermission = await db.permission.findUnique({
+      where: { name: "content:contractors" },
+    });
+    expect(contentPermission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: contentPermission!.id } },
+      create: { userId: TEST_USER.id, permissionId: contentPermission!.id, granted: false },
+      update: { granted: false },
     });
     await db.recordAccess.createMany({
       data: [
@@ -382,6 +399,7 @@ describe("/api/fuel-usage/[id] — edit parent resource scope", () => {
         where: { userId: TEST_USER.id, entityId: { in: [usageId, fuelTransactionId, originalContractor.id, machinery.id, container.id] } },
       });
       await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: contentPermission!.id } });
     }
   });
 });

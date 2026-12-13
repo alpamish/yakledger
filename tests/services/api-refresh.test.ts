@@ -181,16 +181,31 @@ describe("API session refresh", () => {
     expect(window.location.href).toBe("");
   });
 
-  it("does not rotate or redirect a Rust-only session for an unavailable legacy endpoint", async () => {
+  it("does not invent a legacy bearer or redirect a Rust-only session for an unavailable legacy endpoint", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "legacy endpoint requires compatibility auth" }, 401))
+      // The canonical refresh succeeds but the session stays Rust-only: no
+      // legacy compatibility token is issued.
+      .mockResolvedValueOnce(jsonResponse({
+        success: true,
+        token: null,
+        legacy_compatibility: false,
+        user_id: "rust-user",
+        company_id: "company-1",
+      }))
       .mockResolvedValueOnce(jsonResponse({ error: "legacy endpoint requires compatibility auth" }, 401));
     vi.stubGlobal("fetch", fetchMock);
 
     const { expensesApi } = await import("@/services/api");
     await expect(expensesApi.getAll()).rejects.toMatchObject({ status: 401 });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[1][0])).toBe("/api/bff/auth/refresh");
+    const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
+    expect(retryHeaders.has("Authorization")).toBe(false);
+    expect(localStorage.getItem("auth_token")).toBeNull();
+    // A refreshed session must not bounce to the login page.
     expect(window.location.href).toBe("");
   });
 

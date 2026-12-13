@@ -6,6 +6,7 @@ import { buildRequest, seedUsers, TEST_ADMIN, TEST_USER } from "../helpers";
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorId = "";
 let permissionId = "";
+let contentPermissionId = "";
 let previousGrant: boolean | null = null;
 
 beforeAll(async () => {
@@ -21,6 +22,19 @@ beforeAll(async () => {
     where: { userId_permissionId: { userId: TEST_USER.id, permissionId } },
     create: { userId: TEST_USER.id, permissionId, granted: true },
     update: { granted: true },
+  });
+  // The USER role receives content:contractors as a reference-list dependency
+  // of expenses:create/edit. Deny it here so the actor is genuinely scoped to
+  // the contractors it created — the scenario this test protects.
+  const contentPermission = await db.permission.findUnique({
+    where: { name: "content:contractors" },
+  });
+  expect(contentPermission).toBeTruthy();
+  contentPermissionId = contentPermission!.id;
+  await db.userPermission.upsert({
+    where: { userId_permissionId: { userId: TEST_USER.id, permissionId: contentPermissionId } },
+    create: { userId: TEST_USER.id, permissionId: contentPermissionId, granted: false },
+    update: { granted: false },
   });
   const contractor = await db.contractor.create({
     data: {
@@ -44,6 +58,11 @@ afterAll(async () => {
     await db.userPermission.update({
       where: { userId_permissionId: { userId: TEST_USER.id, permissionId } },
       data: { granted: previousGrant },
+    });
+  }
+  if (contentPermissionId) {
+    await db.userPermission.deleteMany({
+      where: { userId: TEST_USER.id, permissionId: contentPermissionId },
     });
   }
 });

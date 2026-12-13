@@ -1,8 +1,9 @@
 import { GET as getEmployees } from "@/app/api/employees/route";
+import { GET as getEmployeeDetail } from "@/app/api/employees/[id]/route";
 import { GET as getEmployeeList } from "@/app/api/employees/list/route";
 import { POST as getFinancialSummary } from "@/app/api/employees/financial-summary/route";
 import { db } from "@/lib/db";
-import { seedUsers, TEST_MANAGER } from "../helpers";
+import { seedUsers, TEST_MANAGER, TEST_USER } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let managerEmpId: string;
@@ -118,11 +119,40 @@ describe("salary visibility gate", () => {
   });
 
   it("denies detail access to USER for an employee outside their scope", async () => {
-    const res = await getEmployees(
+    const res = await getEmployeeDetail(
       new Request(`http://localhost:3000/api/employees/${tokens.employee.id}`, {
         headers: { Authorization: `Bearer ${tokens.userToken}` },
-      }) as never
+      }) as never,
+      { params: Promise.resolve({ id: tokens.employee.id }) }
     );
     expect(res.status).toBe(404);
+  });
+
+  it("allows detail for USER on an employee they created but hides salary", async () => {
+    const own = await db.employee.create({
+      data: {
+        fullName: "User Owned Emp",
+        fatherName: "U",
+        phoneNumber: "0700000100",
+        jobTitle: "Clerk",
+        department: "OPERATIONS",
+        hireDate: new Date(),
+        salary: 4000,
+        createdBy: TEST_USER.id,
+      },
+    });
+
+    const res = await getEmployeeDetail(
+      new Request(`http://localhost:3000/api/employees/${own.id}`, {
+        headers: { Authorization: `Bearer ${tokens.userToken}` },
+      }) as never,
+      { params: Promise.resolve({ id: own.id }) }
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.id).toBe(own.id);
+    // USER lacks employees:salary:view — the salary fields stay hidden.
+    expect("salary" in body.data).toBe(false);
+    expect(body.data.totalSalaryPaid).toBeUndefined();
   });
 });

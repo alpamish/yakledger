@@ -20,6 +20,9 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:types": "tsc -p tests/tsconfig.json --noEmit",
+    "test:db:setup": "tsx scripts/test-db.ts setup",
+    "test:db:check": "tsx scripts/test-db.ts check",
+    "test:db:reset": "tsx scripts/test-db.ts reset",
     "typecheck": "tsc --noEmit",
     "uploads:migrate": "tsx scripts/migrate-public-uploads.ts"
   },

@@ -70,6 +70,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  const employeeIds = [employeeId, foreignEmployeeId].filter(Boolean);
+  // Payroll payments create CashTransaction rows whose employee FK is
+  // restrictive; clear them before deleting the employees.
+  if (employeeIds.length > 0) {
+    await db.cashTransaction.deleteMany({ where: { employeeId: { in: employeeIds } } });
+  }
   if (payrollId) await db.payroll.deleteMany({ where: { id: payrollId } });
   if (walletId) await db.wallet.deleteMany({ where: { id: walletId } });
   if (employeeId) {

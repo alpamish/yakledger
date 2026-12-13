@@ -116,6 +116,9 @@ export async function GET(
     }
 
     const buffer = await readPrivateUpload(segments);
+    // NextResponse's BodyInit requires an ArrayBuffer-backed view, so copy the
+    // Node Buffer into a fresh Uint8Array before responding.
+    const body = Uint8Array.from(buffer);
 
     const ext = path.extname(segments[segments.length - 1]).toLowerCase();
     const contentType =
@@ -131,7 +134,7 @@ export async function GET(
                 ? "application/pdf"
                 : "application/octet-stream";
 
-    return new NextResponse(buffer, {
+    return new NextResponse(body, {
       status: 200,
       headers: {
         "Content-Type": contentType,

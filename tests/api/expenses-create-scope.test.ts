@@ -10,6 +10,7 @@ let ownEmployeeId = "";
 let contractorId = "";
 let walletId = "";
 let permissionId = "";
+let contentPermissionId = "";
 
 async function createExpense(body: Record<string, unknown>) {
   return POST(buildRequest("/api/expenses", {
@@ -37,6 +38,18 @@ beforeAll(async () => {
     where: { userId_permissionId: { userId: TEST_USER.id, permissionId } },
     create: { userId: TEST_USER.id, permissionId, granted: true },
     update: { granted: true },
+  });
+  // expenses:create normally resolves content:contractors as a reference-list
+  // dependency. Deny it so this actor is scoped to contractors it created.
+  const contentPermission = await db.permission.findUnique({
+    where: { name: "content:contractors" },
+  });
+  expect(contentPermission).toBeTruthy();
+  contentPermissionId = contentPermission!.id;
+  await db.userPermission.upsert({
+    where: { userId_permissionId: { userId: TEST_USER.id, permissionId: contentPermissionId } },
+    create: { userId: TEST_USER.id, permissionId: contentPermissionId, granted: false },
+    update: { granted: false },
   });
   const employee = await db.employee.create({
     data: {
@@ -86,6 +99,11 @@ afterAll(async () => {
   await db.contractor.deleteMany({ where: { id: contractorId } });
   await db.employee.deleteMany({ where: { id: { in: [employeeId, ownEmployeeId] } } });
   await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId } });
+  if (contentPermissionId) {
+    await db.userPermission.deleteMany({
+      where: { userId: TEST_USER.id, permissionId: contentPermissionId },
+    });
+  }
 });
 
 describe("POST /api/expenses referenced-record access", () => {

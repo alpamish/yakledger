@@ -319,4 +319,55 @@ describe("Reimbursements stay outside salary payroll (§2 action 7)", () => {
     // Paid back: the pair nets out.
     expect(await cashAccountBalance(emp.id)).toBe(0);
   });
+
+  it("refuses another employee's expense when no actor scope is supplied", async () => {
+    const otherEmp = await makeEmployee(user.id);
+    const foreignExpense = await addEmployeePaidExpense(
+      otherEmp.id,
+      user,
+      1000,
+      new Date("2026-06-10")
+    );
+
+    await expect(
+      recordReimbursement({
+        employeeId: emp.id,
+        expenseIds: [foreignExpense.id],
+        paymentMethod: "CASH",
+        paidById: user.id,
+      })
+    ).rejects.toThrow(/not accessible/i);
+
+    const untouched = await db.expense.findUnique({ where: { id: foreignExpense.id } });
+    expect(untouched!.reimbursedAt).toBeNull();
+  });
+
+  it("enforces supplied employee and expense access scopes", async () => {
+    const expense = await addEmployeePaidExpense(emp.id, user, 1000, new Date("2026-06-10"));
+    const someoneElse = "user-who-cannot-see-this";
+
+    await expect(
+      recordReimbursement({
+        employeeId: emp.id,
+        expenseIds: [expense.id],
+        paymentMethod: "CASH",
+        paidById: user.id,
+        employeeAccessWhere: { createdBy: someoneElse },
+      })
+    ).rejects.toThrow(/outside your access scope/i);
+
+    await expect(
+      recordReimbursement({
+        employeeId: emp.id,
+        expenseIds: [expense.id],
+        paymentMethod: "CASH",
+        paidById: user.id,
+        employeeAccessWhere: { createdBy: user.id },
+        expenseAccessWhere: { createdBy: someoneElse },
+      })
+    ).rejects.toThrow(/not accessible/i);
+
+    const untouched = await db.expense.findUnique({ where: { id: expense.id } });
+    expect(untouched!.reimbursedAt).toBeNull();
+  });
 });

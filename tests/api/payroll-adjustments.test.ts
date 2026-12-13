@@ -37,7 +37,9 @@ describe("Payroll adjustment routes (Plan-payroll.pdf §1)", () => {
 
   beforeEach(async () => {
     s = await seedUsers();
-    emp = await makeEmployee(s.admin.id);
+    // Owned by the manager: MANAGER lacks content:employees, so payroll access
+    // is scoped to employees the acting manager created.
+    emp = await makeEmployee(s.manager.id);
     await db.salaryHistory.create({
       data: {
         employeeId: emp.id,

@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 export function AssetsListPage() {
   const { canCreate, canEdit, canDelete, hasPermission } = usePermissions();
 
+  const assets = useAssetStore((s) => s.assets);
   const fetchAssets = useAssetStore((s) => s.fetchAssets);
   const assetFilters = useAssetStore((s) => s.assetFilters);
   const assetSorting = useAssetStore((s) => s.assetSorting);

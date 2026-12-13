@@ -907,24 +907,24 @@ export const walletService = {
     `;
 
     const [countRows, rows] = await Promise.all([
-      db.$queryRaw<Array<{ total: bigint | number }>>(
+      db.$queryRaw(
         Prisma.sql`${ledgerCte} SELECT COUNT(*) AS total FROM ledger_with_balance ${where}`
-      ),
-      db.$queryRaw<Array<{
-        id: string;
-        date: Date | string;
-        type: string;
-        description: string;
-        amount: number;
-        runningBalance: number;
-      }>>(
+      ) as Promise<Array<{ total: bigint | number }>>,
+      db.$queryRaw(
         Prisma.sql`${ledgerCte}
           SELECT id, eventDate AS date, entryType AS type, description, amount, runningBalance AS "runningBalance"
           FROM ledger_with_balance
           ${where}
           ORDER BY eventDate ASC, sourceOrder ASC, sortId ASC
           LIMIT ${pageSize} OFFSET ${skip}`
-      ),
+      ) as Promise<Array<{
+        id: string;
+        date: Date | string;
+        type: string;
+        description: string;
+        amount: number;
+        runningBalance: number;
+      }>>,
     ]);
 
     return {

@@ -8,6 +8,7 @@ let employeeId = "";
 let contractorId = "";
 let expenseId = "";
 let permissionId = "";
+let contentPermissionId = "";
 
 beforeAll(async () => {
   tokens = await seedUsers();
@@ -18,6 +19,19 @@ beforeAll(async () => {
     where: { userId_permissionId: { userId: TEST_USER.id, permissionId } },
     create: { userId: TEST_USER.id, permissionId, granted: true },
     update: { granted: true },
+  });
+
+  // expenses:view pulls in content:contractors as a reference dependency.
+  // Deny it so contractor details are genuinely outside this actor's scope.
+  const contentPermission = await db.permission.findUnique({
+    where: { name: "content:contractors" },
+  });
+  expect(contentPermission).toBeTruthy();
+  contentPermissionId = contentPermission!.id;
+  await db.userPermission.upsert({
+    where: { userId_permissionId: { userId: TEST_USER.id, permissionId: contentPermissionId } },
+    create: { userId: TEST_USER.id, permissionId: contentPermissionId, granted: false },
+    update: { granted: false },
   });
 
   const employee = await db.employee.create({
@@ -70,6 +84,11 @@ afterAll(async () => {
   if (permissionId) {
     await db.userPermission.deleteMany({
       where: { userId: TEST_USER.id, permissionId },
+    });
+  }
+  if (contentPermissionId) {
+    await db.userPermission.deleteMany({
+      where: { userId: TEST_USER.id, permissionId: contentPermissionId },
     });
   }
 });
