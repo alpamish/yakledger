@@ -155,3 +155,11 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Both DELETE handlers now re-resolve the record under the actor's access scope inside a database transaction, then commit deletion and its audit event together. Missing or out-of-scope records return 404 without deletion.
 - Extended `tests/api/asset-related-person-scope.test.ts` to assert accessible asset-log deletion and its audit event. Test permission cleanup now restores pre-existing direct grants.
 - Maintenance DELETE has not yet received a dedicated regression test. None of the newly added tests have been executed.
+
+
+### Payroll mutation audit atomicity — 2026-12-13
+
+- Review of the payroll-line PATCH service found that the line/accounting/allocation mutation committed in one transaction, while its `LINE_EDITED` payroll audit event was written afterward. The audit write now uses the same transaction client, so a failed audit insert rolls back the payroll-line mutation.
+- Added `tests/api/payroll-line-audit-atomicity.test.ts` to assert a successful payroll-line update creates its audit event.
+- Payroll adjustment deletion also previously deleted the adjustment and wrote employee/payroll audit records as separate operations. It now rechecks that the adjustment is still unposted inside a transaction, conditionally deletes it, and writes both audit records atomically. Subsequent payroll recalculation remains a separate follow-up operation.
+- These tests have not been executed. The adjustment deletion route's existing scope preflight remains in place; deeper transaction-level actor-scope binding and broader payroll concurrency verification remain open.
