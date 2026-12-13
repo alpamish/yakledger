@@ -5,7 +5,7 @@ import { requirePermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
 import { buildListScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 import { ensureSufficientStock, ensureContainerFuelTypeMatches, InsufficientStockError } from "@/lib/fuel-stock";
-import { computeFuelCharge, createFuelSettlement } from "@/services/machinery-charge.service";
+import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor } from "@/lib/money";
 
 const FUEL_TYPE_VALUES = [
@@ -185,6 +185,34 @@ export async function POST(request: NextRequest) {
     const fuelUsage = await db.$transaction(async (tx) => {
       const approvalStatus = resolveApprovalStatusOnCreate(user);
 
+      const [contractor, machinery, container] = await Promise.all([
+        tx.contractor.findFirst({
+          where: withScope({ id: data.contractorId }, await buildAccessScope(user, "contractor")),
+          select: { id: true },
+        }),
+        tx.machinery.findFirst({
+          where: withScope({ id: data.machineryId }, await buildAccessScope(user, "machinery")),
+          select: { id: true, assignedContractorId: true },
+        }),
+        tx.asset.findFirst({
+          where: withScope({ id: data.containerId }, await buildAccessScope(user, "asset")),
+          select: { id: true },
+        }),
+      ]);
+      if (!contractor) throw new InventoryError("Contractor not found", 404);
+      if (!machinery) throw new InventoryError("Machinery not found", 404);
+      if (!container) throw new InventoryError("Fuel container not found", 404);
+      if (machinery.assignedContractorId !== data.contractorId) {
+        throw new InventoryError("Machinery does not belong to the selected contractor", 400);
+      }
+      if (data.linkedExpenseId) {
+        const expense = await tx.expense.findFirst({
+          where: withScope({ id: data.linkedExpenseId }, await buildAccessScope(user, "expense")),
+          select: { id: true },
+        });
+        if (!expense) throw new InventoryError("Linked expense not found", 404);
+      }
+
       await ensureContainerFuelTypeMatches(tx, data.containerId, data.fuelType);
       await ensureSufficientStock(tx, data.containerId, data.quantity, data.fuelType);
 
@@ -289,6 +317,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof InsufficientStockError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+    if (error instanceof InventoryError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("Create fuel usage error:", error);
     return NextResponse.json(
