@@ -20,7 +20,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:types": "tsc -p tests/tsconfig.json --noEmit",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "uploads:migrate": "tsx scripts/migrate-public-uploads.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
