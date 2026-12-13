@@ -171,3 +171,14 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - The payroll and line update now share a transaction with the audit insert. An audit failure therefore rolls back the repriced figures.
 - The preceding payroll payment's own payment records, wallet deduction, accounting entries, employee audit and payroll audit were already in the payment transaction; this closes the separate audit gap in the later-payroll repricing path.
 - No dedicated repricing regression test has been added yet. Tests, typecheck and build remain unexecuted.
+
+
+## Continued transaction-integrity pass — 2026-12-13
+
+- Maintenance-record PUT previously performed its scoped lookup before the write, then updated by ID and wrote its audit event separately. It now rechecks the maintenance record under the actor's access scope inside the write transaction and commits the update plus audit event atomically.
+- Added `tests/api/maintenance-atomicity.test.ts` covering successful maintenance update/audit and maintenance delete/audit. These tests are added but have not been executed.
+- Payroll company-wallet payment authorization previously relied on route preflight for employee assignment and acting-user wallet access. Added `companyWalletService.hasPayrollPaymentAccess`, which revalidates active status, employee assignment, and user assignment (with the existing ADMIN/MANAGER role policy) through the same transaction client used for the wallet debit.
+- `recordPayrollPayment` now invokes that check inside its write transaction; the route passes the actor role. Added a regression test for rejecting a wallet assigned to another employee. Tests remain unexecuted.
+- This closes the identified preflight-to-write authorization gap for payroll wallet payments. It does not yet solve concurrent payroll-payment allocation races: two simultaneous payments can still calculate against stale payroll totals before entering their transactions. That requires conditional/locked payroll-row allocation and dedicated concurrency tests.
+- Broader review of contractor claim settlement confirmed apply/unapply operations already revalidate settlement resource access and claim binding inside their transaction and commit deduction, settlement state, claim totals, and audit together. No code change was needed in that path.
+- Verification remains outstanding: no local test, typecheck, lint, build, browser acceptance, GitHub Actions run, or combined status is claimed. P0 public legacy uploads and the single-company schema limitation remain open.
