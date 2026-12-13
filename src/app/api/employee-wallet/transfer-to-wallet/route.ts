@@ -60,9 +60,13 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     console.error("Transfer to wallet error:", error);
-    return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : "Failed to transfer cash to wallet" },
-      { status: 500 }
-    );
+    const message = error instanceof Error ? error.message : "Failed to transfer cash to wallet";
+    const status =
+      /insufficient employee wallet balance|database is locked|SQLITE_BUSY|P2034|P1008/i.test(message)
+        ? 409
+        : /employee not found|wallet not found|selected wallet not found|does not have a wallet/i.test(message)
+          ? 404
+          : 500;
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }
