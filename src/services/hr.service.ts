@@ -1215,13 +1215,23 @@ export async function recordPayrollPayment(
       include: { lines: true },
       orderBy: { periodStart: "asc" },
     });
-    const currentQueue: { payrollId: string; remainingMinor: number }[] = [];
+    const currentQueue: {
+      payrollId: string;
+      remainingMinor: number;
+      totalPaidMinor: number;
+      netPayMinor: number;
+    }[] = [];
     for (const current of currentOpenPayrolls) {
       const currentLine = current.lines[0];
       if (!currentLine) continue;
       const currentRemaining = Math.max(currentLine.netPayMinor, 0) - current.totalPaidMinor;
       if (currentRemaining > 0) {
-        currentQueue.push({ payrollId: current.id, remainingMinor: currentRemaining });
+        currentQueue.push({
+          payrollId: current.id,
+          remainingMinor: currentRemaining,
+          totalPaidMinor: current.totalPaidMinor,
+          netPayMinor: currentLine.netPayMinor,
+        });
       }
     }
     const currentAllocations: { payrollId: string; shareMinor: number }[] = [];
@@ -1242,13 +1252,19 @@ export async function recordPayrollPayment(
     const expectedAllocations = allocations.map((a) => ({
       payrollId: a.payroll.id,
       shareMinor: a.shareMinor,
+      totalPaidMinor: a.payroll.totalPaidMinor,
+      netPayMinor: a.line.netPayMinor,
     }));
     if (
       currentLeftover > 0 ||
       currentAllocations.length !== expectedAllocations.length ||
       currentAllocations.some((a, index) =>
         a.payrollId !== expectedAllocations[index]?.payrollId ||
-        a.shareMinor !== expectedAllocations[index]?.shareMinor
+        a.shareMinor !== expectedAllocations[index]?.shareMinor ||
+        currentQueue.find((q) => q.payrollId === a.payrollId)?.totalPaidMinor !==
+          expectedAllocations[index]?.totalPaidMinor ||
+        currentQueue.find((q) => q.payrollId === a.payrollId)?.netPayMinor !==
+          expectedAllocations[index]?.netPayMinor
       )
     ) {
       throw new Error("Payroll changed during payment; retry the payment");
