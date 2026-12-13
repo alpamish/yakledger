@@ -1,0 +1,79 @@
+import { copyFile, mkdir, readdir, stat } from "fs/promises";
+import path from "path";
+import { createHash } from "crypto";
+
+const sourceRoot = path.join(process.cwd(), "public", "uploads");
+const destinationRoot = process.env.YAKLEDGER_UPLOAD_DIR?.trim()
+  ? path.resolve(process.env.YAKLEDGER_UPLOAD_DIR)
+  : path.join(process.cwd(), "var", "uploads");
+const apply = process.argv.includes("--apply");
+
+async function digest(filePath: string): Promise<string> {
+  const bytes = await (await import("fs/promises")).readFile(filePath);
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function walk(source: string, relative = ""): Promise<{ copied: number; identical: number; conflicts: string[]; skippedSymlinks: string[] }> {
+  const result = { copied: 0, identical: 0, conflicts: [] as string[], skippedSymlinks: [] as string[] };
+  let entries;
+  try {
+    entries = await readdir(source, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return result;
+    throw error;
+  }
+
+  for (const entry of entries) {
+    const rel = path.join(relative, entry.name);
+    const from = path.join(source, entry.name);
+    const to = path.join(destinationRoot, rel);
+    if (entry.isSymbolicLink()) {
+      result.skippedSymlinks.push(rel);
+      continue;
+    }
+    if (entry.isDirectory()) {
+      const child = await walk(from, rel);
+      result.copied += child.copied;
+      result.identical += child.identical;
+      result.conflicts.push(...child.conflicts);
+      result.skippedSymlinks.push(...child.skippedSymlinks);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+
+    try {
+      const existing = await stat(to);
+      if (existing.isFile() && existing.size === (await stat(from)).size && await digest(from) === await digest(to)) {
+        result.identical++;
+      } else {
+        result.conflicts.push(rel);
+      }
+      continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+
+    if (apply) {
+      await mkdir(path.dirname(to), { recursive: true });
+      await copyFile(from, to);
+    }
+    result.copied++;
+  }
+  return result;
+}
+
+const result = await walk(sourceRoot);
+console.log(JSON.stringify({
+  mode: apply ? "apply-copy-only" : "dry-run",
+  source: sourceRoot,
+  destination: destinationRoot,
+  filesToCopyOrCopied: result.copied,
+  alreadyIdentical: result.identical,
+  conflicts: result.conflicts,
+  skippedSymlinks: result.skippedSymlinks,
+  sourceFilesDeleted: 0,
+}, null, 2));
+
+if (result.conflicts.length) {
+  process.exitCode = 2;
+}
