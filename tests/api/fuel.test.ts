@@ -59,6 +59,56 @@ const txn = (body: Record<string, unknown>) =>
     buildRequest("/api/fuel-transactions", { token: tokens.adminToken, method: "POST", body })
   );
 
+const txnAs = (token: string, body: Record<string, unknown>) =>
+  POST_TRANSACTION(
+    buildRequest("/api/fuel-transactions", { token, method: "POST", body })
+  );
+
+describe("/api/fuel-transactions — create parent scope and relationship validation", () => {
+  it("rejects a container outside the actor's asset scope", async () => {
+    const container = await createContainer("Foreign create tank", "DIESEL", 500);
+    const permission = await db.permission.findUnique({ where: { name: "fuelUsage:create" } });
+    expect(permission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    try {
+      const res = await txnAs(tokens.userToken, {
+        type: "PURCHASE",
+        fuelType: "DIESEL",
+        quantity: 20,
+        unitPrice: 50,
+        totalCost: 1000,
+        containerId: container.id,
+      });
+      expect(res.status).toBe(404);
+      expect(await db.fuelTransaction.count({ where: { containerId: container.id } })).toBe(0);
+    } finally {
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+    }
+  });
+
+  it("rejects a contractor that does not match the selected machinery", async () => {
+    const assigned = await createContractor("Assigned fuel contractor");
+    const other = await createContractor("Different fuel contractor");
+    const machinery = await createMachinery(assigned.id, "Assigned fuel machine");
+    const res = await txn({
+      type: "ISSUE",
+      fuelType: "DIESEL",
+      quantity: 1,
+      contractorId: other.id,
+      machineryId: machinery.id,
+      billable: true,
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/does not belong to the selected contractor/i);
+    expect(await db.fuelTransaction.count({ where: { machineryId: machinery.id } })).toBe(0);
+  });
+});
+
 describe("/api/fuel-transactions/stock — company-level balance ignores transfers", () => {
   it("purchase + internal transfer keeps company stock, splits container balances", async () => {
     const a = await createContainer("Tank A", "DIESEL", 2000);
