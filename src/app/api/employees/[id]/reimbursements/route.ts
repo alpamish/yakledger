@@ -128,6 +128,11 @@ export async function POST(
       }
     }
 
+    const employeeAccessWhere = withScope(
+      { id },
+      await buildAccessScope(user, "employee")
+    );
+    const expenseAccessWhere = withScope({ paidById: id }, expenseScope);
     const data = await recordReimbursement({
       employeeId: id,
       expenseIds: parsed.data.expenseIds,
@@ -135,6 +140,8 @@ export async function POST(
       walletId: parsed.data.walletId ?? null,
       paidById: user.id,
       note: parsed.data.note ?? null,
+      employeeAccessWhere,
+      expenseAccessWhere,
     });
 
     return NextResponse.json({ success: true, data });
