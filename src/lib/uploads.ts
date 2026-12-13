@@ -18,7 +18,8 @@ export function resolvePrivateUploadPath(segments: string[]): string {
   )) throw new Error("Invalid upload path");
   const root = getPrivateUploadsRoot();
   const resolved = path.resolve(root, ...segments);
-  if (!resolved.startsWith(root + path.sep)) throw new Error("Invalid upload path");
+  const relative = path.relative(root, resolved);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Invalid upload path");
   return resolved;
 }
 
