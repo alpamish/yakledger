@@ -91,7 +91,8 @@ export async function GET(request: NextRequest) {
 
     const scopedWhere = withScope(where, await buildAccessScope(user, "asset"));
 
-    const [assets, total] = await Promise.all([
+    const employeeScope = await buildAccessScope(user, "employee");
+    const [assets, total, visibleEmployees] = await Promise.all([
       db.asset.findMany({
         where: scopedWhere,
         include: {
@@ -104,11 +105,19 @@ export async function GET(request: NextRequest) {
         take: pageSize,
       }),
       db.asset.count({ where: scopedWhere }),
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
     ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeAssets = assets.map((asset) => ({
+      ...asset,
+      assignedTo: asset.assignedTo && visibleEmployeeIds.has(asset.assignedTo.id)
+        ? asset.assignedTo
+        : null,
+    }));
 
     return NextResponse.json({
       success: true,
-      data: { data: assets, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
+      data: { data: safeAssets, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
     });
   } catch (error) {
     console.error("Get assets error:", error);
