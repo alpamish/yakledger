@@ -263,6 +263,41 @@ describe("Deleting cash advances", () => {
     ).toBeTruthy();
   });
 
+  it("deletes an approved return with its audit and balance recomputation", async () => {
+    const response = await createListTransaction(
+      buildRequest("/api/cash-transactions", {
+        token: s.adminToken,
+        method: "POST",
+        body: { employeeId: s.employee.id, type: "RETURN", amount: 5000 },
+      })
+    );
+    expect(response.status).toBe(201);
+    const transaction = (await response.json()).data;
+
+    const before = await db.employeeCashAccount.findUniqueOrThrow({
+      where: { employeeId: s.employee.id },
+    });
+    expect(before.currentBalance).toBe(-5000);
+
+    const deleted = await DELETE(
+      buildRequest(`/api/cash-transactions/${transaction.id}`, {
+        token: s.adminToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: transaction.id }) }
+    );
+    expect(deleted.status).toBe(200);
+
+    const after = await db.employeeCashAccount.findUniqueOrThrow({
+      where: { employeeId: s.employee.id },
+    });
+    expect(after.currentBalance).toBe(0);
+    expect(await db.cashTransaction.findUnique({ where: { id: transaction.id } })).toBeNull();
+    expect(await db.auditLog.findFirst({
+      where: { entity: "CashTransaction", entityId: transaction.id, action: "DELETE" },
+    })).toBeTruthy();
+  });
+
   it("deletes a pending advance", async () => {
     const employee = await createUserOwnedEmployee();
     const advance = await issueAdvance(s.userToken, {
