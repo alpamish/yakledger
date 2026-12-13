@@ -138,16 +138,20 @@ export async function PUT(
 
     // A billable issue may already have a PENDING settlement that must follow
     // any change to the billed amount (APPLIED/POSTED ones are locked → 409).
+    const fuelTransactionScope = await buildAccessScope(user, "fuelTransaction");
+    const linkedFuelTxn = existing.fuelTransactionId
+      ? await db.fuelTransaction.findFirst({
+          where: withScope({ id: existing.fuelTransactionId }, fuelTransactionScope),
+          select: { billingUnitPrice: true },
+        })
+      : null;
+    if (existing.fuelTransactionId && !linkedFuelTxn) {
+      throw new InventoryError("Linked fuel transaction not found", 404);
+    }
     const linkedSettlement = existing.fuelTransactionId
       ? await db.supplySettlement.findUnique({
           where: { fuelTransactionId: existing.fuelTransactionId },
           select: { id: true, status: true },
-        })
-      : null;
-    const linkedFuelTxn = existing.fuelTransactionId
-      ? await db.fuelTransaction.findUnique({
-          where: { id: existing.fuelTransactionId },
-          select: { billingUnitPrice: true },
         })
       : null;
     const effectiveContractorId = data.contractorId ?? existing.contractorId;
