@@ -15,7 +15,7 @@ Date: 2026-12-13
 - Employee roster record scope and salary permission gate on employee financial summaries.
 - Machinery supply resource scoping for issue/replay/list/detail/installation/reversal/consumption/settlement operations.
 - Claim-bound settlement detach and atomic stock/supply/settlement/claim/audit reversal.
-- Inventory view/issue permission checks for machinery supply issue.
+- Inventory view/issue permission checks for machinery supply issue; inactive inventory items and warehouses are rejected.
 - Pagination for installation history and pending settlements.
 - Employee wallet transfer resource checks, atomic ledger/balance/audit updates, forced-transfer approval permission, and database-scoped account list.
 - Asset-log parent validation and atomic audit; asset-log statistics now fail closed and use aggregate queries.
