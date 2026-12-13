@@ -59,9 +59,12 @@ export async function GET(request: NextRequest) {
     const order = sortOrder === "asc" ? "asc" : "desc";
 
     const scopedWhere = withScope(where, await buildListScope(user, "assetLog"));
-    const employeeScope = await buildAccessScope(user, "employee");
+    const [employeeScope, assetScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "asset"),
+    ]);
 
-    const [logs, total, visibleEmployees] = await Promise.all([
+    const [logs, total, visibleEmployees, visibleAssets] = await Promise.all([
       db.assetLog.findMany({
         where: scopedWhere,
         include: {
@@ -75,11 +78,14 @@ export async function GET(request: NextRequest) {
       }),
       db.assetLog.count({ where: scopedWhere }),
       db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.asset.findMany({ where: assetScope, select: { id: true } }),
     ]);
     const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleAssetIds = new Set(visibleAssets.map((asset) => asset.id));
     const safeLogs = logs.map((log) => ({
       ...log,
       operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+      asset: log.asset && visibleAssetIds.has(log.asset.id) ? log.asset : null,
     }));
 
     return NextResponse.json({
