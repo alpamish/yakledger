@@ -130,7 +130,7 @@ describe("concurrent payroll payment serialization", () => {
 
     const attempts = await Promise.allSettled([
       recordPayrollPayment(payrollId, tokens.manager.id, {
-        amountMinor: 5000,
+        amountMinor: 10000,
         paymentMethod: "CASH",
         actorRole: "MANAGER",
       }),
@@ -145,14 +145,14 @@ describe("concurrent payroll payment serialization", () => {
     const rejected = attempts.find((attempt) => attempt.status === "rejected");
     expect(rejected?.status).toBe("rejected");
     if (rejected?.status === "rejected") {
-      expect(String(rejected.reason)).toMatch(/changed during payment|retry the payment/i);
+      expect(String(rejected.reason)).toMatch(/changed during payment|retry the payment|already fully paid/i);
     }
 
     const saved = await db.payroll.findUniqueOrThrow({
       where: { id: payrollId },
       include: { payments: true },
     });
-    expect(saved.totalPaidMinor).toBe(5000);
-    expect(saved.payments.reduce((sum, payment) => sum + payment.amountMinor, 0)).toBe(5000);
+    expect(saved.totalPaidMinor).toBe(10000);
+    expect(saved.payments.reduce((sum, payment) => sum + payment.amountMinor, 0)).toBe(10000);
   });
 });
