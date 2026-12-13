@@ -709,16 +709,16 @@ export const walletService = {
       const from = new Date(options.dateFrom);
       if (Number.isNaN(from.getTime())) throw new Error("Invalid ledger start date");
       from.setHours(0, 0, 0, 0);
-      conditions.push(Prisma.sql`date >= ${from}`);
+      conditions.push(Prisma.sql`eventDate >= ${from}`);
     }
     if (options?.dateTo) {
       const to = new Date(options.dateTo);
       if (Number.isNaN(to.getTime())) throw new Error("Invalid ledger end date");
       to.setHours(23, 59, 59, 999);
-      conditions.push(Prisma.sql`date <= ${to}`);
+      conditions.push(Prisma.sql`eventDate <= ${to}`);
     }
     if (options?.type && options.type !== "ALL") {
-      conditions.push(Prisma.sql`type = ${options.type}`);
+      conditions.push(Prisma.sql`entryType = ${options.type}`);
     }
     const search = options?.search?.trim();
     if (search) {
@@ -736,8 +736,8 @@ export const walletService = {
       WITH ledger AS (
         SELECT
           'cash:' || ct.id AS id,
-          ct."createdAt" AS date,
-          ct.type AS type,
+          ct."createdAt" AS eventDate,
+          ct.type AS entryType,
           COALESCE(ct.note, CASE ct.type
             WHEN 'ADVANCE' THEN 'Cash Advance'
             WHEN 'RETURN' THEN 'Cash Return'
@@ -760,8 +760,8 @@ export const walletService = {
 
         SELECT
           'expense:' || e.id AS id,
-          e."expenseDate" AS date,
-          'EXPENSE' AS type,
+          e."expenseDate" AS eventDate,
+          'EXPENSE' AS entryType,
           e.title || ' (' || e.category || ')' AS description,
           -e.amount AS amount,
           1 AS sourceOrder,
@@ -773,8 +773,8 @@ export const walletService = {
 
         SELECT
           'transfer-out:' || t.id AS id,
-          t."createdAt" AS date,
-          'TRANSFER' AS type,
+          t."createdAt" AS eventDate,
+          'TRANSFER' AS entryType,
           'Transfer to ' || COALESCE(toEmployee."fullName", 'Unknown') ||
             CASE WHEN t.note IS NOT NULL AND t.note <> '' THEN ' - ' || t.note ELSE '' END AS description,
           -t.amount AS amount,
@@ -801,9 +801,9 @@ export const walletService = {
       ),
       ledger_with_balance AS (
         SELECT
-          id, date, type, description, amount, sourceOrder, sortId,
+          id, eventDate, entryType, description, amount, sourceOrder, sortId,
           SUM(amount) OVER (
-            ORDER BY date ASC, sourceOrder ASC, sortId ASC
+            ORDER BY eventDate ASC, sourceOrder ASC, sortId ASC
             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
           ) AS runningBalance
         FROM ledger
@@ -823,7 +823,7 @@ export const walletService = {
         runningBalance: number;
       }>>(
         Prisma.sql`${ledgerCte}
-          SELECT id, date, type, description, amount, runningBalance
+          SELECT id, eventDate AS date, entryType AS type, description, amount, runningBalance
           FROM ledger_with_balance
           ${where}
           ORDER BY date ASC, sourceOrder ASC, sortId ASC
