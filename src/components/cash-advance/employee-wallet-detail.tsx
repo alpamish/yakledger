@@ -99,7 +99,7 @@ export function EmployeeWalletDetail({ employeeId, onBack }: Props) {
 
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, typeFilter, dateFrom, dateTo, pageSize]);
+  }, [employeeId, debouncedSearch, typeFilter, dateFrom, dateTo, pageSize]);
 
   const startIndex = totalFiltered > 0 ? (currentPage - 1) * pageSize + 1 : 0;
   const endIndex = Math.min(currentPage * pageSize, totalFiltered);
