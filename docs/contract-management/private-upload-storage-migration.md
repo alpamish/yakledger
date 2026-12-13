@@ -34,7 +34,7 @@ Before deploying this change to an environment that already has files in
 5. Copy files without deleting the source:
 
    ```sh
-   bun run uploads:migrate -- --apply
+   bun run uploads:migrate --apply
    ```
 
 6. Verify representative employee ID, contractor ID, machinery ID, asset,
