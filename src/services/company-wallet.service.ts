@@ -24,6 +24,14 @@ async function apply(
   payrollId?: string | null,
   expenseId?: string | null
 ) {
+  // Serialize ledger writes for this wallet before recomputing its cached
+  // balance. Different employees can credit the same company wallet in
+  // parallel, so locking only the employee row is not sufficient.
+  const lockedWalletCount = await tx.$executeRaw`
+    UPDATE "Wallet" SET "balance" = "balance" WHERE "id" = ${walletId}
+  `;
+  if (lockedWalletCount !== 1) throw new Error("Selected wallet not found");
+
   await tx.walletTransaction.create({
     data: {
       walletId,
