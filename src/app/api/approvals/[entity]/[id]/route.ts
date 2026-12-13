@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { APPROVED, REJECTED, APPROVAL_ENTITIES } from "@/lib/access-control";
+import { APPROVED, REJECTED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim, rejectClaim, ClaimError } from "@/services/contractor-claim.service";
 import { recalculatePayrollsForAttendance } from "@/services/hr.service";
@@ -66,7 +66,14 @@ export async function POST(
       update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<Record<string, unknown>>;
     };
 
-    const record = await model.findUnique({ where: { id } });
+    const cashTransactionScope =
+      entity === "cashTransaction" ? await buildAccessScope(user, "cashTransaction") : null;
+    const record =
+      entity === "cashTransaction"
+        ? await db.cashTransaction.findFirst({
+            where: withScope({ id }, cashTransactionScope ?? {}),
+          }) as unknown as Record<string, unknown> | null
+        : await model.findUnique({ where: { id } });
     if (!record) {
       return NextResponse.json({ success: false, error: "Record not found" }, { status: 404 });
     }
@@ -81,6 +88,24 @@ export async function POST(
       const txModel = tx[cfg.model as keyof typeof tx] as unknown as {
         update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<Record<string, unknown>>;
       };
+
+      let currentRecord = record;
+      if (entity === "cashTransaction") {
+        const employeeId = record.employeeId as string;
+        const lockedEmployeeCount = await tx.$executeRaw`
+          UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+        `;
+        if (lockedEmployeeCount !== 1) throw new Error("Record not found");
+
+        const current = await tx.cashTransaction.findFirst({
+          where: withScope({ id }, cashTransactionScope ?? {}),
+        });
+        if (!current) throw new Error("Record not found");
+        if (current.approvalStatus !== record.approvalStatus || current.approvalStatus === APPROVED) {
+          throw new Error("Cash transaction changed during approval; retry the action");
+        }
+        currentRecord = current as unknown as Record<string, unknown>;
+      }
 
       const result = await txModel.update({
         where: { id },
@@ -103,7 +128,7 @@ export async function POST(
       });
 
       if (action === "approve") {
-        await applyWalletEffect(entity, record, user.id, tx);
+        await applyWalletEffect(entity, currentRecord, user.id, tx);
       }
 
       return result;
@@ -138,9 +163,12 @@ export async function POST(
     });
   } catch (error) {
     console.error("Approval action error:", error);
-    return NextResponse.json(
-      { success: false, error: "Failed to process approval" },
-      { status: 500 }
-    );
+    const message = error instanceof Error ? error.message : "Failed to process approval";
+    const status = /record not found/i.test(message)
+      ? 404
+      : /changed during approval|retry the action|database is locked|SQLITE_BUSY|P2034|P1008/i.test(message)
+        ? 409
+        : 500;
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }
