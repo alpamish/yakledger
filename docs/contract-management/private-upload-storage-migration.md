@@ -12,8 +12,11 @@ catch-all route authenticates the caller, checks the relevant employee,
 machinery, contractor, expense, or asset access scope, then reads only from
 the private storage root. It has no fallback to `public/uploads`.
 
-Company logos are intentionally public branding assets and are now stored in
-`public/company-logos`, separately from protected uploads.
+Company logos are intentionally public branding assets and are stored in
+`public/company-logos`, separately from protected uploads. New logo uploads reject
+SVG and re-encode accepted raster images as PNG. The migration tool also
+re-encodes legacy top-level logo images as PNG; legacy `/uploads/logo-*` URLs
+redirect to the sanitized `.png` name.
 
 ## Legacy migration (copy only)
 
