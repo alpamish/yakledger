@@ -373,9 +373,15 @@ export const companyWalletService = {
     if (fromId === toId) throw new Error("Cannot transfer to the same wallet");
     if (amount <= 0) throw new Error("Amount must be positive");
     return db.$transaction(async (tx) => {
+      await lockWalletLedger(tx, fromId);
       const from = await tx.wallet.findUnique({ where: { id: fromId } });
       if (!from) throw new Error("Source wallet not found");
-      if (from.balance < amount) {
+      const sourceLedger = await tx.walletTransaction.aggregate({
+        _sum: { amount: true },
+        where: { walletId: fromId },
+      });
+      const currentBalance = sourceLedger._sum.amount ?? 0;
+      if (currentBalance < amount) {
         throw new Error(`Insufficient balance in wallet "${from.name}"`);
       }
       await apply(tx, fromId, "TRANSFER_OUT", -amount, createdBy, note ?? "Transfer out");
