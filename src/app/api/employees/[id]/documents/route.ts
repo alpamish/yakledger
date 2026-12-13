@@ -57,7 +57,13 @@ export async function POST(
       );
     }
     const d = parsed.data;
+    const employeeScope = await buildAccessScope(user, "employee");
     const created = await db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) return null;
       const doc = await tx.employeeDocument.create({
         data: {
           employeeId: id,
@@ -81,6 +87,9 @@ export async function POST(
       });
       return doc;
     });
+    if (!created) {
+      return NextResponse.json({ success: false, error: "Employee not found" }, { status: 404 });
+    }
     return NextResponse.json(
       { success: true, data: created, message: "Document added" },
       { status: 201 }
