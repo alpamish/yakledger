@@ -37,7 +37,7 @@ Date: 2026-12-13
 - The production build is configured to remove `.next/standalone/public/uploads`, but that command has not been executed or inspected in a generated standalone artifact.
 - Next.js development mode still statically serves the source `public/` directory; do not expose a development server publicly and remove legacy files from the runtime public directory.
 - Legacy asset files and stored URL references still need reconciliation after migration.
-- Employee wallet ledger still loads the full mixed ledger before in-memory pagination; this remains a P1 performance item.
+- Employee wallet ledger now merges cash transactions, expenses and incoming/outgoing transfers in SQL, computes the running balance with a window function, applies filters and paginates in the database. Both employee-wallet ledger views now request server pages; aggregate summary cards use grouped/sum queries.
 - Other previously identified P1 frontend pagination/export and report-consumer gaps remain to be verified and closed.
 
 ## Gate
