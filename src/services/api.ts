@@ -912,13 +912,15 @@ export const cashAdvanceApi = {
 
   getEmployeeWallet: async (
     employeeId: string,
-    params?: { dateFrom?: string; dateTo?: string; page?: number; pageSize?: number }
-  ): Promise<ApiResponse<{ account: EmployeeCashAccount | null; ledger: LedgerEntry[]; total?: number; page?: number; pageSize?: number }>> => {
+    params?: { dateFrom?: string; dateTo?: string; page?: number; pageSize?: number; type?: string; search?: string }
+  ): Promise<ApiResponse<{ account: EmployeeCashAccount | null; ledger: LedgerEntry[]; total?: number; page?: number; pageSize?: number; summary?: { totalAdvances: number; totalExpenseSpend: number; totalReturns: number; transfersIn: number; transfersOut: number } }>> => {
     const searchParams = new URLSearchParams({ employeeId });
     if (params?.dateFrom) searchParams.set("dateFrom", params.dateFrom);
     if (params?.dateTo) searchParams.set("dateTo", params.dateTo);
     if (params?.page) searchParams.set("page", String(params.page));
     if (params?.pageSize) searchParams.set("pageSize", String(params.pageSize));
+    if (params?.type && params.type !== "ALL") searchParams.set("type", params.type);
+    if (params?.search) searchParams.set("search", params.search);
     return request<ApiResponse<{ account: EmployeeCashAccount | null; ledger: LedgerEntry[]; total?: number; page?: number; pageSize?: number }>>(`/employee-wallet?${searchParams.toString()}`);
   },
 
