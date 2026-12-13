@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, stat } from "fs/promises";
+import { copyFile, mkdir, readdir, readFile, stat } from "fs/promises";
 import path from "path";
 import { createHash } from "crypto";
 
@@ -9,7 +9,7 @@ const destinationRoot = process.env.YAKLEDGER_UPLOAD_DIR?.trim()
 const apply = process.argv.includes("--apply");
 
 async function digest(filePath: string): Promise<string> {
-  const bytes = await (await import("fs/promises")).readFile(filePath);
+  const bytes = await readFile(filePath);
   return createHash("sha256").update(bytes).digest("hex");
 }
 
