@@ -1402,27 +1402,28 @@ async function repriceLaterPayrolls(
     const overpaidMinor = Math.max(p.totalPaidMinor - newNetPayableMinor, 0);
     const nowFullyPaid = newNetPayableMinor <= p.totalPaidMinor;
 
-    await db.payroll.update({
-      where: { id: p.id },
-      data: {
-        status: nowFullyPaid ? "PAID" : p.status,
-        lines: {
-          update: {
-            where: { id: l.id },
-            data: {
-              netPayableMinor: newNetPayableMinor,
-              netPayMinor: Math.max(newNetPayableMinor, p.totalPaidMinor),
-              previousDebtMinor: fig.previousDebtMinor,
-              remainingEmployeeDebtMinor: overpaidMinor > 0
-                ? overpaidMinor
-                : fig.remainingEmployeeDebtMinor,
-              paymentStatus: nowFullyPaid ? "PAID" : l.paymentStatus,
+    await db.$transaction(async (tx) => {
+      await tx.payroll.update({
+        where: { id: p.id },
+        data: {
+          status: nowFullyPaid ? "PAID" : p.status,
+          lines: {
+            update: {
+              where: { id: l.id },
+              data: {
+                netPayableMinor: newNetPayableMinor,
+                netPayMinor: Math.max(newNetPayableMinor, p.totalPaidMinor),
+                previousDebtMinor: fig.previousDebtMinor,
+                remainingEmployeeDebtMinor: overpaidMinor > 0
+                  ? overpaidMinor
+                  : fig.remainingEmployeeDebtMinor,
+                paymentStatus: nowFullyPaid ? "PAID" : l.paymentStatus,
+              },
             },
           },
         },
-      },
-    });
-    await logPayrollChange(db, {
+      });
+      await logPayrollChange(tx, {
       payrollId: p.id,
       employeeId,
       action: "RECALCULATED",
@@ -1434,6 +1435,7 @@ async function repriceLaterPayrolls(
         status: nowFullyPaid ? "PAID" : p.status,
       },
       userId,
+      });
     });
   }
 }
