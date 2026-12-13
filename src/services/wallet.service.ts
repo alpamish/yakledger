@@ -846,6 +846,37 @@ export const walletService = {
     };
   },
 
+  async getLedgerSummary(employeeId: string) {
+    const [cashByType, expensesAgg, transfersFromAgg, transfersToAgg] = await Promise.all([
+      db.cashTransaction.groupBy({
+        by: ["type"],
+        _sum: { amount: true },
+        where: { employeeId, approvalStatus: APPROVED },
+      }),
+      db.expense.aggregate({
+        _sum: { amount: true },
+        where: { paidById: employeeId, approvalStatus: APPROVED },
+      }),
+      db.transfer.aggregate({
+        _sum: { amount: true },
+        where: { fromEmployeeId: employeeId, approvalStatus: APPROVED },
+      }),
+      db.transfer.aggregate({
+        _sum: { amount: true },
+        where: { toEmployeeId: employeeId, approvalStatus: APPROVED },
+      }),
+    ]);
+    const totalFor = (type: string) =>
+      cashByType.find((row) => row.type === type)?._sum.amount ?? 0;
+    return {
+      totalAdvances: totalFor("ADVANCE"),
+      totalExpenseSpend: expensesAgg._sum.amount ?? 0,
+      totalReturns: totalFor("RETURN"),
+      transfersIn: transfersToAgg._sum.amount ?? 0,
+      transfersOut: transfersFromAgg._sum.amount ?? 0,
+    };
+  },
+
   async getAccountWithLedger(employeeId: string) {
     const account = await this.getAccount(employeeId);
     const ledger = await this.getLedger(employeeId);
