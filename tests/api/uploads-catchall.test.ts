@@ -50,6 +50,19 @@ describe("GET /uploads/[...path] catch-all serving", () => {
     expect(Buffer.from(await res.arrayBuffer())).toEqual(buf);
   });
 
+  it("never falls back to a matching file under public/uploads", async () => {
+    const relative = ["employees", employeeId, "id", "front", "legacy-public-only.jpg"];
+    const publicFile = path.join(process.cwd(), "public", "uploads", ...relative);
+    await mkdir(path.dirname(publicFile), { recursive: true });
+    await writeFile(publicFile, Buffer.from("must-not-be-served"));
+    try {
+      const res = await callGet("/uploads/" + relative.join("/"), tokens.adminToken);
+      expect(res.status).toBe(404);
+    } finally {
+      await rm(publicFile, { force: true });
+    }
+  });
+
   it("requires authentication before serving uploaded documents", async () => {
     const res = await callGet("/uploads/employees/" + employeeId + "/id/front/id-front-123.jpg");
     expect(res.status).toBe(401);
