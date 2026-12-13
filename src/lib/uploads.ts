@@ -9,7 +9,16 @@ import sharp from "sharp";
  */
 export function getPrivateUploadsRoot(): string {
   const configured = process.env.YAKLEDGER_UPLOAD_DIR?.trim();
-  return configured ? path.resolve(configured) : path.join(process.cwd(), "var", "uploads");
+  const root = configured ? path.resolve(configured) : path.join(process.cwd(), "var", "uploads");
+  const publicRoot = path.resolve(process.cwd(), "public");
+  if (
+    root === publicRoot ||
+    root.startsWith(publicRoot + path.sep) ||
+    publicRoot.startsWith(root + path.sep)
+  ) {
+    throw new Error("YAKLEDGER_UPLOAD_DIR must be separate from the public directory");
+  }
+  return root;
 }
 
 export function resolvePrivateUploadPath(segments: string[]): string {
