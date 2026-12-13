@@ -29,6 +29,7 @@ beforeAll(async () => {
       amount: 100,
       paymentMethod: "CASH",
       paidBy: TEST_ADMIN.id,
+      paidTo: "record-access-test",
       expenseDate: new Date(),
       createdBy: TEST_ADMIN.id,
     },
