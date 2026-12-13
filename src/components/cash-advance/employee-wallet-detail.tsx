@@ -90,7 +90,7 @@ export function EmployeeWalletDetail({ employeeId, onBack }: Props) {
 
 
 
-  const hasActiveFilters = typeFilter !== 'ALL' || dateFrom || dateTo;
+  const hasActiveFilters = typeFilter !== 'ALL' || dateFrom || dateTo || Boolean(debouncedSearch);
   const activeFilterCount = (typeFilter !== 'ALL' ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0);
 
   const totalFiltered = total;
