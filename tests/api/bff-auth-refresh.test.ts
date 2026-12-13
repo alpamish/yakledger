@@ -29,10 +29,12 @@ function rustRefreshResponse() {
       "yl_rt=rotated-refresh; HttpOnly; Path=/api/bff",
     ],
   });
-  return new Response(JSON.stringify({ user_id: "rust-admin", company_id: "company-a" }), {
+  return {
+    ok: true,
     status: 200,
     headers,
-  });
+    json: async () => ({ user_id: "rust-admin", company_id: "company-a" }),
+  } as unknown as Response;
 }
 
 describe("POST /api/bff/auth/refresh", () => {
