@@ -51,22 +51,25 @@ async function patchAdvance(token: string, id: string, body: Record<string, unkn
 
 
 describe("cash transaction employee scope", () => {
-  it("does not create a cash advance for an employee outside the actor's scope", async () => {
-    const s = await seedUsers();
-    const before = await db.cashTransaction.count({ where: { employeeId: s.employee.id } });
+  it.each(["ADVANCE", "RETURN", "ADJUSTMENT"] as const)(
+    "does not create a %s for an employee outside the actor's scope",
+    async (type) => {
+      const s = await seedUsers();
+      const before = await db.cashTransaction.count({ where: { employeeId: s.employee.id } });
 
-    const response = await createListTransaction(
-      buildRequest("/api/cash-transactions", {
-        token: s.userToken,
-        method: "POST",
-        body: { employeeId: s.employee.id, type: "ADVANCE", amount: 1000 },
-      })
-    );
+      const response = await createListTransaction(
+        buildRequest("/api/cash-transactions", {
+          token: s.userToken,
+          method: "POST",
+          body: { employeeId: s.employee.id, type, amount: 1000 },
+        })
+      );
 
-    expect(response.status).toBe(404);
-    expect(await db.cashTransaction.count({ where: { employeeId: s.employee.id } })).toBe(before);
-    expect(await db.employeeCashAccount.findUnique({ where: { employeeId: s.employee.id } })).toBeNull();
-  });
+      expect(response.status).toBe(404);
+      expect(await db.cashTransaction.count({ where: { employeeId: s.employee.id } })).toBe(before);
+      expect(await db.employeeCashAccount.findUnique({ where: { employeeId: s.employee.id } })).toBeNull();
+    }
+  );
 });
 
 describe("Editing cash advances (Plan-payroll.pdf §2 actions 3–4)", () => {
