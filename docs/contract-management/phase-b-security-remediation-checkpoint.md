@@ -7,7 +7,7 @@ Date: 2026-12-13
 - Implementation branch: `phase-b/security-remediation`
 - Draft PR: https://github.com/alpamish/yakledger/pull/2
 - Base: `phase2a/contractor-contract-management`
-- Latest reviewed head at this checkpoint: `e58bc022d7823d61a9ecdaecb79c1dd70ea8e4cd`
+- Latest reviewed head at this checkpoint: `b3d46614fc33e4d09857807856c319357cc00e43`
 - Branch comparison: 106 commits ahead, 0 behind at the last comparison before this checkpoint update.
 - No merge, production database access, migration execution, or deployment was performed.
 
@@ -24,8 +24,8 @@ Date: 2026-12-13
 - Payroll export query scoping, cursor-batched streaming, and CSV formula neutralization.
 - Employee, machinery, contractor, asset, and expense uploads now write to private runtime storage outside Next.js `public/`.
 - Upload-serving route reads only from the private storage root after authentication and record-level authorization; there is no `public/uploads` fallback.
-- Private storage defaults to `var/uploads`, supports `YAKLEDGER_UPLOAD_DIR`, rejects storage roots overlapping `public/`, and validates path segments.
-- Company logos are separated into intentionally public `public/company-logos`.
+- Private storage defaults to `var/uploads`, supports `YAKLEDGER_UPLOAD_DIR`, rejects storage roots overlapping `public/`, validates path segments, checks real paths, and rejects symlink-based reads/writes outside the private root.
+- Company logos are separated into intentionally public `public/company-logos`; legacy `/uploads/logo-*` URLs redirect there, and the migration tool copies old root-level logos to that location.
 - Production standalone build removes copied `.next/standalone/public/uploads`; `.gitignore` excludes private and legacy upload directories.
 - Added a copy-only legacy migration script (dry-run by default; `--apply` copies missing files, detects conflicts, skips symlinks, and never deletes sources) and deployment instructions.
 - Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment tests added.
@@ -35,7 +35,7 @@ Date: 2026-12-13
 - Tests, typecheck, lint, production build, and browser acceptance have not been executed in a local checkout in this session.
 - No GitHub Actions run or commit status has been confirmed for the latest head.
 - Existing files still exist in the repository/runtime `public/uploads` locations. The migration script has not been run. Back up, copy, verify, and remove legacy files from every publicly served location before declaring the P0 static-file bypass closed.
-- The production build's removal command has not been executed or inspected in a generated standalone artifact.
+- The production build is configured to remove `.next/standalone/public/uploads`, but that command has not been executed or inspected in a generated standalone artifact.
 - Next.js development mode still statically serves the source `public/` directory; do not expose a development server publicly and remove legacy files from the runtime public directory.
 - Legacy asset files and stored URL references still need reconciliation after migration.
 - Employee wallet ledger still loads the full mixed ledger before in-memory pagination; this remains a P1 performance item.
