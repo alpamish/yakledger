@@ -42,7 +42,7 @@ Date: 2026-12-13
 
 - Tests, typecheck, lint, production build, and browser acceptance have not been executed in a local checkout in this session.
 - No GitHub Actions run or commit status has been confirmed for the latest head.
-- Existing files still exist in the repository/runtime `public/uploads` locations. The migration script has not been run. Back up, copy, verify, and remove legacy files from every publicly served location before declaring the P0 static-file bypass closed.
+- The Git tree still contains three tracked files under `public/uploads`, including two machinery ID images. Runtime legacy files may also exist. The migration script has not been run. Back up, copy, verify, and remove legacy files from every publicly served location before declaring the P0 static-file bypass closed.
 - The production build is configured to remove `.next/standalone/public/uploads`, but that command has not been executed or inspected in a generated standalone artifact.
 - Next.js development mode still statically serves the source `public/` directory; do not expose a development server publicly and remove legacy files from the runtime public directory.
 - Legacy asset files and stored URL references still need reconciliation after migration.
