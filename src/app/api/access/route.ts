@@ -4,10 +4,8 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import {
   RECORD_ENTITIES,
-  buildAccessScope,
-  canManageRecord,
-  withScope,
-} from "@/lib/access-control";
+  } from "@/lib/access-control";
+import { findScopedRecord, canShareOrRevokeRecord } from "@/lib/record-access";
 
 const createAccessSchema = z.object({
   entity: z.string().min(1, "Entity is required"),
@@ -15,62 +13,6 @@ const createAccessSchema = z.object({
   userId: z.string().min(1, "User is required"),
   accessType: z.enum(["view", "edit"]).default("view"),
 });
-
-const modelMap: Record<string, { model: string; ownerField: string }> = {
-  expense: { model: "expense", ownerField: "createdBy" },
-  employee: { model: "employee", ownerField: "createdBy" },
-  contractor: { model: "contractor", ownerField: "createdBy" },
-  timesheet: { model: "timesheet", ownerField: "createdBy" },
-  fuelUsage: { model: "fuelUsage", ownerField: "createdBy" },
-  machinery: { model: "machinery", ownerField: "createdBy" },
-  machineryRate: { model: "machineryRate", ownerField: "createdBy" },
-  attendance: { model: "attendance", ownerField: "createdBy" },
-  cashTransaction: { model: "cashTransaction", ownerField: "createdBy" },
-  transfer: { model: "transfer", ownerField: "createdBy" },
-  asset: { model: "asset", ownerField: "createdBy" },
-  fuelTransaction: { model: "fuelTransaction", ownerField: "createdBy" },
-  maintenance: { model: "maintenanceRecord", ownerField: "createdBy" },
-  assetLog: { model: "assetLog", ownerField: "createdBy" },
-  contract: { model: "contract", ownerField: "createdBy" },
-};
-
-type AccessUser = { id: string; role: string };
-
-async function findScopedRecord(entity: string, entityId: string, user: AccessUser) {
-  const map = modelMap[entity];
-  if (!map) return null;
-  const model = db[map.model as keyof typeof db] as unknown as {
-    findFirst: (args: {
-      where: Record<string, unknown>;
-      select: Record<string, boolean>;
-    }) => Promise<Record<string, unknown> | null>;
-  };
-  const scope = await buildAccessScope(user, entity);
-  const record = await model.findFirst({
-    where: withScope({ id: entityId }, scope),
-    select: { id: true, [map.ownerField]: true },
-  });
-  if (!record) return null;
-  return {
-    id: String(record.id),
-    createdBy: String(record[map.ownerField] ?? ""),
-  };
-}
-
-function canShareOrRevoke(user: AccessUser, record: { createdBy: string }): boolean {
-  // Sharing authority is deliberately narrower than edit access: only the
-  // owner or an administrator may change who else can access a record.
-  return user.role === "ADMIN" || record.createdBy === user.id;
-}
-
-export async function canManageAccessForRecord(
-  entity: string,
-  entityId: string,
-  user: AccessUser
-): Promise<boolean> {
-  const record = await findScopedRecord(entity, entityId, user);
-  return Boolean(record && canShareOrRevoke(user, record));
-}
 
 // GET /api/access?entity=expense&entityId=xxx - List grants for a record
 export async function GET(request: NextRequest) {
@@ -93,7 +35,7 @@ export async function GET(request: NextRequest) {
     }
 
     const record = await findScopedRecord(entity, entityId, user);
-    if (!record || !canShareOrRevoke(user, record)) {
+    if (!record || !canShareOrRevokeRecord(user, record)) {
       return NextResponse.json({ success: false, error: "Record not found" }, { status: 404 });
     }
 
