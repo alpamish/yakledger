@@ -1,4 +1,4 @@
-import { writeFile, mkdir } from "fs/promises";
+import { writeFile, mkdir, realpath, lstat, readFile } from "fs/promises";
 import path from "path";
 import sharp from "sharp";
 
@@ -32,10 +32,45 @@ export function resolvePrivateUploadPath(segments: string[]): string {
   return resolved;
 }
 
+function isWithinRoot(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative === "" || (
+    relative !== ".." &&
+    !relative.startsWith(".." + path.sep) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+async function ensurePrivateRoot(create: boolean): Promise<string> {
+  const configuredRoot = getPrivateUploadsRoot();
+  if (create) await mkdir(configuredRoot, { recursive: true });
+  const [root, publicRoot] = await Promise.all([
+    realpath(configuredRoot),
+    realpath(path.join(process.cwd(), "public")),
+  ]);
+  if (isWithinRoot(publicRoot, root) || isWithinRoot(root, publicRoot)) {
+    throw new Error("Private upload storage must not overlap public assets");
+  }
+  return root;
+}
+
 export async function writePrivateUpload(segments: string[], buffer: Buffer | Uint8Array): Promise<void> {
   const filePath = resolvePrivateUploadPath(segments);
   await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, buffer);
+  const root = await ensurePrivateRoot(true);
+  const parent = await realpath(path.dirname(filePath));
+  if (!isWithinRoot(root, parent)) throw new Error("Invalid upload path");
+  await writeFile(filePath, buffer, { flag: "wx" });
+}
+
+export async function readPrivateUpload(segments: string[]): Promise<Buffer> {
+  const filePath = resolvePrivateUploadPath(segments);
+  const root = await ensurePrivateRoot(false);
+  const [actualPath, fileInfo] = await Promise.all([realpath(filePath), lstat(filePath)]);
+  if (!fileInfo.isFile() || fileInfo.isSymbolicLink() || !isWithinRoot(root, actualPath)) {
+    throw new Error("Invalid upload file");
+  }
+  return readFile(actualPath);
 }
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
