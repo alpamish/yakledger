@@ -105,3 +105,14 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - The existing payroll payment route already checks employee assignment and acting-user wallet access before recording payments.
 - Latest implementation commit before this documentation update: `31dd35bad17f8096b23befd894d95b5986775d6e`.
 - New and existing regression tests have not been executed; cleanup behavior and all Prisma relations still need test-run verification.
+
+
+## HR nested-write scope remediation — 2026-12-13
+
+- A continued review found that employee contract, document, and leave creation endpoints had permission gates but did not independently verify that the path employee was within the actor's employee access scope.
+- Contract and document creation now re-check the employee inside the same database transaction as the child record and audit-event writes. Out-of-scope or missing employees return 404 without creating either record.
+- Leave creation now performs the same scoped parent check inside its write transaction and returns 404 without creating a leave row when the employee is inaccessible.
+- Existing assignment and salary-history create paths were rechecked; both already validate employee scope before writing.
+- Added manager-scope regression coverage to `tests/api/hr-endpoints.test.ts` for contract, document, and leave creation. The test grants the required permissions temporarily and restores any pre-existing manager permission state afterward.
+- Latest implementation head before this checkpoint-document update: `31db01ab5c0537df89c77a462981cc6e982032ec`.
+- Tests/typecheck/lint/build remain unexecuted. These changes require execution in a local checkout or functioning CI before they can be marked verified.
