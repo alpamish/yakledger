@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
-import { buildListScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
+import { buildAccessScope, buildListScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 import { ensureSufficientStock, ensureContainerFuelTypeMatches, InsufficientStockError } from "@/lib/fuel-stock";
 import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor } from "@/lib/money";
@@ -100,7 +100,22 @@ export async function GET(request: NextRequest) {
     const sortField = validSortFields.includes(sortBy) ? sortBy : "date";
     const order = sortOrder === "asc" ? "asc" : "desc";
 
-    const scopedWhere = withScope(where, await buildListScope(user, "fuelUsage"));
+    const [usageScope, contractorScope, machineryScope, expenseScope] = await Promise.all([
+      buildListScope(user, "fuelUsage"),
+      buildAccessScope(user, "contractor"),
+      buildAccessScope(user, "machinery"),
+      buildAccessScope(user, "expense"),
+    ]);
+    const scopedWhere = withScope(
+      withScope(where, usageScope),
+      {
+        AND: [
+          { contractor: { is: withScope({}, contractorScope) } },
+          { OR: [{ machineryId: null }, { machinery: { is: withScope({}, machineryScope) } }] },
+          { OR: [{ linkedExpenseId: null }, { linkedExpense: { is: withScope({}, expenseScope) } }] },
+        ],
+      }
+    );
 
     const [fuelUsages, total] = await Promise.all([
       db.fuelUsage.findMany({
