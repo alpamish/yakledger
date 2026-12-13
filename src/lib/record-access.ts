@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
+import type { AuthUser } from "@/lib/permissions";
 
 const recordModels: Record<string, { model: string; ownerField: string }> = {
   expense: { model: "expense", ownerField: "createdBy" },
@@ -19,7 +20,7 @@ const recordModels: Record<string, { model: string; ownerField: string }> = {
   contract: { model: "contract", ownerField: "createdBy" },
 };
 
-export type RecordAccessActor = { id: string; role: string };
+export type RecordAccessActor = AuthUser;
 
 export async function findScopedRecord(
   entity: string,
