@@ -182,3 +182,13 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - This closes the identified preflight-to-write authorization gap for payroll wallet payments. It does not yet solve concurrent payroll-payment allocation races: two simultaneous payments can still calculate against stale payroll totals before entering their transactions. That requires conditional/locked payroll-row allocation and dedicated concurrency tests.
 - Broader review of contractor claim settlement confirmed apply/unapply operations already revalidate settlement resource access and claim binding inside their transaction and commit deduction, settlement state, claim totals, and audit together. No code change was needed in that path.
 - Verification remains outstanding: no local test, typecheck, lint, build, browser acceptance, GitHub Actions run, or combined status is claimed. P0 public legacy uploads and the single-company schema limitation remain open.
+
+
+## Payroll payment concurrency hardening — 2026-12-13
+
+- Payroll payments now acquire a per-employee database write lock before re-reading the open payroll queue. The lock is an atomic no-op UPDATE against the employee row, supported by both the primary SQLite schema and the optional PostgreSQL schema; this avoids PostgreSQL-only `FOR UPDATE` syntax.
+- After acquiring the lock, the service re-reads open payrolls and recalculates the proposed allocation. It compares payroll IDs, shares, and the underlying paid/net-pay snapshots with the pre-transaction calculation. If another payment changed the queue, the stale attempt is rejected with a retryable conflict instead of posting against stale totals.
+- The payment route maps this stale-allocation conflict to HTTP 409.
+- Added a concurrent full-settlement regression test to `tests/api/payroll-wallet-scope.test.ts`; it asserts that two simultaneous full-pay attempts cannot both post and that the ledger/payment total matches the single accepted settlement. The test is not executed.
+- Important remaining race: the post-payment carry-forward repricing (`repriceLaterPayrolls`) still runs after the payment transaction releases the employee lock. A subsequent payment can begin before repricing finishes. To fully close this, repricing must be made transaction-aware and run before releasing the same employee lock, or use a durable per-employee payment mutex spanning both posting and repricing. Do not mark payroll concurrency fully closed yet.
+- Verification remains pending: no tests, typecheck, lint, build, browser acceptance, or CI workflow run has been performed.
