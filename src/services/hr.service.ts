@@ -1198,10 +1198,18 @@ export async function recordPayrollPayment(
     // Serialize every payment for this employee, regardless of which open
     // payroll row the caller selected. The employee row is the stable lock
     // shared by all payroll periods for this employee.
-    const lockedEmployee = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT "id" FROM "Employee" WHERE "id" = ${employeeId} FOR UPDATE
-    `;
-    if (lockedEmployee.length === 0) throw new Error("Employee not found");
+    // Use a Prisma write instead of SELECT ... FOR UPDATE: the primary
+    // application schema is SQLite, while the optional deployment schema is
+    // PostgreSQL. A no-op timestamp assignment acquires the employee row/write
+    // lock on both providers without changing the employee's timestamp.
+    const lockedEmployee = await tx.employee.updateMany({
+      where: { id: employeeId },
+      data: { updatedAt: await tx.employee.findUnique({
+        where: { id: employeeId },
+        select: { updatedAt: true },
+      }).then((employee) => employee?.updatedAt ?? new Date()) },
+    });
+    if (lockedEmployee.count !== 1) throw new Error("Employee not found");
 
     // The queue was prepared before the transaction for input validation.
     // Re-read it after acquiring the employee lock and refuse stale allocations
