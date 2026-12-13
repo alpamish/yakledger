@@ -24,7 +24,7 @@ export async function GET(
     }
 
     const { searchParams } = new URL(request.url);
-    const result = await walletService.getFilteredLedger(employeeId, {
+    const ledgerPage = await walletService.getFilteredLedger(employeeId, {
       dateFrom: searchParams.get("dateFrom") || undefined,
       dateTo: searchParams.get("dateTo") || undefined,
       type: searchParams.get("type") || undefined,
@@ -33,7 +33,7 @@ export async function GET(
       pageSize: Number(searchParams.get("pageSize") || 100),
     });
 
-    return NextResponse.json({ success: true, data: result });
+    return NextResponse.json({ success: true, data: ledgerPage });
   } catch (error) {
     console.error("Get employee ledger error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch ledger" }, { status: 500 });
