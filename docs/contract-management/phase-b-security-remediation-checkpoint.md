@@ -19,7 +19,7 @@ Date: 2026-12-13
 - Pagination for installation history and pending settlements.
 - Employee wallet transfer resource checks, atomic ledger/balance/audit updates, forced-transfer approval permission, and database-scoped account list.
 - Asset-log parent validation and atomic audit; asset-log statistics now fail closed and use aggregate queries.
-- Fuel transaction parent-resource validation and atomic fuel/usage/settlement/audit updates.
+- Fuel transaction create and update validate asset/container/contractor/machinery parent scopes; when both contractor and machinery are supplied, their assignment must match. Updates commit fuel/usage/settlement/audit changes atomically.
 - Payroll export query scoping, cursor-batched streaming, and CSV formula neutralization.
 - Employee, machinery, contractor, asset, and expense uploads now write to private runtime storage outside Next.js `public/`.
 - Upload-serving route reads only from the private storage root after authentication and record-level authorization; there is no `public/uploads` fallback.
@@ -29,6 +29,8 @@ Date: 2026-12-13
 - Added a copy-only legacy migration script (dry-run by default; `--apply` copies missing files, detects conflicts, skips symlinks, and never deletes sources) and deployment instructions.
 - Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment tests added.
 
+- Employee wallet ledger now merges cash transactions, expenses and incoming/outgoing transfers in SQL, computes the running balance with a window function, applies filters and paginates in the database. Both employee-wallet ledger views now request server pages; aggregate summary cards use grouped/sum queries. Service and API regression tests cover page bounds, filtered counts, summary totals, and running-balance continuity across pages.
+
 ## Open blockers
 
 - Tests, typecheck, lint, production build, and browser acceptance have not been executed in a local checkout in this session.
@@ -37,7 +39,7 @@ Date: 2026-12-13
 - The production build is configured to remove `.next/standalone/public/uploads`, but that command has not been executed or inspected in a generated standalone artifact.
 - Next.js development mode still statically serves the source `public/` directory; do not expose a development server publicly and remove legacy files from the runtime public directory.
 - Legacy asset files and stored URL references still need reconciliation after migration.
-- Employee wallet ledger now merges cash transactions, expenses and incoming/outgoing transfers in SQL, computes the running balance with a window function, applies filters and paginates in the database. Both employee-wallet ledger views now request server pages; aggregate summary cards use grouped/sum queries. Service and API regression tests cover page bounds, filtered counts, summary totals, and running-balance continuity across pages.
+- The Prisma schema currently has no Company/tenant model or companyId fields. Inventory items and warehouses are therefore shared within this single-database deployment, and projectId is a free-form string (there is no Project model/FK). Do not claim cross-company tenant isolation; multi-company support requires a separate schema and authorization design before it is enabled.
 - Other previously identified P1 frontend pagination/export and report-consumer gaps remain to be verified and closed.
 
 ## Gate
