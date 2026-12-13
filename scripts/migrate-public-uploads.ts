@@ -70,16 +70,6 @@ async function walk(source: string, relative = ""): Promise<{ copied: number; id
   return result;
 }
 
-try {
-  const sourceInfo = await lstat(sourceRoot);
-  if (sourceInfo.isSymbolicLink() || !sourceInfo.isDirectory()) {
-    throw new Error("Legacy public/uploads source must be a real directory, not a symlink");
-  }
-} catch (error) {
-  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-}
-
-
 async function migrateLegacyLogos(): Promise<{ copied: number; identical: number; conflicts: string[] }> {
   const result = { copied: 0, identical: 0, conflicts: [] as string[] };
   let entries;
@@ -112,22 +102,38 @@ async function migrateLegacyLogos(): Promise<{ copied: number; identical: number
   return result;
 }
 
-const result = await walk(sourceRoot);
-const logoResult = await migrateLegacyLogos();
-console.log(JSON.stringify({
-  mode: apply ? "apply-copy-only" : "dry-run",
-  source: sourceRoot,
-  destination: destinationRoot,
-  filesToCopyOrCopied: result.copied,
-  alreadyIdentical: result.identical,
-  conflicts: result.conflicts,
-  skippedSymlinks: result.skippedSymlinks,
-  legacyPublicLogosToCopyOrCopied: logoResult.copied,
-  legacyPublicLogosAlreadyIdentical: logoResult.identical,
-  legacyPublicLogoConflicts: logoResult.conflicts,
-  sourceFilesDeleted: 0,
-}, null, 2));
+async function main(): Promise<void> {
+  try {
+    const sourceInfo = await lstat(sourceRoot);
+    if (sourceInfo.isSymbolicLink() || !sourceInfo.isDirectory()) {
+      throw new Error("Legacy public/uploads source must be a real directory, not a symlink");
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 
-if (result.conflicts.length || logoResult.conflicts.length) {
-  process.exitCode = 2;
+  const result = await walk(sourceRoot);
+  const logoResult = await migrateLegacyLogos();
+  console.log(JSON.stringify({
+    mode: apply ? "apply-copy-only" : "dry-run",
+    source: sourceRoot,
+    destination: destinationRoot,
+    filesToCopyOrCopied: result.copied,
+    alreadyIdentical: result.identical,
+    conflicts: result.conflicts,
+    skippedSymlinks: result.skippedSymlinks,
+    legacyPublicLogosToCopyOrCopied: logoResult.copied,
+    legacyPublicLogosAlreadyIdentical: logoResult.identical,
+    legacyPublicLogoConflicts: logoResult.conflicts,
+    sourceFilesDeleted: 0,
+  }, null, 2));
+
+  if (result.conflicts.length || logoResult.conflicts.length) {
+    process.exitCode = 2;
+  }
 }
+
+main().catch((error: unknown) => {
+  console.error("Upload migration failed:", error);
+  process.exitCode = 1;
+});
