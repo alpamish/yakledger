@@ -18,3 +18,6 @@ timesheet.html
 public/uploads/contractors/
 public/uploads/employees/
 public/uploads/assets/
+
+# Runtime-private uploads (never commit)
+var/uploads/
