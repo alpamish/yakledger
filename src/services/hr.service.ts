@@ -1769,14 +1769,8 @@ export async function updatePayrollLine(
         },
       });
     }
-  });
 
-  // Approved earnings feed the employee balance; a corrected net changes it.
-  if (payroll.status !== "DRAFT") {
-    await walletService.recomputeBalance(line.employeeId);
-  }
-
-  await logPayrollChange(db, {
+    await logPayrollChange(tx, {
     payrollId,
     employeeId: line.employeeId,
     action: "LINE_EDITED",
@@ -1805,7 +1799,13 @@ export async function updatePayrollLine(
       ...(needsAccountingFix && { accountingCorrection: true }),
     },
     userId: editedById ?? null,
+    });
   });
+
+  // Approved earnings feed the employee balance; a corrected net changes it.
+  if (payroll.status !== "DRAFT") {
+    await walletService.recomputeBalance(line.employeeId);
+  }
 
   return db.payroll.findUnique({
     where: { id: payrollId },
