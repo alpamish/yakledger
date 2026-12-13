@@ -4,6 +4,7 @@ import { buildAccessScope, withScope } from "@/lib/access-control";
 import type { AuthUser } from "@/lib/permissions";
 import { reimbursementSchema } from "@/lib/validations/hr";
 import { db } from "@/lib/db";
+import { companyWalletService } from "@/services/company-wallet.service";
 import {
   listReimbursements,
   recordReimbursement,
@@ -72,15 +73,37 @@ export async function POST(
       );
     }
 
-    const employee = await db.employee.findUnique({
-      where: { id },
-      select: { id: true },
-    });
+    const employee = await findScopedEmployee(user, id);
     if (!employee) {
       return NextResponse.json(
         { success: false, error: "Employee not found" },
         { status: 404 }
       );
+    }
+
+    if (parsed.data.paymentMethod === "COMPANY_WALLET" && parsed.data.walletId) {
+      const wallet = await db.wallet.findFirst({
+        where: {
+          id: parsed.data.walletId,
+          isActive: true,
+          OR: [
+            { employees: { none: {} } },
+            { employees: { some: { employeeId: id } } },
+          ],
+        },
+        select: { id: true },
+      });
+      const hasUserAccess = await companyWalletService.hasUserAccess(
+        parsed.data.walletId,
+        user.id,
+        user.role
+      );
+      if (!wallet || !hasUserAccess) {
+        return NextResponse.json(
+          { success: false, error: "Wallet not found or not accessible" },
+          { status: 404 }
+        );
+      }
     }
 
     const data = await recordReimbursement({
