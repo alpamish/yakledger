@@ -365,10 +365,19 @@ export const walletService = {
     }
 
     const updated = await db.$transaction(async (tx) => {
+      // Lock first, then re-read the scoped cash row. A concurrent update may
+      // commit while this transaction waits for the employee lock.
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${existing.employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
+
       const current = await tx.cashTransaction.findFirst({
         where: withScope({ id: txnId }, scope),
       });
-      if (!current || current.type !== "ADVANCE") throw new Error("Transaction not found");
+      if (!current || current.type !== "ADVANCE" || current.employeeId !== existing.employeeId) {
+        throw new Error("Transaction not found");
+      }
       if (
         current.amount !== existing.amount ||
         current.note !== existing.note ||
@@ -380,11 +389,6 @@ export const walletService = {
       ) {
         throw new Error("Cash advance changed while being edited; retry the update");
       }
-
-      const lockedEmployeeCount = await tx.$executeRaw`
-        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${current.employeeId}
-      `;
-      if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
 
       const u = await tx.cashTransaction.update({
         where: { id: txnId },
