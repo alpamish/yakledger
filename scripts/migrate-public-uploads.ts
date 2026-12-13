@@ -1,6 +1,7 @@
-import { copyFile, mkdir, readdir, readFile, stat, lstat } from "fs/promises";
+import { copyFile, mkdir, readdir, readFile, stat, lstat, writeFile } from "fs/promises";
 import path from "path";
 import { createHash } from "crypto";
+import sharp from "sharp";
 
 const sourceRoot = path.join(process.cwd(), "public", "uploads");
 const destinationRoot = process.env.YAKLEDGER_UPLOAD_DIR?.trim()
@@ -82,19 +83,28 @@ async function migrateLegacyLogos(): Promise<{ copied: number; identical: number
   for (const entry of entries) {
     if (!entry.isFile() || !/^logo-[A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp|svg)$/i.test(entry.name)) continue;
     const from = path.join(sourceRoot, entry.name);
-    const to = path.join(process.cwd(), "public", "company-logos", entry.name);
+    const safeName = entry.name.replace(/\.(?:png|jpe?g|gif|webp|svg)$/i, ".png");
+    const to = path.join(process.cwd(), "public", "company-logos", safeName);
+    // Re-encode every legacy logo as PNG. Never publish original SVG/XML bytes.
+    const safeBytes = await sharp(await readFile(from), { limitInputPixels: 40_000_000 })
+      .resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true })
+      .png()
+      .toBuffer();
     try {
       const existing = await stat(to);
-      if (existing.isFile() && existing.size === (await stat(from)).size && await digest(from) === await digest(to)) {
+      const existingBytes = await readFile(to);
+      if (existing.isFile() && existingBytes.length === safeBytes.length &&
+          createHash("sha256").update(existingBytes).digest("hex") ===
+          createHash("sha256").update(safeBytes).digest("hex")) {
         result.identical++;
       } else {
-        result.conflicts.push(entry.name);
+        result.conflicts.push(safeName);
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       if (apply) {
         await mkdir(path.dirname(to), { recursive: true });
-        await copyFile(from, to);
+        await writeFile(to, safeBytes, { flag: "wx" });
       }
       result.copied++;
     }
