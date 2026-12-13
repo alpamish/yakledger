@@ -73,6 +73,7 @@ export async function POST(
       note: parsed.data.note ?? undefined,
       reference: parsed.data.reference ?? undefined,
       evidenceUrl: parsed.data.evidenceUrl ?? undefined,
+      actorRole: user.role,
     });
 
     return NextResponse.json({
