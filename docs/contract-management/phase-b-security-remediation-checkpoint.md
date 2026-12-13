@@ -192,3 +192,10 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Added a concurrent full-settlement regression test to `tests/api/payroll-wallet-scope.test.ts`; it asserts that two simultaneous full-pay attempts cannot both post and that the ledger/payment total matches the single accepted settlement. The test is not executed.
 - Important remaining race: the post-payment carry-forward repricing (`repriceLaterPayrolls`) still runs after the payment transaction releases the employee lock. A subsequent payment can begin before repricing finishes. To fully close this, repricing must be made transaction-aware and run before releasing the same employee lock, or use a durable per-employee payment mutex spanning both posting and repricing. Do not mark payroll concurrency fully closed yet.
 - Verification remains pending: no tests, typecheck, lint, build, browser acceptance, or CI workflow run has been performed.
+## Employee wallet transfer concurrency — 2026-12-13
+
+- Employee-to-company-wallet transfers now acquire the employee-row write lock before checking spendable balance, then recompute the balance from the approved ledger inside the same transaction. Concurrent requests can no longer both rely on the same cached EmployeeCashAccount.currentBalance.
+- The employee RETURN row, company-wallet credit, recomputed employee balance, and audit event remain in the same transaction.
+- The endpoint now returns HTTP 409 for insufficient-balance or retryable database-lock/serialization conflicts, and 404 for inaccessible/missing employee or wallet resources.
+- Added a concurrent-transfer regression test: two competing transfers against one balance must produce exactly one accepted transfer, one RETURN row, the expected employee balance, and one company-wallet credit. The test is committed but has not been executed.
+- This is code-level hardening only. No test, typecheck, lint, build, CI, or browser verification is claimed. SQLite lock-contention behavior and PostgreSQL row-lock behavior still require execution against their respective schemas.
