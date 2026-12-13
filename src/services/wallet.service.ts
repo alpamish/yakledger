@@ -767,7 +767,7 @@ export const walletService = {
           1 AS sourceOrder,
           e.id AS sortId
         FROM "Expense" e
-        WHERE e."paidById" = ${employeeId} AND e.approvalStatus = ${APPROVED}
+        WHERE e."paidById" = ${employeeId} AND e."approvalStatus" = ${APPROVED}
 
         UNION ALL
 
@@ -782,7 +782,7 @@ export const walletService = {
           t.id AS sortId
         FROM "Transfer" t
         LEFT JOIN "Employee" toEmployee ON toEmployee.id = t."toEmployeeId"
-        WHERE t."fromEmployeeId" = ${employeeId} AND t.approvalStatus = ${APPROVED}
+        WHERE t."fromEmployeeId" = ${employeeId} AND t."approvalStatus" = ${APPROVED}
 
         UNION ALL
 
@@ -797,7 +797,7 @@ export const walletService = {
           t.id AS sortId
         FROM "Transfer" t
         LEFT JOIN "Employee" fromEmployee ON fromEmployee.id = t."fromEmployeeId"
-        WHERE t."toEmployeeId" = ${employeeId} AND t.approvalStatus = ${APPROVED}
+        WHERE t."toEmployeeId" = ${employeeId} AND t."approvalStatus" = ${APPROVED}
       ),
       ledger_with_balance AS (
         SELECT
