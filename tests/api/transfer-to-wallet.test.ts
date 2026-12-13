@@ -172,7 +172,7 @@ describe("POST /api/employee-wallet/transfer-to-wallet", () => {
         body: { employeeId: tokens.employee.id, walletId, amount: 999999 },
       })
     );
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(409);
     const json = await res.json();
     expect(json.error).toContain("Insufficient employee wallet balance");
   });
@@ -228,7 +228,7 @@ describe("concurrent employee-to-company-wallet transfers", () => {
       data: { name: "Concurrent Transfer Wallet" },
     });
 
-    let transferId: string | undefined;
+    const transferIds: string[] = [];
     try {
       await db.employeeCashAccount.create({ data: { employeeId: employee.id } });
       await db.cashTransaction.create({
@@ -253,10 +253,13 @@ describe("concurrent employee-to-company-wallet transfers", () => {
         ),
       ]);
 
-      expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
+      const successful = attempts.filter(
+        (attempt): attempt is PromiseFulfilledResult<Awaited<ReturnType<typeof walletService.transferToCompanyWallet>>> =>
+          attempt.status === "fulfilled"
+      );
+      transferIds.push(...successful.map((attempt) => attempt.value.id));
+      expect(successful).toHaveLength(1);
       expect(attempts.filter((attempt) => attempt.status === "rejected")).toHaveLength(1);
-      const successful = attempts.find((attempt) => attempt.status === "fulfilled");
-      if (successful?.status === "fulfilled") transferId = successful.value.id;
 
       const account = await db.employeeCashAccount.findUniqueOrThrow({
         where: { employeeId: employee.id },
@@ -280,9 +283,9 @@ describe("concurrent employee-to-company-wallet transfers", () => {
     } finally {
       await db.cashTransaction.deleteMany({ where: { employeeId: employee.id } });
       await db.employeeCashAccount.deleteMany({ where: { employeeId: employee.id } });
-      if (transferId) {
+      if (transferIds.length) {
         await db.auditLog.deleteMany({
-          where: { entity: "CashTransaction", entityId: transferId },
+          where: { entity: "CashTransaction", entityId: { in: transferIds } },
         });
       }
       await db.walletTransaction.deleteMany({ where: { walletId: wallet.id } });
