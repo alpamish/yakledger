@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readFile } from "fs/promises";
+import path from "path";
 import { getAuthenticatedUser } from "@/lib/auth-middleware";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
@@ -8,12 +9,8 @@ import { resolvePrivateUploadPath } from "@/lib/uploads";
 
 // GET /uploads/[...path] - Serve files uploaded at runtime.
 //
-// The Next.js standalone production server snapshots the public/ directory
-// once at startup and only serves files present in that snapshot. Files
-// uploaded after boot (machinery driver IDs, contractor/employee/asset IDs,
-// expense attachments, ...) are written to process.cwd()/public/uploads but
-// are not in the snapshot, so they 404. This route catches those requests and
-// serves the files straight from disk.
+// All protected uploads are stored outside public/ and served only after
+// authentication plus record-level authorization. Never add a public/ fallback.
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }
