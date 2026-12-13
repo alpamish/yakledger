@@ -49,6 +49,29 @@ export async function PATCH(
       );
     }
 
+    if (d.walletId) {
+      const wallet = await db.wallet.findFirst({
+        where: {
+          id: d.walletId,
+          isActive: true,
+          OR: [
+            { employees: { none: {} } },
+            { employees: { some: { employeeId: line.payroll.employeeId } } },
+          ],
+        },
+        select: { id: true },
+      });
+      const hasUserAccess = await import("@/services/company-wallet.service").then(({ companyWalletService }) =>
+        companyWalletService.hasUserAccess(d.walletId!, result.user.id, result.user.role)
+      );
+      if (!wallet || !hasUserAccess) {
+        return NextResponse.json(
+          { success: false, error: "Wallet not found or not accessible" },
+          { status: 404 }
+        );
+      }
+    }
+
     const updated = await updatePayrollLine(d.lineId, {
       ...(d.overtimeHours !== undefined && { overtimeHours: d.overtimeHours }),
       ...(d.allowancesMinor !== undefined && { allowancesMinor: toMinor(d.allowancesMinor) }),
