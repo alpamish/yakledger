@@ -234,6 +234,37 @@ describe("machinery supply issue", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  it("rejects an issue against an inactive inventory item", async () => {
+    const activeItem = await db.inventoryItem.findUniqueOrThrow({ where: { id: itemId } });
+    const inactiveItem = await db.inventoryItem.create({
+      data: {
+        itemCode: "ITM-P3-INACTIVE",
+        name: "Inactive test item",
+        categoryId: activeItem.categoryId,
+        nature: activeItem.nature,
+        trackingMethod: activeItem.trackingMethod,
+        accountingTreatment: activeItem.accountingTreatment,
+        baseUomId: activeItem.baseUomId,
+        isActive: false,
+        createdBy: adminId,
+      },
+    });
+    await expect(issue(1, { itemId: inactiveItem.id })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("rejects an issue against an inactive warehouse", async () => {
+    const inactiveWarehouse = await db.warehouse.create({
+      data: {
+        code: "WH-P3-INACTIVE",
+        name: "Inactive test warehouse",
+        warehouseType: "MAIN",
+        isActive: false,
+        createdBy: adminId,
+      },
+    });
+    await expect(issue(1, { warehouseId: inactiveWarehouse.id })).rejects.toMatchObject({ status: 400 });
+  });
+
   it("rejects an issue that would drive stock negative", async () => {
     await expect(issue(10_000)).rejects.toThrow(InventoryError);
   });
