@@ -19,7 +19,7 @@ Date: 2026-12-13
 - Pagination for installation history and pending settlements.
 - Employee wallet transfer resource checks, atomic ledger/balance/audit updates, forced-transfer approval permission, and database-scoped account list.
 - Asset-log parent validation and atomic audit; asset-log statistics now fail closed and use aggregate queries.
-- Fuel transaction create and update validate asset/container/contractor/machinery parent scopes; when both contractor and machinery are supplied, their assignment must match. Updates commit fuel/usage/settlement/audit changes atomically.
+- Fuel transaction and fuel usage create/update routes validate asset/container/contractor/machinery/linked-expense parent scopes; when both contractor and machinery are supplied, their assignment must match. Fuel usage list/detail reads also scope related records. Existing fuel settlements block contractor/machinery reassignment to avoid stale claim ownership. Fuel transaction updates commit fuel/usage/settlement/audit changes atomically.
 - Payroll export query scoping, cursor-batched streaming, and CSV formula neutralization.
 - Employee, machinery, contractor, asset, and expense uploads now write to private runtime storage outside Next.js `public/`.
 - Upload-serving route reads only from the private storage root after authentication and record-level authorization; there is no `public/uploads` fallback.
