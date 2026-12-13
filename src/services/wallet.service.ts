@@ -230,10 +230,21 @@ export const walletService = {
       throw new Error("Paying an advance from a company wallet requires a wallet");
     }
 
-    const account = await getOrCreateAccount(employeeId);
-
+    const employeeScope = await buildAccessScope(user as AuthUser, "employee");
     const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const txn = await db.$transaction(async (tx) => {
+    return db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new Error("Employee not found or outside your access scope");
+
+      const lockedCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+      `;
+      if (lockedCount !== 1) throw new Error("Employee not found or outside your access scope");
+
+      await getOrCreateAccount(employeeId, tx);
       const created = await tx.cashTransaction.create({
         data: {
           employeeId,
@@ -251,28 +262,28 @@ export const walletService = {
         },
       });
       if (approvalStatus === APPROVED) {
-        // Born approved = the cash is handed over right away, so record the
-        // payment and the company financial transaction atomically.
         await markAdvancePaid(
           created.id,
           user.id,
           { paymentMethod: opts?.paymentMethod, walletId: opts?.walletId },
           tx
         );
+        await recalculateBalance(employeeId, tx);
       }
-      return created;
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: created.id,
+          details: `Cash advance of ${amount} to employee ${employeeId}`,
+          userId: user.id,
+        },
+      });
+      return tx.cashTransaction.findUniqueOrThrow({ where: { id: created.id } });
     });
-
-    if (approvalStatus === APPROVED) {
-      await recalculateBalance(employeeId);
-    }
-
-    await createAuditLog(user.id, txn.id, "CREATE", `Cash advance of ${amount} to employee ${employeeId}`);
-
-    return db.cashTransaction.findUnique({ where: { id: txn.id } });
   },
 
-  /**
+    /**
    * Edit a cash advance. Editing a *paid* advance is an allowed exception
    * (Plan-payroll.pdf §2 action 3) for users holding `cashAdvance:edit`;
    * amount changes additionally trigger payroll recalculation / adjustment
@@ -373,65 +384,97 @@ export const walletService = {
     referenceNumber?: string
   ) {
     if (amount <= 0) throw new Error("Amount must be positive");
-
-    const account = await getOrCreateAccount(employeeId);
-
+    const employeeScope = await buildAccessScope(user as AuthUser, "employee");
     const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const txn = await db.cashTransaction.create({
-      data: {
-        employeeId,
-        type: "RETURN",
-        amount,
-        note: note ?? null,
-        referenceNumber: referenceNumber ?? null,
-        createdBy: user.id,
-        approvalStatus,
-        approvedById: approvalStatus === APPROVED ? user.id : null,
-        approvedAt: approvalStatus === APPROVED ? new Date() : null,
-      },
+
+    return db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new Error("Employee not found or outside your access scope");
+      const lockedCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+      `;
+      if (lockedCount !== 1) throw new Error("Employee not found or outside your access scope");
+
+      await getOrCreateAccount(employeeId, tx);
+      const txn = await tx.cashTransaction.create({
+        data: {
+          employeeId,
+          type: "RETURN",
+          amount,
+          note: note ?? null,
+          referenceNumber: referenceNumber ?? null,
+          createdBy: user.id,
+          approvalStatus,
+          approvedById: approvalStatus === APPROVED ? user.id : null,
+          approvedAt: approvalStatus === APPROVED ? new Date() : null,
+        },
+      });
+      if (approvalStatus === APPROVED) await recalculateBalance(employeeId, tx);
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: txn.id,
+          details: `Cash return of ${amount} from employee ${employeeId}`,
+          userId: user.id,
+        },
+      });
+      return txn;
     });
-
-    if (approvalStatus === APPROVED) {
-      await recalculateBalance(employeeId);
-    }
-
-    await createAuditLog(user.id, txn.id, "CREATE", `Cash return of ${amount} from employee ${employeeId}`);
-
-    return txn;
   },
 
-  async createAdjustment(
+    async createAdjustment(
     employeeId: string,
     amount: number,
     user: Actor,
     note?: string,
   ) {
-    const account = await getOrCreateAccount(employeeId);
-
+    if (amount <= 0) throw new Error("Amount must be positive");
+    const employeeScope = await buildAccessScope(user as AuthUser, "employee");
     const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const txn = await db.cashTransaction.create({
-      data: {
-        employeeId,
-        type: "ADJUSTMENT",
-        amount,
-        note: note ?? null,
-        createdBy: user.id,
-        approvalStatus,
-        approvedById: approvalStatus === APPROVED ? user.id : null,
-        approvedAt: approvalStatus === APPROVED ? new Date() : null,
-      },
+
+    return db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new Error("Employee not found or outside your access scope");
+      const lockedCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+      `;
+      if (lockedCount !== 1) throw new Error("Employee not found or outside your access scope");
+
+      await getOrCreateAccount(employeeId, tx);
+      const txn = await tx.cashTransaction.create({
+        data: {
+          employeeId,
+          type: "ADJUSTMENT",
+          amount,
+          note: note ?? null,
+          createdBy: user.id,
+          approvalStatus,
+          approvedById: approvalStatus === APPROVED ? user.id : null,
+          approvedAt: approvalStatus === APPROVED ? new Date() : null,
+        },
+      });
+      if (approvalStatus === APPROVED) await recalculateBalance(employeeId, tx);
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: txn.id,
+          details: `Adjustment of ${amount} to employee ${employeeId} wallet`,
+          userId: user.id,
+        },
+      });
+      return txn;
     });
-
-    if (approvalStatus === APPROVED) {
-      await recalculateBalance(employeeId);
-    }
-
-    await createAuditLog(user.id, txn.id, "CREATE", `Adjustment of ${amount} to employee ${employeeId} wallet`);
-
-    return txn;
   },
 
-  async createTransfer(
+    async createTransfer(
     fromEmployeeId: string,
     toEmployeeId: string,
     amount: number,
