@@ -62,3 +62,15 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - PR #2 remains open and draft; compare is 245 commits ahead / 0 behind, 89 changed files.
 - Latest head has no GitHub Actions workflow runs and no combined commit statuses. This is not a passing CI result.
 - Local test/typecheck/lint/build/browser verification remains unexecuted. Public upload exposure remains P0 and open.
+
+
+## Latest checkpoint update — 2026-12-13
+
+- Additional related-person exposure was found in asset and asset-log detail responses, beyond the previously corrected list endpoints.
+- Asset detail now redacts assigned employees and nested asset-log operators unless the caller has employee access. Asset update responses apply the same assignee redaction.
+- Asset-log detail, update, and approval responses now redact operators outside the caller's employee scope.
+- Asset-log PUT now validates a replacement operator against employee access scope before writing; inaccessible employee IDs return 404 without changing the log.
+- Added `tests/api/asset-related-person-scope.test.ts` for asset detail redaction, asset-log detail redaction, and rejection of an out-of-scope operator assignment.
+- The record-access model map was compared against all 75 Prisma models: all 15 configured model delegates exist. This is a static name check only; it does not replace TypeScript/runtime tests.
+- Latest implementation head before this checkpoint-document update: `3842a7a75232e3e8db9ec01535ea59b83ffb6bb2`.
+- Verification remains outstanding: no local test/typecheck/lint/build/browser run; no GitHub Actions run or combined status for the checked head. The P0 `public/uploads` exposure and multi-company schema limitation remain open.
