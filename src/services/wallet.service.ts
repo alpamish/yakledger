@@ -689,29 +689,161 @@ export const walletService = {
 
   async getFilteredLedger(
     employeeId: string,
-    options?: { dateFrom?: string; dateTo?: string; page?: number; pageSize?: number }
+    options?: {
+      dateFrom?: string;
+      dateTo?: string;
+      page?: number;
+      pageSize?: number;
+      type?: string;
+      search?: string;
+    }
   ): Promise<{ ledger: LedgerEntry[]; total: number; page: number; pageSize: number }> {
-    const fullLedger = await this.getLedger(employeeId);
+    const requestedPage = Number.isFinite(options?.page) ? Math.trunc(options!.page!) : 1;
+    const requestedPageSize = Number.isFinite(options?.pageSize) ? Math.trunc(options!.pageSize!) : 15;
+    const page = Math.max(1, requestedPage);
+    const pageSize = Math.min(100, Math.max(1, requestedPageSize));
+    const skip = (page - 1) * pageSize;
 
-    let filtered = fullLedger;
+    const conditions: Prisma.Sql[] = [];
     if (options?.dateFrom) {
       const from = new Date(options.dateFrom);
+      if (Number.isNaN(from.getTime())) throw new Error("Invalid ledger start date");
       from.setHours(0, 0, 0, 0);
-      filtered = filtered.filter((e) => new Date(e.date) >= from);
+      conditions.push(Prisma.sql`date >= ${from}`);
     }
     if (options?.dateTo) {
       const to = new Date(options.dateTo);
+      if (Number.isNaN(to.getTime())) throw new Error("Invalid ledger end date");
       to.setHours(23, 59, 59, 999);
-      filtered = filtered.filter((e) => new Date(e.date) <= to);
+      conditions.push(Prisma.sql`date <= ${to}`);
     }
+    if (options?.type && options.type !== "ALL") {
+      conditions.push(Prisma.sql`type = ${options.type}`);
+    }
+    const search = options?.search?.trim();
+    if (search) {
+      conditions.push(Prisma.sql`LOWER(description) LIKE ${`%${search.toLowerCase()}%`}`);
+    }
+    const where = conditions.length
+      ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}`
+      : Prisma.empty;
 
-    const total = filtered.length;
-    const page = Math.max(1, options?.page ?? 1);
-    const pageSize = Math.min(100, Math.max(1, options?.pageSize ?? 10));
-    const skip = (page - 1) * pageSize;
-    const paginated = filtered.slice(skip, skip + pageSize);
+    // Merge the four event sources in SQL before pagination. The window sum is
+    // calculated over the complete approved ledger before date/type/search
+    // filters are applied, preserving the historical running-balance meaning.
+    // Stable source/id tie-breakers make equal-timestamp pages deterministic.
+    const ledgerCte = Prisma.sql`
+      WITH ledger AS (
+        SELECT
+          'cash:' || ct.id AS id,
+          ct.createdAt AS date,
+          ct.type AS type,
+          COALESCE(ct.note, CASE ct.type
+            WHEN 'ADVANCE' THEN 'Cash Advance'
+            WHEN 'RETURN' THEN 'Cash Return'
+            WHEN 'SALARY_PAYMENT' THEN 'Salary Payment'
+            WHEN 'REIMBURSEMENT' THEN 'Expense Reimbursement'
+            WHEN 'LOAN' THEN 'Loan'
+            WHEN 'LOAN_REPAYMENT' THEN 'Loan Repayment'
+            ELSE 'Adjustment'
+          END) AS description,
+          CASE
+            WHEN ct.type IN ('ADVANCE', 'LOAN', 'SALARY_PAYMENT', 'ADJUSTMENT', 'REIMBURSEMENT')
+            THEN ct.amount ELSE -ct.amount
+          END AS amount,
+          0 AS sourceOrder,
+          ct.id AS sortId
+        FROM "CashTransaction" ct
+        WHERE ct.employeeId = ${employeeId} AND ct.approvalStatus = ${APPROVED}
 
-    return { ledger: paginated, total, page, pageSize };
+        UNION ALL
+
+        SELECT
+          'expense:' || e.id AS id,
+          e.expenseDate AS date,
+          'EXPENSE' AS type,
+          e.title || ' (' || e.category || ')' AS description,
+          -e.amount AS amount,
+          1 AS sourceOrder,
+          e.id AS sortId
+        FROM "Expense" e
+        WHERE e.paidById = ${employeeId} AND e.approvalStatus = ${APPROVED}
+
+        UNION ALL
+
+        SELECT
+          'transfer-out:' || t.id AS id,
+          t.createdAt AS date,
+          'TRANSFER' AS type,
+          'Transfer to ' || COALESCE(toEmployee.fullName, 'Unknown') ||
+            CASE WHEN t.note IS NOT NULL AND t.note <> '' THEN ' - ' || t.note ELSE '' END AS description,
+          -t.amount AS amount,
+          2 AS sourceOrder,
+          t.id AS sortId
+        FROM "Transfer" t
+        LEFT JOIN "Employee" toEmployee ON toEmployee.id = t.toEmployeeId
+        WHERE t.fromEmployeeId = ${employeeId} AND t.approvalStatus = ${APPROVED}
+
+        UNION ALL
+
+        SELECT
+          'transfer-in:' || t.id AS id,
+          t.createdAt AS date,
+          'TRANSFER' AS type,
+          'Transfer from ' || COALESCE(fromEmployee.fullName, 'Unknown') ||
+            CASE WHEN t.note IS NOT NULL AND t.note <> '' THEN ' - ' || t.note ELSE '' END AS description,
+          t.amount AS amount,
+          3 AS sourceOrder,
+          t.id AS sortId
+        FROM "Transfer" t
+        LEFT JOIN "Employee" fromEmployee ON fromEmployee.id = t.fromEmployeeId
+        WHERE t.toEmployeeId = ${employeeId} AND t.approvalStatus = ${APPROVED}
+      ),
+      ledger_with_balance AS (
+        SELECT
+          id, date, type, description, amount, sourceOrder, sortId,
+          SUM(amount) OVER (
+            ORDER BY date ASC, sourceOrder ASC, sortId ASC
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+          ) AS runningBalance
+        FROM ledger
+      )
+    `;
+
+    const [countRows, rows] = await Promise.all([
+      db.$queryRaw<Array<{ total: bigint | number }>>(
+        Prisma.sql`${ledgerCte} SELECT COUNT(*) AS total FROM ledger_with_balance ${where}`
+      ),
+      db.$queryRaw<Array<{
+        id: string;
+        date: Date | string;
+        type: string;
+        description: string;
+        amount: number;
+        runningBalance: number;
+      }>>(
+        Prisma.sql`${ledgerCte}
+          SELECT id, date, type, description, amount, runningBalance
+          FROM ledger_with_balance
+          ${where}
+          ORDER BY date ASC, sourceOrder ASC, sortId ASC
+          LIMIT ${pageSize} OFFSET ${skip}`
+      ),
+    ]);
+
+    return {
+      ledger: rows.map((entry) => ({
+        id: entry.id,
+        date: new Date(entry.date).toISOString(),
+        type: entry.type as LedgerEntry["type"],
+        description: entry.description,
+        amount: Number(entry.amount),
+        runningBalance: Number(entry.runningBalance),
+      })),
+      total: Number(countRows[0]?.total ?? 0),
+      page,
+      pageSize,
+    };
   },
 
   async getAccountWithLedger(employeeId: string) {
