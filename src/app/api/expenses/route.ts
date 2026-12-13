@@ -208,27 +208,20 @@ export async function GET(request: NextRequest) {
 
     const scope = await buildListScope(user, "expense");
     const scopedWhere = withScope(where, scope);
+    const employeeScope = await buildAccessScope(user, "employee");
+    const contractorScope = await buildAccessScope(user, "contractor");
 
-    // Execute queries
-    const [expenses, total] = await Promise.all([
+    // Related people are independently scoped: access to an expense does not
+    // automatically disclose employee or contractor profile details.
+    const [expenses, total, visibleEmployees, visibleContractors] = await Promise.all([
       db.expense.findMany({
         where: scopedWhere,
         include: {
           paidToEmployee: {
-            select: {
-              id: true,
-              fullName: true,
-              jobTitle: true,
-              department: true,
-            },
+            select: { id: true, fullName: true, jobTitle: true, department: true },
           },
           paidToContractor: {
-            select: {
-              id: true,
-              contractorName: true,
-              fatherName: true,
-              contractorType: true,
-            },
+            select: { id: true, contractorName: true, fatherName: true, contractorType: true },
           },
         },
         orderBy: { [sortField]: order },
@@ -236,7 +229,20 @@ export async function GET(request: NextRequest) {
         take: pageSize,
       }),
       db.expense.count({ where: scopedWhere }),
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.contractor.findMany({ where: contractorScope, select: { id: true } }),
     ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleContractorIds = new Set(visibleContractors.map((contractor) => contractor.id));
+    const safeExpenses = expenses.map((expense) => ({
+      ...expense,
+      paidToEmployee: expense.paidToEmployee && visibleEmployeeIds.has(expense.paidToEmployee.id)
+        ? expense.paidToEmployee
+        : null,
+      paidToContractor: expense.paidToContractor && visibleContractorIds.has(expense.paidToContractor.id)
+        ? expense.paidToContractor
+        : null,
+    }));
 
     const totalPages = Math.ceil(total / pageSize);
 
@@ -244,7 +250,7 @@ export async function GET(request: NextRequest) {
       {
         success: true,
         data: {
-          data: expenses,
+          data: safeExpenses,
           total,
           page,
           pageSize,
