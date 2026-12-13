@@ -293,3 +293,94 @@ describe("concurrent employee-to-company-wallet transfers", () => {
     }
   });
 });
+
+describe("concurrent credits to a shared company wallet", () => {
+  it("preserves both ledger credits when different employees transfer concurrently", async () => {
+    const employees = await Promise.all([
+      db.employee.create({
+        data: {
+          fullName: "Shared Wallet Sender One",
+          fatherName: "Test",
+          phoneNumber: "0700000097",
+          jobTitle: "Worker",
+          department: "OPERATIONS",
+          hireDate: new Date(),
+          createdBy: tokens.admin.id,
+        },
+      }),
+      db.employee.create({
+        data: {
+          fullName: "Shared Wallet Sender Two",
+          fatherName: "Test",
+          phoneNumber: "0700000098",
+          jobTitle: "Worker",
+          department: "OPERATIONS",
+          hireDate: new Date(),
+          createdBy: tokens.admin.id,
+        },
+      }),
+    ]);
+    const employeeIds = employees.map((employee) => employee.id);
+    const wallet = await db.wallet.create({
+      data: { name: "Shared Wallet Concurrency Test" },
+    });
+    const transferIds: string[] = [];
+
+    try {
+      for (const employeeId of employeeIds) {
+        await db.employeeCashAccount.create({ data: { employeeId } });
+        await db.cashTransaction.create({
+          data: {
+            employeeId,
+            type: "ADVANCE",
+            amount: 10000,
+            approvalStatus: "APPROVED",
+            createdBy: tokens.admin.id,
+            approvedById: tokens.admin.id,
+            approvedAt: new Date(),
+          },
+        });
+        await walletService.recomputeBalance(employeeId);
+      }
+
+      const attempts = await Promise.allSettled(
+        employeeIds.map((employeeId) =>
+          walletService.transferToCompanyWallet(
+            employeeId, wallet.id, 7000, tokens.admin, "shared wallet concurrent credit"
+          )
+        )
+      );
+      const successfulIds = attempts.flatMap((attempt) =>
+        attempt.status === "fulfilled" ? [attempt.value.id] : []
+      );
+      transferIds.push(...successfulIds);
+      expect(successfulIds).toHaveLength(2);
+      expect(attempts.filter((attempt) => attempt.status === "rejected")).toHaveLength(0);
+
+      const walletRow = await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
+      const walletLedger = await db.walletTransaction.aggregate({
+        _sum: { amount: true },
+        where: { walletId: wallet.id },
+      });
+      expect(walletRow.balance).toBe(14000);
+      expect(walletLedger._sum.amount ?? 0).toBe(14000);
+
+      const accounts = await db.employeeCashAccount.findMany({
+        where: { employeeId: { in: employeeIds } },
+      });
+      expect(accounts).toHaveLength(2);
+      expect(accounts.every((account) => account.currentBalance === 3000)).toBe(true);
+    } finally {
+      await db.cashTransaction.deleteMany({ where: { employeeId: { in: employeeIds } } });
+      await db.employeeCashAccount.deleteMany({ where: { employeeId: { in: employeeIds } } });
+      if (transferIds.length) {
+        await db.auditLog.deleteMany({
+          where: { entity: "CashTransaction", entityId: { in: transferIds } },
+        });
+      }
+      await db.walletTransaction.deleteMany({ where: { walletId: wallet.id } });
+      await db.employee.deleteMany({ where: { id: { in: employeeIds } } });
+      await db.wallet.delete({ where: { id: wallet.id } });
+    }
+  });
+});
