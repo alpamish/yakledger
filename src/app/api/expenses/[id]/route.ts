@@ -80,7 +80,11 @@ export async function GET(
 
     const { id } = await params;
 
-    const scope = await buildAccessScope(user, "expense");
+    const [scope, employeeScope, contractorScope] = await Promise.all([
+      buildAccessScope(user, "expense"),
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "contractor"),
+    ]);
 
     const expense = await db.expense.findFirst({
       where: withScope({ id }, scope),
@@ -135,7 +139,29 @@ export async function GET(
       );
     }
 
-    return NextResponse.json({ success: true, data: expense });
+    const [visibleEmployees, visibleContractors] = await Promise.all([
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.contractor.findMany({ where: contractorScope, select: { id: true } }),
+    ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleContractorIds = new Set(visibleContractors.map((contractor) => contractor.id));
+    const safeExpense = {
+      ...expense,
+      paidByEmployee: expense.paidByEmployee && visibleEmployeeIds.has(expense.paidByEmployee.id)
+        ? expense.paidByEmployee
+        : null,
+      paidToEmployee: expense.paidToEmployee && visibleEmployeeIds.has(expense.paidToEmployee.id)
+        ? expense.paidToEmployee
+        : null,
+      paidByContractor: expense.paidByContractor && visibleContractorIds.has(expense.paidByContractor.id)
+        ? expense.paidByContractor
+        : null,
+      paidToContractor: expense.paidToContractor && visibleContractorIds.has(expense.paidToContractor.id)
+        ? expense.paidToContractor
+        : null,
+    };
+
+    return NextResponse.json({ success: true, data: safeExpense });
   } catch (error) {
     console.error("GET /api/expenses/[id] error:", error);
     return NextResponse.json(
