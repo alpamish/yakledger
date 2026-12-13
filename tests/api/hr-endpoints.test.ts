@@ -6,6 +6,7 @@ import * as SalaryHistoryRoute from "@/app/api/employees/[id]/salary-history/rou
 import * as ContractsRoute from "@/app/api/employees/[id]/contracts/route";
 import * as DocumentsRoute from "@/app/api/employees/[id]/documents/route";
 import * as LeaveRoute from "@/app/api/employees/[id]/leave/route";
+import { PATCH as PATCH_LEAVE } from "@/app/api/employees/[id]/leave/[leaveId]/route";
 import * as AssignmentsRoute from "@/app/api/employees/[id]/assignments/route";
 import * as EmployeePayrollRoute from "@/app/api/employees/[id]/payroll/route";
 import * as AlertsRoute from "@/app/api/employees/alerts/route";
@@ -417,6 +418,31 @@ describe("HR access for MANAGER on its own employee", () => {
       ctx(mgrEmpId)
     );
     expect(get.status).toBe(200);
+  });
+
+  it("does not let a leave ID from another employee be approved through the URL parent", async () => {
+    const created = await LeaveRoute.POST(
+      buildRequest(`/api/employees/${adminEmpId}/leave`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { startDate: "2026-12-20", endDate: "2026-12-21", reason: "parent binding test" },
+      }),
+      ctx(adminEmpId)
+    );
+    expect(created.status).toBe(201);
+    const leaveId = (await created.json()).data.id as string;
+    const response = await PATCH_LEAVE(
+      buildRequest(`/api/employees/${mgrEmpId}/leave/${leaveId}`, {
+        token: tokens.adminToken,
+        method: "PATCH",
+        body: { status: "APPROVED" },
+      }),
+      { params: Promise.resolve({ id: mgrEmpId, leaveId }) }
+    );
+    expect(response.status).toBe(404);
+    const unchanged = await db.employeeLeave.findUniqueOrThrow({ where: { id: leaveId } });
+    expect(unchanged.status).not.toBe("APPROVED");
+    await db.employeeLeave.delete({ where: { id: leaveId } });
   });
 
   it("MANAGER cannot create an assignment for an employee outside its scope", async () => {
