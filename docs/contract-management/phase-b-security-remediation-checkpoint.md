@@ -139,3 +139,11 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - These changes close the gap where a successful data mutation could be committed while its audit write failed, and reduce the preflight-to-write authorization race.
 - Regression tests have not yet been added or executed for these two paths. Typecheck, lint, test suites, production build, and browser acceptance remain unverified.
 - Latest implementation head: `e989fff2c7fe903ffd7ff9898edd53c62f47074d`. PR #2 remains open and draft; compare is 280 commits ahead / 0 behind, 98 changed files. The latest head has no GitHub Actions runs and no combined commit statuses.
+
+
+### Mutation-scope regression coverage — 2026-12-13
+
+- Extended `tests/api/assets-assignment-scope.test.ts` with an accessible asset deletion case asserting the asset is removed and exactly one DELETE audit event is recorded.
+- Added `tests/api/contractor-update-scope.test.ts` asserting a caller with the edit permission still cannot update a contractor outside its record scope, and that neither the record nor its audit history changes.
+- Both test files now preserve any pre-existing direct permission grant instead of blindly deleting it during cleanup.
+- These tests are committed but have not been executed. They verify the endpoint outcomes; they do not simulate an audit-store failure inside the transaction.
