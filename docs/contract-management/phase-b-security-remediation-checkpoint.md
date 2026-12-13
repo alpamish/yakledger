@@ -27,7 +27,7 @@ Date: 2026-12-13
 - Company logos are separated into intentionally public `public/company-logos`; new uploads reject SVG and re-encode raster images as PNG. Legacy `/uploads/logo-*` URLs redirect to sanitized PNG names, and the migration tool rasterizes old root-level logo images before copying them.
 - Production standalone build removes copied `.next/standalone/public/uploads`; `.gitignore` excludes private and legacy upload directories.
 - Added a copy-only legacy migration script (dry-run by default; `--apply` copies missing files, detects conflicts, skips symlinks, and never deletes sources) and deployment instructions.
-- Project-cost summary regression coverage now asserts that employees outside the caller's employee scope are absent from salary details.
+- Project-cost summary regression coverage now asserts that employees outside the caller's employee scope are absent from salary details. Record-access API tests cover out-of-scope grant listing, owner sharing, non-owner revocation denial, and audited owner revocation.
 - Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment and symlink-escape tests added, including an explicit assertion that the authenticated route never falls back to a matching legacy file under `public/uploads`. Company-logo tests verify SVG rejection and raster-to-PNG re-encoding.
 
 - Employee wallet ledger now merges cash transactions, expenses and incoming/outgoing transfers in SQL, computes the running balance with a window function, applies filters and paginates in the database. Both employee-wallet ledger views now request server pages; aggregate summary cards use grouped/sum queries. Service and API regression tests cover page bounds, filtered counts, summary totals, and running-balance continuity across pages.
@@ -40,7 +40,7 @@ Date: 2026-12-13
 - The production build is configured to remove `.next/standalone/public/uploads`, but that command has not been executed or inspected in a generated standalone artifact.
 - Next.js development mode still statically serves the source `public/` directory; do not expose a development server publicly and remove legacy files from the runtime public directory.
 - Legacy asset files and stored URL references still need reconciliation after migration.
-- The Prisma schema currently has no Company/tenant model or companyId fields. Inventory items and warehouses are therefore shared within this single-database deployment, and projectId is a free-form string (there is no Project model/FK). Do not claim cross-company tenant isolation; multi-company support requires a separate schema and authorization design before it is enabled.
+- The Prisma schema currently has no Company/tenant model or companyId fields. Inventory items and warehouses are therefore shared within this single-database deployment, and projectId is a free-form string (there is no Project model/FK). Record-access grantee eligibility cannot yet be checked against canonical company/project membership from the legacy schema. Do not claim cross-company tenant isolation; multi-company support requires a separate schema and authorization design before it is enabled.
 - Other previously identified P1 frontend pagination/export and report-consumer gaps remain to be verified and closed.
 
 ## Gate
