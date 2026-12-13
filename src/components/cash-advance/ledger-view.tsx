@@ -30,6 +30,7 @@ export function LedgerView() {
   const [employeeId, setEmployeeId] = React.useState('');
   const [open, setOpen] = React.useState(false);
   const [ledger, setLedger] = React.useState<LedgerEntry[]>([]);
+  const [total, setTotal] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [balance, setBalance] = React.useState(0);
@@ -53,29 +54,11 @@ export function LedgerView() {
       setLedger([]);
       setBalance(0);
     }
-  }, [employeeId]);
+  }, [employeeId, currentPage, pageSize, typeFilter, dateFrom, dateTo]);
 
-  const filteredLedger = React.useMemo(() => {
-    let entries = ledger;
-    if (typeFilter !== 'ALL') {
-      entries = entries.filter(e => e.type === typeFilter);
-    }
-    if (dateFrom) {
-      const from = new Date(dateFrom);
-      from.setHours(0, 0, 0, 0);
-      entries = entries.filter(e => new Date(e.date) >= from);
-    }
-    if (dateTo) {
-      const to = new Date(dateTo);
-      to.setHours(23, 59, 59, 999);
-      entries = entries.filter(e => new Date(e.date) <= to);
-    }
-    return entries;
-  }, [ledger, typeFilter, dateFrom, dateTo]);
-
-  const totalFiltered = filteredLedger.length;
+  const totalFiltered = total;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
-  const paginatedEntries = filteredLedger.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const paginatedEntries = ledger;
 
   React.useEffect(() => {
     setCurrentPage(1);
@@ -85,9 +68,16 @@ export function LedgerView() {
     try {
       setLoading(true);
       setError(null);
-      const res = await cashAdvanceApi.getEmployeeWallet(employeeId);
+      const res = await cashAdvanceApi.getEmployeeWallet(employeeId, {
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        page: currentPage,
+        pageSize,
+        type: typeFilter,
+      });
       if (res.success && res.data) {
         setLedger(res.data.ledger);
+        setTotal(res.data.total ?? 0);
         setBalance(res.data.account?.currentBalance ?? 0);
       }
     } catch (err) {
@@ -185,13 +175,13 @@ export function LedgerView() {
           <div className="py-4 text-center text-sm text-red-500">{error}</div>
         )}
 
-        {!loading && !error && employeeId && ledger.length === 0 && (
+        {!loading && !error && employeeId && total === 0 && (
           <div className="py-8 text-center text-sm text-muted-foreground">
             No transactions found for this employee.
           </div>
         )}
 
-        {!loading && !error && employeeId && ledger.length > 0 && (
+        {!loading && !error && employeeId && total > 0 && (
           <>
             <div className="flex flex-wrap gap-2 items-center">
               <select
