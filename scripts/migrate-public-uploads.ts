@@ -79,7 +79,41 @@ try {
   if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 }
 
+
+async function migrateLegacyLogos(): Promise<{ copied: number; identical: number; conflicts: string[] }> {
+  const result = { copied: 0, identical: 0, conflicts: [] as string[] };
+  let entries;
+  try {
+    entries = await readdir(sourceRoot, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return result;
+    throw error;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^logo-[A-Za-z0-9._-]+\\.(?:png|jpe?g|gif|webp|svg)$/i.test(entry.name)) continue;
+    const from = path.join(sourceRoot, entry.name);
+    const to = path.join(process.cwd(), "public", "company-logos", entry.name);
+    try {
+      const existing = await stat(to);
+      if (existing.isFile() && existing.size === (await stat(from)).size && await digest(from) === await digest(to)) {
+        result.identical++;
+      } else {
+        result.conflicts.push(entry.name);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if (apply) {
+        await mkdir(path.dirname(to), { recursive: true });
+        await copyFile(from, to);
+      }
+      result.copied++;
+    }
+  }
+  return result;
+}
+
 const result = await walk(sourceRoot);
+const logoResult = await migrateLegacyLogos();
 console.log(JSON.stringify({
   mode: apply ? "apply-copy-only" : "dry-run",
   source: sourceRoot,
@@ -88,9 +122,12 @@ console.log(JSON.stringify({
   alreadyIdentical: result.identical,
   conflicts: result.conflicts,
   skippedSymlinks: result.skippedSymlinks,
+  legacyPublicLogosToCopyOrCopied: logoResult.copied,
+  legacyPublicLogosAlreadyIdentical: logoResult.identical,
+  legacyPublicLogoConflicts: logoResult.conflicts,
   sourceFilesDeleted: 0,
 }, null, 2));
 
-if (result.conflicts.length) {
+if (result.conflicts.length || logoResult.conflicts.length) {
   process.exitCode = 2;
 }
