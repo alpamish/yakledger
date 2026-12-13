@@ -52,3 +52,13 @@ Date: 2026-12-13
 ## Gate
 
 Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and directly verified, and tests, typechecks, CI, production build, and browser acceptance are verified. No production files are to be deleted by the migration script; source cleanup is an explicit deployment operation after backup and verification.
+
+- Related-person PII minimization: asset list responses now hide assigned-employee details unless the caller can access that employee; expense list responses independently scope paid-to employee and contractor details; asset-log list responses hide operator details outside the caller's employee scope. These are response-layer protections; add/execute regression tests and inspect other report/detail consumers before treating the broader PII audit as complete.
+
+## Latest checkpoint update
+
+- Latest implementation head: `b5dad937f073d33fe3a1eec3a2703e106cb75d60`.
+- Three additional API list responses now redact related employee/contractor details unless the actor has access to those related records.
+- PR #2 remains open and draft; compare is 245 commits ahead / 0 behind, 89 changed files.
+- Latest head has no GitHub Actions workflow runs and no combined commit statuses. This is not a passing CI result.
+- Local test/typecheck/lint/build/browser verification remains unexecuted. Public upload exposure remains P0 and open.
