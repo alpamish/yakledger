@@ -23,9 +23,17 @@ export async function GET(
       return NextResponse.json({ success: false, error: "Employee not found" }, { status: 404 });
     }
 
-    const ledger = await walletService.getLedger(employeeId);
+    const { searchParams } = new URL(request.url);
+    const result = await walletService.getFilteredLedger(employeeId, {
+      dateFrom: searchParams.get("dateFrom") || undefined,
+      dateTo: searchParams.get("dateTo") || undefined,
+      type: searchParams.get("type") || undefined,
+      search: searchParams.get("search") || undefined,
+      page: Number(searchParams.get("page") || 1),
+      pageSize: Number(searchParams.get("pageSize") || 100),
+    });
 
-    return NextResponse.json({ success: true, data: ledger });
+    return NextResponse.json({ success: true, data: result });
   } catch (error) {
     console.error("Get employee ledger error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch ledger" }, { status: 500 });
