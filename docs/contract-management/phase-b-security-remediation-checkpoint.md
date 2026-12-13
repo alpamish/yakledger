@@ -7,8 +7,7 @@ Date: 2026-12-13
 - Implementation branch: `phase-b/security-remediation`
 - Draft PR: https://github.com/alpamish/yakledger/pull/2
 - Base: `phase2a/contractor-contract-management`
-- Latest reviewed head at this checkpoint: `b3d46614fc33e4d09857807856c319357cc00e43`
-- Branch comparison: 106 commits ahead, 0 behind at the last comparison before this checkpoint update.
+- The implementation branch compares ahead of the base with 0 commits behind; use the PR head for the live commit identifier.
 - No merge, production database access, migration execution, or deployment was performed.
 
 ## Implemented
