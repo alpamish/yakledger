@@ -164,9 +164,9 @@ export async function POST(
   } catch (error) {
     console.error("Approval action error:", error);
     const message = error instanceof Error ? error.message : "Failed to process approval";
-    const status = /record not found/i.test(message)
+    const status = /record not found|wallet not found or not accessible|selected wallet not found/i.test(message)
       ? 404
-      : /changed during approval|retry the action|database is locked|SQLITE_BUSY|P2034|P1008/i.test(message)
+      : /changed during approval|retry the action|database is locked|SQLITE_BUSY|P2034|P1008|insufficient balance|wallet .* inactive/i.test(message)
         ? 409
         : 500;
     return NextResponse.json({ success: false, error: message }, { status });
