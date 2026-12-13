@@ -95,3 +95,13 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Asset detail uses the approval-aware asset-log list scope for nested logs; maintenance and fuel transaction relations remain independently scoped.
 - Latest implementation head before this documentation update: `7d0c1766425ce80165ed0fba8125ce4a8f670659`.
 - Automated verification remains outstanding. The latest code includes Prisma filtered relation counts and new detail-endpoint tests that must be run before these changes can be considered verified.
+
+
+## Payroll wallet assignment authorization — 2026-12-13
+
+- Review found that payroll-line PATCH accepted a new `walletId` without checking whether the wallet was active, assigned to the payroll employee (or globally available), and accessible to the acting user.
+- The route now validates those conditions before calling the payroll update service; inaccessible wallets return 404 and are not written.
+- Added `tests/api/payroll-wallet-scope.test.ts` to reject a wallet assigned exclusively to an employee outside the manager's employee scope.
+- The existing payroll payment route already checks employee assignment and acting-user wallet access before recording payments.
+- Latest implementation commit before this documentation update: `31dd35bad17f8096b23befd894d95b5986775d6e`.
+- New and existing regression tests have not been executed; cleanup behavior and all Prisma relations still need test-run verification.
