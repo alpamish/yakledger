@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
-import { writeFile, mkdir } from "fs/promises";
-import path from "path";
+import { writePrivateUpload } from "@/lib/uploads";
 import sharp from "sharp";
 import { MACHINERY_DRIVER_ID_UPLOAD } from "@/lib/upload-config";
 
@@ -92,18 +91,8 @@ async function saveImage(file: File, machineryId: string | null, side: string): 
     .jpeg({ quality: MACHINERY_DRIVER_ID_UPLOAD.jpegQuality })
     .toBuffer();
 
-  let uploadsDir: string;
-  if (machineryId) {
-    uploadsDir = path.join(process.cwd(), "public", "uploads", "machinery", machineryId, "id", side);
-  } else {
-    uploadsDir = path.join(process.cwd(), "public", "uploads", "machinery", "temp", side);
-  }
-
-  await mkdir(uploadsDir, { recursive: true });
-
   const uniqueName = `id-${side}-${Date.now()}.jpg`;
-  const filePath = path.join(uploadsDir, uniqueName);
-  await writeFile(filePath, processedBuffer);
+  await writePrivateUpload(["machinery", machineryId || "temp", "id", side, uniqueName], processedBuffer);
 
   let publicPath: string;
   if (machineryId) {
