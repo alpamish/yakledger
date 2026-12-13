@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
-import { GET as getRecordAccess } from "../route";
+import { canManageAccessForRecord } from "../route";
 
 // DELETE /api/access/[id] - Revoke an access grant
 export async function DELETE(
@@ -24,14 +24,8 @@ export async function DELETE(
     }
 
     // A grant can be revoked only by the record owner or an administrator.
-    // Resolve the underlying record under the same record-access scope before
-    // mutating the grant; never authorize from the grant ID alone.
-    const accessRequest = new Request(
-      `http://localhost/api/access?entity=${encodeURIComponent(grant.entity)}&entityId=${encodeURIComponent(grant.entityId)}`,
-      { headers: request.headers }
-    ) as NextRequest;
-    const listing = await getRecordAccess(accessRequest);
-    if (!listing.ok) {
+    const canRevoke = await canManageAccessForRecord(grant.entity, grant.entityId, user);
+    if (!canRevoke) {
       return NextResponse.json({ success: false, error: "Record not found or forbidden" }, { status: 404 });
     }
 
