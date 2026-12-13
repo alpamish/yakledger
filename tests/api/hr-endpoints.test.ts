@@ -419,6 +419,34 @@ describe("HR access for MANAGER on its own employee", () => {
     expect(get.status).toBe(200);
   });
 
+  it("MANAGER cannot create an assignment for an employee outside its scope", async () => {
+    const response = await AssignmentsRoute.POST(
+      buildRequest(`/api/employees/${adminEmpId}/assignments`, {
+        token: tokens.managerToken,
+        method: "POST",
+        body: { project: "Foreign Project", startDate: "2026-02-01" },
+      }),
+      ctx(adminEmpId)
+    );
+    expect(response.status).toBe(404);
+    expect(await db.employeeProjectAssignment.count({ where: { employeeId: adminEmpId, project: "Foreign Project" } })).toBe(0);
+  });
+
+  it("MANAGER cannot create salary history for an employee outside its scope", async () => {
+    const response = await SalaryHistoryRoute.POST(
+      buildRequest(`/api/employees/${adminEmpId}/salary-history`, {
+        token: tokens.managerToken,
+        method: "POST",
+        body: { amount: 50000, effectiveFrom: "2026-03-01", reason: "foreign raise" },
+      }),
+      ctx(adminEmpId)
+    );
+    expect(response.status).toBe(404);
+    expect(await db.salaryHistory.findUnique({
+      where: { employeeId_effectiveFrom: { employeeId: adminEmpId, effectiveFrom: new Date("2026-03-01") } },
+    })).toBeNull();
+  });
+
   it("MANAGER can create a salary change for an employee it owns", async () => {
     const created = await SalaryHistoryRoute.POST(
       buildRequest(`/api/employees/${mgrEmpId}/salary-history`, {
