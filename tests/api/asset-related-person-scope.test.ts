@@ -11,12 +11,15 @@ let assetLogId = "";
 let foreignAssetId = "";
 let logWithForeignAssetId = "";
 let foreignCreatedLogId = "";
-const permissionIds: string[] = [];
+const previousPermissions = new Map<string, boolean | null>();
 
 async function grant(name: string) {
   const permission = await db.permission.findUnique({ where: { name } });
   expect(permission).toBeTruthy();
-  permissionIds.push(permission!.id);
+  const previous = await db.userPermission.findUnique({
+    where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+  });
+  previousPermissions.set(permission!.id, previous ? previous.granted : null);
   await db.userPermission.upsert({
     where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
     create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
@@ -102,9 +105,16 @@ afterAll(async () => {
   await db.assetLog.deleteMany({ where: { id: { in: [assetLogId, logWithForeignAssetId, foreignCreatedLogId] } } });
   await db.asset.deleteMany({ where: { id: { in: [assetId, foreignAssetId] } } });
   await db.employee.deleteMany({ where: { id: foreignEmployeeId } });
-  await db.userPermission.deleteMany({
-    where: { userId: TEST_USER.id, permissionId: { in: permissionIds } },
-  });
+  for (const [permissionId, granted] of previousPermissions) {
+    if (granted === null) {
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId } });
+    } else {
+      await db.userPermission.update({
+        where: { userId_permissionId: { userId: TEST_USER.id, permissionId } },
+        data: { granted },
+      });
+    }
+  }
 });
 
 describe("related employee privacy on asset endpoints", () => {
