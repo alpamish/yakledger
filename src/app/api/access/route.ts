@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
-    if (!RECORD_ENTITIES.includes(data.entity as (typeof RECORD_ENTITIES)[number]) || !modelMap[data.entity]) {
+    if (!RECORD_ENTITIES.includes(data.entity as (typeof RECORD_ENTITIES)[number])) {
       return NextResponse.json({ success: false, error: "Unknown entity" }, { status: 400 });
     }
     if (data.userId === user.id) {
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
     if (!record) {
       return NextResponse.json({ success: false, error: "Record not found" }, { status: 404 });
     }
-    if (!canShareOrRevoke(user, record)) {
+    if (!canShareOrRevokeRecord(user, record)) {
       return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
     }
     if (!targetUser || targetUser.status !== "ACTIVE") {
