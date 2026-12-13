@@ -12,7 +12,7 @@ Date: 2026-12-13
 
 ## Implemented
 
-- Employee roster record scope and salary permission gate on employee financial summaries. Employee bulk actions now preflight every requested ID under employee scope, reject mixed-access batches without side effects, and commit mutations with audit atomically.
+- Employee roster and financial-summary scope; employee bulk actions preflight every ID and reject mixed-access batches atomically. Assignment and salary-history writes require scoped parent employees; leave approval binds the child ID to the URL employee. Reimbursement list/payment scopes employee and selected expenses, and company-wallet reimbursement checks user and employee wallet assignment.
 - Machinery supply resource scoping for issue/replay/list/detail/installation/reversal/consumption/settlement operations.
 - Claim-bound settlement detach and atomic stock/supply/settlement/claim/audit reversal.
 - Inventory view/issue permission checks for machinery supply issue; inactive inventory items and warehouses are rejected.
@@ -20,10 +20,14 @@ Date: 2026-12-13
 - Employee wallet transfer resource checks, atomic ledger/balance/audit updates, forced-transfer approval permission, and database-scoped account list.
 - Asset-log parent validation and atomic audit; asset-log statistics now fail closed and use aggregate queries.
 - Fuel transaction and fuel usage create/update routes validate asset/container/contractor/machinery/linked-expense parent scopes; when both contractor and machinery are supplied, their assignment must match. Fuel usage list/detail reads also scope related records. Existing fuel settlements block contractor/machinery reassignment to avoid stale claim ownership. Fuel transaction updates commit fuel/usage/settlement/audit changes atomically.
-- Payroll export query scoping, cursor-batched streaming, and CSV formula neutralization. Payroll allocations, audit, payment history/mutations, and deletion now resolve the payroll through employee scope; payroll adjustment create/delete also validate the related employee scope. Company-wallet payroll payments validate that the wallet is active, assigned to the employee (or unassigned), and accessible to the acting user.
+- Payroll export query scoping, cursor-batched streaming, and CSV formula neutralization. Payroll allocations, audit, payment history/mutations, and deletion resolve the payroll through employee scope; payroll adjustment create/delete validate the related employee scope. Company-wallet payroll payments validate active status, employee assignment, and acting-user wallet access.
 - Employee, machinery, contractor, asset, and expense uploads now write to private runtime storage outside Next.js `public/`.
 - Upload-serving route reads only from the private storage root after authentication and record-level authorization; there is no `public/uploads` fallback.
 - Private storage defaults to `var/uploads`, supports `YAKLEDGER_UPLOAD_DIR`, rejects storage roots overlapping `public/`, validates path segments, checks real paths, and rejects symlink-based reads/writes outside the private root.
+- Single and bulk expense creation validate referenced employees/contractors and active company-wallet access. Asset create/update validates assigned-employee scope; asset purchase wallet references are checked.
+- Project-cost summary applies employee scope before salary accrual/details and contractor scope before exposing machinery contractor names/payment aggregates.
+- Record-access grant listing is scoped and owner/admin-only. Sharing/revocation are owner/admin-only (delegated editors cannot re-share); inactive recipients are rejected; grant/revoke plus audit are transactional.
+- BFF refresh no longer returns the legacy compatibility JWT in JSON; it remains in the HttpOnly cookie. Same-origin API calls retry expired cookie sessions without a JS-readable token.
 - Public settings GET now exposes only company branding/contact fields unless the caller has `settings:view`; tax ID and signup configuration are not included in the unauthenticated projection.
 - Company logos are separated into intentionally public `public/company-logos`; new uploads reject SVG and re-encode raster images as PNG. Legacy `/uploads/logo-*` URLs redirect to sanitized PNG names, and the migration tool rasterizes old root-level logo images before copying them.
 - Production standalone build removes copied `.next/standalone/public/uploads`; `.gitignore` excludes private and legacy upload directories.
