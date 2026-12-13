@@ -47,7 +47,9 @@ Before deploying this change to an environment that already has files in
 
 The migration script is deliberately non-destructive: it copies missing files,
 skips byte-identical destinations, reports differing destination files as
-conflicts, skips symlinks, and never deletes source files.
+conflicts, skips symlinks, and never deletes source files. Legacy top-level
+`logo-*` images are also copied into `public/company-logos` so old
+`/uploads/logo-*` links can redirect to their new public location.
 
 ## Deployment checks still required
 
