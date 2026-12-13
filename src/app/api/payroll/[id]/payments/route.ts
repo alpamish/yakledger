@@ -83,9 +83,13 @@ export async function POST(
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Failed to record payment";
-    const status = /must be approved|already fully paid|exceeds|requires a wallet|Unsupported/.test(message)
-      ? 400
-      : 500;
+    const status = /changed during payment|retry the payment/i.test(message)
+      ? 409
+      : /must be approved|already fully paid|exceeds|requires a wallet|Unsupported/.test(message)
+        ? 400
+        : /not found or not accessible/i.test(message)
+          ? 404
+          : 500;
     return NextResponse.json({ success: false, error: message }, { status });
   }
 }
