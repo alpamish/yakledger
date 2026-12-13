@@ -154,7 +154,18 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       data: { action: "UPDATE", entity: "AssetLog", entityId: id, details: `Updated asset log`, userId: user.id },
     });
 
-    return NextResponse.json({ success: true, data: log, message: "Asset log updated successfully" });
+    const employeeScope = await buildAccessScope(user, "employee");
+    const visibleEmployees = await db.employee.findMany({
+      where: employeeScope,
+      select: { id: true },
+    });
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeLog = {
+      ...log,
+      operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+    };
+
+    return NextResponse.json({ success: true, data: safeLog, message: "Asset log updated successfully" });
   } catch (error) {
     console.error("Update asset log error:", error);
     return NextResponse.json({ success: false, error: "Failed to update asset log" }, { status: 500 });
@@ -206,7 +217,18 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       },
     });
 
-    return NextResponse.json({ success: true, data: log, message: `Log ${parsed.data.status === "APPROVED" ? "approved" : "rejected"} successfully` });
+    const employeeScope = await buildAccessScope(user, "employee");
+    const visibleEmployees = await db.employee.findMany({
+      where: employeeScope,
+      select: { id: true },
+    });
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeLog = {
+      ...log,
+      operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+    };
+
+    return NextResponse.json({ success: true, data: safeLog, message: `Log ${parsed.data.status === "APPROVED" ? "approved" : "rejected"} successfully` });
   } catch (error) {
     console.error("Approve asset log error:", error);
     return NextResponse.json({ success: false, error: "Failed to update log status" }, { status: 500 });
