@@ -260,6 +260,17 @@ export const walletService = {
       `;
       if (lockedCount !== 1) throw new Error("Employee not found or outside your access scope");
 
+      if (opts?.paymentMethod === "COMPANY_WALLET" && opts.walletId) {
+        const walletAllowed = await companyWalletService.hasEmployeeWalletAccess(
+          tx,
+          opts.walletId,
+          user.id,
+          user.role,
+          employeeId
+        );
+        if (!walletAllowed) throw new Error("Wallet not found or not accessible");
+      }
+
       await getOrCreateAccount(employeeId, tx);
       const created = await tx.cashTransaction.create({
         data: {
