@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { PATCH as PATCH_PAYROLL } from "@/app/api/payroll/[id]/route";
 import { generatePayroll } from "@/services/hr.service";
 import { companyWalletService } from "@/services/company-wallet.service";
-import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN } from "../helpers";
+import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN, TEST_USER } from "../helpers";
 
 let tokens: SeedResult;
 let employeeId = "";
@@ -102,8 +102,8 @@ describe("payroll wallet authorization revalidation", () => {
       companyWalletService.hasPayrollPaymentAccess(
         tx,
         walletId,
-        tokens.user.id,
-        tokens.user.role,
+        TEST_USER.id,
+        TEST_USER.role,
         employeeId
       )
     );
