@@ -17,6 +17,15 @@ export async function GET(
   try {
     const { path: segments } = await params;
 
+    // Preserve legacy company-logo URLs while the old files are migrated to
+    // the intentionally public company-logos directory.
+    if (
+      segments?.length === 1 &&
+      /^logo-[A-Za-z0-9._-]+\\.(?:png|jpe?g|gif|webp|svg)$/i.test(segments[0])
+    ) {
+      return NextResponse.redirect(new URL(`/company-logos/${encodeURIComponent(segments[0])}`, request.url), 308);
+    }
+
     const user = await getAuthenticatedUser(request);
     if (!user) return new NextResponse("Unauthorized", { status: 401 });
 
