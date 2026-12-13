@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, readFile, stat } from "fs/promises";
+import { copyFile, mkdir, readdir, readFile, stat, lstat } from "fs/promises";
 import path from "path";
 import { createHash } from "crypto";
 
@@ -68,6 +68,15 @@ async function walk(source: string, relative = ""): Promise<{ copied: number; id
     result.copied++;
   }
   return result;
+}
+
+try {
+  const sourceInfo = await lstat(sourceRoot);
+  if (sourceInfo.isSymbolicLink() || !sourceInfo.isDirectory()) {
+    throw new Error("Legacy public/uploads source must be a real directory, not a symlink");
+  }
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 }
 
 const result = await walk(sourceRoot);
