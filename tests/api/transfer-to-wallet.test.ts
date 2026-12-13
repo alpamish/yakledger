@@ -228,6 +228,7 @@ describe("concurrent employee-to-company-wallet transfers", () => {
       data: { name: "Concurrent Transfer Wallet" },
     });
 
+    let transferId: string | undefined;
     try {
       await db.employeeCashAccount.create({ data: { employeeId: employee.id } });
       await db.cashTransaction.create({
@@ -254,6 +255,8 @@ describe("concurrent employee-to-company-wallet transfers", () => {
 
       expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
       expect(attempts.filter((attempt) => attempt.status === "rejected")).toHaveLength(1);
+      const successful = attempts.find((attempt) => attempt.status === "fulfilled");
+      if (successful?.status === "fulfilled") transferId = successful.value.id;
 
       const account = await db.employeeCashAccount.findUniqueOrThrow({
         where: { employeeId: employee.id },
@@ -277,9 +280,11 @@ describe("concurrent employee-to-company-wallet transfers", () => {
     } finally {
       await db.cashTransaction.deleteMany({ where: { employeeId: employee.id } });
       await db.employeeCashAccount.deleteMany({ where: { employeeId: employee.id } });
-      await db.auditLog.deleteMany({
-        where: { entity: "CashTransaction", entityId: { not: "" } },
-      });
+      if (transferId) {
+        await db.auditLog.deleteMany({
+          where: { entity: "CashTransaction", entityId: transferId },
+        });
+      }
       await db.walletTransaction.deleteMany({ where: { walletId: wallet.id } });
       await db.employee.delete({ where: { id: employee.id } });
       await db.wallet.delete({ where: { id: wallet.id } });
