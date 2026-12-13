@@ -924,8 +924,21 @@ export const cashAdvanceApi = {
     return request<ApiResponse<{ account: EmployeeCashAccount | null; ledger: LedgerEntry[]; total?: number; page?: number; pageSize?: number }>>(`/employee-wallet?${searchParams.toString()}`);
   },
 
-  getEmployeeLedger: async (employeeId: string): Promise<ApiResponse<LedgerEntry[]>> => {
-    return request<ApiResponse<LedgerEntry[]>>(`/employee-wallet/ledger/${employeeId}`);
+  getEmployeeLedger: async (
+    employeeId: string,
+    params?: { dateFrom?: string; dateTo?: string; page?: number; pageSize?: number; type?: string; search?: string }
+  ): Promise<ApiResponse<{ ledger: LedgerEntry[]; total: number; page: number; pageSize: number }>> => {
+    const searchParams = new URLSearchParams();
+    if (params?.dateFrom) searchParams.set("dateFrom", params.dateFrom);
+    if (params?.dateTo) searchParams.set("dateTo", params.dateTo);
+    if (params?.page) searchParams.set("page", String(params.page));
+    if (params?.pageSize) searchParams.set("pageSize", String(params.pageSize));
+    if (params?.type && params.type !== "ALL") searchParams.set("type", params.type);
+    if (params?.search) searchParams.set("search", params.search);
+    const query = searchParams.toString();
+    return request<ApiResponse<{ ledger: LedgerEntry[]; total: number; page: number; pageSize: number }>>(
+      `/employee-wallet/ledger/${employeeId}${query ? `?${query}` : ""}`
+    );
   },
 
   getTransfers: async (): Promise<ApiResponse<Transfer[]>> => {
