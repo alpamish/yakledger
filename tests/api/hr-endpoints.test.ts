@@ -524,6 +524,64 @@ describe("HR access for MANAGER on its own employee", () => {
     await db.employeeLeave.delete({ where: { id: leaveId } });
   });
 
+  it("MANAGER cannot create contracts, documents or leave for an employee outside its scope", async () => {
+    const permissionNames = [
+      "employees:contract:manage",
+      "employees:documents:manage",
+      "employees:leave:manage",
+    ];
+    const grantedIds: string[] = [];
+    for (const name of permissionNames) {
+      const permission = await db.permission.findUnique({ where: { name } });
+      expect(permission).toBeTruthy();
+      grantedIds.push(permission!.id);
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: tokens.manager.id, permissionId: permission!.id } },
+        create: { userId: tokens.manager.id, permissionId: permission!.id, granted: true },
+        update: { granted: true },
+      });
+    }
+
+    try {
+      const contractNumber = "SCOPE-FOREIGN-CONTRACT";
+      const contract = await ContractsRoute.POST(
+        buildRequest(`/api/employees/${adminEmpId}/contracts`, {
+          token: tokens.managerToken,
+          method: "POST",
+          body: { contractNumber, startDate: "2026-04-01" },
+        }),
+        ctx(adminEmpId)
+      );
+      const document = await DocumentsRoute.POST(
+        buildRequest(`/api/employees/${adminEmpId}/documents`, {
+          token: tokens.managerToken,
+          method: "POST",
+          body: { documentType: "PASSPORT", documentNumber: "FOREIGN-SCOPE-DOC" },
+        }),
+        ctx(adminEmpId)
+      );
+      const leave = await LeaveRoute.POST(
+        buildRequest(`/api/employees/${adminEmpId}/leave`, {
+          token: tokens.managerToken,
+          method: "POST",
+          body: { startDate: "2026-04-10", endDate: "2026-04-11", reason: "foreign scope" },
+        }),
+        ctx(adminEmpId)
+      );
+
+      expect(contract.status).toBe(404);
+      expect(document.status).toBe(404);
+      expect(leave.status).toBe(404);
+      expect(await db.employeeContract.count({ where: { employeeId: adminEmpId, contractNumber } })).toBe(0);
+      expect(await db.employeeDocument.count({ where: { employeeId: adminEmpId, documentNumber: "FOREIGN-SCOPE-DOC" } })).toBe(0);
+      expect(await db.employeeLeave.count({ where: { employeeId: adminEmpId, reason: "foreign scope" } })).toBe(0);
+    } finally {
+      await db.userPermission.deleteMany({
+        where: { userId: tokens.manager.id, permissionId: { in: grantedIds } },
+      });
+    }
+  });
+
   it("MANAGER cannot create an assignment for an employee outside its scope", async () => {
     const response = await AssignmentsRoute.POST(
       buildRequest(`/api/employees/${adminEmpId}/assignments`, {
