@@ -24,7 +24,7 @@ Date: 2026-12-13
 - Employee, machinery, contractor, asset, and expense uploads now write to private runtime storage outside Next.js `public/`.
 - Upload-serving route reads only from the private storage root after authentication and record-level authorization; there is no `public/uploads` fallback.
 - Private storage defaults to `var/uploads`, supports `YAKLEDGER_UPLOAD_DIR`, rejects storage roots overlapping `public/`, validates path segments, checks real paths, and rejects symlink-based reads/writes outside the private root.
-- Single and bulk expense creation validate referenced employees/contractors and active company-wallet access. Asset create/update validates assigned-employee scope; asset purchase wallet references are checked.
+- Single/bulk expense creation and expense updates validate referenced employees/contractors and active company-wallet access. Asset create/update validates assigned-employee scope; asset purchase wallet references are checked.
 - Project-cost summary applies employee scope before salary accrual/details and contractor scope before exposing machinery contractor names/payment aggregates.
 - Record-access grant listing is scoped and owner/admin-only. Sharing/revocation are owner/admin-only (delegated editors cannot re-share); inactive recipients are rejected; grant/revoke plus audit are transactional.
 - BFF refresh no longer returns the legacy compatibility JWT in JSON; it remains in the HttpOnly cookie. Same-origin API calls retry expired cookie sessions without a JS-readable token.
