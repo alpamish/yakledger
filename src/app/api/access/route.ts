@@ -63,6 +63,15 @@ function canShareOrRevoke(user: AccessUser, record: { createdBy: string }): bool
   return user.role === "ADMIN" || record.createdBy === user.id;
 }
 
+export async function canManageAccessForRecord(
+  entity: string,
+  entityId: string,
+  user: AccessUser
+): Promise<boolean> {
+  const record = await findScopedRecord(entity, entityId, user);
+  return Boolean(record && canShareOrRevoke(user, record));
+}
+
 // GET /api/access?entity=expense&entityId=xxx - List grants for a record
 export async function GET(request: NextRequest) {
   try {
