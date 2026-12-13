@@ -2,9 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import {
-  RECORD_ENTITIES,
-  } from "@/lib/access-control";
+import { RECORD_ENTITIES } from "@/lib/access-control";
 import { findScopedRecord, canShareOrRevokeRecord } from "@/lib/record-access";
 
 const createAccessSchema = z.object({
