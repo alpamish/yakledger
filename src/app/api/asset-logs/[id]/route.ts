@@ -35,7 +35,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const user = result.user;
 
     const { id } = await params;
-    const employeeScope = await buildAccessScope(user, "employee");
+    const [employeeScope, assetScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "asset"),
+    ]);
     const log = await db.assetLog.findFirst({
       where: withScope({ id }, await buildListScope(user, "assetLog")),
       include: {
@@ -45,14 +48,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       },
     });
     if (!log) return NextResponse.json({ success: false, error: "Asset log not found" }, { status: 404 });
-    const visibleEmployees = await db.employee.findMany({
-      where: employeeScope,
-      select: { id: true },
-    });
+    const [visibleEmployees, visibleAssets] = await Promise.all([
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.asset.findMany({ where: assetScope, select: { id: true } }),
+    ]);
     const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleAssetIds = new Set(visibleAssets.map((asset) => asset.id));
     const safeLog = {
       ...log,
       operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+      asset: log.asset && visibleAssetIds.has(log.asset.id) ? log.asset : null,
     };
     return NextResponse.json({ success: true, data: safeLog });
   } catch (error) {
