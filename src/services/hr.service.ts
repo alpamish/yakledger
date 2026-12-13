@@ -1089,6 +1089,7 @@ export async function recordPayrollPayment(
     note?: string;
     reference?: string;
     evidenceUrl?: string;
+    actorRole?: string;
   }
 ) {
   if (!isPayrollPaymentMethod(opts.paymentMethod)) {
@@ -1194,6 +1195,20 @@ export async function recordPayrollPayment(
   const payerName = payer?.name ?? "Manager";
 
   await db.$transaction(async (tx) => {
+    // Revalidate wallet assignment and actor access in the same transaction as
+    // the ledger debit; route-level preflight alone is vulnerable to access
+    // changes between the check and the write.
+    if (opts.paymentMethod === "COMPANY_WALLET" && walletId) {
+      const allowed = await companyWalletService.hasPayrollPaymentAccess(
+        tx,
+        walletId,
+        paidById,
+        opts.actorRole ?? "USER",
+        employeeId
+      );
+      if (!allowed) throw new Error("Wallet not found or not accessible");
+    }
+
     // One wallet deduction for the whole payment...
     if (walletId) {
       await companyWalletService.deductForPayroll(tx, walletId, amount, payrollId, paidById);
