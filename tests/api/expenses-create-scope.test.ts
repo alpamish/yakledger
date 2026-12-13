@@ -5,6 +5,7 @@ import { buildRequest, seedUsers, TEST_ADMIN, TEST_USER } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let employeeId = "";
+let ownEmployeeId = "";
 let contractorId = "";
 let walletId = "";
 let permissionId = "";
@@ -48,6 +49,18 @@ beforeAll(async () => {
     },
   });
   employeeId = employee.id;
+  const ownEmployee = await db.employee.create({
+    data: {
+      fullName: "Own Expense Payer",
+      fatherName: "Test",
+      phoneNumber: "0704444002",
+      jobTitle: "Operator",
+      department: "OPERATIONS",
+      hireDate: new Date(),
+      createdBy: TEST_USER.id,
+    },
+  });
+  ownEmployeeId = ownEmployee.id;
   const contractor = await db.contractor.create({
     data: {
       contractorName: "Foreign Expense Contractor",
@@ -70,7 +83,7 @@ afterAll(async () => {
   await db.walletUser.deleteMany({ where: { walletId } });
   await db.wallet.deleteMany({ where: { id: walletId } });
   await db.contractor.deleteMany({ where: { id: contractorId } });
-  await db.employee.deleteMany({ where: { id: employeeId } });
+  await db.employee.deleteMany({ where: { id: { in: [employeeId, ownEmployeeId] } } });
   await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId } });
 });
 
@@ -82,7 +95,7 @@ describe("POST /api/expenses referenced-record access", () => {
   });
 
   it("rejects a contractor outside the caller's contractor scope", async () => {
-    const response = await createExpense({ paidById: TEST_USER.id, paidToContractorId: contractorId });
+    const response = await createExpense({ paidById: ownEmployeeId, paidToContractorId: contractorId });
     expect(response.status).toBe(404);
     expect(await db.expense.count({ where: { title: "Single Expense Scope Test" } })).toBe(0);
   });
