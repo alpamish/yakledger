@@ -1195,6 +1195,65 @@ export async function recordPayrollPayment(
   const payerName = payer?.name ?? "Manager";
 
   await db.$transaction(async (tx) => {
+    // Serialize every payment for this employee, regardless of which open
+    // payroll row the caller selected. The employee row is the stable lock
+    // shared by all payroll periods for this employee.
+    const lockedEmployee = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Employee" WHERE "id" = ${employeeId} FOR UPDATE
+    `;
+    if (lockedEmployee.length === 0) throw new Error("Employee not found");
+
+    // The queue was prepared before the transaction for input validation.
+    // Re-read it after acquiring the employee lock and refuse stale allocations
+    // rather than posting a payment calculated against another request's
+    // pre-payment totals.
+    const currentOpenPayrolls = await tx.payroll.findMany({
+      where: {
+        employeeId,
+        status: { in: ["APPROVED", "PARTIALLY_PAID"] },
+      },
+      include: { lines: true },
+      orderBy: { periodStart: "asc" },
+    });
+    const currentQueue: { payrollId: string; remainingMinor: number }[] = [];
+    for (const current of currentOpenPayrolls) {
+      const currentLine = current.lines[0];
+      if (!currentLine) continue;
+      const currentRemaining = Math.max(currentLine.netPayMinor, 0) - current.totalPaidMinor;
+      if (currentRemaining > 0) {
+        currentQueue.push({ payrollId: current.id, remainingMinor: currentRemaining });
+      }
+    }
+    const currentAllocations: { payrollId: string; shareMinor: number }[] = [];
+    let currentLeftover = amountMinor;
+    let currentCumulativeEarlierMinor = 0;
+    for (const current of currentQueue) {
+      if (currentLeftover <= 0) break;
+      const effectiveMinor = Math.max(
+        current.remainingMinor - currentCumulativeEarlierMinor,
+        0
+      );
+      const shareMinor = Math.min(effectiveMinor, currentLeftover);
+      if (shareMinor <= 0) continue;
+      currentAllocations.push({ payrollId: current.payrollId, shareMinor });
+      currentCumulativeEarlierMinor += shareMinor;
+      currentLeftover -= shareMinor;
+    }
+    const expectedAllocations = allocations.map((a) => ({
+      payrollId: a.payroll.id,
+      shareMinor: a.shareMinor,
+    }));
+    if (
+      currentLeftover > 0 ||
+      currentAllocations.length !== expectedAllocations.length ||
+      currentAllocations.some((a, index) =>
+        a.payrollId !== expectedAllocations[index]?.payrollId ||
+        a.shareMinor !== expectedAllocations[index]?.shareMinor
+      )
+    ) {
+      throw new Error("Payroll changed during payment; retry the payment");
+    }
+
     // Revalidate wallet assignment and actor access in the same transaction as
     // the ledger debit; route-level preflight alone is vulnerable to access
     // changes between the check and the write.
