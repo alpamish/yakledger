@@ -370,8 +370,12 @@ export const walletService = {
       });
       if (!current || current.type !== "ADVANCE") throw new Error("Transaction not found");
       if (
-        current.updatedAt.getTime() !== existing.updatedAt.getTime() ||
         current.amount !== existing.amount ||
+        current.note !== existing.note ||
+        current.referenceNumber !== existing.referenceNumber ||
+        (current.dueDate?.getTime() ?? null) !== (existing.dueDate?.getTime() ?? null) ||
+        (current.editedAt?.getTime() ?? null) !== (existing.editedAt?.getTime() ?? null) ||
+        (current.paidAt?.getTime() ?? null) !== (existing.paidAt?.getTime() ?? null) ||
         current.approvalStatus !== existing.approvalStatus
       ) {
         throw new Error("Cash advance changed while being edited; retry the update");
