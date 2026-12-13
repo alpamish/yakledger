@@ -128,3 +128,14 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Reviewed machinery supply detail, installation, pending settlement, and consumption queries; the returned supply/installation/settlement rows are anchored to recipient-scoped supply or machinery/contractor IDs. No new code change was made in this pass.
 - Latest implementation head before this documentation update: `60c732fbf86d085301fe744984c7d7402be059f9`.
 - Reimbursement, HR, asset, and payroll regression suites remain unexecuted; no typecheck/build/browser verification is available yet.
+
+
+
+## Scoped mutation and audit atomicity — 2026-12-13
+
+- Continued review found two mutations where the resource was preflighted under access scope, but the subsequent write and audit were separate operations: asset deletion and contractor profile update.
+- Asset deletion now rechecks the asset under the actor's access scope inside the write transaction, then deletes the asset and writes its audit event in that same transaction. Missing or out-of-scope assets return 404 without a delete.
+- Contractor profile update now rechecks the contractor under the actor's access scope inside the write transaction, then updates the profile and writes its audit event atomically. Missing or out-of-scope contractors return 404 without a mutation.
+- These changes close the gap where a successful data mutation could be committed while its audit write failed, and reduce the preflight-to-write authorization race.
+- Regression tests have not yet been added or executed for these two paths. Typecheck, lint, test suites, production build, and browser acceptance remain unverified.
+- Latest implementation head: `e989fff2c7fe903ffd7ff9898edd53c62f47074d`. PR #2 remains open and draft; compare is 280 commits ahead / 0 behind, 98 changed files. The latest head has no GitHub Actions runs and no combined commit statuses.
