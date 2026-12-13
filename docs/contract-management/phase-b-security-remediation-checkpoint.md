@@ -147,3 +147,11 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Added `tests/api/contractor-update-scope.test.ts` asserting a caller with the edit permission still cannot update a contractor outside its record scope, and that neither the record nor its audit history changes.
 - Both test files now preserve any pre-existing direct permission grant instead of blindly deleting it during cleanup.
 - These tests are committed but have not been executed. They verify the endpoint outcomes; they do not simulate an audit-store failure inside the transaction.
+
+
+### Related-record delete/audit atomicity — 2026-12-13
+
+- The same split delete/audit pattern was present in asset-log and maintenance-record deletion.
+- Both DELETE handlers now re-resolve the record under the actor's access scope inside a database transaction, then commit deletion and its audit event together. Missing or out-of-scope records return 404 without deletion.
+- Extended `tests/api/asset-related-person-scope.test.ts` to assert accessible asset-log deletion and its audit event. Test permission cleanup now restores pre-existing direct grants.
+- Maintenance DELETE has not yet received a dedicated regression test. None of the newly added tests have been executed.
