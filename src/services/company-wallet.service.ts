@@ -14,6 +14,13 @@ import { formatMajor } from "@/lib/money";
  */
 type Tx = Prisma.TransactionClient;
 
+async function lockWalletLedger(tx: Tx, walletId: string) {
+  const lockedCount = await tx.$executeRaw`
+    UPDATE "Wallet" SET "balance" = "balance" WHERE "id" = ${walletId}
+  `;
+  if (lockedCount !== 1) throw new Error("Selected wallet not found");
+}
+
 async function apply(
   tx: Tx,
   walletId: string,
@@ -364,6 +371,7 @@ export const companyWalletService = {
     createdBy: string
   ) {
     if (amount <= 0) return;
+    await lockWalletLedger(tx, walletId);
     const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
     if (!wallet) throw new Error("Selected wallet not found");
     if (!wallet.isActive) {
@@ -395,6 +403,7 @@ export const companyWalletService = {
     note?: string
   ) {
     if (amount <= 0) return;
+    await lockWalletLedger(tx, walletId);
     const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
     if (!wallet) throw new Error("Selected wallet not found");
     if (!wallet.isActive) {
@@ -476,6 +485,7 @@ export const companyWalletService = {
     note?: string
   ) {
     if (amount <= 0) throw new Error("Amount must be positive");
+    await lockWalletLedger(tx, walletId);
     const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
     if (!wallet) throw new Error("Selected wallet not found");
     if (!wallet.isActive) {
