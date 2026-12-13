@@ -253,12 +253,11 @@ describe("concurrent employee-to-company-wallet transfers", () => {
         ),
       ]);
 
-      const successful = attempts.filter(
-        (attempt): attempt is PromiseFulfilledResult<Awaited<ReturnType<typeof walletService.transferToCompanyWallet>>> =>
-          attempt.status === "fulfilled"
+      const successfulIds = attempts.flatMap((attempt) =>
+        attempt.status === "fulfilled" ? [attempt.value.id] : []
       );
-      transferIds.push(...successful.map((attempt) => attempt.value.id));
-      expect(successful).toHaveLength(1);
+      transferIds.push(...successfulIds);
+      expect(successfulIds).toHaveLength(1);
       expect(attempts.filter((attempt) => attempt.status === "rejected")).toHaveLength(1);
 
       const account = await db.employeeCashAccount.findUniqueOrThrow({
