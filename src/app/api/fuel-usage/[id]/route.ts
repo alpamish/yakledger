@@ -150,6 +150,17 @@ export async function PUT(
           select: { billingUnitPrice: true },
         })
       : null;
+    const effectiveContractorId = data.contractorId ?? existing.contractorId;
+    const effectiveMachineryId = data.machineryId ?? existing.machineryId;
+    const parentResourcesChanged =
+      effectiveContractorId !== existing.contractorId ||
+      effectiveMachineryId !== existing.machineryId;
+    if (linkedSettlement && parentResourcesChanged) {
+      throw new InventoryError(
+        "Cannot change the contractor or machinery while a fuel settlement exists; reverse and recreate the issue instead",
+        409
+      );
+    }
     const effQuantity = data.quantity ?? existing.quantity;
     const effUnitPrice = data.unitPrice ?? existing.unitPrice;
     const effectiveBillingUnitPrice =
@@ -157,9 +168,7 @@ export async function PUT(
         ? data.billingUnitPrice
         : linkedFuelTxn?.billingUnitPrice ?? null;
     const effectiveBillable = data.billable ?? existing.billable;
-    const canCharge = Boolean(
-      existing.fuelTransactionId && existing.contractorId && existing.machineryId
-    );
+    const canCharge = Boolean(existing.fuelTransactionId && effectiveContractorId && effectiveMachineryId);
     const charge =
       effectiveBillable && canCharge
         ? computeFuelCharge(
@@ -195,6 +204,62 @@ export async function PUT(
     // Use transaction to update both FuelUsage and linked FuelTransaction
     const fuelUsage = await db.$transaction(async (tx) => {
       const approvalStatus = resolveApprovalStatusOnEdit(user, existing.approvalStatus);
+
+      const contractor = await tx.contractor.findFirst({
+        where: withScope(
+          { id: effectiveContractorId },
+          await buildAccessScope(user, "contractor")
+        ),
+        select: { id: true },
+      });
+      if (!contractor) throw new InventoryError("Contractor not found", 404);
+
+      if (effectiveMachineryId) {
+        const machinery = await tx.machinery.findFirst({
+          where: withScope(
+            { id: effectiveMachineryId },
+            await buildAccessScope(user, "machinery")
+          ),
+          select: { id: true, assignedContractorId: true },
+        });
+        if (!machinery) throw new InventoryError("Machinery not found", 404);
+        if (machinery.assignedContractorId !== effectiveContractorId) {
+          throw new InventoryError("Machinery does not belong to the selected contractor", 400);
+        }
+      }
+
+      if (data.linkedExpenseId) {
+        const expense = await tx.expense.findFirst({
+          where: withScope(
+            { id: data.linkedExpenseId },
+            await buildAccessScope(user, "expense")
+          ),
+          select: { id: true },
+        });
+        if (!expense) throw new InventoryError("Linked expense not found", 404);
+      }
+
+      if (existing.fuelTransactionId) {
+        const linkedTransaction = await tx.fuelTransaction.findFirst({
+          where: withScope(
+            { id: existing.fuelTransactionId },
+            await buildAccessScope(user, "fuelTransaction")
+          ),
+          select: { containerId: true },
+        });
+        if (!linkedTransaction) throw new InventoryError("Linked fuel transaction not found", 404);
+        if (linkedTransaction.containerId) {
+          const container = await tx.asset.findFirst({
+            where: withScope(
+              { id: linkedTransaction.containerId },
+              await buildAccessScope(user, "asset")
+            ),
+            select: { id: true },
+          });
+          if (!container) throw new InventoryError("Fuel container not found", 404);
+        }
+      }
+
       const fuelUsage = await tx.fuelUsage.update({
         where: { id },
         data: {
@@ -278,8 +343,8 @@ export async function PUT(
             await createFuelSettlement(
               {
                 fuelTransactionId: existing.fuelTransactionId,
-                machineryId: existing.machineryId!,
-                contractorId: existing.contractorId!,
+                machineryId: effectiveMachineryId!,
+                contractorId: effectiveContractorId,
                 chargeMinor: charge.chargeMinor,
                 userId: user.id,
               },
