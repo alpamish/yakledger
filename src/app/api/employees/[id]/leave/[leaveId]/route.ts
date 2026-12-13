@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
+
+class EmployeeLeaveScopeError extends Error {}
 
 export async function PATCH(
   request: NextRequest,
@@ -10,6 +13,7 @@ export async function PATCH(
   const result = await requirePermission(request, "employees:leave:manage");
   if ("status" in result) return result;
   const user = result.user;
+  const employeeScope = await buildAccessScope(user, "employee");
 
   try {
     const body = await request.json().catch(() => ({}));
@@ -25,6 +29,16 @@ export async function PATCH(
     }
 
     const updated = await db.$transaction(async (tx) => {
+      const leaveRecord = await tx.employeeLeave.findFirst({
+        where: {
+          id: leaveId,
+          employeeId: id,
+          employee: { is: withScope({}, employeeScope) },
+        },
+        select: { id: true },
+      });
+      if (!leaveRecord) throw new EmployeeLeaveScopeError("Leave request not found");
+
       const leave = await tx.employeeLeave.update({
         where: { id: leaveId },
         data: {
@@ -48,6 +62,9 @@ export async function PATCH(
     });
     return NextResponse.json({ success: true, data: updated });
   } catch (e: any) {
+    if (e instanceof EmployeeLeaveScopeError) {
+      return NextResponse.json({ success: false, error: e.message }, { status: 404 });
+    }
     return NextResponse.json(
       { success: false, error: e?.message || "Failed to update leave" },
       { status: 400 }
