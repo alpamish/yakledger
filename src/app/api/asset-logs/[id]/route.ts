@@ -159,15 +159,20 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       data: { action: "UPDATE", entity: "AssetLog", entityId: id, details: `Updated asset log`, userId: user.id },
     });
 
-    const employeeScope = await buildAccessScope(user, "employee");
-    const visibleEmployees = await db.employee.findMany({
-      where: employeeScope,
-      select: { id: true },
-    });
+    const [employeeScope, assetScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "asset"),
+    ]);
+    const [visibleEmployees, visibleAssets] = await Promise.all([
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.asset.findMany({ where: assetScope, select: { id: true } }),
+    ]);
     const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleAssetIds = new Set(visibleAssets.map((asset) => asset.id));
     const safeLog = {
       ...log,
       operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+      asset: log.asset && visibleAssetIds.has(log.asset.id) ? log.asset : null,
     };
 
     return NextResponse.json({ success: true, data: safeLog, message: "Asset log updated successfully" });
