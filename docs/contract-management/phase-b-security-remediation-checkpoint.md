@@ -1,17 +1,19 @@
 # Phase B security remediation checkpoint
 
-Date: 2026-12-12
+Date: 2026-12-13
 
 ## Branch / review
 
 - Implementation branch: `phase-b/security-remediation`
 - Draft PR: https://github.com/alpamish/yakledger/pull/2
 - Base: `phase2a/contractor-contract-management`
-- The implementation branch is separate; no merge, production database access, migration, or deployment was performed.
+- Latest reviewed head at this checkpoint: `e58bc022d7823d61a9ecdaecb79c1dd70ea8e4cd`
+- Branch comparison: 106 commits ahead, 0 behind at the last comparison before this checkpoint update.
+- No merge, production database access, migration execution, or deployment was performed.
 
 ## Implemented
 
-- Employee roster scope and salary permission gate on employee financial summaries.
+- Employee roster record scope and salary permission gate on employee financial summaries.
 - Machinery supply resource scoping for issue/replay/list/detail/installation/reversal/consumption/settlement operations.
 - Claim-bound settlement detach and atomic stock/supply/settlement/claim/audit reversal.
 - Inventory view/issue permission checks for machinery supply issue.
@@ -20,18 +22,25 @@ Date: 2026-12-12
 - Asset-log parent validation and atomic audit; asset-log statistics now fail closed and use aggregate queries.
 - Fuel transaction parent-resource validation and atomic fuel/usage/settlement/audit updates.
 - Payroll export query scoping, cursor-batched streaming, and CSV formula neutralization.
-- Upload parent checks, authenticated upload serving with record scope, uploader-scoped new expense and asset upload directories, and employee path-segment validation.
-- Regression tests added for employee, machinery, wallet, asset-log, fuel, payroll export, and upload access cases.
+- Employee, machinery, contractor, asset, and expense uploads now write to private runtime storage outside Next.js `public/`.
+- Upload-serving route reads only from the private storage root after authentication and record-level authorization; there is no `public/uploads` fallback.
+- Private storage defaults to `var/uploads`, supports `YAKLEDGER_UPLOAD_DIR`, rejects storage roots overlapping `public/`, and validates path segments.
+- Company logos are separated into intentionally public `public/company-logos`.
+- Production standalone build removes copied `.next/standalone/public/uploads`; `.gitignore` excludes private and legacy upload directories.
+- Added a copy-only legacy migration script (dry-run by default; `--apply` copies missing files, detects conflicts, skips symlinks, and never deletes sources) and deployment instructions.
+- Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment tests added.
 
 ## Open blockers
 
-- No local test, typecheck, or browser suite was run in this session.
-- No GitHub Actions run or commit status is reported for the latest head. The frontend workflow is absent from the default branch and this draft PR base does not trigger its current pull-request branch filter.
-- Files still reside beneath `public/uploads`. Confirm that Next.js static-public serving cannot bypass the authenticated route; private storage migration is required before sensitive identity documents are considered protected.
-- Legacy flat asset uploads need migration/reconciliation; new asset uploads are uploader-scoped and existing asset URLs are checked against scoped asset records.
-- Employee wallet ledger still loads the full mixed ledger before in-memory pagination.
+- Tests, typecheck, lint, production build, and browser acceptance have not been executed in a local checkout in this session.
+- No GitHub Actions run or commit status has been confirmed for the latest head.
+- Existing files still exist in the repository/runtime `public/uploads` locations. The migration script has not been run. Back up, copy, verify, and remove legacy files from every publicly served location before declaring the P0 static-file bypass closed.
+- The production build's removal command has not been executed or inspected in a generated standalone artifact.
+- Next.js development mode still statically serves the source `public/` directory; do not expose a development server publicly and remove legacy files from the runtime public directory.
+- Legacy asset files and stored URL references still need reconciliation after migration.
+- Employee wallet ledger still loads the full mixed ledger before in-memory pagination; this remains a P1 performance item.
 - Other previously identified P1 frontend pagination/export and report-consumer gaps remain to be verified and closed.
 
 ## Gate
 
-Keep PR #2 draft. Do not merge until P0 upload storage exposure is resolved and all tests, typechecks, CI and browser acceptance are verified.
+Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and directly verified, and tests, typechecks, CI, production build, and browser acceptance are verified. No production files are to be deleted by the migration script; source cleanup is an explicit deployment operation after backup and verification.
