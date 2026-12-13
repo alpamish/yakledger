@@ -530,11 +530,16 @@ describe("HR access for MANAGER on its own employee", () => {
       "employees:documents:manage",
       "employees:leave:manage",
     ];
+    const previousGrants: Array<{ permissionId: string; granted: boolean } | null> = [];
     const grantedIds: string[] = [];
     for (const name of permissionNames) {
       const permission = await db.permission.findUnique({ where: { name } });
       expect(permission).toBeTruthy();
       grantedIds.push(permission!.id);
+      const previous = await db.userPermission.findUnique({
+        where: { userId_permissionId: { userId: tokens.manager.id, permissionId: permission!.id } },
+      });
+      previousGrants.push(previous ? { permissionId: permission!.id, granted: previous.granted } : null);
       await db.userPermission.upsert({
         where: { userId_permissionId: { userId: tokens.manager.id, permissionId: permission!.id } },
         create: { userId: tokens.manager.id, permissionId: permission!.id, granted: true },
@@ -576,9 +581,19 @@ describe("HR access for MANAGER on its own employee", () => {
       expect(await db.employeeDocument.count({ where: { employeeId: adminEmpId, documentNumber: "FOREIGN-SCOPE-DOC" } })).toBe(0);
       expect(await db.employeeLeave.count({ where: { employeeId: adminEmpId, reason: "foreign scope" } })).toBe(0);
     } finally {
-      await db.userPermission.deleteMany({
-        where: { userId: tokens.manager.id, permissionId: { in: grantedIds } },
-      });
+      for (let i = 0; i < grantedIds.length; i++) {
+        const previous = previousGrants[i];
+        if (previous) {
+          await db.userPermission.update({
+            where: { userId_permissionId: { userId: tokens.manager.id, permissionId: previous.permissionId } },
+            data: { granted: previous.granted },
+          });
+        } else {
+          await db.userPermission.deleteMany({
+            where: { userId: tokens.manager.id, permissionId: grantedIds[i] },
+          });
+        }
+      }
     }
   });
 
