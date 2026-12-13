@@ -834,7 +834,7 @@ export const walletService = {
     return {
       ledger: rows.map((entry) => ({
         id: entry.id,
-        date: new Date(entry.date).toISOString(),
+        date: entry.date instanceof Date ? entry.date.toISOString() : new Date(entry.date).toISOString(),
         type: entry.type as LedgerEntry["type"],
         description: entry.description,
         amount: Number(entry.amount),
