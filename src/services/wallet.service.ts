@@ -823,7 +823,7 @@ export const walletService = {
         runningBalance: number;
       }>>(
         Prisma.sql`${ledgerCte}
-          SELECT id, eventDate AS date, entryType AS type, description, amount, runningBalance
+          SELECT id, eventDate AS date, entryType AS type, description, amount, runningBalance AS "runningBalance"
           FROM ledger_with_balance
           ${where}
           ORDER BY eventDate ASC, sourceOrder ASC, sortId ASC
