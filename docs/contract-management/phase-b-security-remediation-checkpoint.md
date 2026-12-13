@@ -116,3 +116,15 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Added manager-scope regression coverage to `tests/api/hr-endpoints.test.ts` for contract, document, and leave creation. The test grants the required permissions temporarily and restores any pre-existing manager permission state afterward.
 - Latest implementation head before this checkpoint-document update: `31db01ab5c0537df89c77a462981cc6e982032ec`.
 - Tests/typecheck/lint/build remain unexecuted. These changes require execution in a local checkout or functioning CI before they can be marked verified.
+
+
+## Reimbursement atomicity and ledger pagination — 2026-12-13
+
+- Review found reimbursement authorization was checked before the service transaction, while the service re-read expense IDs globally and marked reimbursements with unconditional updates. Concurrent requests could both observe an unpaid expense before either transaction committed.
+- `recordReimbursement` now receives the employee and expense Prisma access predicates from the route and revalidates both inside the write transaction.
+- Expense eligibility is read inside that transaction. Each reimbursement claim uses a conditional update requiring the expense still be APPROVED and `reimbursedAt IS NULL`; if another request has already claimed it, the transaction throws and rolls back the cash transaction, wallet debit, accounting entries, and audit rows.
+- Added a repeat-payment regression case in `tests/api/reimbursements.test.ts`; updated the foreign-expense expectation to the route's 404 non-disclosure behavior.
+- Reviewed employee wallet ledger pagination: it already uses a SQL UNION ALL across event sources and a window SUM over the complete ordered ledger before applying filters and page limits. The running-balance semantics are preserved, so no rewrite was needed.
+- Reviewed machinery supply detail, installation, pending settlement, and consumption queries; the returned supply/installation/settlement rows are anchored to recipient-scoped supply or machinery/contractor IDs. No new code change was made in this pass.
+- Latest implementation head before this documentation update: `60c732fbf86d085301fe744984c7d7402be059f9`.
+- Reimbursement, HR, asset, and payroll regression suites remain unexecuted; no typecheck/build/browser verification is available yet.
