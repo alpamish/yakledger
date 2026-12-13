@@ -117,9 +117,9 @@ export async function POST(request: NextRequest) {
         ? String((error as { code?: unknown }).code ?? "")
         : "";
     const status =
-      /employee not found or outside your access scope/i.test(message)
+      /employee not found or outside your access scope|selected wallet not found|wallet not found or not accessible/i.test(message)
         ? 404
-        : /database is locked|SQLITE_BUSY|P2034|P1008/i.test(`${message} ${errorCode}`)
+        : /database is locked|SQLITE_BUSY|P2034|P1008|insufficient balance/i.test(`${message} ${errorCode}`)
           ? 409
           : /amount must be positive|requires a wallet/i.test(message)
             ? 400
