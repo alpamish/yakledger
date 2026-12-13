@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { PATCH as PATCH_PAYROLL } from "@/app/api/payroll/[id]/route";
 import { generatePayroll, recordPayrollPayment } from "@/services/hr.service";
 import { companyWalletService } from "@/services/company-wallet.service";
-import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN, TEST_USER } from "../helpers";
+import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN, TEST_USER, TEST_MANAGER } from "../helpers";
 
 let tokens: SeedResult;
 let employeeId = "";
@@ -23,7 +23,7 @@ beforeAll(async () => {
       jobTitle: "Supervisor",
       department: "OPERATIONS",
       hireDate: new Date(),
-      createdBy: tokens.manager.id,
+      createdBy: TEST_MANAGER.id,
       baseSalaryMinor: 2500000,
     },
   });
@@ -55,7 +55,7 @@ beforeAll(async () => {
     employeeId,
     periodStart: new Date("2026-12-01"),
     periodEnd: new Date("2026-12-31"),
-    createdById: tokens.manager.id,
+    createdById: TEST_MANAGER.id,
   });
   payrollId = generated.payroll.id;
   lineId = generated.payroll.lines[0].id;
@@ -129,13 +129,13 @@ describe("concurrent payroll payment serialization", () => {
     });
 
     const attempts = await Promise.allSettled([
-      recordPayrollPayment(payrollId, tokens.manager.id, {
+      recordPayrollPayment(payrollId, TEST_MANAGER.id, {
         amountMinor: 10000,
         paymentMethod: "CASH",
         actorRole: "MANAGER",
       }),
-      recordPayrollPayment(payrollId, tokens.manager.id, {
-        amountMinor: 5000,
+      recordPayrollPayment(payrollId, TEST_MANAGER.id, {
+        amountMinor: 10000,
         paymentMethod: "CASH",
         actorRole: "MANAGER",
       }),
