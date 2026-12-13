@@ -96,8 +96,6 @@ export function EmployeeWalletDetail({ employeeId, onBack }: Props) {
   const totalFiltered = total;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
   const paginatedEntries = ledger;
-  const startIndex = totalFiltered > 0 ? (currentPage - 1) * pageSize + 1 : 0;
-  const endIndex = Math.min(currentPage * pageSize, totalFiltered);
 
   React.useEffect(() => {
     setCurrentPage(1);
