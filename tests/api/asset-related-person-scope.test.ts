@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { GET as GET_ASSET } from "@/app/api/assets/[id]/route";
-import { GET as GET_ASSET_LOG, PUT as UPDATE_ASSET_LOG } from "@/app/api/asset-logs/[id]/route";
+import { DELETE as DELETE_ASSET_LOG, GET as GET_ASSET_LOG, PUT as UPDATE_ASSET_LOG } from "@/app/api/asset-logs/[id]/route";
 import { buildRequest, seedUsers, TEST_ADMIN, TEST_USER } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
@@ -28,6 +28,7 @@ beforeAll(async () => {
   tokens = await seedUsers();
   await grant("assets:view");
   await grant("assets:edit");
+  await grant("assets:delete");
 
   const employee = await db.employee.create({
     data: {
@@ -97,6 +98,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await db.auditLog.deleteMany({ where: { entity: "AssetLog", entityId: assetLogId } });
   await db.assetLog.deleteMany({ where: { id: { in: [assetLogId, logWithForeignAssetId, foreignCreatedLogId] } } });
   await db.asset.deleteMany({ where: { id: { in: [assetId, foreignAssetId] } } });
   await db.employee.deleteMany({ where: { id: foreignEmployeeId } });
@@ -150,5 +152,23 @@ describe("related employee privacy on asset endpoints", () => {
     expect(response.status).toBe(404);
     const unchanged = await db.assetLog.findUniqueOrThrow({ where: { id: assetLogId } });
     expect(unchanged.operatorId).toBe(foreignEmployeeId);
+  });
+});
+
+
+describe("asset-log deletion audit", () => {
+  it("deletes an accessible asset log and records its audit event", async () => {
+    const response = await DELETE_ASSET_LOG(
+      buildRequest(`/api/asset-logs/${assetLogId}`, {
+        token: tokens.userToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: assetLogId }) }
+    );
+    expect(response.status).toBe(200);
+    expect(await db.assetLog.findUnique({ where: { id: assetLogId } })).toBeNull();
+    expect(await db.auditLog.count({
+      where: { entity: "AssetLog", entityId: assetLogId, action: "DELETE" },
+    })).toBe(1);
   });
 });
