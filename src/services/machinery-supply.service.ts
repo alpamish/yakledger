@@ -242,11 +242,20 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
         itemCode: true,
         name: true,
         isBillable: true,
+        isActive: true,
         salePriceMinor: true,
         defaultSettlementMethod: true,
       },
     });
     if (!item) throw new InventoryError("Item not found", 404);
+    if (!item.isActive) throw new InventoryError("Inventory item is inactive", 400);
+
+    const warehouse = await tx.warehouse.findUnique({
+      where: { id: input.warehouseId },
+      select: { id: true, isActive: true },
+    });
+    if (!warehouse) throw new InventoryError("Warehouse not found", 404);
+    if (!warehouse.isActive) throw new InventoryError("Warehouse is inactive", 400);
 
     // Settlement resolution: explicit choice → item default. A machinery issue
     // with no chargeable contractor (company-owned) stays free.
