@@ -179,6 +179,22 @@ async function markAdvancePaid(
   if (paymentMethod === "COMPANY_WALLET" && !walletId) {
     throw new Error("Paying an advance from a company wallet requires a wallet");
   }
+  if (paymentMethod === "COMPANY_WALLET" && walletId) {
+    const actor = await client.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+    const allowed = actor
+      ? await companyWalletService.hasEmployeeWalletAccess(
+          client as Prisma.TransactionClient,
+          walletId,
+          userId,
+          actor.role,
+          txn.employeeId
+        )
+      : false;
+    if (!allowed) throw new Error("Wallet not found or not accessible");
+  }
 
   const updated = await client.cashTransaction.update({
     where: { id: txnId },
