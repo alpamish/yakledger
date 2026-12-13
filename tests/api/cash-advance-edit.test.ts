@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { seedUsers, buildRequest, TEST_ADMIN, type SeedResult } from "../helpers";
+import { seedUsers, buildRequest, TEST_ADMIN, TEST_USER, type SeedResult } from "../helpers";
 import { POST as createListTransaction } from "@/app/api/cash-transactions/route";
 import { PATCH, DELETE } from "@/app/api/cash-transactions/[id]/route";
 import { POST as APPROVE } from "@/app/api/approvals/[entity]/[id]/route";
@@ -26,6 +26,21 @@ async function issueAdvance(
   return json.data;
 }
 
+
+async function createUserOwnedEmployee() {
+  return db.employee.create({
+    data: {
+      fullName: "User-Owned Advance Employee",
+      fatherName: "Test",
+      phoneNumber: `070${Date.now().toString().slice(-7)}`,
+      jobTitle: "Worker",
+      department: "OPERATIONS",
+      hireDate: new Date(),
+      createdBy: TEST_USER.id,
+    },
+  });
+}
+
 async function patchAdvance(token: string, id: string, body: Record<string, unknown>) {
   const res = await PATCH(
     buildRequest(`/api/cash-transactions/${id}`, { token, method: "PATCH", body }),
@@ -33,6 +48,26 @@ async function patchAdvance(token: string, id: string, body: Record<string, unkn
   );
   return { status: res.status, body: await res.json() };
 }
+
+
+describe("cash transaction employee scope", () => {
+  it("does not create a cash advance for an employee outside the actor's scope", async () => {
+    const s = await seedUsers();
+    const before = await db.cashTransaction.count({ where: { employeeId: s.employee.id } });
+
+    const response = await createListTransaction(
+      buildRequest("/api/cash-transactions", {
+        token: s.userToken,
+        method: "POST",
+        body: { employeeId: s.employee.id, type: "ADVANCE", amount: 1000 },
+      })
+    );
+
+    expect(response.status).toBe(404);
+    expect(await db.cashTransaction.count({ where: { employeeId: s.employee.id } })).toBe(before);
+    expect(await db.employeeCashAccount.findUnique({ where: { employeeId: s.employee.id } })).toBeNull();
+  });
+});
 
 describe("Editing cash advances (Plan-payroll.pdf §2 actions 3–4)", () => {
   let s: SeedResult;
@@ -226,8 +261,9 @@ describe("Deleting cash advances", () => {
   });
 
   it("deletes a pending advance", async () => {
+    const employee = await createUserOwnedEmployee();
     const advance = await issueAdvance(s.userToken, {
-      employeeId: s.employee.id,
+      employeeId: employee.id,
       amount: 5000,
     });
     expect(advance.approvalStatus).toBe("PENDING");
@@ -326,7 +362,7 @@ describe("Advance payment method (Plan-payroll.pdf §2 action 5)", () => {
         },
       })
     );
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(400);
     expect((await res.json()).error).toContain("requires a wallet");
   });
 });
@@ -339,8 +375,9 @@ describe("Approving a pending advance", () => {
   });
 
   it("pays the advance once and does not double count the wallet balance", async () => {
+    const employee = await createUserOwnedEmployee();
     const advance = await issueAdvance(s.userToken, {
-      employeeId: s.employee.id,
+      employeeId: employee.id,
       amount: 5000,
     });
     expect(advance.approvalStatus).toBe("PENDING");
@@ -361,12 +398,12 @@ describe("Approving a pending advance", () => {
 
     // +5000 owed by the employee — counted exactly once.
     const account = await db.employeeCashAccount.findUnique({
-      where: { employeeId: s.employee.id },
+      where: { employeeId: employee.id },
     });
     expect(Math.round(account!.currentBalance * 100)).toBe(toMinor(5000));
 
     const debits = await db.cashTransaction.count({
-      where: { employeeId: s.employee.id, type: "DEBIT" },
+      where: { employeeId: employee.id, type: "DEBIT" },
     });
     expect(debits).toBe(0);
   });
