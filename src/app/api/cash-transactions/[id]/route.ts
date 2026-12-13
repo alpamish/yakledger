@@ -153,21 +153,23 @@ export async function DELETE(
     }
 
     await db.$transaction(async (tx) => {
+      // Lock the employee first, then re-read the cash transaction and its
+      // scope. A concurrent approval can otherwise change a pending advance
+      // while this delete waits for the same employee lock.
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${existing.employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
+
       const current = await tx.cashTransaction.findFirst({
         where: withScope({ id }, scope),
       });
-      if (!current) throw new Error("Transaction not found");
+      if (!current || current.employeeId !== existing.employeeId) {
+        throw new Error("Transaction not found");
+      }
       if (current.type === "ADVANCE" && current.approvalStatus === APPROVED) {
         throw new Error("Paid advances cannot be deleted. Edit the advance instead.");
       }
-
-      // Serialize this employee's ledger mutation and recompute the derived
-      // balance before commit. The record scope and paid-advance guard are
-      // both rechecked after entering the transaction.
-      const lockedEmployeeCount = await tx.$executeRaw`
-        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${current.employeeId}
-      `;
-      if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
 
       const deleted = await tx.cashTransaction.deleteMany({
         where: withScope({ id }, scope),
