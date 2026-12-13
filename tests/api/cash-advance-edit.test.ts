@@ -280,6 +280,10 @@ describe("Deleting cash advances", () => {
     );
     expect(res.status).toBe(200);
     expect(await db.cashTransaction.findUnique({ where: { id: advance.id } })).toBeNull();
+    const audit = await db.auditLog.findFirst({
+      where: { entity: "CashTransaction", entityId: advance.id, action: "DELETE" },
+    });
+    expect(audit).toBeTruthy();
   });
 });
 
