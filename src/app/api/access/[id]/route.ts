@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
-import { canManageAccessForRecord } from "../route";
+import { canManageAccessForRecord } from "@/lib/record-access";
 
 // DELETE /api/access/[id] - Revoke an access grant
 export async function DELETE(
