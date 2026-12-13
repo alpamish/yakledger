@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { readFile, rm } from "fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "fs/promises";
 import path from "path";
 import {
   getPrivateUploadsRoot,
@@ -32,5 +32,38 @@ describe("private upload storage", () => {
     await writePrivateUpload(relativeTestPath, payload);
     expect(await readFile(testFile)).toEqual(payload);
     expect(testFile.startsWith(getPrivateUploadsRoot() + path.sep)).toBe(true);
+  });
+
+  it("rejects a symlinked parent directory that escapes private storage", async () => {
+    const root = getPrivateUploadsRoot();
+    const outside = path.join(process.cwd(), "var", "uploads-test-outside");
+    const link = path.join(root, "__tests__", "symlink-parent");
+    await mkdir(outside, { recursive: true });
+    await mkdir(path.dirname(link), { recursive: true });
+    await symlink(outside, link);
+    try {
+      await expect(writePrivateUpload(["__tests__", "symlink-parent", "escape.txt"], Buffer.from("no")))
+        .rejects.toThrow("Invalid upload path");
+    } finally {
+      await rm(link, { force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a symlinked file when reading private uploads", async () => {
+    const root = getPrivateUploadsRoot();
+    const outside = path.join(process.cwd(), "var", "uploads-test-outside.txt");
+    const link = resolvePrivateUploadPath(["__tests__", "symlink-file.txt"]);
+    await mkdir(path.dirname(link), { recursive: true });
+    await writeFile(outside, "secret");
+    await symlink(outside, link);
+    try {
+      await expect(import("@/lib/uploads").then(({ readPrivateUpload }) =>
+        readPrivateUpload(["__tests__", "symlink-file.txt"])
+      )).rejects.toThrow("Invalid upload file");
+    } finally {
+      await rm(link, { force: true });
+      await rm(outside, { force: true });
+    }
   });
 });
