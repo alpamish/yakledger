@@ -143,28 +143,43 @@ export async function DELETE(
     }
 
     await db.$transaction(async (tx) => {
+      const current = await tx.cashTransaction.findFirst({
+        where: withScope({ id }, scope),
+      });
+      if (!current) throw new Error("Transaction not found");
+      if (current.type === "ADVANCE" && current.approvalStatus === APPROVED) {
+        throw new Error("Paid advances cannot be deleted. Edit the advance instead.");
+      }
+
+      // Serialize this employee's ledger mutation and recompute the derived
+      // balance before commit. The record scope and paid-advance guard are
+      // both rechecked after entering the transaction.
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${current.employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
+
+      const deleted = await tx.cashTransaction.deleteMany({
+        where: withScope({ id }, scope),
+      });
+      if (deleted.count !== 1) throw new Error("Transaction not found");
+
       await tx.auditLog.create({
         data: {
           action: "DELETE",
           entity: "CashTransaction",
           entityId: id,
-          details: `Deleted cash transaction: ${existing.type} ${existing.amount}`,
+          details: `Deleted cash transaction: ${current.type} ${current.amount}`,
           userId: user.id,
         },
       });
 
-      await tx.cashTransaction.delete({ where: { id } });
-    });
-
-    if (existing.approvalStatus === APPROVED) {
-      // The row itself is gone, so the derived balance simply needs a refresh
-      // (no compensating entry — that would double count).
-      try {
-        await walletService.recomputeBalance(existing.employeeId);
-      } catch (walletErr) {
-        console.warn("Wallet recompute on cash transaction delete failed:", walletErr);
+      if (current.approvalStatus === APPROVED) {
+        // The row itself is gone, so the derived balance simply needs a
+        // refresh (no compensating entry — that would double count).
+        await walletService.recomputeBalance(current.employeeId, tx);
       }
-    }
+    });
 
     return NextResponse.json({ success: true, message: "Transaction deleted successfully" });
   } catch (error) {
