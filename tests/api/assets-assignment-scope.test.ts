@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { POST as CREATE_ASSET } from "@/app/api/assets/route";
-import { PUT as UPDATE_ASSET } from "@/app/api/assets/[id]/route";
+import { DELETE as DELETE_ASSET, PUT as UPDATE_ASSET } from "@/app/api/assets/[id]/route";
 import { buildRequest, seedUsers, TEST_ADMIN, TEST_USER } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
@@ -24,6 +24,7 @@ beforeAll(async () => {
   tokens = await seedUsers();
   await grant("assets:create");
   await grant("assets:edit");
+  await grant("assets:delete");
   const employee = await db.employee.create({
     data: {
       fullName: "Foreign Asset Assignee",
@@ -50,6 +51,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await db.auditLog.deleteMany({ where: { entity: "Asset", entityId: ownAssetId } });
   await db.asset.deleteMany({ where: { id: ownAssetId } });
   await db.employee.deleteMany({ where: { id: foreignEmployeeId } });
   await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: { in: permissionIds } } });
@@ -85,5 +87,18 @@ describe("asset assigned employee access", () => {
     expect(response.status).toBe(404);
     const unchanged = await db.asset.findUniqueOrThrow({ where: { id: ownAssetId } });
     expect(unchanged.assignedToId).toBeNull();
+  });
+});
+
+
+describe("asset deletion authorization and audit", () => {
+  it("deletes an accessible asset and records its audit event", async () => {
+    const response = await DELETE_ASSET(
+      buildRequest(`/api/assets/${ownAssetId}`, { token: tokens.userToken, method: "DELETE" }),
+      { params: Promise.resolve({ id: ownAssetId }) }
+    );
+    expect(response.status).toBe(200);
+    expect(await db.asset.findUnique({ where: { id: ownAssetId } })).toBeNull();
+    expect(await db.auditLog.count({ where: { entity: "Asset", entityId: ownAssetId, action: "DELETE" } })).toBe(1);
   });
 });
