@@ -24,7 +24,7 @@ Date: 2026-12-13
 - Employee, machinery, contractor, asset, and expense uploads now write to private runtime storage outside Next.js `public/`.
 - Upload-serving route reads only from the private storage root after authentication and record-level authorization; there is no `public/uploads` fallback.
 - Private storage defaults to `var/uploads`, supports `YAKLEDGER_UPLOAD_DIR`, rejects storage roots overlapping `public/`, validates path segments, checks real paths, and rejects symlink-based reads/writes outside the private root.
-- Company logos are separated into intentionally public `public/company-logos`; legacy `/uploads/logo-*` URLs redirect there, and the migration tool copies old root-level logos to that location.
+- Company logos are separated into intentionally public `public/company-logos`; new uploads reject SVG and re-encode raster images as PNG. Legacy `/uploads/logo-*` URLs redirect to sanitized PNG names, and the migration tool rasterizes old root-level logo images before copying them.
 - Production standalone build removes copied `.next/standalone/public/uploads`; `.gitignore` excludes private and legacy upload directories.
 - Added a copy-only legacy migration script (dry-run by default; `--apply` copies missing files, detects conflicts, skips symlinks, and never deletes sources) and deployment instructions.
 - Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment tests added, including an explicit assertion that the authenticated route never falls back to a matching legacy file under `public/uploads`.
