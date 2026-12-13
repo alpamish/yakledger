@@ -74,3 +74,14 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - The record-access model map was compared against all 75 Prisma models: all 15 configured model delegates exist. This is a static name check only; it does not replace TypeScript/runtime tests.
 - Latest implementation head before this checkpoint-document update: `3842a7a75232e3e8db9ec01535ea59b83ffb6bb2`.
 - Verification remains outstanding: no local test/typecheck/lint/build/browser run; no GitHub Actions run or combined status for the checked head. The P0 `public/uploads` exposure and multi-company schema limitation remain open.
+
+
+## Nested asset relationship scope — 2026-12-13
+
+- Asset detail now applies independent access scopes to nested maintenance records, asset logs, and fuel transactions; filtered relation counts use the same scopes.
+- Asset list relation counts are filtered by maintenance, asset-log, and fuel-transaction access scopes instead of counting all child records.
+- Asset-log list/detail and mutation responses now redact linked asset metadata unless the caller can access the asset. Operator redaction remains in place.
+- Expanded `tests/api/asset-related-person-scope.test.ts` to cover child-log filtering and redaction of an inaccessible linked asset.
+- Latest implementation head before this documentation update: `e7b0092dc4737b64167b423113362248cfc14e0a`.
+- No automated tests, typecheck, lint, build, or browser suite has been run. Filtered Prisma relation counts and the new regression cases still require execution in a local checkout or working CI.
+- Direct GitHub tree inspection reconfirmed public legacy uploads remain: one logo PNG and two machinery ID images. They have not been deleted or migrated. This remains a P0 blocker.
