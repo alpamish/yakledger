@@ -27,7 +27,7 @@ Date: 2026-12-13
 - Company logos are separated into intentionally public `public/company-logos`; legacy `/uploads/logo-*` URLs redirect there, and the migration tool copies old root-level logos to that location.
 - Production standalone build removes copied `.next/standalone/public/uploads`; `.gitignore` excludes private and legacy upload directories.
 - Added a copy-only legacy migration script (dry-run by default; `--apply` copies missing files, detects conflicts, skips symlinks, and never deletes sources) and deployment instructions.
-- Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment tests added.
+- Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment tests added, including an explicit assertion that the authenticated route never falls back to a matching legacy file under `public/uploads`.
 
 - Employee wallet ledger now merges cash transactions, expenses and incoming/outgoing transfers in SQL, computes the running balance with a window function, applies filters and paginates in the database. Both employee-wallet ledger views now request server pages; aggregate summary cards use grouped/sum queries. Service and API regression tests cover page bounds, filtered counts, summary totals, and running-balance continuity across pages.
 
