@@ -2,6 +2,32 @@ import { writeFile, mkdir } from "fs/promises";
 import path from "path";
 import sharp from "sharp";
 
+
+/**
+ * Runtime uploads must never live under Next.js public/. Files are served only
+ * through the authenticated /uploads/[...path] route.
+ */
+export function getPrivateUploadsRoot(): string {
+  const configured = process.env.YAKLEDGER_UPLOAD_DIR?.trim();
+  return configured ? path.resolve(configured) : path.join(process.cwd(), "var", "uploads");
+}
+
+export function resolvePrivateUploadPath(segments: string[]): string {
+  if (segments.length === 0 || segments.some((segment) =>
+    !segment || segment === "." || segment === ".." || !/^[A-Za-z0-9._-]{1,255}$/.test(segment)
+  )) throw new Error("Invalid upload path");
+  const root = getPrivateUploadsRoot();
+  const resolved = path.resolve(root, ...segments);
+  if (!resolved.startsWith(root + path.sep)) throw new Error("Invalid upload path");
+  return resolved;
+}
+
+export async function writePrivateUpload(segments: string[], buffer: Buffer | Uint8Array): Promise<void> {
+  const filePath = resolvePrivateUploadPath(segments);
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, buffer);
+}
+
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_TYPES = [
   "image/jpeg",
@@ -79,20 +105,9 @@ export async function saveEmployeeUpload(
   }
   const { buffer, ext } = await processUpload(file);
 
-  const uploadsDir = path.join(
-    process.cwd(),
-    "public",
-    "uploads",
-    "employees",
-    employeeId
-  );
-  await mkdir(uploadsDir, { recursive: true });
-
   const safePrefix = prefix.replace(/[^a-z0-9_-]/gi, "_").toLowerCase();
   const uniqueName = `${safePrefix}-${Date.now()}${ext}`;
-  const filePath = path.join(uploadsDir, uniqueName);
-  await writeFile(filePath, buffer);
-
+  await writePrivateUpload(["employees", employeeId, uniqueName], buffer);
   return `/uploads/employees/${employeeId}/${uniqueName}`;
 }
 
@@ -110,13 +125,8 @@ export async function saveAssetUpload(
   }
   const { buffer, ext } = await processUpload(file);
 
-  const uploadsDir = path.join(process.cwd(), "public", "uploads", "assets", userId);
-  await mkdir(uploadsDir, { recursive: true });
-
   const safePrefix = prefix.replace(/[^a-z0-9_-]/gi, "_").toLowerCase();
   const uniqueName = `${safePrefix}-${Date.now()}${ext}`;
-  const filePath = path.join(uploadsDir, uniqueName);
-  await writeFile(filePath, buffer);
-
+  await writePrivateUpload(["assets", userId, uniqueName], buffer);
   return `/uploads/assets/${userId}/${uniqueName}`;
 }
