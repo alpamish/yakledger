@@ -21,7 +21,7 @@ export async function GET(
     // the intentionally public company-logos directory.
     if (
       segments?.length === 1 &&
-      /^logo-[A-Za-z0-9._-]+\\.(?:png|jpe?g|gif|webp|svg)$/i.test(segments[0])
+      /^logo-[A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp|svg)$/i.test(segments[0])
     ) {
       return NextResponse.redirect(new URL(`/company-logos/${encodeURIComponent(segments[0])}`, request.url), 308);
     }
