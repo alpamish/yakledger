@@ -27,7 +27,7 @@ Date: 2026-12-13
 - Company logos are separated into intentionally public `public/company-logos`; new uploads reject SVG and re-encode raster images as PNG. Legacy `/uploads/logo-*` URLs redirect to sanitized PNG names, and the migration tool rasterizes old root-level logo images before copying them.
 - Production standalone build removes copied `.next/standalone/public/uploads`; `.gitignore` excludes private and legacy upload directories.
 - Added a copy-only legacy migration script (dry-run by default; `--apply` copies missing files, detects conflicts, skips symlinks, and never deletes sources) and deployment instructions.
-- Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment tests added, including an explicit assertion that the authenticated route never falls back to a matching legacy file under `public/uploads`. Company-logo tests verify SVG rejection and raster-to-PNG re-encoding.
+- Regression tests updated for private employee/asset paths and authenticated upload serving; private storage containment and symlink-escape tests added, including an explicit assertion that the authenticated route never falls back to a matching legacy file under `public/uploads`. Company-logo tests verify SVG rejection and raster-to-PNG re-encoding.
 
 - Employee wallet ledger now merges cash transactions, expenses and incoming/outgoing transfers in SQL, computes the running balance with a window function, applies filters and paginates in the database. Both employee-wallet ledger views now request server pages; aggregate summary cards use grouped/sum queries. Service and API regression tests cover page bounds, filtered counts, summary totals, and running-balance continuity across pages.
 
