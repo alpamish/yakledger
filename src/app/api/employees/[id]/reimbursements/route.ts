@@ -43,7 +43,16 @@ export async function GET(
       | "REIMBURSED"
       | "REJECTED"
       | null;
-    const data = await listReimbursements(id, status ? { status } : undefined);
+    const expenseScope = await buildAccessScope(result.user, "expense");
+    const accessibleExpenses = await db.expense.findMany({
+      where: withScope({ paidById: id }, expenseScope),
+      select: { id: true },
+    });
+    const data = await listReimbursements(
+      id,
+      status ? { status } : undefined,
+      accessibleExpenses.map((expense) => expense.id)
+    );
     return NextResponse.json({ success: true, data });
   } catch (e: any) {
     return NextResponse.json(
@@ -77,6 +86,19 @@ export async function POST(
     if (!employee) {
       return NextResponse.json(
         { success: false, error: "Employee not found" },
+        { status: 404 }
+      );
+    }
+
+    const expenseScope = await buildAccessScope(user, "expense");
+    const requestedExpenseIds = [...new Set(parsed.data.expenseIds)];
+    const accessibleExpenses = await db.expense.findMany({
+      where: withScope({ id: { in: requestedExpenseIds }, paidById: id }, expenseScope),
+      select: { id: true },
+    });
+    if (accessibleExpenses.length !== requestedExpenseIds.length) {
+      return NextResponse.json(
+        { success: false, error: "One or more expenses are not accessible for this employee" },
         { status: 404 }
       );
     }
