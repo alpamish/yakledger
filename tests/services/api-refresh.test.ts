@@ -30,7 +30,7 @@ describe("API session refresh", () => {
     installBrowserStorage("expired-legacy-token");
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ error: "expired" }, 401))
-      .mockResolvedValueOnce(jsonResponse({ success: true, token: "new-legacy-token" }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, legacy_compatibility: true }))
       .mockResolvedValueOnce(jsonResponse({ success: true, data: { id: "expense-1" } }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -40,8 +40,26 @@ describe("API session refresh", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[1][0])).toBe("/api/bff/auth/refresh");
     const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
-    expect(retryHeaders.get("Authorization")).toBe("Bearer new-legacy-token");
-    expect(localStorage.getItem("auth_token")).toBe("new-legacy-token");
+    expect(retryHeaders.has("Authorization")).toBe(false);
+    expect(localStorage.getItem("auth_token")).toBeNull();
+  });
+
+  it("refreshes a legacy same-origin API request from HttpOnly cookies without a localStorage token", async () => {
+    installBrowserStorage(null);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "expired cookie session" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ success: true, legacy_compatibility: true }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { employeesApi } = await import("@/services/api");
+    await employeesApi.getAll();
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[1][0])).toBe("/api/bff/auth/refresh");
+    const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
+    expect(retryHeaders.has("Authorization")).toBe(false);
+    expect(localStorage.getItem("auth_token")).toBeNull();
   });
 
   it("does not hard-reload the login page when the initial session check is unauthenticated", async () => {
@@ -188,14 +206,14 @@ describe("API session refresh", () => {
       if (url === "/api/bff/auth/refresh") {
         refreshCalls += 1;
         await Promise.resolve();
-        return jsonResponse({ success: true, token: "rotated-legacy-token" });
+        return jsonResponse({ success: true, legacy_compatibility: true });
       }
 
       const count = (originalCalls.get(url) ?? 0) + 1;
       originalCalls.set(url, count);
       if (count === 1) return jsonResponse({ error: "expired" }, 401);
       const headers = new Headers(init?.headers);
-      expect(headers.get("Authorization")).toBe("Bearer rotated-legacy-token");
+      expect(headers.has("Authorization")).toBe(false);
       return jsonResponse({ success: true, data: { id: url } });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -207,6 +225,6 @@ describe("API session refresh", () => {
     ]);
 
     expect(refreshCalls).toBe(1);
-    expect(localStorage.getItem("auth_token")).toBe("rotated-legacy-token");
+    expect(localStorage.getItem("auth_token")).toBeNull();
   });
 });
