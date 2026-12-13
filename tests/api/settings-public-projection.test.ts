@@ -4,9 +4,11 @@ import { GET } from "@/app/api/settings/route";
 import { buildRequest, seedUsers } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
+let originalSettings: Awaited<ReturnType<typeof db.appSettings.findUnique>>;
 
 beforeAll(async () => {
   tokens = await seedUsers();
+  originalSettings = await db.appSettings.findUnique({ where: { id: "default" } });
   await db.appSettings.upsert({
     where: { id: "default" },
     create: {
@@ -34,10 +36,23 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await db.appSettings.update({
-    where: { id: "default" },
-    data: { taxId: null, companyName: "YakhshiLedger", companyLogo: null },
-  });
+  if (originalSettings) {
+    await db.appSettings.update({
+      where: { id: "default" },
+      data: {
+        companyName: originalSettings.companyName,
+        companyLogo: originalSettings.companyLogo,
+        address: originalSettings.address,
+        phone: originalSettings.phone,
+        email: originalSettings.email,
+        website: originalSettings.website,
+        taxId: originalSettings.taxId,
+        allowSignup: originalSettings.allowSignup,
+      },
+    });
+  } else {
+    await db.appSettings.deleteMany({ where: { id: "default" } });
+  }
 });
 
 describe("GET /api/settings public projection", () => {
