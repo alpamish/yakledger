@@ -9,7 +9,7 @@ export async function findScopedPayroll(user: AuthUser, payrollId: string) {
       id: payrollId,
       employee: { is: withScope({}, employeeScope) },
     },
-    select: { id: true, employeeId: true, status: true },
+    select: { id: true, employeeId: true, status: true, walletId: true },
   });
 }
 
