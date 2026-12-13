@@ -315,6 +315,77 @@ describe("/api/fuel-transactions — PUT recomputes totalCost", () => {
   });
 });
 
+describe("/api/fuel-usage — create parent scope and assignment validation", () => {
+  it("rejects an out-of-scope container even when contractor and machinery are granted", async () => {
+    const container = await createContainer("Foreign usage tank", "DIESEL", 500);
+    const contractor = await createContractor("Granted usage contractor");
+    const machinery = await createMachinery(contractor.id, "Granted usage machine");
+    const permission = await db.permission.findUnique({ where: { name: "fuelUsage:create" } });
+    expect(permission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    await db.recordAccess.createMany({
+      data: [
+        { entity: "contractor", entityId: contractor.id, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+        { entity: "machinery", entityId: machinery.id, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+      ],
+    });
+    try {
+      const res = await POST_USAGE(
+        buildRequest("/api/fuel-usage", {
+          token: tokens.userToken,
+          method: "POST",
+          body: {
+            contractorId: contractor.id,
+            machineryId: machinery.id,
+            fuelType: "DIESEL",
+            quantity: 1,
+            unitPrice: 50,
+            date: new Date().toISOString(),
+            containerId: container.id,
+          },
+        })
+      );
+      expect(res.status).toBe(404);
+      expect(await db.fuelUsage.count({ where: { machineryId: machinery.id } })).toBe(0);
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { userId: TEST_USER.id, entityId: { in: [contractor.id, machinery.id] } },
+      });
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+    }
+  });
+
+  it("rejects a contractor that does not match the selected machinery", async () => {
+    const assigned = await createContractor("Fuel usage assigned contractor");
+    const other = await createContractor("Fuel usage other contractor");
+    const machinery = await createMachinery(assigned.id, "Fuel usage assigned machine");
+    const container = await createContainer("Fuel usage match tank", "DIESEL", 500);
+    const res = await POST_USAGE(
+      buildRequest("/api/fuel-usage", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId: other.id,
+          machineryId: machinery.id,
+          fuelType: "DIESEL",
+          quantity: 1,
+          unitPrice: 50,
+          date: new Date().toISOString(),
+          containerId: container.id,
+        },
+      })
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/does not belong to the selected contractor/i);
+    expect(await db.fuelUsage.count({ where: { machineryId: machinery.id } })).toBe(0);
+  });
+});
+
 describe("/api/fuel-usage — container integration & getById", () => {
   it("POST usage from a mismatched container fuel type → 400", async () => {
     const a = await createContainer("Gas Tank", "GASOLINE", 500);
