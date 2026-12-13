@@ -108,7 +108,7 @@ let refreshPromise: Promise<RefreshResult> | null = null;
 // refresh cookie that a newer login or refresh has already replaced.
 let sessionGeneration = 0;
 
-/** Rotate the HttpOnly Rust session and refresh the short-lived legacy JWT. */
+/** Rotate the HttpOnly Rust session; the compatibility JWT remains in an HttpOnly cookie. */
 function refreshSession(): Promise<RefreshResult> {
   if (refreshPromise) return refreshPromise;
 
@@ -216,7 +216,9 @@ async function request<T>(
     "/bff/auth/refresh",
     "/bff/auth/logout",
   ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
-  const usesCanonicalCookieSession = endpoint === "/auth/me" || endpoint.startsWith("/bff/");
+  // All authenticated same-origin API routes receive the HttpOnly cookies.
+  // Refresh cookie sessions even when no legacy localStorage bearer exists.
+  const usesCanonicalCookieSession = !skipRefresh;
   const hasLegacyBearerSession = token !== null;
 
   let canonicalSessionRefreshed = false;
