@@ -84,10 +84,14 @@ function toRecord(e: {
 /** Employee-paid expenses and their reimbursement state, newest first. */
 export async function listReimbursements(
   employeeId: string,
-  opts?: { status?: ReimbursementStatus }
+  opts?: { status?: ReimbursementStatus },
+  allowedExpenseIds?: string[]
 ) {
   const expenses = await db.expense.findMany({
-    where: { paidById: employeeId },
+    where: {
+      paidById: employeeId,
+      ...(allowedExpenseIds !== undefined ? { id: { in: allowedExpenseIds } } : {}),
+    },
     orderBy: { expenseDate: "desc" },
     select: expenseSelect,
   });
