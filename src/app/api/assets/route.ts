@@ -91,13 +91,24 @@ export async function GET(request: NextRequest) {
 
     const scopedWhere = withScope(where, await buildAccessScope(user, "asset"));
 
-    const employeeScope = await buildAccessScope(user, "employee");
+    const [employeeScope, maintenanceScope, assetLogScope, fuelTransactionScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "maintenance"),
+      buildAccessScope(user, "assetLog"),
+      buildAccessScope(user, "fuelTransaction"),
+    ]);
     const [assets, total, visibleEmployees] = await Promise.all([
       db.asset.findMany({
         where: scopedWhere,
         include: {
           assignedTo: { select: { id: true, fullName: true, jobTitle: true } },
-          _count: { select: { maintenanceRecords: true, assetLogs: true, fuelTransactions: true } },
+          _count: {
+            select: {
+              maintenanceRecords: { where: maintenanceScope },
+              assetLogs: { where: assetLogScope },
+              fuelTransactions: { where: fuelTransactionScope },
+            },
+          },
           expenses: { select: { id: true, amount: true, approvalStatus: true, walletId: true } },
         },
         orderBy: { [sortField]: order },
