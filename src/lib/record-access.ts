@@ -17,7 +17,7 @@ const recordModels: Record<string, { model: string; ownerField: string }> = {
   fuelTransaction: { model: "fuelTransaction", ownerField: "createdBy" },
   maintenance: { model: "maintenanceRecord", ownerField: "createdBy" },
   assetLog: { model: "assetLog", ownerField: "createdBy" },
-  contract: { model: "contract", ownerField: "createdBy" },
+  contract: { model: "contractorContract", ownerField: "createdBy" },
 };
 
 export type RecordAccessActor = AuthUser;
