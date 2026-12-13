@@ -61,8 +61,12 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("Transfer to wallet error:", error);
     const message = error instanceof Error ? error.message : "Failed to transfer cash to wallet";
+    const errorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code ?? "")
+        : "";
     const status =
-      /insufficient employee wallet balance|database is locked|SQLITE_BUSY|P2034|P1008/i.test(message)
+      /insufficient employee wallet balance|database is locked|SQLITE_BUSY|P2034|P1008/i.test(`${message} ${errorCode}`)
         ? 409
         : /employee not found|wallet not found|selected wallet not found|does not have a wallet/i.test(message)
           ? 404
