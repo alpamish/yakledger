@@ -2,13 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 
 const bulkActionSchema = z.object({
-  ids: z.array(z.string()).min(1, "At least one ID is required"),
+  ids: z.array(z.string().min(1)).min(1, "At least one ID is required").max(100)
+    .refine((ids) => new Set(ids).size === ids.length, "Duplicate employee IDs are not allowed"),
   action: z.enum(["delete", "activate", "deactivate"]),
 });
 
-// POST /api/employees/bulk-action - Bulk actions on employees
+class EmployeeScopeError extends Error {}
+
 export async function POST(request: NextRequest) {
   try {
     const result = await requirePermission(request, "employees:edit");
@@ -17,75 +20,55 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const parsed = bulkActionSchema.safeParse(body);
-
     if (!parsed.success) {
-      const errors = parsed.error.issues.map((issue) => issue.message);
       return NextResponse.json(
-        { success: false, error: errors.join(", ") },
+        { success: false, error: parsed.error.issues.map((issue) => issue.message).join(", ") },
         { status: 400 }
       );
     }
 
     const { ids, action } = parsed.data;
+    const employeeScope = await buildAccessScope(user, "employee");
+    const where = withScope({ id: { in: ids } }, employeeScope);
 
-    let affected = 0;
+    const affected = await db.$transaction(async (tx) => {
+      // Fail the entire batch if even one requested employee is missing or
+      // outside the caller's scope. Never partially mutate a mixed-ID batch.
+      const visibleCount = await tx.employee.count({ where });
+      if (visibleCount !== ids.length) throw new EmployeeScopeError("One or more employees were not found");
 
-    switch (action) {
-      case "delete": {
-        const deleted = await db.employee.deleteMany({
-          where: { id: { in: ids } },
-        });
-        affected = deleted.count;
-        // Create audit log
-        await db.auditLog.create({
-          data: {
-            action: "BULK_DELETE",
-            entity: "Employee",
-            details: `Bulk deleted ${affected} employee(s)`,
-            userId: user.id,
-          },
-        });
-        break;
-      }
-      case "activate": {
-        const updated = await db.employee.updateMany({
-          where: { id: { in: ids } },
+      let count = 0;
+      if (action === "delete") {
+        const deleted = await tx.employee.deleteMany({ where });
+        count = deleted.count;
+      } else if (action === "activate") {
+        const updated = await tx.employee.updateMany({
+          where,
           data: { status: "ACTIVE", quitingDate: null },
         });
-        affected = updated.count;
-        await db.auditLog.create({
-          data: {
-            action: "BULK_ACTIVATE",
-            entity: "Employee",
-            details: `Bulk activated ${affected} employee(s)`,
-            userId: user.id,
-          },
-        });
-        break;
-      }
-      case "deactivate": {
-        const updated = await db.employee.updateMany({
-          where: { id: { in: ids } },
+        count = updated.count;
+      } else {
+        const updated = await tx.employee.updateMany({
+          where,
           data: { status: "INACTIVE" },
         });
-        // Set quitingDate only where it isn't already set, matching the
-        // single-employee edit path (never overwrite a prior date).
-        await db.employee.updateMany({
-          where: { id: { in: ids }, quitingDate: null },
+        await tx.employee.updateMany({
+          where: withScope({ id: { in: ids }, quitingDate: null }, employeeScope),
           data: { quitingDate: new Date() },
         });
-        affected = updated.count;
-        await db.auditLog.create({
-          data: {
-            action: "BULK_DEACTIVATE",
-            entity: "Employee",
-            details: `Bulk deactivated ${affected} employee(s)`,
-            userId: user.id,
-          },
-        });
-        break;
+        count = updated.count;
       }
-    }
+
+      await tx.auditLog.create({
+        data: {
+          action: action === "delete" ? "BULK_DELETE" : action === "activate" ? "BULK_ACTIVATE" : "BULK_DEACTIVATE",
+          entity: "Employee",
+          details: `Bulk ${action} affected ${count} employee(s); IDs: ${ids.join(",")}`,
+          userId: user.id,
+        },
+      });
+      return count;
+    });
 
     return NextResponse.json({
       success: true,
@@ -93,6 +76,9 @@ export async function POST(request: NextRequest) {
       message: `Successfully ${action}d ${affected} employee(s)`,
     });
   } catch (error) {
+    if (error instanceof EmployeeScopeError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
     console.error("Bulk action error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to perform bulk action" },
