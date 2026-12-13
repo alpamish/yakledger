@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
 import { writePrivateUpload } from "@/lib/uploads";
+import path from "path";
 
 // POST /api/expenses/upload - Upload attachment for expense
 export async function POST(request: NextRequest) {
