@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import {
   getSalaryHistory,
@@ -19,9 +20,7 @@ export async function GET(
 
   try {
     const scope = await buildAccessScope(user, "employee");
-    const employee = await (
-      await import("@/lib/db")
-    ).db.employee.findFirst({
+    const employee = await db.employee.findFirst({
       where: withScope({ id }, scope),
       select: { id: true },
     });
@@ -56,6 +55,18 @@ export async function POST(
   const user = result.user;
 
   try {
+    const employeeScope = await buildAccessScope(user, "employee");
+    const employee = await db.employee.findFirst({
+      where: withScope({ id }, employeeScope),
+      select: { id: true },
+    });
+    if (!employee) {
+      return NextResponse.json(
+        { success: false, error: "Employee not found" },
+        { status: 404 }
+      );
+    }
+
     const body = await request.json();
     const parsed = salaryChangeSchema.safeParse(body);
     if (!parsed.success) {
