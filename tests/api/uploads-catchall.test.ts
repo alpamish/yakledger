@@ -9,7 +9,7 @@ import { GET } from "@/app/uploads/[...path]/route";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let employeeId = "";
-const uploadsRoot = () => path.join(process.cwd(), "public", "uploads", "employees", employeeId);
+const uploadsRoot = () => path.join(process.cwd(), "var", "uploads", "employees", employeeId);
 
 beforeAll(async () => {
   tokens = await seedUsers();
