@@ -35,6 +35,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const user = result.user;
 
     const { id } = await params;
+    const employeeScope = await buildAccessScope(user, "employee");
     const log = await db.assetLog.findFirst({
       where: withScope({ id }, await buildListScope(user, "assetLog")),
       include: {
@@ -44,7 +45,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       },
     });
     if (!log) return NextResponse.json({ success: false, error: "Asset log not found" }, { status: 404 });
-    return NextResponse.json({ success: true, data: log });
+    const visibleEmployees = await db.employee.findMany({
+      where: employeeScope,
+      select: { id: true },
+    });
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeLog = {
+      ...log,
+      operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+    };
+    return NextResponse.json({ success: true, data: safeLog });
   } catch (error) {
     console.error("Get asset log error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch asset log" }, { status: 500 });
@@ -82,7 +92,19 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (data.date !== undefined) updateData.date = new Date(data.date);
     if (data.startTime !== undefined) updateData.startTime = data.startTime ?? null;
     if (data.endTime !== undefined) updateData.endTime = data.endTime ?? null;
-    if (data.operatorId !== undefined) updateData.operatorId = data.operatorId ?? null;
+    if (data.operatorId !== undefined) {
+      if (data.operatorId) {
+        const employeeScope = await buildAccessScope(user, "employee");
+        const operator = await db.employee.findFirst({
+          where: withScope({ id: data.operatorId }, employeeScope),
+          select: { id: true },
+        });
+        if (!operator) {
+          return NextResponse.json({ success: false, error: "Operator not found" }, { status: 404 });
+        }
+      }
+      updateData.operatorId = data.operatorId ?? null;
+    }
     if (data.startOdometer !== undefined) updateData.startOdometer = data.startOdometer ?? null;
     if (data.endOdometer !== undefined) updateData.endOdometer = data.endOdometer ?? null;
 
