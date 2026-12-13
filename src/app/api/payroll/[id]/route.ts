@@ -6,6 +6,7 @@ import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
 import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
 import { findScopedPayroll } from "@/lib/payroll-access";
+import { companyWalletService } from "@/services/company-wallet.service";
 
 export async function PATCH(
   request: NextRequest,
@@ -61,8 +62,10 @@ export async function PATCH(
         },
         select: { id: true },
       });
-      const hasUserAccess = await import("@/services/company-wallet.service").then(({ companyWalletService }) =>
-        companyWalletService.hasUserAccess(d.walletId!, result.user.id, result.user.role)
+      const hasUserAccess = await companyWalletService.hasUserAccess(
+        d.walletId,
+        result.user.id,
+        result.user.role
       );
       if (!wallet || !hasUserAccess) {
         return NextResponse.json(
