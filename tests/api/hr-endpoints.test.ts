@@ -15,6 +15,11 @@ import * as PayrollRoute from "@/app/api/payroll/route";
 import * as PayrollDetailRoute from "@/app/api/payroll/[id]/route";
 import * as PeriodExpensesRoute from "@/app/api/payroll/period-expenses/route";
 import * as PayrollExportRoute from "@/app/api/payroll/export/route";
+import * as PayrollAllocationsRoute from "@/app/api/payroll/[id]/allocations/route";
+import * as PayrollAuditRoute from "@/app/api/payroll/[id]/audit/route";
+import * as PayrollPaymentsRoute from "@/app/api/payroll/[id]/payments/route";
+import * as PayrollAdjustmentsRoute from "@/app/api/payroll/adjustments/route";
+import { DELETE as DELETE_PAYROLL_ADJUSTMENT } from "@/app/api/payroll/adjustments/[id]/route";
 import { generatePayroll } from "@/services/hr.service";
 
 let tokens: SeedResult;
@@ -410,6 +415,61 @@ describe("HR access for MANAGER on its own employee", () => {
       },
     });
     expect(mixedPeriodPayrolls).toHaveLength(0);
+  });
+
+  it("scopes payroll allocations, audit, payments and adjustment deletion to the employee", async () => {
+    await db.employee.update({ where: { id: adminEmpId }, data: { baseSalaryMinor: 2500000 } });
+    await db.salaryHistory.deleteMany({ where: { employeeId: adminEmpId } });
+    await db.salaryHistory.create({
+      data: {
+        employeeId: adminEmpId,
+        amountMinor: 2500000,
+        currency: "AFN",
+        effectiveFrom: new Date("2026-01-01"),
+      },
+    });
+    const { payroll: foreignPayroll } = await generatePayroll({
+      employeeId: adminEmpId,
+      periodStart: new Date("2026-12-01"),
+      periodEnd: new Date("2026-12-31"),
+      createdById: tokens.admin.id,
+    });
+    const adjustment = await db.payrollAdjustment.create({
+      data: {
+        employeeId: adminEmpId,
+        payrollId: foreignPayroll.id,
+        kind: "OTHER",
+        amountMinor: 100,
+        reason: "scope test",
+        createdById: tokens.admin.id,
+      },
+    });
+
+    const allocations = await PayrollAllocationsRoute.GET(
+      buildRequest(`/api/payroll/${foreignPayroll.id}/allocations`, { token: tokens.managerToken }),
+      ctx(foreignPayroll.id)
+    );
+    const audit = await PayrollAuditRoute.GET(
+      buildRequest(`/api/payroll/${foreignPayroll.id}/audit`, { token: tokens.managerToken }),
+      ctx(foreignPayroll.id)
+    );
+    const payments = await PayrollPaymentsRoute.GET(
+      buildRequest(`/api/payroll/${foreignPayroll.id}/payments`, { token: tokens.managerToken }),
+      ctx(foreignPayroll.id)
+    );
+    const deleted = await DELETE_PAYROLL_ADJUSTMENT(
+      buildRequest(`/api/payroll/adjustments/${adjustment.id}`, { token: tokens.managerToken, method: "DELETE" }),
+      ctx(adjustment.id)
+    );
+
+    expect(allocations.status).toBe(404);
+    expect(audit.status).toBe(404);
+    expect(payments.status).toBe(404);
+    expect(deleted.status).toBe(404);
+    expect(await db.payrollAdjustment.findUnique({ where: { id: adjustment.id } })).toBeTruthy();
+
+    await db.payrollAdjustment.delete({ where: { id: adjustment.id } });
+    await db.payroll.delete({ where: { id: foreignPayroll.id } });
   });
 
   it("MANAGER can read salary history of an employee it owns", async () => {
