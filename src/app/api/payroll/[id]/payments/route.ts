@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { recordPayrollPayment } from "@/services/hr.service";
 import { PAYROLL_PAYMENT_METHODS } from "@/lib/payroll-status";
 import { fromMinor } from "@/lib/money";
+import { findScopedPayroll } from "@/lib/payroll-access";
 
 const paymentSchema = z.object({
   // Integer minor units; omitted = pay whatever is still outstanding.
@@ -31,6 +32,8 @@ export async function POST(
   const user = result.user;
 
   try {
+    const payrollAccess = await findScopedPayroll(user, id);
+    if (!payrollAccess) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     const raw = await request.json().catch(() => ({}));
     const parsed = paymentSchema.safeParse(raw);
     if (!parsed.success) {
@@ -73,6 +76,8 @@ export async function GET(
   if ("status" in result) return result;
 
   try {
+    const payroll = await findScopedPayroll(result.user, id);
+    if (!payroll) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     const payments = await db.payrollPayment.findMany({
       where: { payrollId: id },
       include: {
@@ -82,8 +87,8 @@ export async function GET(
       orderBy: { paidAt: "asc" },
     });
 
-    const payroll = await db.payroll.findUnique({ where: { id } });
-    if (!payroll) {
+    const payrollDetails = await db.payroll.findUnique({ where: { id } });
+    if (!payrollDetails) {
       return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     }
 
