@@ -788,8 +788,8 @@ export const walletService = {
 
         SELECT
           'transfer-in:' || t.id AS id,
-          t."createdAt" AS date,
-          'TRANSFER' AS type,
+          t."createdAt" AS eventDate,
+          'TRANSFER' AS entryType,
           'Transfer from ' || COALESCE(fromEmployee."fullName", 'Unknown') ||
             CASE WHEN t.note IS NOT NULL AND t.note <> '' THEN ' - ' || t.note ELSE '' END AS description,
           t.amount AS amount,
@@ -826,7 +826,7 @@ export const walletService = {
           SELECT id, eventDate AS date, entryType AS type, description, amount, runningBalance
           FROM ledger_with_balance
           ${where}
-          ORDER BY date ASC, sourceOrder ASC, sortId ASC
+          ORDER BY eventDate ASC, sourceOrder ASC, sortId ASC
           LIMIT ${pageSize} OFFSET ${skip}`
       ),
     ]);
