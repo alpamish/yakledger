@@ -184,38 +184,42 @@ export async function PUT(
       }
     }
 
-    const contractor = await db.contractor.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "contractor")),
-      select: { id: true },
+    const contractorScope = await buildAccessScope(user, "contractor");
+    const updateResult = await db.$transaction(async (tx) => {
+      const existing = await tx.contractor.findFirst({
+        where: withScope({ id }, contractorScope),
+        select: { id: true },
+      });
+      if (!existing) return null;
+
+      const updated = await tx.contractor.update({
+        where: { id: existing.id },
+        data: updateData,
+        include: {
+          creator: {
+            select: { id: true, email: true, name: true, role: true, avatar: true },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          action: "UPDATE",
+          entity: "Contractor",
+          entityId: existing.id,
+          details: `Updated contractor: ${updated.contractorName}`,
+          userId: user.id,
+        },
+      });
+      return updated;
     });
 
-    if (!contractor) {
+    if (!updateResult) {
       return NextResponse.json(
         { success: false, error: "Contractor not found" },
         { status: 404 }
       );
     }
-
-    const updateResult = await db.contractor.update({
-      where: { id },
-      data: updateData,
-      include: {
-        creator: {
-          select: { id: true, email: true, name: true, role: true, avatar: true },
-        },
-      },
-    });
-
-    // Create audit log entry
-    await db.auditLog.create({
-      data: {
-        action: "UPDATE",
-        entity: "Contractor",
-        entityId: contractor.id,
-        details: `Updated contractor: ${updateResult.contractorName}`,
-        userId: user.id,
-      },
-    });
 
     return NextResponse.json({
       success: true,
