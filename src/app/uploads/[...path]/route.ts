@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readFile } from "fs/promises";
 import path from "path";
 import { getAuthenticatedUser } from "@/lib/auth-middleware";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { checkUserPermission } from "@/lib/permissions";
-import { resolvePrivateUploadPath } from "@/lib/uploads";
+import { readPrivateUpload } from "@/lib/uploads";
 
 // GET /uploads/[...path] - Serve files uploaded at runtime.
 //
@@ -106,11 +105,9 @@ export async function GET(
       return new NextResponse("Not Found", { status: 404 });
     }
 
-    const filePath = resolvePrivateUploadPath(segments);
+    const buffer = await readPrivateUpload(segments);
 
-    const buffer = await readFile(filePath);
-
-    const ext = path.extname(filePath).toLowerCase();
+    const ext = path.extname(segments[segments.length - 1]).toLowerCase();
     const contentType =
       ext === ".png"
         ? "image/png"
