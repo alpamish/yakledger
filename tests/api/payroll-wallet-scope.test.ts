@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { PATCH as PATCH_PAYROLL } from "@/app/api/payroll/[id]/route";
-import { generatePayroll } from "@/services/hr.service";
+import { generatePayroll, recordPayrollPayment } from "@/services/hr.service";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN, TEST_USER } from "../helpers";
 
@@ -108,5 +108,51 @@ describe("payroll wallet authorization revalidation", () => {
       )
     );
     expect(allowed).toBe(false);
+  });
+});
+
+
+describe("concurrent payroll payment serialization", () => {
+  it("prevents two requests from posting against the same stale payroll balance", async () => {
+    await db.payroll.update({
+      where: { id: payrollId },
+      data: {
+        status: "APPROVED",
+        totalPaidMinor: 0,
+        lines: {
+          update: {
+            where: { id: lineId },
+            data: { netPayMinor: 10000, netPayableMinor: 10000, paymentStatus: "UNPAID" },
+          },
+        },
+      },
+    });
+
+    const attempts = await Promise.allSettled([
+      recordPayrollPayment(payrollId, tokens.manager.id, {
+        amountMinor: 5000,
+        paymentMethod: "CASH",
+        actorRole: "MANAGER",
+      }),
+      recordPayrollPayment(payrollId, tokens.manager.id, {
+        amountMinor: 5000,
+        paymentMethod: "CASH",
+        actorRole: "MANAGER",
+      }),
+    ]);
+
+    expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
+    const rejected = attempts.find((attempt) => attempt.status === "rejected");
+    expect(rejected?.status).toBe("rejected");
+    if (rejected?.status === "rejected") {
+      expect(String(rejected.reason)).toMatch(/changed during payment|retry the payment/i);
+    }
+
+    const saved = await db.payroll.findUniqueOrThrow({
+      where: { id: payrollId },
+      include: { payments: true },
+    });
+    expect(saved.totalPaidMinor).toBe(5000);
+    expect(saved.payments.reduce((sum, payment) => sum + payment.amountMinor, 0)).toBe(5000);
   });
 });
