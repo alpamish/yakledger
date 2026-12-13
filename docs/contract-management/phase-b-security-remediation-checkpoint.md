@@ -163,3 +163,11 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Added `tests/api/payroll-line-audit-atomicity.test.ts` to assert a successful payroll-line update creates its audit event.
 - Payroll adjustment deletion also previously deleted the adjustment and wrote employee/payroll audit records as separate operations. It now rechecks that the adjustment is still unposted inside a transaction, conditionally deletes it, and writes both audit records atomically. Subsequent payroll recalculation remains a separate follow-up operation.
 - These tests have not been executed. The adjustment deletion route's existing scope preflight remains in place; deeper transaction-level actor-scope binding and broader payroll concurrency verification remain open.
+
+
+### Payroll carry-forward repricing audit atomicity — 2026-12-13
+
+- A further review found the partially paid payroll carry-forward repricing path updated payroll/line figures and wrote its `RECALCULATED` audit event separately.
+- The payroll and line update now share a transaction with the audit insert. An audit failure therefore rolls back the repriced figures.
+- The preceding payroll payment's own payment records, wallet deduction, accounting entries, employee audit and payroll audit were already in the payment transaction; this closes the separate audit gap in the later-payroll repricing path.
+- No dedicated repricing regression test has been added yet. Tests, typecheck and build remain unexecuted.
