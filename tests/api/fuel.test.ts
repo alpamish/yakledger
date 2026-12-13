@@ -2,7 +2,7 @@ import { GET as GET_STOCK } from "@/app/api/fuel-transactions/stock/route";
 import { GET as GET_TRANSACTIONS, POST as POST_TRANSACTION } from "@/app/api/fuel-transactions/route";
 import { PUT as PUT_TRANSACTION } from "@/app/api/fuel-transactions/[id]/route";
 import { POST as POST_USAGE } from "@/app/api/fuel-usage/route";
-import { GET as GET_USAGE } from "@/app/api/fuel-usage/[id]/route";
+import { GET as GET_USAGE, PUT as PUT_USAGE } from "@/app/api/fuel-usage/[id]/route";
 import { db } from "@/lib/db";
 import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest } from "../helpers";
 
@@ -312,6 +312,77 @@ describe("/api/fuel-transactions — PUT recomputes totalCost", () => {
     const body = await putRes.json();
     expect(body.data.quantity).toBe(120);
     expect(body.data.totalCost).toBe(6000);
+  });
+});
+
+describe("/api/fuel-usage/[id] — edit parent resource scope", () => {
+  it("rejects changing to a contractor outside the actor's scope", async () => {
+    const container = await createContainer("Fuel usage edit scope tank", "DIESEL", 500);
+    await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 100,
+      unitPrice: 50,
+      totalCost: 5000,
+      containerId: container.id,
+    });
+    const originalContractor = await createContractor("Fuel usage edit original contractor");
+    const foreignContractor = await createContractor("Fuel usage edit foreign contractor");
+    const machinery = await createMachinery(originalContractor.id, "Fuel usage edit machine");
+    const created = await POST_USAGE(
+      buildRequest("/api/fuel-usage", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId: originalContractor.id,
+          machineryId: machinery.id,
+          fuelType: "DIESEL",
+          quantity: 5,
+          unitPrice: 50,
+          date: new Date().toISOString(),
+          containerId: container.id,
+        },
+      })
+    );
+    expect(created.status).toBe(201);
+    const usage = (await created.json()).data;
+    const usageId = usage.id as string;
+    const fuelTransactionId = usage.fuelTransactionId as string;
+
+    const permission = await db.permission.findUnique({ where: { name: "fuelUsage:edit" } });
+    expect(permission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    await db.recordAccess.createMany({
+      data: [
+        { entity: "fuelUsage", entityId: usageId, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+        { entity: "fuelTransaction", entityId: fuelTransactionId, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+        { entity: "contractor", entityId: originalContractor.id, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+        { entity: "machinery", entityId: machinery.id, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+        { entity: "asset", entityId: container.id, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+      ],
+    });
+    try {
+      const res = await PUT_USAGE(
+        buildRequest(`/api/fuel-usage/${usageId}`, {
+          token: tokens.userToken,
+          method: "PUT",
+          body: { contractorId: foreignContractor.id },
+        }),
+        { params: Promise.resolve({ id: usageId }) }
+      );
+      expect(res.status).toBe(404);
+      const unchanged = await db.fuelUsage.findUniqueOrThrow({ where: { id: usageId } });
+      expect(unchanged.contractorId).toBe(originalContractor.id);
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { userId: TEST_USER.id, entityId: { in: [usageId, fuelTransactionId, originalContractor.id, machinery.id, container.id] } },
+      });
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+    }
   });
 });
 
