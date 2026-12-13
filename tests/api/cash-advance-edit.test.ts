@@ -349,6 +349,47 @@ describe("Advance payment method (Plan-payroll.pdf §2 action 5)", () => {
     expect(entry!.amountMinor).toBe(-toMinor(3000));
   });
 
+
+  it("rejects an advance paid from a wallet assigned to a different employee", async () => {
+    const foreignEmployee = await db.employee.create({
+      data: {
+        fullName: "Restricted Advance Wallet Employee",
+        fatherName: "Test",
+        phoneNumber: `071${Date.now().toString().slice(-7)}`,
+        jobTitle: "Worker",
+        department: "OPERATIONS",
+        hireDate: new Date(),
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    const wallet = await db.wallet.create({
+      data: {
+        name: `Employee Restricted Advance Wallet ${Date.now()}`,
+        employees: { create: { employeeId: foreignEmployee.id } },
+      },
+    });
+
+    const response = await createListTransaction(
+      buildRequest("/api/cash-transactions", {
+        token: s.adminToken,
+        method: "POST",
+        body: {
+          employeeId: s.employee.id,
+          type: "ADVANCE",
+          amount: 1000,
+          paymentMethod: "COMPANY_WALLET",
+          walletId: wallet.id,
+        },
+      })
+    );
+
+    expect(response.status).toBe(404);
+    expect(await db.cashTransaction.count({
+      where: { employeeId: s.employee.id, walletId: wallet.id, type: "ADVANCE" },
+    })).toBe(0);
+    expect(await db.walletTransaction.count({ where: { walletId: wallet.id } })).toBe(0);
+  });
+
   it("rejects a company-wallet advance without a wallet", async () => {
     const res = await createListTransaction(
       buildRequest("/api/cash-transactions", {
