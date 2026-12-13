@@ -68,7 +68,14 @@ export async function POST(
     const end = new Date(d.endDate);
     const days = d.days ?? daysBetween(start, end);
 
-    const created = await db.employeeLeave.create({
+    const employeeScope = await buildAccessScope(user, "employee");
+    const created = await db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) return null;
+      return tx.employeeLeave.create({
       data: {
         employeeId: id,
         leaveTypeId: d.leaveTypeId || null,
@@ -79,7 +86,11 @@ export async function POST(
         status: "PENDING",
         createdById: user.id,
       },
+      });
     });
+    if (!created) {
+      return NextResponse.json({ success: false, error: "Employee not found" }, { status: 404 });
+    }
     return NextResponse.json(
       { success: true, data: created, message: "Leave request created" },
       { status: 201 }
