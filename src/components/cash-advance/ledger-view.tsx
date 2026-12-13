@@ -63,7 +63,7 @@ export function LedgerView() {
 
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [typeFilter, dateFrom, dateTo]);
+  }, [employeeId, typeFilter, dateFrom, dateTo]);
 
   async function loadLedger() {
     try {
