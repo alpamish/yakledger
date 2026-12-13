@@ -6,6 +6,14 @@ const sourceRoot = path.join(process.cwd(), "public", "uploads");
 const destinationRoot = process.env.YAKLEDGER_UPLOAD_DIR?.trim()
   ? path.resolve(process.env.YAKLEDGER_UPLOAD_DIR)
   : path.join(process.cwd(), "var", "uploads");
+const publicRoot = path.resolve(process.cwd(), "public");
+if (
+  destinationRoot === publicRoot ||
+  destinationRoot.startsWith(publicRoot + path.sep) ||
+  publicRoot.startsWith(destinationRoot + path.sep)
+) {
+  throw new Error("YAKLEDGER_UPLOAD_DIR must be separate from the public directory");
+}
 const apply = process.argv.includes("--apply");
 
 async function digest(filePath: string): Promise<string> {
