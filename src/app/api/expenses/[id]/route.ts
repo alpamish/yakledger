@@ -12,6 +12,8 @@ import {
   PENDING,
 } from "@/lib/access-control";
 
+class ExpenseReferenceScopeError extends Error {}
+
 // Schema for updating an expense (all fields optional)
 const updateExpenseSchema = z.object({
   title: z.string().min(1, "Title is required").optional(),
@@ -267,7 +269,51 @@ export async function PUT(
     const oldWalletId = existingExpense.walletId;
     const newWalletId = data.walletId !== undefined ? data.walletId : oldWalletId;
 
+    const [employeeScope, contractorScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "contractor"),
+    ]);
+    const effectivePaidToId = data.paidToId !== undefined ? data.paidToId : existingExpense.paidToId;
+    const effectivePaidByContractorId = data.paidByContractorId !== undefined
+      ? data.paidByContractorId
+      : existingExpense.paidByContractorId;
+    const effectivePaidToContractorId = data.paidToContractorId !== undefined
+      ? data.paidToContractorId
+      : existingExpense.paidToContractorId;
+
     const expense = await db.$transaction(async (tx) => {
+      const employeeIds = [...new Set([effectivePaidById, effectivePaidToId].filter((value): value is string => Boolean(value)))];
+      if (employeeIds.length > 0) {
+        const visibleEmployees = await tx.employee.findMany({
+          where: withScope({ id: { in: employeeIds } }, employeeScope),
+          select: { id: true },
+        });
+        if (visibleEmployees.length !== employeeIds.length) {
+          throw new ExpenseReferenceScopeError("One or more employees are not accessible");
+        }
+      }
+      const contractorIds = [...new Set([effectivePaidByContractorId, effectivePaidToContractorId].filter((value): value is string => Boolean(value)))];
+      if (contractorIds.length > 0) {
+        const visibleContractors = await tx.contractor.findMany({
+          where: withScope({ id: { in: contractorIds } }, contractorScope),
+          select: { id: true },
+        });
+        if (visibleContractors.length !== contractorIds.length) {
+          throw new ExpenseReferenceScopeError("One or more contractors are not accessible");
+        }
+      }
+      if (effectiveWalletId) {
+        const wallet = await tx.wallet.findFirst({
+          where: { id: effectiveWalletId, isActive: true },
+          include: { users: { select: { userId: true } } },
+        });
+        const privilegedWalletUser = user.role === "ADMIN" || user.role === "MANAGER";
+        if (!wallet || (!privilegedWalletUser && wallet.users.length > 0 &&
+          !wallet.users.some((walletUser) => walletUser.userId === user.id))) {
+          throw new ExpenseReferenceScopeError("Company wallet not found or not accessible");
+        }
+      }
+
       const updated = await tx.expense.update({
         where: { id },
         data: updateData,
@@ -342,6 +388,9 @@ export async function PUT(
       message: "Expense updated successfully",
     });
   } catch (error) {
+    if (error instanceof ExpenseReferenceScopeError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
     console.error("Update expense error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to update expense" },
