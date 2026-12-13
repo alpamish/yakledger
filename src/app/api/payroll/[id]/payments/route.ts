@@ -6,6 +6,7 @@ import { recordPayrollPayment } from "@/services/hr.service";
 import { PAYROLL_PAYMENT_METHODS } from "@/lib/payroll-status";
 import { fromMinor } from "@/lib/money";
 import { findScopedPayroll } from "@/lib/payroll-access";
+import { companyWalletService } from "@/services/company-wallet.service";
 
 const paymentSchema = z.object({
   // Integer minor units; omitted = pay whatever is still outstanding.
@@ -41,6 +42,28 @@ export async function POST(
         { success: false, error: parsed.error.issues.map((i) => i.message).join(", ") },
         { status: 400 }
       );
+    }
+
+    if (parsed.data.paymentMethod === "COMPANY_WALLET") {
+      const walletId = parsed.data.walletId ?? payrollAccess.walletId;
+      if (!walletId) {
+        return NextResponse.json({ success: false, error: "Select a company wallet" }, { status: 400 });
+      }
+      const wallet = await db.wallet.findFirst({
+        where: {
+          id: walletId,
+          isActive: true,
+          OR: [
+            { employees: { none: {} } },
+            { employees: { some: { employeeId: payrollAccess.employeeId } } },
+          ],
+        },
+        select: { id: true },
+      });
+      const hasUserAccess = await companyWalletService.hasUserAccess(walletId, user.id, user.role);
+      if (!wallet || !hasUserAccess) {
+        return NextResponse.json({ success: false, error: "Wallet not found or not accessible" }, { status: 404 });
+      }
     }
 
     const payroll = await recordPayrollPayment(id, user.id, {
