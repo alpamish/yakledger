@@ -22,3 +22,4 @@ public/uploads/assets/
 # Runtime-private uploads (never commit)
 var/uploads/
 public/uploads/
+public/company-logos/
