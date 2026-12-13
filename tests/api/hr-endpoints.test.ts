@@ -457,6 +457,10 @@ describe("HR access for MANAGER on its own employee", () => {
       buildRequest(`/api/payroll/${foreignPayroll.id}/payments`, { token: tokens.managerToken }),
       ctx(foreignPayroll.id)
     );
+    const payrollDelete = await PayrollDetailRoute.DELETE(
+      buildRequest(`/api/payroll/${foreignPayroll.id}`, { token: tokens.managerToken, method: "DELETE" }),
+      ctx(foreignPayroll.id)
+    );
     const deleted = await DELETE_PAYROLL_ADJUSTMENT(
       buildRequest(`/api/payroll/adjustments/${adjustment.id}`, { token: tokens.managerToken, method: "DELETE" }),
       ctx(adjustment.id)
@@ -477,7 +481,9 @@ describe("HR access for MANAGER on its own employee", () => {
     expect(allocations.status).toBe(404);
     expect(audit.status).toBe(404);
     expect(payments.status).toBe(404);
+    expect(payrollDelete.status).toBe(404);
     expect(deleted.status).toBe(404);
+    expect(await db.payroll.findUnique({ where: { id: foreignPayroll.id } })).toBeTruthy();
     expect(createdForeignAdjustment.status).toBe(404);
     expect(await db.payrollAdjustment.findUnique({ where: { id: adjustment.id } })).toBeTruthy();
 
