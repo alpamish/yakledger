@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
-import { writeFile, mkdir } from "fs/promises";
-import path from "path";
+import { writePrivateUpload } from "@/lib/uploads";
 
 // POST /api/expenses/upload - Upload attachment for expense
 export async function POST(request: NextRequest) {
@@ -61,12 +60,7 @@ export async function POST(request: NextRequest) {
     const uniqueName = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}${fileExtension}`;
 
     // Ensure uploads directory exists
-    const uploadsDir = path.join(process.cwd(), "public", "uploads", "expenses", user.id);
-    await mkdir(uploadsDir, { recursive: true });
-
-    // Write file
-    const filePath = path.join(uploadsDir, uniqueName);
-    await writeFile(filePath, buffer);
+    await writePrivateUpload(["expenses", user.id, uniqueName], buffer);
 
     const publicPath = `/uploads/expenses/${user.id}/${uniqueName}`;
 
