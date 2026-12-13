@@ -23,7 +23,8 @@ export async function GET(
       segments?.length === 1 &&
       /^logo-[A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp|svg)$/i.test(segments[0])
     ) {
-      return NextResponse.redirect(new URL(`/company-logos/${encodeURIComponent(segments[0])}`, request.url), 308);
+      const safeLogoName = segments[0].replace(/\.(?:png|jpe?g|gif|webp|svg)$/i, ".png");
+      return NextResponse.redirect(new URL(`/company-logos/${encodeURIComponent(safeLogoName)}`, request.url), 308);
     }
 
     const user = await getAuthenticatedUser(request);
