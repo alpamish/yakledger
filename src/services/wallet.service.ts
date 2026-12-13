@@ -736,7 +736,7 @@ export const walletService = {
       WITH ledger AS (
         SELECT
           'cash:' || ct.id AS id,
-          ct.createdAt AS date,
+          ct."createdAt" AS date,
           ct.type AS type,
           COALESCE(ct.note, CASE ct.type
             WHEN 'ADVANCE' THEN 'Cash Advance'
@@ -754,50 +754,50 @@ export const walletService = {
           0 AS sourceOrder,
           ct.id AS sortId
         FROM "CashTransaction" ct
-        WHERE ct.employeeId = ${employeeId} AND ct.approvalStatus = ${APPROVED}
+        WHERE ct."employeeId" = ${employeeId} AND ct."approvalStatus" = ${APPROVED}
 
         UNION ALL
 
         SELECT
           'expense:' || e.id AS id,
-          e.expenseDate AS date,
+          e."expenseDate" AS date,
           'EXPENSE' AS type,
           e.title || ' (' || e.category || ')' AS description,
           -e.amount AS amount,
           1 AS sourceOrder,
           e.id AS sortId
         FROM "Expense" e
-        WHERE e.paidById = ${employeeId} AND e.approvalStatus = ${APPROVED}
+        WHERE e."paidById" = ${employeeId} AND e.approvalStatus = ${APPROVED}
 
         UNION ALL
 
         SELECT
           'transfer-out:' || t.id AS id,
-          t.createdAt AS date,
+          t."createdAt" AS date,
           'TRANSFER' AS type,
-          'Transfer to ' || COALESCE(toEmployee.fullName, 'Unknown') ||
+          'Transfer to ' || COALESCE(toEmployee."fullName", 'Unknown') ||
             CASE WHEN t.note IS NOT NULL AND t.note <> '' THEN ' - ' || t.note ELSE '' END AS description,
           -t.amount AS amount,
           2 AS sourceOrder,
           t.id AS sortId
         FROM "Transfer" t
-        LEFT JOIN "Employee" toEmployee ON toEmployee.id = t.toEmployeeId
-        WHERE t.fromEmployeeId = ${employeeId} AND t.approvalStatus = ${APPROVED}
+        LEFT JOIN "Employee" toEmployee ON toEmployee.id = t."toEmployeeId"
+        WHERE t."fromEmployeeId" = ${employeeId} AND t.approvalStatus = ${APPROVED}
 
         UNION ALL
 
         SELECT
           'transfer-in:' || t.id AS id,
-          t.createdAt AS date,
+          t."createdAt" AS date,
           'TRANSFER' AS type,
-          'Transfer from ' || COALESCE(fromEmployee.fullName, 'Unknown') ||
+          'Transfer from ' || COALESCE(fromEmployee."fullName", 'Unknown') ||
             CASE WHEN t.note IS NOT NULL AND t.note <> '' THEN ' - ' || t.note ELSE '' END AS description,
           t.amount AS amount,
           3 AS sourceOrder,
           t.id AS sortId
         FROM "Transfer" t
-        LEFT JOIN "Employee" fromEmployee ON fromEmployee.id = t.fromEmployeeId
-        WHERE t.toEmployeeId = ${employeeId} AND t.approvalStatus = ${APPROVED}
+        LEFT JOIN "Employee" fromEmployee ON fromEmployee.id = t."fromEmployeeId"
+        WHERE t."toEmployeeId" = ${employeeId} AND t.approvalStatus = ${APPROVED}
       ),
       ledger_with_balance AS (
         SELECT
