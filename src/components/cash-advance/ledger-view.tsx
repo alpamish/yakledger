@@ -52,6 +52,7 @@ export function LedgerView() {
       loadLedger();
     } else {
       setLedger([]);
+      setTotal(0);
       setBalance(0);
     }
   }, [employeeId, currentPage, pageSize, typeFilter, dateFrom, dateTo]);
