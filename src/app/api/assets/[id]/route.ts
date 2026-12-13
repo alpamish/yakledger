@@ -32,6 +32,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const user = result.user;
 
     const { id } = await params;
+    const employeeScope = await buildAccessScope(user, "employee");
     const asset = await db.asset.findFirst({
       where: withScope({ id }, await buildAccessScope(user, "asset")),
       include: {
@@ -58,7 +59,25 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ success: false, error: "Asset not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: asset });
+    const visibleEmployees = await db.employee.findMany({
+      where: employeeScope,
+      select: { id: true },
+    });
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeAsset = {
+      ...asset,
+      assignedTo: asset.assignedTo && visibleEmployeeIds.has(asset.assignedTo.id)
+        ? asset.assignedTo
+        : null,
+      assetLogs: asset.assetLogs.map((log) => ({
+        ...log,
+        operator: log.operator && visibleEmployeeIds.has(log.operator.id)
+          ? log.operator
+          : null,
+      })),
+    };
+
+    return NextResponse.json({ success: true, data: safeAsset });
   } catch (error) {
     console.error("Get asset error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch asset" }, { status: 500 });
@@ -123,7 +142,19 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return updated;
     });
 
-    return NextResponse.json({ success: true, data: asset, message: "Asset updated successfully" });
+    const visibleEmployees = await db.employee.findMany({
+      where: employeeScope,
+      select: { id: true },
+    });
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeAsset = {
+      ...asset,
+      assignedTo: asset.assignedTo && visibleEmployeeIds.has(asset.assignedTo.id)
+        ? asset.assignedTo
+        : null,
+    };
+
+    return NextResponse.json({ success: true, data: safeAsset, message: "Asset updated successfully" });
   } catch (error) {
     if (error instanceof AssetReferenceScopeError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 404 });
