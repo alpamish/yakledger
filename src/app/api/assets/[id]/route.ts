@@ -32,26 +32,39 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const user = result.user;
 
     const { id } = await params;
-    const employeeScope = await buildAccessScope(user, "employee");
+    const [employeeScope, maintenanceScope, assetLogScope, fuelTransactionScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "maintenance"),
+      buildAccessScope(user, "assetLog"),
+      buildAccessScope(user, "fuelTransaction"),
+    ]);
     const asset = await db.asset.findFirst({
       where: withScope({ id }, await buildAccessScope(user, "asset")),
       include: {
         assignedTo: { select: { id: true, fullName: true, jobTitle: true } },
         maintenanceRecords: {
+          where: maintenanceScope,
           orderBy: { serviceDate: "desc" },
           include: { creator: { select: { id: true, name: true } } },
         },
         assetLogs: {
+          where: assetLogScope,
           orderBy: { date: "desc" },
           take: 20,
           include: { operator: { select: { id: true, fullName: true } } },
         },
         fuelTransactions: {
-          where: { type: "ISSUE" },
+          where: withScope({ type: "ISSUE" }, fuelTransactionScope),
           orderBy: { date: "desc" },
           take: 20,
         },
-        _count: { select: { maintenanceRecords: true, assetLogs: true, fuelTransactions: true } },
+        _count: {
+          select: {
+            maintenanceRecords: { where: maintenanceScope },
+            assetLogs: { where: assetLogScope },
+            fuelTransactions: { where: fuelTransactionScope },
+          },
+        },
       },
     });
 
