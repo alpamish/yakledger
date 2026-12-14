@@ -833,7 +833,7 @@ export const walletService = {
         SELECT
           'cash:' || ct.id AS id,
           ct."createdAt" AS eventDate,
-          ct.type AS entryType,
+          CAST(ct.type AS TEXT) AS entryType,
           COALESCE(ct.note, CASE ct.type
             WHEN 'ADVANCE' THEN 'Cash Advance'
             WHEN 'RETURN' THEN 'Cash Return'

@@ -10,6 +10,8 @@ import { generateEmployeeNumber } from "@/lib/employee-number";
 const DEPARTMENT_VALUES = [
   "ADMINISTRATION", "FINANCE", "OPERATIONS", "ENGINEERING",
   "LOGISTICS", "SECURITY", "MACHINERY_TEAM", "LABOR", "KITCHEN",
+  "PROCUREMENT", "SAFETY", "SITE_MANAGEMENT", "FLEET",
+  "QUALITY_CONTROL", "HOUSEKEEPING",
 ] as const;
 
 const EMPLOYMENT_TYPE_VALUES = [
