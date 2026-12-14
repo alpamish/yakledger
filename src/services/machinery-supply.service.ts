@@ -13,6 +13,7 @@
  * happens exactly once at claim-application time, via fromMinor + round2.
  */
 import { Prisma } from "@prisma/client";
+import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import type { AuthUser } from "@/lib/permissions";
@@ -22,6 +23,7 @@ import { applyMovement } from "@/services/stock-transaction.service";
 import { InventoryError } from "@/services/inventory.service";
 import { fromMinor, round2 } from "@/lib/money";
 import { SETTLEMENT_METHODS } from "@/lib/inventory-constants";
+import { lockContractor } from "@/services/contractor-ledger.service";
 import z from "zod";
 
 export { InventoryError };
@@ -367,7 +369,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
 
     return supply;
   }).catch((e) => {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    if (isPrismaErrorCode(e, "P2002")) {
       throw new InventoryError("Duplicate supply submission (idempotency conflict)", 409);
     }
     throw e;
@@ -398,6 +400,19 @@ export async function reverseMachinerySupply(supplyId: string, reason: string, u
     if (!supply) throw new InventoryError("Supply not found", 404);
     if (supply.status !== "ACTIVE") {
       throw new InventoryError(`${supply.supplyNumber} is already reversed`, 409);
+    }
+
+    // Serialize with the contractor's financial mutations, then re-read the
+    // status so two concurrent reversals cannot both pass the ACTIVE check.
+    if (supply.contractorId) {
+      await lockContractor(tx, supply.contractorId);
+      const fresh = await tx.machinerySupply.findUnique({
+        where: { id: supplyId },
+        select: { status: true },
+      });
+      if (!fresh || fresh.status !== "ACTIVE") {
+        throw new InventoryError(`${supply.supplyNumber} was reversed concurrently`, 409);
+      }
     }
 
     const settlement = supply.settlements[0];
@@ -434,7 +449,7 @@ export async function reverseMachinerySupply(supplyId: string, reason: string, u
       stockReversal: stockReversal.txnNumber,
     };
   }).catch((e) => {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    if (isPrismaErrorCode(e, "P2002")) {
       throw new InventoryError("This supply has already been reversed", 409);
     }
     throw e;
@@ -563,15 +578,24 @@ function isDirect(machineryId: string | null): boolean {
 export async function applySettlementToClaim(settlementId: string, claimId: string, user: AuthUser) {
   const userId = user.id;
   return db.$transaction(async (tx) => {
-    const settlement = await tx.supplySettlement.findUnique({
-      where: { id: settlementId },
-      include: {
-        supply: { include: { machinery: { select: { machineryName: true } } } },
-        fuelTransaction: { select: { fuelType: true, date: true, quantity: true } },
-      },
-    });
+    const loadSettlement = () =>
+      tx.supplySettlement.findUnique({
+        where: { id: settlementId },
+        include: {
+          supply: { include: { machinery: { select: { machineryName: true } } } },
+          fuelTransaction: { select: { fuelType: true, date: true, quantity: true } },
+        },
+      });
+    let settlement = await loadSettlement();
     if (!settlement) throw new InventoryError("Settlement not found", 404);
     await assertSettlementResourceAccess(tx, settlement, user);
+
+    // Serialize with the contractor's other financial mutations, then re-read
+    // so status/amount reflect anything committed while we waited. This also
+    // keeps two concurrent applies from lost-updating the claim's net total.
+    await lockContractor(tx, settlement.contractorId);
+    settlement = await loadSettlement();
+    if (!settlement) throw new InventoryError("Settlement not found", 404);
     if (settlement.status !== "PENDING") {
       throw new InventoryError(`Settlement is ${settlement.status}, not pending`, 409);
     }
@@ -655,12 +679,21 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
 export async function removeSettlementFromClaim(settlementId: string, expectedClaimId: string, user: AuthUser) {
   const userId = user.id;
   return db.$transaction(async (tx) => {
-    const settlement = await tx.supplySettlement.findUnique({ where: { id: settlementId } });
+    let settlement = await tx.supplySettlement.findUnique({ where: { id: settlementId } });
     if (!settlement) throw new InventoryError("Settlement not found", 404);
     if (settlement.status !== "APPLIED" || !settlement.claimId) {
       throw new InventoryError("Settlement is not applied to a claim", 409);
     }
     await assertSettlementResourceAccess(tx, settlement, user);
+
+    // Serialize with other financial mutations, then re-read so a concurrent
+    // apply/remove cannot leave the claim total recomputed from stale rows.
+    await lockContractor(tx, settlement.contractorId);
+    settlement = await tx.supplySettlement.findUnique({ where: { id: settlementId } });
+    if (!settlement) throw new InventoryError("Settlement not found", 404);
+    if (settlement.status !== "APPLIED" || !settlement.claimId) {
+      throw new InventoryError("Settlement is not applied to a claim", 409);
+    }
     // Bind the mutation to the claim named by the route. This prevents a caller
     // with access to one claim from detaching a settlement on another claim.
     if (settlement.claimId !== expectedClaimId) {

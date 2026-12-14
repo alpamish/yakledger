@@ -10,6 +10,7 @@
  * PDFs can never disagree on fuel amounts.
  */
 import { Prisma } from "@prisma/client";
+import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { toMinor } from "@/lib/money";
 import { InventoryError } from "@/services/inventory.service";
@@ -68,17 +69,33 @@ export async function createFuelSettlement(
     return existing;
   }
 
-  const created = await client.supplySettlement.create({
-    data: {
-      sourceType: "FUEL",
-      fuelTransactionId: opts.fuelTransactionId,
-      machineryId: opts.machineryId,
-      contractorId: opts.contractorId,
-      amountMinor: opts.chargeMinor,
-      status: "PENDING",
-      createdBy: opts.userId,
-    },
-  });
+  let created;
+  try {
+    created = await client.supplySettlement.create({
+      data: {
+        sourceType: "FUEL",
+        fuelTransactionId: opts.fuelTransactionId,
+        machineryId: opts.machineryId,
+        contractorId: opts.contractorId,
+        amountMinor: opts.chargeMinor,
+        status: "PENDING",
+        createdBy: opts.userId,
+      },
+    });
+  } catch (err) {
+    // Outside a caller transaction, a concurrent create on the same fuel issue
+    // loses to the unique(fuelTransactionId) constraint. Treat that as an
+    // idempotent retry and return the winner rather than erroring. Inside a
+    // caller transaction we cannot recover (the transaction is aborted), so
+    // the error surfaces for the caller to retry.
+    if (!tx && isPrismaErrorCode(err, "P2002")) {
+      const raced = await db.supplySettlement.findFirst({
+        where: { fuelTransactionId: opts.fuelTransactionId, status: { not: "REVERSED" } },
+      });
+      if (raced) return raced;
+    }
+    throw err;
+  }
 
   await client.fuelTransaction.update({
     where: { id: opts.fuelTransactionId },

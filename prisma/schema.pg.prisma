@@ -233,6 +233,7 @@ enum CashTransactionType {
   REIMBURSEMENT
   LOAN
   LOAN_REPAYMENT
+  DEBIT
 }
 
 enum FuelType {

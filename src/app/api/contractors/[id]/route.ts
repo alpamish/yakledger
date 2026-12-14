@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission, requireAnyPermission, checkUserPermission } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { buildAccessScope, buildListScope, buildAggregateScope, withScope } from "@/lib/access-control";
 import { updateContractorSchema } from "@/lib/validation/contractor";
 import {
@@ -227,7 +227,7 @@ export async function PUT(
       message: "Contractor updated successfully",
     });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+    if (isPrismaErrorCode(error, "P2025")) {
       return NextResponse.json(
         { success: false, error: "Contractor not found" },
         { status: 404 }

@@ -358,6 +358,7 @@ export const CASH_TRANSACTION_TYPES = [
   "REIMBURSEMENT",
   "LOAN",
   "LOAN_REPAYMENT",
+  "DEBIT",
 ] as const;
 export type CashTransactionType = (typeof CASH_TRANSACTION_TYPES)[number];
 
@@ -369,6 +370,7 @@ export const CASH_TRANSACTION_TYPE_LABELS: Record<CashTransactionType, string> =
   REIMBURSEMENT: "Reimbursement",
   LOAN: "Loan",
   LOAN_REPAYMENT: "Loan Repayment",
+  DEBIT: "Wallet Debit",
 };
 
 export interface EmployeeCashAccount {
@@ -471,6 +473,7 @@ export const CASH_TXN_TYPE_COLORS: Record<CashTransactionType, string> = {
   REIMBURSEMENT: "#14b8a6",
   LOAN: "#e11d48",
   LOAN_REPAYMENT: "#84cc16",
+  DEBIT: "#ef4444",
 };
 
 export const CATEGORY_LABELS: Record<Category, string> = {

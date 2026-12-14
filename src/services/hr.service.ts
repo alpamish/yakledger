@@ -54,10 +54,11 @@ export type SalaryAtDate = {
 /** Returns the salary applicable on `date` (latest effectiveFrom <= date). */
 export async function getEmployeeSalaryAtDate(
   employeeId: string,
-  date: Date | string
+  date: Date | string,
+  client: Prisma.TransactionClient | typeof db = db
 ): Promise<SalaryAtDate | null> {
   const d = typeof date === "string" ? new Date(date) : date;
-  const record = await db.salaryHistory.findFirst({
+  const record = await client.salaryHistory.findFirst({
     where: { employeeId, effectiveFrom: { lte: d } },
     orderBy: { effectiveFrom: "desc" },
   });
@@ -526,11 +527,14 @@ export function computePaidDailyHours(emp: {
   return emp.workHoursPerDay ?? 9;
 }
 
-async function employeePayrollParams(employeeId: string): Promise<{
+async function employeePayrollParams(
+  employeeId: string,
+  client: Prisma.TransactionClient | typeof db = db
+): Promise<{
   rate: number;
   paidDailyHours: number;
 }> {
-  const emp = await db.employee.findUnique({
+  const emp = await client.employee.findUnique({
     where: { id: employeeId },
     select: {
       overtimeRate: true,
@@ -662,7 +666,8 @@ export async function computePayrollFigures(
   periodStart: Date,
   periodEnd: Date,
   grossPayMinor: number,
-  opts?: { deductExpenses?: boolean }
+  opts?: { deductExpenses?: boolean },
+  client: Prisma.TransactionClient | typeof db = db
 ) {
   // Prior approved payrolls (any period before this one): gross earned vs
   // what of it has already been settled through payroll payments. Ordering is
@@ -670,7 +675,7 @@ export async function computePayrollFigures(
   // one ends on the day the next starts (e.g. 23 Aug–23 Sep, 23 Sep–23 Oct), so
   // keying on `periodEnd < periodStart` would silently drop the immediately
   // preceding payroll. Payment allocation uses the same chronological order.
-  const priorPayrolls = await db.payroll.findMany({
+  const priorPayrolls = await client.payroll.findMany({
     where: {
       employeeId,
       status: { in: [...ALLOCATING_PAYROLL_STATUSES] },
@@ -688,7 +693,7 @@ export async function computePayrollFigures(
     for (const l of p.lines) priorEarnedMinor += l.grossPayMinor;
   }
 
-  const received = await db.cashTransaction.findMany({
+  const received = await client.cashTransaction.findMany({
     where: {
       employeeId,
       approvalStatus: "APPROVED",
@@ -703,7 +708,7 @@ export async function computePayrollFigures(
     },
     select: { amount: true },
   });
-  const returnedAgg = await db.cashTransaction.aggregate({
+  const returnedAgg = await client.cashTransaction.aggregate({
     _sum: { amount: true },
     where: {
       employeeId,
@@ -722,7 +727,7 @@ export async function computePayrollFigures(
   // Period-scoped employee-paid expenses: approved, not yet reimbursed
   // outside payroll, and flagged for deduction. Reported for display, and
   // applied against the debt figures when the payroll opts in.
-  const periodExpensesAgg = await db.expense.aggregate({
+  const periodExpensesAgg = await client.expense.aggregate({
     _sum: { amount: true },
     where: periodExpensesWhere(employeeId, periodStart, periodEnd),
   });
@@ -873,8 +878,12 @@ function validateLoanDeduction(targetMinor: number, capMinor: number) {
  * Re-approving a reverted payroll that still has recorded payments restores
  * their total and goes straight to PARTIALLY_PAID / PAID.
  */
-export async function approvePayroll(payrollId: string, approvedById: string) {
-  const payroll = await db.payroll.findUnique({
+export async function approvePayroll(
+  payrollId: string,
+  approvedById: string,
+  client: Prisma.TransactionClient | typeof db = db
+) {
+  const payroll = await client.payroll.findUnique({
     where: { id: payrollId },
     include: { lines: true },
   });
@@ -890,13 +899,14 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
   // Attendance may have been approved after this draft was generated, and
   // manual adjustments may have been created: refresh both first so
   // approval freezes the current truth (Plan-payroll.pdf §1).
-  const adj = await computeAdjustmentFigures(payroll.employeeId, payrollId);
+  const adj = await computeAdjustmentFigures(payroll.employeeId, payrollId, client);
   const att = await computeAttendanceFigures(
     payroll.employeeId,
     payroll.periodStart,
     payroll.periodEnd,
     payroll.daysPerMonth || 31,
-    { ...line, ...adj }
+    { ...line, ...adj },
+    client
   );
 
   // Recompute final figures at approval time (ledger may have changed).
@@ -905,7 +915,8 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
     payroll.periodStart,
     payroll.periodEnd,
     att.grossPayMinor,
-    { deductExpenses: line.deductExpenses }
+    { deductExpenses: line.deductExpenses },
+    client
   );
 
   const employeeId = payroll.employeeId;
@@ -920,7 +931,7 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
     loanDeductionMinor = line.loanDeductionMinor;
   } else {
     loanDeductionMinor = (
-      await loanService.proposeDeduction(employeeId, loanCapMinor, db, {
+      await loanService.proposeDeduction(employeeId, loanCapMinor, client, {
         effectivePayrollId: payrollId,
       })
     ).totalMinor;
@@ -930,7 +941,7 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
 
   // Payments recorded before a revert are preserved (PDF §1 "Payroll Editing
   // & Correction") and re-attach to the payroll when it is approved again.
-  const paidAgg = await db.payrollPayment.aggregate({
+  const paidAgg = await client.payrollPayment.aggregate({
     _sum: { amountMinor: true },
     where: { payrollId },
   });
@@ -940,11 +951,11 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
     paidMinor <= 0 ? "APPROVED" : fullyPaid ? "PAID" : "PARTIALLY_PAID";
 
   const [emp, approver] = await Promise.all([
-    db.employee.findUnique({
+    client.employee.findUnique({
       where: { id: employeeId },
       select: { fullName: true },
     }),
-    db.user.findUnique({
+    client.user.findUnique({
       where: { id: approvedById },
       select: { name: true },
     }),
@@ -953,7 +964,22 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
   const approverName = approver?.name ?? "Manager";
   const periodLabel = `${payroll.periodStart.toISOString().slice(0, 10)}–${payroll.periodEnd.toISOString().slice(0, 10)}`;
 
-  await db.$transaction(async (tx) => {
+  await client.$transaction(async (tx) => {
+    // Serialize with recordPayrollPayment: both paths lock the same employee
+    // row, so an approval cannot race a payment's carry-forward reprice.
+    const lockedEmployeeCount = await tx.$executeRaw`
+      UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+    `;
+    if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
+
+    const fresh = await tx.payroll.findUnique({
+      where: { id: payrollId },
+      select: { status: true },
+    });
+    if (!fresh || (fresh.status !== payroll.status && fresh.status !== "APPROVED")) {
+      throw new Error("Payroll changed during approval; retry");
+    }
+
     const allocatedMinor = await allocateAdvances(
       tx,
       employeeId,
@@ -1055,17 +1081,16 @@ export async function approvePayroll(payrollId: string, approvedById: string) {
       },
       userId: approvedById,
     });
+
+    // Refresh later payrolls' carry-forward figures inside the same
+    // transaction so no concurrent payment can read stale balances.
+    await repriceLaterPayrolls(employeeId, payroll.periodStart, approvedById, tx);
+
+    // The wallet now counts the approved earnings against the employee.
+    await walletService.recomputeBalance(employeeId, tx);
   });
 
-  // The wallet now counts the approved earnings against the employee.
-  await walletService.recomputeBalance(employeeId);
-
-  // Approving an earlier payroll (re-)establishes its open balance, which any
-  // later approved payroll already embedded — refresh those figures so the
-  // carry-forward matches the new reality.
-  await repriceLaterPayrolls(employeeId, payroll.periodStart, approvedById);
-
-  return db.payroll.findUnique({
+  return client.payroll.findUnique({
     where: { id: payrollId },
     include: { lines: true },
   });
@@ -1408,18 +1433,22 @@ export async function recordPayrollPayment(
         userId: paidById,
       });
     }
+
+    // Later open payrolls embedded the carry-forward of whatever this payment
+    // just settled (e.g. the June salary carried into an approved July
+    // payroll): refresh their figures so the settled period is not owed
+    // twice. This MUST run inside the same transaction as the payment so a
+    // concurrent payment cannot read the stale carry-forward in between; a
+    // repricing failure rolls the whole payment back.
+    const earliestSettledStart = new Date(
+      Math.min(...allocations.map((a) => a.payroll.periodStart.getTime()))
+    );
+    await repriceLaterPayrolls(employeeId, earliestSettledStart, paidById, tx);
+
+    // The wallet counts the settled salary against the employee, so it is
+    // refreshed in the same transaction as the ledger it derives from.
+    await walletService.recomputeBalance(employeeId, tx);
   });
-
-  // Later open payrolls embedded the carry-forward of whatever this payment
-  // just settled (e.g. the June salary carried into an approved July payroll):
-  // refresh their figures so the settled period is not owed twice. The anchor
-  // is the earliest settled period's start, matching the carry-forward rule.
-  const earliestSettledStart = new Date(
-    Math.min(...allocations.map((a) => a.payroll.periodStart.getTime()))
-  );
-  await repriceLaterPayrolls(employeeId, earliestSettledStart, paidById);
-
-  await walletService.recomputeBalance(employeeId);
 
   const result = await db.payroll.findUnique({
     where: { id: payrollId },
@@ -1452,12 +1481,38 @@ export async function recordPayrollPayment(
  * reclamped, never below what has already been paid — an overpayment caused
  * by the reprice surfaces as remaining employee debt.
  */
+/**
+ * Run `work` inside the caller's transaction when one is supplied, or in a
+ * fresh transaction otherwise. Never nests: a Prisma execute-query client
+ * cannot open a nested transaction, so reusing it is the only safe option.
+ */
+async function withTransaction<T>(
+  client: Prisma.TransactionClient | typeof db,
+  work: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  if (client === db) {
+    return db.$transaction(work);
+  }
+  return work(client as Prisma.TransactionClient);
+}
+
+/**
+ * Refresh the figures of an employee's later open payrolls after an earlier
+ * one was settled: their net payable carried the earlier payroll's open
+ * balance, which no longer exists. Unpaid approved payrolls go through the
+ * normal recalculation path (attendance, adjustments, loans, accounting
+ * correction); partially paid ones only get their carry-forward figures
+ * reclamped, never below what has already been paid — an overpayment caused
+ * by the reprice surfaces as remaining employee debt.
+ */
 async function repriceLaterPayrolls(
   employeeId: string,
   afterPeriodStart: Date,
-  userId: string
+  userId: string,
+  tx?: Prisma.TransactionClient | typeof db
 ) {
-  const later = await db.payroll.findMany({
+  const cx = tx ?? db;
+  const later = await cx.payroll.findMany({
     where: {
       employeeId,
       status: { in: ["APPROVED", "PARTIALLY_PAID"] },
@@ -1475,28 +1530,26 @@ async function repriceLaterPayrolls(
       // Full recompute; safe because no money is recorded against it yet.
       // The payroll stays APPROVED: the reprice is authoritative, so there is
       // nothing for HR to review — it must remain payable.
-      try {
-        await recalculatePayroll(p.id, userId, { keepStatus: true });
-      } catch {
-        // A guard (e.g. edit policy) refused: leave the payroll as it is.
-      }
+      await recalculatePayroll(p.id, userId, { keepStatus: true }, cx);
       continue;
     }
 
     // Partially paid: recompute the carry-forward only, clamped at paid.
+    // The recorded paid amount is never reduced by a reprice.
     const fig = await computePayrollFigures(
       employeeId,
       p.periodStart,
       p.periodEnd,
       l.grossPayMinor,
-      { deductExpenses: l.deductExpenses }
+      { deductExpenses: l.deductExpenses },
+      cx
     );
     const newNetPayableMinor = fig.netPayableMinor - l.loanDeductionMinor;
     const overpaidMinor = Math.max(p.totalPaidMinor - newNetPayableMinor, 0);
     const nowFullyPaid = newNetPayableMinor <= p.totalPaidMinor;
 
-    await db.$transaction(async (tx) => {
-      await tx.payroll.update({
+    await withTransaction(cx, async (innerTx) => {
+      await innerTx.payroll.update({
         where: { id: p.id },
         data: {
           status: nowFullyPaid ? "PAID" : p.status,
@@ -1516,18 +1569,18 @@ async function repriceLaterPayrolls(
           },
         },
       });
-      await logPayrollChange(tx, {
-      payrollId: p.id,
-      employeeId,
-      action: "RECALCULATED",
-      summary: `Repriced after an earlier payroll was settled: net ${fromMinor(newNetPayableMinor)} AFN`,
-      newValues: {
-        netPayableMinor: newNetPayableMinor,
-        netPayMinor: Math.max(newNetPayableMinor, p.totalPaidMinor),
-        totalPaidMinor: p.totalPaidMinor,
-        status: nowFullyPaid ? "PAID" : p.status,
-      },
-      userId,
+      await logPayrollChange(innerTx, {
+        payrollId: p.id,
+        employeeId,
+        action: "RECALCULATED",
+        summary: `Repriced after an earlier payroll was settled: net ${fromMinor(newNetPayableMinor)} AFN`,
+        newValues: {
+          netPayableMinor: newNetPayableMinor,
+          netPayMinor: Math.max(newNetPayableMinor, p.totalPaidMinor),
+          totalPaidMinor: p.totalPaidMinor,
+          status: nowFullyPaid ? "PAID" : p.status,
+        },
+        userId,
       });
     });
   }
@@ -2038,14 +2091,15 @@ export async function revertPayroll(
  */
 async function computeAdjustmentFigures(
   employeeId: string,
-  payrollId: string | null
+  payrollId: string | null,
+  client: Prisma.TransactionClient | typeof db = db
 ): Promise<{
   adjustmentsDeductedMinor: number;
   adjustmentsEarnedMinor: number;
   previousAdjustmentsDeductedMinor: number;
   previousAdjustmentsEarnedMinor: number;
 }> {
-  const rows = await db.payrollAdjustment.findMany({
+  const rows = await client.payrollAdjustment.findMany({
     where: {
       employeeId,
       OR: [{ payrollId: null }, ...(payrollId ? [{ payrollId }] : [])],
@@ -2087,7 +2141,8 @@ async function computeAttendanceFigures(
     adjustmentsEarnedMinor: number;
     attendanceDays: number;
     extraDaysPayMinor: number;
-  }
+  },
+  client: Prisma.TransactionClient | typeof db = db
 ): Promise<{
   attendanceDays: number;
   workDays: number;
@@ -2098,7 +2153,7 @@ async function computeAttendanceFigures(
   extraDaysPayMinor: number;
   grossPayMinor: number;
 }> {
-  const attendanceRecords = await db.attendance.findMany({
+  const attendanceRecords = await client.attendance.findMany({
     where: { employeeId, date: { gte: periodStart, lte: periodEnd } },
     select: { status: true, approvalStatus: true, overtimeHours: true },
   });
@@ -2363,21 +2418,15 @@ export async function recalculatePayrollsForAdjustments(opts: {
  * Paid payrolls are never rewritten here — corrections to paid history go
  * through a PayrollAdjustment (Plan-payroll.pdf §4 guardrails).
  */
-export async function recalculatePayroll(
+async function _recalculatePayroll(
+  tx: Prisma.TransactionClient,
   payrollId: string,
   userId?: string,
   opts?: {
-    /**
-     * Keep the payroll's current status instead of flagging it for review.
-     * Used when the recalculation is itself authoritative — e.g. a later
-     * payroll repriced automatically because an earlier one was settled:
-     * the ledger change is already fully accounted, so HR review is not
-     * needed and the payroll stays payable.
-     */
     keepStatus?: boolean;
   }
 ) {
-  const payroll = await db.payroll.findUnique({
+  const payroll = await tx.payroll.findUnique({
     where: { id: payrollId },
     include: { lines: true },
   });
@@ -2400,13 +2449,14 @@ export async function recalculatePayroll(
   // Attendance and adjustments first: approved attendance or a new manual
   // adjustment may change gross, and the debt figures are computed against
   // the refreshed gross.
-  const adj = await computeAdjustmentFigures(payroll.employeeId, payrollId);
+  const adj = await computeAdjustmentFigures(payroll.employeeId, payrollId, tx);
   const att = await computeAttendanceFigures(
     payroll.employeeId,
     payroll.periodStart,
     payroll.periodEnd,
     payroll.daysPerMonth || 31,
-    { ...line, ...adj }
+    { ...line, ...adj },
+    tx
   );
 
   const fig = await computePayrollFigures(
@@ -2414,7 +2464,8 @@ export async function recalculatePayroll(
     payroll.periodStart,
     payroll.periodEnd,
     att.grossPayMinor,
-    { deductExpenses: line.deductExpenses }
+    { deductExpenses: line.deductExpenses },
+    tx
   );
 
   // Loan repayment: HR's override stands, otherwise re-propose fresh. The
@@ -2427,7 +2478,7 @@ export async function recalculatePayroll(
     loanDeductionMinor = line.loanDeductionMinor;
   } else {
     loanDeductionMinor = (
-      await loanService.proposeDeduction(payroll.employeeId, loanCapMinor, db, {
+      await loanService.proposeDeduction(payroll.employeeId, loanCapMinor, tx, {
         effectivePayrollId: payrollId,
       })
     ).totalMinor;
@@ -2435,83 +2486,97 @@ export async function recalculatePayroll(
   const netPayableMinor = fig.netPayableMinor - loanDeductionMinor;
   const nextStatus = opts?.keepStatus ? payroll.status : "NEEDS_RECALCULATION";
 
-  await db.$transaction(async (tx) => {
-    // Free the loan balances this payroll held, then rebuild both deduction
-    // plans against the refreshed ledger.
-    await loanService.restoreAllocations(tx, payrollId);
-    await tx.payrollAdvanceAllocation.deleteMany({ where: { payrollId } });
-    const allocatedMinor = await allocateAdvances(
-      tx,
-      payroll.employeeId,
-      payroll.periodEnd,
-      payrollId,
-      fig.amountAlreadyReceivedMinor
-    );
-    await loanService.allocate(tx, payroll.employeeId, payrollId, loanDeductionMinor);
+  // Free the loan balances this payroll held, then rebuild both deduction
+  // plans against the refreshed ledger.
+  await loanService.restoreAllocations(tx, payrollId);
+  await tx.payrollAdvanceAllocation.deleteMany({ where: { payrollId } });
+  const allocatedMinor = await allocateAdvances(
+    tx,
+    payroll.employeeId,
+    payroll.periodEnd,
+    payrollId,
+    fig.amountAlreadyReceivedMinor
+  );
+  await loanService.allocate(tx, payroll.employeeId, payrollId, loanDeductionMinor);
 
-    await tx.payroll.update({
-      where: { id: payrollId },
-      data: {
-        status: nextStatus,
-        lines: {
-          update: {
-            where: { id: line.id },
-            data: {
-              baseSalaryMinor: att.baseSalaryMinor,
-              workDays: att.workDays,
-              attendanceDays: att.attendanceDays,
-              extraDays: att.extraDays,
-              extraDaysPayMinor: att.extraDaysPayMinor,
-              overtimeHours: att.overtimeHours,
-              overtimePayMinor: att.overtimePayMinor,
-              grossPayMinor: att.grossPayMinor,
-              expensesPaidMinor: fig.periodExpensesMinor,
-              amountAlreadyReceivedMinor: fig.amountAlreadyReceivedMinor,
-              previousDebtMinor: fig.previousDebtMinor,
-              advancesDeductedMinor: allocatedMinor,
-              adjustmentsDeductedMinor: adj.adjustmentsDeductedMinor,
-              adjustmentsEarnedMinor: adj.adjustmentsEarnedMinor,
-              previousAdjustmentsDeductedMinor: adj.previousAdjustmentsDeductedMinor,
-              previousAdjustmentsEarnedMinor: adj.previousAdjustmentsEarnedMinor,
-              loanDeductionMinor,
-              netPayableMinor,
-              remainingEmployeeDebtMinor: fig.remainingEmployeeDebtMinor,
-              netPayMinor: Math.max(netPayableMinor, 0),
-            },
+  await tx.payroll.update({
+    where: { id: payrollId },
+    data: {
+      status: nextStatus,
+      lines: {
+        update: {
+          where: { id: line.id },
+          data: {
+            baseSalaryMinor: att.baseSalaryMinor,
+            workDays: att.workDays,
+            attendanceDays: att.attendanceDays,
+            extraDays: att.extraDays,
+            extraDaysPayMinor: att.extraDaysPayMinor,
+            overtimeHours: att.overtimeHours,
+            overtimePayMinor: att.overtimePayMinor,
+            grossPayMinor: att.grossPayMinor,
+            expensesPaidMinor: fig.periodExpensesMinor,
+            amountAlreadyReceivedMinor: fig.amountAlreadyReceivedMinor,
+            previousDebtMinor: fig.previousDebtMinor,
+            advancesDeductedMinor: allocatedMinor,
+            adjustmentsDeductedMinor: adj.adjustmentsDeductedMinor,
+            adjustmentsEarnedMinor: adj.adjustmentsEarnedMinor,
+            previousAdjustmentsDeductedMinor: adj.previousAdjustmentsDeductedMinor,
+            previousAdjustmentsEarnedMinor: adj.previousAdjustmentsEarnedMinor,
+            loanDeductionMinor,
+            netPayableMinor,
+            remainingEmployeeDebtMinor: fig.remainingEmployeeDebtMinor,
+            netPayMinor: Math.max(netPayableMinor, 0),
           },
         },
       },
-    });
-
-    await tx.employeeAuditEvent.create({
-      data: {
-        employeeId: payroll.employeeId,
-        action: "PAYROLL_RECALCULATED",
-        newValue: payrollId,
-        performedById: userId ?? null,
-      },
-    });
-    await logPayrollChange(tx, {
-      payrollId,
-      employeeId: payroll.employeeId,
-      action: "RECALCULATED",
-      summary: `Attendance and debt figures refreshed (${payroll.status} → ${nextStatus})`,
-      oldValues: {
-        status: payroll.status,
-        grossPayMinor: line.grossPayMinor,
-        netPayMinor: line.netPayMinor,
-      },
-      newValues: {
-        status: nextStatus,
-        grossPayMinor: att.grossPayMinor,
-        netPayMinor: Math.max(netPayableMinor, 0),
-        loanDeductionMinor,
-      },
-      userId: userId ?? null,
-    });
+    },
   });
 
-  return db.payroll.findUnique({ where: { id: payrollId }, include: { lines: true } });
+  await tx.employeeAuditEvent.create({
+    data: {
+      employeeId: payroll.employeeId,
+      action: "PAYROLL_RECALCULATED",
+      newValue: payrollId,
+      performedById: userId ?? null,
+    },
+  });
+  await logPayrollChange(tx, {
+    payrollId,
+    employeeId: payroll.employeeId,
+    action: "RECALCULATED",
+    summary: `Attendance and debt figures refreshed (${payroll.status} → ${nextStatus})`,
+    oldValues: {
+      status: payroll.status,
+      grossPayMinor: line.grossPayMinor,
+      netPayMinor: line.netPayMinor,
+    },
+    newValues: {
+      status: nextStatus,
+      grossPayMinor: att.grossPayMinor,
+      netPayMinor: Math.max(netPayableMinor, 0),
+      loanDeductionMinor,
+    },
+    userId: userId ?? null,
+  });
+
+  return tx.payroll.findUnique({ where: { id: payrollId }, include: { lines: true } });
+}
+
+export async function recalculatePayroll(
+  payrollId: string,
+  userId?: string,
+  opts?: {
+    keepStatus?: boolean;
+  },
+  client: Prisma.TransactionClient | typeof db = db
+) {
+  // If the caller already supplies a transaction, run in-place (no nested
+  // transaction). Otherwise open one so the public API stays unchanged.
+  if (client !== db) {
+    return _recalculatePayroll(client, payrollId, userId, opts);
+  }
+  return db.$transaction(async (tx) => _recalculatePayroll(tx, payrollId, userId, opts));
 }
 
 /**

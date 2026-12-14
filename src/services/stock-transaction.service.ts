@@ -16,6 +16,7 @@
  * - Ledger append, balance write, and audit happen in ONE db transaction.
  */
 import { Prisma } from "@prisma/client";
+import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { generateBusinessNumber } from "@/lib/business-number";
 import { STOCK_NUMBER } from "@/lib/inventory-number";
@@ -302,8 +303,7 @@ export async function postTransfer(input: TransferInput, userId: string) {
     // after its transaction rolls back, return the committed transfer pair.
     if (
       input.idempotencyKey &&
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
+      isPrismaErrorCode(error, "P2002")
     ) {
       const replay = await findTransferReplay(input.idempotencyKey);
       if (replay) return replay;
@@ -454,7 +454,7 @@ export async function reverseStockTransaction(
   try {
     return client ? await execute(client) : await db.$transaction(execute);
   } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    if (isPrismaErrorCode(e, "P2002")) {
       throw new InventoryError("This transaction has already been reversed", 409);
     }
     if (e instanceof InventoryError && e.status === 400 && /Insufficient stock/.test(e.message)) {

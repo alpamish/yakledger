@@ -14,6 +14,7 @@
  * - Audit reporting joins through AuditLog.
  */
 import { Prisma } from "@prisma/client";
+import { prismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import type {
   InventoryCategoryInput,
@@ -66,13 +67,12 @@ function assertBillingPrices(
 /** Classify unexpected Prisma errors (unique constraints, FK violations). */
 function rethrowKnownPrismaErrors(error: unknown, fallbackMessage: string): never {
   if (error instanceof InventoryError) throw error;
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    if (error.code === "P2002") {
-      throw new InventoryError(`${fallbackMessage}: value already exists`, 409);
-    }
-    if (error.code === "P2003") {
-      throw new InventoryError(`${fallbackMessage}: referenced record is still in use`, 409);
-    }
+  const code = prismaErrorCode(error);
+  if (code === "P2002") {
+    throw new InventoryError(`${fallbackMessage}: value already exists`, 409);
+  }
+  if (code === "P2003") {
+    throw new InventoryError(`${fallbackMessage}: referenced record is still in use`, 409);
   }
   throw error instanceof Error ? error : new Error(String(error));
 }
