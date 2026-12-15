@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
-import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
+import { ensureSufficientStock, InsufficientStockError, lockFuelContainers } from "@/lib/fuel-stock";
 import { computeFuelCharge, voidFuelSettlement, syncFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor } from "@/lib/money";
 
@@ -154,12 +154,32 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       const effectiveContractorId = data.contractorId !== undefined ? data.contractorId : existing.contractorId;
       const effectiveMachineryId = data.machineryId !== undefined ? data.machineryId : existing.machineryId;
 
+      // Serialize all stock-affecting edits with issues, purchases, transfers,
+      // and deletes. Lock old and new containers in a deterministic order.
+      await lockFuelContainers(tx, [
+        existing.containerId, existing.destinationContainerId,
+        effectiveSourceId, effectiveDestinationId,
+      ]);
+      const fresh = await tx.fuelTransaction.findUnique({
+        where: { id },
+        select: { containerId: true, destinationContainerId: true, type: true, quantity: true },
+      });
+      if (!fresh) throw new InventoryError("Fuel transaction not found", 404);
+      if (
+        fresh.containerId !== existing.containerId ||
+        fresh.destinationContainerId !== existing.destinationContainerId ||
+        fresh.type !== existing.type ||
+        fresh.quantity !== existing.quantity
+      ) {
+        throw new InventoryError("Fuel transaction changed concurrently; reload and retry", 409);
+      }
+
       const assetScope = await buildAccessScope(user, "asset");
       for (const resourceId of [effectiveAssetId, effectiveSourceId, effectiveDestinationId]) {
         if (!resourceId) continue;
         const resource = await tx.asset.findFirst({
           where: withScope({ id: resourceId }, assetScope),
-          select: { id: true },
+          select: { id: true, containerId: true, destinationContainerId: true },
         });
         if (!resource) throw new InventoryError("Fuel asset or container not found", 404);
       }
@@ -270,6 +290,18 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     if (!existing) return NextResponse.json({ success: false, error: "Fuel transaction not found" }, { status: 404 });
 
     await db.$transaction(async (tx) => {
+      await lockFuelContainers(tx, [existing.containerId, existing.destinationContainerId]);
+      const fresh = await tx.fuelTransaction.findUnique({
+        where: { id },
+        select: { containerId: true, destinationContainerId: true },
+      });
+      if (!fresh) throw new InventoryError("Fuel transaction not found", 404);
+      if (
+        fresh.containerId !== existing.containerId ||
+        fresh.destinationContainerId !== existing.destinationContainerId
+      ) {
+        throw new InventoryError("Fuel transaction changed concurrently; reload and retry", 409);
+      }
       // Void the charge settlement if one exists and it is not yet locked on a claim.
       await voidFuelSettlement(id, user.id, tx);
       await tx.fuelUsage.deleteMany({ where: { fuelTransactionId: id } });

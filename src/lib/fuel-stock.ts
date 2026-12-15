@@ -9,7 +9,7 @@
  */
 import type { Prisma } from "@prisma/client";
 
-type FuelClient = Pick<Prisma.TransactionClient, "fuelTransaction" | "asset">;
+type FuelClient = Pick<Prisma.TransactionClient, "fuelTransaction" | "asset">;\n\n/** Serialize stock-affecting fuel mutations per container. The Asset row is the\n * shared mutex: every purchase, issue, transfer, edit, and deletion locks all\n * affected containers in stable order before reading the derived balance. */\nexport async function lockFuelContainers(\n  client: Prisma.TransactionClient,\n  containerIds: Array<string | null | undefined>\n): Promise<void> {\n  const ids = [...new Set(containerIds.filter((id): id is string => !!id))].sort();\n  for (const id of ids) {\n    const count = await client.$executeRaw`\n      UPDATE "Asset" SET "updatedAt" = "updatedAt" WHERE "id" = ${id}\n    `;\n    if (count !== 1) throw new Error("Fuel container not found");\n  }\n}
 
 /** Compute the current balance of a container by replaying its transactions. */
 export async function getContainerBalance(

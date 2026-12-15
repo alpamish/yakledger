@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
 import { buildAccessScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
-import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
+import { ensureSufficientStock, InsufficientStockError, lockFuelContainers } from "@/lib/fuel-stock";
 import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { createPurchaseExpense } from "@/services/purchase-expense.service";
 import { PAYMENT_METHODS } from "@/types/expense";
@@ -313,16 +313,6 @@ export async function POST(request: NextRequest) {
       }
 
       return created;
-    });
-
-    await db.auditLog.create({
-      data: {
-        action: "CREATE",
-        entity: "FuelTransaction",
-        entityId: transaction.id,
-        details: `Created fuel ${data.type === "PURCHASE" ? "purchase" : data.type === "TRANSFER" ? "transfer" : "issue"}: ${data.quantity}L ${data.fuelType}`,
-        userId: user.id,
-      },
     });
 
     return NextResponse.json({ success: true, data: transaction, message: "Fuel transaction created successfully" }, { status: 201 });
