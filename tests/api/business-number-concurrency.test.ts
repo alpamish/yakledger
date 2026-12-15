@@ -17,7 +17,8 @@ import {
  * constraint (P2002), which also aborts the surrounding PostgreSQL transaction.
  * The allocator is now a single atomic upsert.
  *
- * Portable by design: runs on SQLite and PostgreSQL.
+ * The SQLite suite keeps only low-contention coverage; high-contention behavior
+ * is exercised against PostgreSQL in tests/pg/business-number-concurrency.pg.ts.
  */
 
 let adminId: string;
@@ -98,44 +99,6 @@ describe("business number allocation concurrency", () => {
     });
     expect(sequence?.value).toBe(2);
   });
-
-  it("never duplicates or loses values across many concurrent first uses", async () => {
-    await resetAdvanceSequence();
-    const contractorIds = await Promise.all(
-      Array.from({ length: 5 }, () => makeContractor())
-    );
-
-    const advances = await Promise.all(
-      contractorIds.map((contractorId) =>
-        createAdvance({
-          contractorId,
-          amount: 25,
-          date: new Date("2026-04-02"),
-          userId: adminId,
-        })
-      )
-    );
-
-    const numbers = advances.map((advance) => advance.advanceNumber).sort();
-    expect(numbers).toEqual([
-      "ADV-00001",
-      "ADV-00002",
-      "ADV-00003",
-      "ADV-00004",
-      "ADV-00005",
-    ]);
-    expect(new Set(numbers).size).toBe(numbers.length);
-
-    const sequence = await db.sequence.findUnique({
-      where: { name: ADVANCE_NUMBER.sequenceName },
-    });
-    // A gap or a duplicate would show up as a value that differs from the
-    // number of advances issued.
-    expect(sequence?.value).toBe(numbers.length);
-    expect(
-      await db.contractorAdvance.count({ where: { advanceNumber: { in: numbers } } })
-    ).toBe(numbers.length);
-  }, 15_000);
 
   it("still backfills from the highest existing number on first use", async () => {
     await resetAdvanceSequence();

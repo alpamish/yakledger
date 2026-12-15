@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
+import { lockContractor } from "@/services/contractor-ledger.service";
 
 export async function POST(
   request: NextRequest,
@@ -12,55 +13,66 @@ export async function POST(
     const user = result.user;
     const { id } = await params;
 
-    const timesheet = await db.timesheet.findUnique({
+    // Resolve the lock key, then serialize approval with claim creation and
+    // timesheet reassignment. Re-read after acquiring the lock so stale reads
+    // cannot approve a row after it has moved to another contractor.
+    const initial = await db.timesheet.findUnique({
       where: { id },
-      select: { approvedBy: true, approvalStatus: true },
+      select: { contractorId: true },
     });
-
-    if (!timesheet) {
+    if (!initial) {
       return NextResponse.json(
         { success: false, error: "Timesheet not found" },
         { status: 404 }
       );
     }
 
-    if (timesheet.approvalStatus === "APPROVED" || timesheet.approvedBy) {
-      return NextResponse.json(
-        { success: false, error: "Timesheet is already approved" },
-        { status: 400 }
-      );
-    }
+    const updated = await db.$transaction(async (tx) => {
+      await lockContractor(tx, initial.contractorId);
+      const current = await tx.timesheet.findUnique({
+        where: { id },
+        select: { contractorId: true, approvedBy: true, approvalStatus: true },
+      });
+      if (!current) throw new Error("TIMESHEET_NOT_FOUND");
+      if (current.contractorId !== initial.contractorId) {
+        throw new Error("TIMESHEET_CONCURRENTLY_CHANGED");
+      }
+      if (current.approvalStatus === "APPROVED" || current.approvedBy) {
+        throw new Error("TIMESHEET_ALREADY_APPROVED");
+      }
 
-    const updated = await db.timesheet.update({
-      where: { id },
-      data: {
-        approvedBy: user.id,
-        approvedById: user.id,
-        approvedAt: new Date(),
-        approvalStatus: "APPROVED",
-        approvalNote: null,
-      },
-      include: {
-        contractor: {
-          select: { id: true, contractorName: true, contractorType: true },
+      const row = await tx.timesheet.update({
+        where: { id },
+        data: {
+          approvedBy: user.id,
+          approvedById: user.id,
+          approvedAt: new Date(),
+          approvalStatus: "APPROVED",
+          approvalNote: null,
         },
-        machinery: {
-          select: { id: true, machineryName: true, machineryType: true, plateNumber: true },
+        include: {
+          contractor: {
+            select: { id: true, contractorName: true, contractorType: true },
+          },
+          machinery: {
+            select: { id: true, machineryName: true, machineryType: true, plateNumber: true },
+          },
+          approver: {
+            select: { id: true, name: true },
+          },
         },
-        approver: {
-          select: { id: true, name: true },
-        },
-      },
-    });
+      });
 
-    await db.auditLog.create({
-      data: {
-        action: "APPROVE",
-        entity: "Timesheet",
-        entityId: id,
-        details: `Approved timesheet for ${updated.operatorName || "contractor"}`,
-        userId: user.id,
-      },
+      await tx.auditLog.create({
+        data: {
+          action: "APPROVE",
+          entity: "Timesheet",
+          entityId: id,
+          details: `Approved timesheet for ${row.operatorName || "contractor"}`,
+          userId: user.id,
+        },
+      });
+      return row;
     });
 
     return NextResponse.json({
@@ -69,6 +81,15 @@ export async function POST(
       message: "Timesheet approved successfully",
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "TIMESHEET_NOT_FOUND") {
+      return NextResponse.json({ success: false, error: "Timesheet not found" }, { status: 404 });
+    }
+    if (error instanceof Error && error.message === "TIMESHEET_ALREADY_APPROVED") {
+      return NextResponse.json({ success: false, error: "Timesheet is already approved" }, { status: 409 });
+    }
+    if (error instanceof Error && error.message === "TIMESHEET_CONCURRENTLY_CHANGED") {
+      return NextResponse.json({ success: false, error: "Timesheet changed concurrently; retry approval" }, { status: 409 });
+    }
     console.error("Approve timesheet error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to approve timesheet" },
