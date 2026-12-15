@@ -5,6 +5,7 @@ import { requirePermission, isAdminUser } from "@/lib/permissions";
 import { buildAccessScope, withScope, resolveApprovalStatusOnEdit, APPROVED } from "@/lib/access-control";
 import { calculateTotalHours } from "@/lib/timesheet-hours";
 import { resolveRateForWork } from "@/services/contract-rate.service";
+import { lockContractor } from "@/services/contractor-ledger.service";
 
 const updateTimesheetSchema = z.object({
   contractorId: z.string().min(1).optional(),
@@ -161,28 +162,43 @@ export async function PUT(
       updateData.rateAmount = resolved.hourlyRate > 0 ? resolved.hourlyRate : null;
     }
 
-    const timesheet = await db.timesheet.update({
-      where: { id },
-      data: updateData,
-      include: {
-        contractor: {
-          select: { id: true, contractorName: true, contractorType: true },
-        },
-        machinery: {
-          select: { id: true, machineryName: true, machineryType: true, plateNumber: true },
-        },
-      },
-    });
+    const timesheet = await db.$transaction(async (tx) => {
+      // Serialize against claim creation. Lock both ownership scopes in stable
+      // order when a timesheet is reassigned between contractors.
+      const contractorIds = [...new Set([current.contractorId, data.contractorId ?? current.contractorId])].sort();
+      for (const contractorId of contractorIds) await lockContractor(tx, contractorId);
 
-    // Create audit log entry
-    await db.auditLog.create({
-      data: {
-        action: "UPDATE",
-        entity: "Timesheet",
-        entityId: timesheet.id,
-        details: `Updated timesheet for ${timesheet.operatorName || "contractor"}`,
-        userId: user.id,
-      },
+      const fresh = await tx.timesheet.findFirst({
+        where: withScope({ id }, await buildAccessScope(user, "timesheet")),
+        select: { contractorId: true, approvalStatus: true },
+      });
+      if (!fresh) throw new Error("TIMESHEET_NOT_FOUND");
+      if (!contractorIds.includes(fresh.contractorId)) throw new Error("TIMESHEET_CONCURRENTLY_CHANGED");
+      if (fresh.approvalStatus === APPROVED && !isAdminUser(user)) {
+        throw new Error("APPROVED_TIMESHEET_REQUIRES_ADMIN");
+      }
+      const claimed = await tx.contractorClaimLine.findFirst({
+        where: { timesheetId: id, claim: { status: { not: "VOID" } } },
+        select: { id: true },
+      });
+      if (claimed) throw new Error("TIMESHEET_ALREADY_CLAIMED");
+
+      const updated = await tx.timesheet.update({
+        where: { id },
+        data: updateData,
+        include: {
+          contractor: { select: { id: true, contractorName: true, contractorType: true } },
+          machinery: { select: { id: true, machineryName: true, machineryType: true, plateNumber: true } },
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          action: "UPDATE", entity: "Timesheet", entityId: updated.id,
+          details: `Updated timesheet for ${updated.operatorName || "contractor"}`,
+          userId: user.id,
+        },
+      });
+      return updated;
     });
 
     return NextResponse.json({
@@ -191,6 +207,10 @@ export async function PUT(
       message: "Timesheet updated successfully",
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "TIMESHEET_ALREADY_CLAIMED") return NextResponse.json({ success: false, error: "A timesheet included in a non-void claim cannot be modified" }, { status: 409 });
+    if (error instanceof Error && error.message === "APPROVED_TIMESHEET_REQUIRES_ADMIN") return NextResponse.json({ success: false, error: "Approved timesheets can only be modified by an admin" }, { status: 403 });
+    if (error instanceof Error && error.message === "TIMESHEET_NOT_FOUND") return NextResponse.json({ success: false, error: "Timesheet not found" }, { status: 404 });
+    if (error instanceof Error && error.message === "TIMESHEET_CONCURRENTLY_CHANGED") return NextResponse.json({ success: false, error: "Timesheet changed concurrently; retry the update" }, { status: 409 });
     console.error("Update timesheet error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to update timesheet" },
@@ -231,24 +251,39 @@ export async function DELETE(
       );
     }
 
-    // Create audit log entry before deletion
-    await db.auditLog.create({
-      data: {
-        action: "DELETE",
-        entity: "Timesheet",
-        entityId: id,
-        details: `Deleted timesheet for ${timesheet.operatorName || "contractor"}`,
-        userId: user.id,
-      },
+    await db.$transaction(async (tx) => {
+      const current = await tx.timesheet.findUnique({
+        where: { id },
+        select: { contractorId: true, approvalStatus: true, operatorName: true },
+      });
+      if (!current) throw new Error("TIMESHEET_NOT_FOUND");
+      await lockContractor(tx, current.contractorId);
+      const claimed = await tx.contractorClaimLine.findFirst({
+        where: { timesheetId: id, claim: { status: { not: "VOID" } } },
+        select: { id: true },
+      });
+      if (claimed) throw new Error("TIMESHEET_ALREADY_CLAIMED");
+      if (current.approvalStatus === APPROVED && !isAdminUser(user)) {
+        throw new Error("APPROVED_TIMESHEET_REQUIRES_ADMIN");
+      }
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE", entity: "Timesheet", entityId: id,
+          details: `Deleted timesheet for ${current.operatorName || "contractor"}`,
+          userId: user.id,
+        },
+      });
+      await tx.timesheet.delete({ where: { id } });
     });
-
-    await db.timesheet.delete({ where: { id } });
 
     return NextResponse.json({
       success: true,
       message: "Timesheet deleted successfully",
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "TIMESHEET_ALREADY_CLAIMED") return NextResponse.json({ success: false, error: "A timesheet included in a non-void claim cannot be deleted" }, { status: 409 });
+    if (error instanceof Error && error.message === "APPROVED_TIMESHEET_REQUIRES_ADMIN") return NextResponse.json({ success: false, error: "Approved timesheets can only be deleted by an admin" }, { status: 403 });
+    if (error instanceof Error && error.message === "TIMESHEET_NOT_FOUND") return NextResponse.json({ success: false, error: "Timesheet not found" }, { status: 404 });
     console.error("Delete timesheet error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to delete timesheet" },

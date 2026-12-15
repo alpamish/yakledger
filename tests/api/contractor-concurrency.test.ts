@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
-import { seedUsers } from "../helpers";
+import { seedUsers, buildRequest } from "../helpers";
+import { PUT as PUT_TIMESHEET, DELETE as DELETE_TIMESHEET } from "@/app/api/timesheets/[id]/route";
 import {
   approveAndPostClaim,
   createClaimFromTimesheets,
@@ -193,6 +194,41 @@ describe("Contractor claim creation and draft mutation concurrency", () => {
       expect(after.netAmount).toBe(900);
       expect(after.deductionsTotal).toBe(0);
     }
+  });
+});
+
+describe("Claimed timesheet immutability", () => {
+  it("rejects editing and deleting a timesheet already included in a non-void claim", async () => {
+    const contractorId = await makeContractor();
+    const contractId = await makeContract(contractorId);
+    const timesheet = await db.timesheet.create({
+      data: {
+        contractorId, contractId, date: new Date("2026-05-12"),
+        totalHours: 8, rateLabel: "HOUR", rateAmount: 100,
+        approvalStatus: "APPROVED", createdBy: users.admin.id,
+      },
+    });
+    await createClaimFromTimesheets({
+      contractId, timesheetIds: [timesheet.id], userId: users.admin.id,
+    });
+
+    const update = await PUT_TIMESHEET(
+      buildRequest(`/api/timesheets/${timesheet.id}`, {
+        token: users.adminToken, method: "PUT", body: { notes: "attempted edit" },
+      }),
+      { params: Promise.resolve({ id: timesheet.id }) }
+    );
+    expect(update.status).toBe(409);
+    expect((await db.timesheet.findUniqueOrThrow({ where: { id: timesheet.id } })).notes).toBeNull();
+
+    const remove = await DELETE_TIMESHEET(
+      buildRequest(`/api/timesheets/${timesheet.id}`, {
+        token: users.adminToken, method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: timesheet.id }) }
+    );
+    expect(remove.status).toBe(409);
+    expect(await db.timesheet.findUnique({ where: { id: timesheet.id } })).not.toBeNull();
   });
 });
 
