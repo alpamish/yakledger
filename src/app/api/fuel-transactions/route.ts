@@ -166,6 +166,10 @@ export async function POST(request: NextRequest) {
       const approvedById = approvalStatus === APPROVED ? user.id : null;
       const approvedAt = approvalStatus === APPROVED ? new Date() : null;
 
+      // Lock source/destination containers before deriving stock. Concurrent
+      // issues must not both validate against the same pre-issue balance.
+      await lockFuelContainers(tx, [data.containerId, data.destinationContainerId]);
+
       // Validate every referenced parent record before the transaction is
       // created. The create route must enforce the same record scopes as PUT.
       const assetScope = await buildAccessScope(user, "asset");
