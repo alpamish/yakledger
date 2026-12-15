@@ -253,6 +253,46 @@ describe("/api/fuel-transactions — no negative stock", () => {
     expect(await db.fuelTransaction.count({ where: { containerId: container.id, type: "ISSUE" } })).toBe(1);
   });
 
+  it("serializes concurrent fuel-usage issues against the same container", async () => {
+    const container = await createContainer("Concurrent Usage Tank", "DIESEL", 200);
+    const contractor = await createContractor("Concurrent Usage Contractor");
+    const machinery = await createMachinery(contractor.id, "Concurrent Usage Machine");
+    const purchase = await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 100,
+      unitPrice: 60,
+      totalCost: 6000,
+      containerId: container.id,
+    });
+    expect(purchase.status).toBe(201);
+
+    const createUsage = () =>
+      POST_USAGE(
+        buildRequest("/api/fuel-usage", {
+          token: tokens.adminToken,
+          method: "POST",
+          body: {
+            contractorId: contractor.id,
+            machineryId: machinery.id,
+            fuelType: "DIESEL",
+            quantity: 60,
+            unitPrice: 60,
+            date: new Date("2026-04-05").toISOString(),
+            containerId: container.id,
+          },
+        })
+      );
+    const results = await Promise.all([createUsage(), createUsage()]);
+    expect(results.map((result) => result.status).sort()).toEqual([201, 400]);
+
+    const stock = await GET_STOCK(
+      buildRequest(`/api/fuel-transactions/stock?containerId=${container.id}`, { token: tokens.adminToken })
+    );
+    expect((await stock.json()).data.balance).toBe(40);
+    expect(await db.fuelUsage.count({ where: { contractorId: contractor.id } })).toBe(1);
+  });
+
   it("valid ISSUE deducts the container balance", async () => {
     const a = await createContainer("Deduct Tank", "DIESEL", 100);
     await txn({
