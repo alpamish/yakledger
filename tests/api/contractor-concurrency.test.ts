@@ -3,6 +3,10 @@ import { db } from "@/lib/db";
 import { seedUsers } from "../helpers";
 import {
   approveAndPostClaim,
+  createClaimFromTimesheets,
+  createManualClaim,
+  addDeduction,
+  submitClaim,
   reverseClaim,
   releaseRetention,
   voidClaim,
@@ -32,13 +36,13 @@ async function makeContractor(): Promise<string> {
   return contractor.id;
 }
 
-async function makeContract(contractorId: string): Promise<string> {
+async function makeContract(contractorId: string, contractType = "MACHINERY_HIRE"): Promise<string> {
   const contract = await db.contractorContract.create({
     data: {
       contractNumber: `CNT-${uniq()}`,
       contractorId,
       title: "Concurrency contract",
-      contractType: "MACHINERY_HIRE",
+      contractType,
       value: 100000,
       startDate: new Date("2026-01-01"),
       endDate: new Date("2026-12-31"),
@@ -108,6 +112,88 @@ async function walletNet(walletId: string): Promise<number> {
 
 beforeAll(async () => {
   users = await seedUsers();
+});
+
+describe("Contractor claim creation and draft mutation concurrency", () => {
+  it("competing claims cannot claim the same approved timesheet twice", async () => {
+    const contractorId = await makeContractor();
+    const contractId = await makeContract(contractorId);
+    const timesheet = await db.timesheet.create({
+      data: {
+        contractorId, contractId, date: new Date("2026-05-10"),
+        totalHours: 8, rateLabel: "HOUR", rateAmount: 100,
+        approvalStatus: "APPROVED", createdBy: users.admin.id,
+      },
+    });
+    const create = () => createClaimFromTimesheets({
+      contractId, timesheetIds: [timesheet.id], userId: users.admin.id,
+    });
+    const results = await Promise.allSettled([create(), create()]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    expect(await db.contractorClaimLine.count({ where: { timesheetId: timesheet.id } })).toBe(1);
+    expect(await db.contractorClaim.count({ where: { contractorId } })).toBe(1);
+  });
+
+  it("competing manual claims cannot bill one schedule period twice", async () => {
+    const contractorId = await makeContractor();
+    const contractId = await makeContract(contractorId, "BUILDING");
+    const scheduleItem = await db.contractScheduleItem.create({
+      data: {
+        contractId, dueDate: new Date("2026-05-01"),
+        periodLabel: "2026-05", amount: 2500,
+      },
+    });
+    const create = () => createManualClaim({
+      contractId, lines: [], scheduleItemIds: [scheduleItem.id], userId: users.admin.id,
+    });
+    const results = await Promise.allSettled([create(), create()]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    expect(await db.contractorClaim.count({ where: { contractId } })).toBe(1);
+    const after = await db.contractScheduleItem.findUniqueOrThrow({ where: { id: scheduleItem.id } });
+    expect(after.claimId).toBeTruthy();
+    expect(await db.contractorClaimLine.count({
+      where: { claimId: after.claimId!, description: { contains: "2026-05" } },
+    })).toBe(1);
+  });
+
+  it("draft deduction racing submission is serialized and preserves posted totals", async () => {
+    const contractorId = await makeContractor();
+    const contractId = await makeContract(contractorId);
+    const timesheet = await db.timesheet.create({
+      data: {
+        contractorId, contractId, date: new Date("2026-05-11"),
+        totalHours: 10, rateLabel: "HOUR", rateAmount: 100,
+        approvalStatus: "APPROVED", createdBy: users.admin.id,
+      },
+    });
+    const claim = await createClaimFromTimesheets({
+      contractId, timesheetIds: [timesheet.id], userId: users.admin.id,
+    });
+    const results = await Promise.allSettled([
+      addDeduction({
+        claimId: claim.id, type: "PENALTY", description: "Concurrency test",
+        amount: 100, userId: users.admin.id,
+      }),
+      submitClaim(claim.id, users.admin.id),
+    ]);
+    // Submission always succeeds. The deduction either commits before it
+    // (and is included) or observes SUBMITTED and is rejected.
+    expect(results[1].status).toBe("fulfilled");
+    const after = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(after.status).toBe("SUBMITTED");
+    const deductionCount = await db.contractorDeduction.count({ where: { claimId: claim.id } });
+    if (deductionCount === 1) {
+      expect(results[0].status).toBe("fulfilled");
+      expect(after.netAmount).toBe(800);
+      expect(after.deductionsTotal).toBe(100);
+    } else {
+      expect(results[0].status).toBe("rejected");
+      expect(after.netAmount).toBe(900);
+      expect(after.deductionsTotal).toBe(0);
+    }
+  });
 });
 
 describe("Contractor financial concurrency", () => {

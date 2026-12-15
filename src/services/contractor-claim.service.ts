@@ -90,137 +90,85 @@ export interface ClaimLineInput {
  *   rate changes never rewrite the claim.
  */
 export async function createClaimFromTimesheets(input: {
-  contractId: string;
-  timesheetIds: string[];
-  title?: string;
-  periodStart?: Date;
-  periodEnd?: Date;
-  notes?: string | null;
-  userId: string;
+  contractId: string; timesheetIds: string[]; title?: string; periodStart?: Date;
+  periodEnd?: Date; notes?: string | null; userId: string;
 }) {
   const { contractId, timesheetIds, userId } = input;
-  if (timesheetIds.length === 0) {
-    throw new ClaimError("At least one timesheet is required");
-  }
-
-  const contract = await db.contractorContract.findUnique({
-    where: { id: contractId },
-    select: { id: true, contractorId: true, contractNumber: true, retentionPercent: true },
+  if (timesheetIds.length === 0) throw new ClaimError("At least one timesheet is required");
+  const contractRef = await db.contractorContract.findUnique({
+    where: { id: contractId }, select: { contractorId: true },
   });
-  if (!contract) throw new ClaimError("Contract not found", 404);
-
-  const timesheets = await db.timesheet.findMany({
-    where: { id: { in: timesheetIds } },
-    include: { contractor: { select: { id: true } } },
-  });
-  if (timesheets.length !== timesheetIds.length) {
-    throw new ClaimError("One or more timesheets not found", 404);
-  }
-
-  for (const ts of timesheets) {
-    if (ts.contractId !== contractId) {
-      throw new ClaimError(
-        `Timesheet ${ts.id} belongs to a different contract`,
-        400
-      );
-    }
-    if (ts.approvalStatus !== FRAMEWORK_APPROVED) {
-      throw new ClaimError(
-        `Timesheet on ${ts.date.toISOString().slice(0, 10)} is not approved and cannot be claimed`,
-        400
-      );
-    }
-  }
-
-  // Reject timesheets already claimed by a non-void claim.
-  const existingLines = await db.contractorClaimLine.findMany({
-    where: {
-      timesheetId: { in: timesheetIds },
-      claim: { status: { not: "VOID" } },
-    },
-    select: { timesheetId: true, claimId: true },
-  });
-  if (existingLines.length > 0) {
-    const claimNumbers = await db.contractorClaim.findMany({
-      where: { id: { in: [...new Set(existingLines.map((l) => l.claimId))] } },
-      select: { claimNumber: true },
-    });
-    throw new ClaimError(
-      `Some timesheets are already claimed (${claimNumbers.map((c) => c.claimNumber).join(", ")})`,
-      409
-    );
-  }
-
-  // Lines: use the snapshot rate stamped at timesheet creation.
-  const lines: ClaimLineInput[] = timesheets.map((ts) => {
-    const rateAmount = ts.rateAmount ?? 0;
-    return {
-      sourceType: "TIMESHEET" as const,
-      timesheetId: ts.id,
-      description: `Work on ${ts.date.toISOString().slice(0, 10)}${ts.machineryId ? " (machinery)" : ""}`,
-      quantity: ts.totalHours,
-      unitLabel: "hour",
-      rateLabel: ts.rateLabel,
-      rateAmount,
-      amount: round2(ts.totalHours * rateAmount),
-    };
-  });
-
-  const grossAmount = round2(lines.reduce((s, l) => s + (l.amount ?? round2(l.quantity * l.rateAmount)), 0));
-  const retentionPercent = contract.retentionPercent;
-  const retentionAmount = round2((grossAmount * retentionPercent) / 100);
-
-  const dates = timesheets.map((ts) => ts.date.getTime());
-  const periodStart = input.periodStart ?? new Date(Math.min(...dates));
-  const periodEnd = input.periodEnd ?? new Date(Math.max(...dates));
+  if (!contractRef) throw new ClaimError("Contract not found", 404);
 
   return db.$transaction(async (tx) => {
+    await lockContractor(tx, contractRef.contractorId);
+    const contract = await tx.contractorContract.findUnique({
+      where: { id: contractId },
+      select: { id: true, contractorId: true, retentionPercent: true },
+    });
+    if (!contract || contract.contractorId !== contractRef.contractorId) throw new ClaimError("Contract not found", 404);
+
+    const timesheets = await tx.timesheet.findMany({
+      where: { id: { in: timesheetIds } }, include: { contractor: { select: { id: true } } },
+    });
+    if (timesheets.length !== timesheetIds.length) throw new ClaimError("One or more timesheets not found", 404);
+    for (const ts of timesheets) {
+      if (ts.contractId !== contractId) throw new ClaimError(`Timesheet ${ts.id} belongs to a different contract`, 400);
+      if (ts.approvalStatus !== FRAMEWORK_APPROVED) {
+        throw new ClaimError(`Timesheet on ${ts.date.toISOString().slice(0, 10)} is not approved and cannot be claimed`, 400);
+      }
+    }
+    const existingLines = await tx.contractorClaimLine.findMany({
+      where: { timesheetId: { in: timesheetIds }, claim: { status: { not: "VOID" } } },
+      select: { timesheetId: true, claimId: true },
+    });
+    if (existingLines.length > 0) {
+      const claimNumbers = await tx.contractorClaim.findMany({
+        where: { id: { in: [...new Set(existingLines.map((l) => l.claimId))] } },
+        select: { claimNumber: true },
+      });
+      throw new ClaimError(`Some timesheets are already claimed (${claimNumbers.map((c) => c.claimNumber).join(", ")})`, 409);
+    }
+
+    const lines: ClaimLineInput[] = timesheets.map((ts) => {
+      const rateAmount = ts.rateAmount ?? 0;
+      return {
+        sourceType: "TIMESHEET", timesheetId: ts.id,
+        description: `Work on ${ts.date.toISOString().slice(0, 10)}${ts.machineryId ? " (machinery)" : ""}`,
+        quantity: ts.totalHours, unitLabel: "hour", rateLabel: ts.rateLabel,
+        rateAmount, amount: round2(ts.totalHours * rateAmount),
+      };
+    });
+    const grossAmount = round2(lines.reduce((s, l) => s + (l.amount ?? round2(l.quantity * l.rateAmount)), 0));
+    const retentionPercent = contract.retentionPercent;
+    const retentionAmount = round2((grossAmount * retentionPercent) / 100);
+    const dates = timesheets.map((ts) => ts.date.getTime());
+    const periodStart = input.periodStart ?? new Date(Math.min(...dates));
+    const periodEnd = input.periodEnd ?? new Date(Math.max(...dates));
     const claimNumber = await generateBusinessNumber(tx, CLAIM_NUMBER);
     const netAmount = round2(grossAmount - retentionAmount);
-
     const claim = await tx.contractorClaim.create({
       data: {
-        claimNumber,
-        contractorId: contract.contractorId,
-        contractId,
-        title: input.title ?? `Claim ${claimNumber}`,
-        periodStart,
-        periodEnd,
-        grossAmount,
-        retentionPercent,
-        retentionAmount,
-        deductionsTotal: 0,
-        advanceRecoveryTotal: 0,
-        netAmount,
-        status: "DRAFT",
-        notes: input.notes ?? null,
+        claimNumber, contractorId: contract.contractorId, contractId,
+        title: input.title ?? `Claim ${claimNumber}`, periodStart, periodEnd,
+        grossAmount, retentionPercent, retentionAmount, deductionsTotal: 0,
+        advanceRecoveryTotal: 0, netAmount, status: "DRAFT", notes: input.notes ?? null,
         createdBy: userId,
-        lines: {
-          create: lines.map((l) => ({
-            sourceType: l.sourceType ?? "TIMESHEET",
-            timesheetId: l.timesheetId ?? null,
-            description: l.description,
-            quantity: l.quantity,
-            unitLabel: l.unitLabel ?? null,
-            rateLabel: l.rateLabel ?? null,
-            rateAmount: l.rateAmount,
-            amount: l.amount ?? round2(l.quantity * l.rateAmount),
-          })),
-        },
-      },
-      include: { lines: true },
+        lines: { create: lines.map((l) => ({
+          sourceType: l.sourceType ?? "TIMESHEET", timesheetId: l.timesheetId ?? null,
+          description: l.description, quantity: l.quantity, unitLabel: l.unitLabel ?? null,
+          rateLabel: l.rateLabel ?? null, rateAmount: l.rateAmount,
+          amount: l.amount ?? round2(l.quantity * l.rateAmount),
+        })) },
+      }, include: { lines: true },
     });
-
     await tx.auditLog.create({
       data: {
-        action: "CREATE",
-        entity: "ContractorClaim",
-        entityId: claim.id,
+        action: "CREATE", entity: "ContractorClaim", entityId: claim.id,
         details: `Created claim ${claimNumber} (gross ${grossAmount}, retention ${retentionAmount}, net ${netAmount})`,
         userId,
       },
     });
-
     return claim;
   });
 }
@@ -241,176 +189,89 @@ export async function createClaimFromTimesheets(input: {
  */
 export async function createManualClaim(input: {
   contractId: string;
-  lines: Array<{
-    description: string;
-    quantity?: number;
-    unitLabel?: string | null;
-    unitPrice?: number;
-    amount?: number;
-  }>;
-  scheduleItemIds?: string[];
-  title?: string;
-  periodStart?: Date;
-  periodEnd?: Date;
-  notes?: string | null;
-  userId: string;
+  lines: Array<{ description: string; quantity?: number; unitLabel?: string | null; unitPrice?: number; amount?: number }>;
+  scheduleItemIds?: string[]; title?: string; periodStart?: Date; periodEnd?: Date;
+  notes?: string | null; userId: string;
 }) {
-  const { contractId, lines: rawLines, scheduleItemIds, userId } = input;
-  if (rawLines.length === 0 && (scheduleItemIds ?? []).length === 0) {
-    throw new ClaimError("At least one line or schedule period is required");
-  }
+  const { contractId, lines: rawLines, scheduleItemIds = [], userId } = input;
+  if (rawLines.length === 0 && scheduleItemIds.length === 0) throw new ClaimError("At least one line or schedule period is required");
 
-  const contract = await db.contractorContract.findUnique({
-    where: { id: contractId },
-    select: {
-      id: true,
-      contractorId: true,
-      contractNumber: true,
-      contractType: true,
-      status: true,
-      retentionPercent: true,
-    },
-  });
-  if (!contract) throw new ClaimError("Contract not found", 404);
-  if (!allowsManualClaimLines(contract.contractType)) {
-    throw new ClaimError(
-      `Contract type ${contract.contractType} is billed from timesheets and cannot be billed with manual lines`,
-      400
-    );
-  }
-
-  // Resolve scheduled periods first — they contribute their own lines.
-  const scheduleItems = (scheduleItemIds ?? []).length
-    ? await db.contractScheduleItem.findMany({
-        where: { id: { in: scheduleItemIds! }, contractId },
-      })
-    : [];
-  if (scheduleItems.length !== (scheduleItemIds ?? []).length) {
-    throw new ClaimError("One or more schedule periods not found on this contract", 404);
-  }
-  const alreadyBilled = scheduleItems.filter((i) => i.claimId !== null);
-  if (alreadyBilled.length > 0) {
-    throw new ClaimError(
-      `Period ${alreadyBilled.map((i) => i.periodLabel).join(", ")} already billed`,
-      409
-    );
-  }
-
-  // Validate + normalize manual lines into claim-line inputs.
   const lines: ClaimLineInput[] = rawLines.map((l) => {
     const description = l.description?.trim();
     if (!description) throw new ClaimError("Every line needs a description");
     const quantity = l.quantity ?? 1;
     if (quantity <= 0) throw new ClaimError("Line quantity must be positive");
     const unitPrice = l.unitPrice;
-    if (unitPrice !== undefined && unitPrice < 0) {
-      throw new ClaimError("Line unit price must be >= 0");
-    }
-    const amount =
-      l.amount !== undefined
-        ? round2(l.amount)
-        : unitPrice !== undefined
-          ? round2(quantity * unitPrice)
-          : 0;
+    if (unitPrice !== undefined && unitPrice < 0) throw new ClaimError("Line unit price must be >= 0");
+    const amount = l.amount !== undefined ? round2(l.amount) : unitPrice !== undefined ? round2(quantity * unitPrice) : 0;
     if (amount < 0) throw new ClaimError("Line amount must be >= 0");
     if (l.amount !== undefined && unitPrice !== undefined) {
       const expected = round2(quantity * unitPrice);
-      if (Math.abs(expected - amount) > 0.01) {
-        throw new ClaimError(
-          `Line "${description}": amount ${amount} does not match quantity × unit price (${expected})`
-        );
-      }
+      if (Math.abs(expected - amount) > 0.01) throw new ClaimError(`Line "${description}": amount ${amount} does not match quantity × unit price (${expected})`);
     }
-    return {
-      sourceType: "MANUAL" as const,
-      description,
-      quantity,
-      unitLabel: l.unitLabel ?? null,
-      rateLabel: null,
-      rateAmount: unitPrice ?? amount,
-      amount,
-    };
+    return { sourceType: "MANUAL", description, quantity, unitLabel: l.unitLabel ?? null, rateLabel: null, rateAmount: unitPrice ?? amount, amount };
   });
 
-  for (const item of scheduleItems) {
-    lines.push({
-      sourceType: "MANUAL" as const,
-      description: `Scheduled payment — period ${item.periodLabel}`,
-      quantity: 1,
-      unitLabel: null,
-      rateLabel: item.periodLabel,
-      rateAmount: item.amount,
-      amount: item.amount,
-    });
-  }
-
-  const grossAmount = round2(lines.reduce((s, l) => s + (l.amount ?? 0), 0));
-  const retentionPercent = contract.retentionPercent;
-  const retentionAmount = round2((grossAmount * retentionPercent) / 100);
-
-  const now = new Date();
-  const periodStart = input.periodStart ?? scheduleItems[0]?.dueDate ?? now;
-  const periodEnd =
-    input.periodEnd ??
-    (scheduleItems.length > 0
-      ? scheduleItems[scheduleItems.length - 1].dueDate
-      : input.periodStart ?? now);
+  const contractRef = await db.contractorContract.findUnique({ where: { id: contractId }, select: { contractorId: true } });
+  if (!contractRef) throw new ClaimError("Contract not found", 404);
 
   return db.$transaction(async (tx) => {
+    await lockContractor(tx, contractRef.contractorId);
+    const contract = await tx.contractorContract.findUnique({
+      where: { id: contractId }, select: { id: true, contractorId: true, contractType: true, retentionPercent: true },
+    });
+    if (!contract || contract.contractorId !== contractRef.contractorId) throw new ClaimError("Contract not found", 404);
+    if (!allowsManualClaimLines(contract.contractType)) {
+      throw new ClaimError(`Contract type ${contract.contractType} is billed from timesheets and cannot be billed with manual lines`, 400);
+    }
+    const scheduleItems = scheduleItemIds.length
+      ? await tx.contractScheduleItem.findMany({ where: { id: { in: scheduleItemIds }, contractId } })
+      : [];
+    if (scheduleItems.length !== scheduleItemIds.length) throw new ClaimError("One or more schedule periods not found on this contract", 404);
+    const alreadyBilled = scheduleItems.filter((i) => i.claimId !== null);
+    if (alreadyBilled.length > 0) throw new ClaimError(`Period ${alreadyBilled.map((i) => i.periodLabel).join(", ")} already billed`, 409);
+
+    const claimLines: ClaimLineInput[] = [...lines];
+    for (const item of scheduleItems) claimLines.push({
+      sourceType: "MANUAL", description: `Scheduled payment — period ${item.periodLabel}`,
+      quantity: 1, unitLabel: null, rateLabel: item.periodLabel, rateAmount: item.amount, amount: item.amount,
+    });
+    const grossAmount = round2(claimLines.reduce((s, l) => s + (l.amount ?? 0), 0));
+    const retentionPercent = contract.retentionPercent;
+    const retentionAmount = round2((grossAmount * retentionPercent) / 100);
+    const now = new Date();
+    const periodStart = input.periodStart ?? scheduleItems[0]?.dueDate ?? now;
+    const periodEnd = input.periodEnd ?? (scheduleItems.length > 0 ? scheduleItems[scheduleItems.length - 1].dueDate : input.periodStart ?? now);
     const claimNumber = await generateBusinessNumber(tx, CLAIM_NUMBER);
     const netAmount = round2(grossAmount - retentionAmount);
-
     const claim = await tx.contractorClaim.create({
       data: {
-        claimNumber,
-        contractorId: contract.contractorId,
-        contractId,
-        title: input.title ?? `Claim ${claimNumber}`,
-        periodStart,
-        periodEnd,
-        grossAmount,
-        retentionPercent,
-        retentionAmount,
-        deductionsTotal: 0,
-        advanceRecoveryTotal: 0,
-        netAmount,
-        status: "DRAFT",
-        notes: input.notes ?? null,
+        claimNumber, contractorId: contract.contractorId, contractId,
+        title: input.title ?? `Claim ${claimNumber}`, periodStart, periodEnd,
+        grossAmount, retentionPercent, retentionAmount, deductionsTotal: 0,
+        advanceRecoveryTotal: 0, netAmount, status: "DRAFT", notes: input.notes ?? null,
         createdBy: userId,
-        lines: {
-          create: lines.map((l) => ({
-            sourceType: l.sourceType ?? "MANUAL",
-            timesheetId: null,
-            description: l.description,
-            quantity: l.quantity,
-            unitLabel: l.unitLabel ?? null,
-            rateLabel: l.rateLabel ?? null,
-            rateAmount: l.rateAmount,
-            amount: l.amount ?? round2(l.quantity * l.rateAmount),
-          })),
-        },
-      },
-      include: { lines: true },
+        lines: { create: claimLines.map((l) => ({
+          sourceType: l.sourceType ?? "MANUAL", timesheetId: null,
+          description: l.description, quantity: l.quantity, unitLabel: l.unitLabel ?? null,
+          rateLabel: l.rateLabel ?? null, rateAmount: l.rateAmount, amount: l.amount ?? round2(l.quantity * l.rateAmount),
+        })) },
+      }, include: { lines: true },
     });
-
-    // Link the billed schedule periods to this claim.
     if (scheduleItems.length > 0) {
-      await tx.contractScheduleItem.updateMany({
-        where: { id: { in: scheduleItems.map((i) => i.id) }, claimId: null },
+      const linked = await tx.contractScheduleItem.updateMany({
+        where: { id: { in: scheduleItems.map((i) => i.id) }, contractId, claimId: null },
         data: { claimId: claim.id },
       });
+      if (linked.count !== scheduleItems.length) throw new ClaimError("One or more schedule periods were claimed concurrently; retry the claim", 409);
     }
-
     await tx.auditLog.create({
       data: {
-        action: "CREATE",
-        entity: "ContractorClaim",
-        entityId: claim.id,
+        action: "CREATE", entity: "ContractorClaim", entityId: claim.id,
         details: `Created manual claim ${claimNumber} (gross ${grossAmount}, retention ${retentionAmount}, net ${netAmount})`,
         userId,
       },
     });
-
     return claim;
   });
 }
@@ -446,6 +307,19 @@ export async function recomputeClaimTotals(claimId: string, tx: Prisma.Transacti
 }
 
 /**
+ * Lock the owning contractor and return a fresh claim snapshot. The initial
+ * read only identifies the lock key; validation always uses the post-lock row.
+ */
+async function lockClaimForMutation(tx: Prisma.TransactionClient, claimId: string) {
+  const ref = await tx.contractorClaim.findUnique({ where: { id: claimId }, select: { contractorId: true } });
+  if (!ref) throw new ClaimError("Claim not found", 404);
+  await lockContractor(tx, ref.contractorId);
+  const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
+  if (!claim) throw new ClaimError("Claim not found", 404);
+  return claim;
+}
+
+/**
  * Edit a draft claim's metadata (title/period/notes). Money fields are
  * derived from lines/deductions and cannot be set directly. Only DRAFT
  * claims are editable — once submitted the workflow owns the record.
@@ -456,8 +330,7 @@ export async function updateClaimDraft(
   userId: string
 ) {
   return db.$transaction(async (tx) => {
-    const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
-    if (!claim) throw new ClaimError("Claim not found", 404);
+    const claim = await lockClaimForMutation(tx, claimId);
     if (claim.status !== "DRAFT") {
       throw new ClaimError(`A ${claim.status.toLowerCase()} claim cannot be edited`, 409);
     }
@@ -504,8 +377,7 @@ export async function addDeduction(input: {
   if (amount <= 0) throw new ClaimError("Deduction amount must be positive");
 
   return db.$transaction(async (tx) => {
-    const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
-    if (!claim) throw new ClaimError("Claim not found", 404);
+    const claim = await lockClaimForMutation(tx, claimId);
     if (claim.status !== "DRAFT") {
       throw new ClaimError("Deductions can only be added while the claim is a draft", 409);
     }
@@ -537,8 +409,7 @@ export async function removeDeduction(input: {
 }) {
   const { claimId, deductionId, userId } = input;
   return db.$transaction(async (tx) => {
-    const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
-    if (!claim) throw new ClaimError("Claim not found", 404);
+    const claim = await lockClaimForMutation(tx, claimId);
     if (claim.status !== "DRAFT") {
       throw new ClaimError("Deductions can only be changed while the claim is a draft", 409);
     }
@@ -567,8 +438,7 @@ async function transition(
   extra?: (tx: Prisma.TransactionClient, claim: { id: string; claimNumber: string }) => Promise<void>
 ) {
   return db.$transaction(async (tx) => {
-    const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
-    if (!claim) throw new ClaimError("Claim not found", 404);
+    const claim = await lockClaimForMutation(tx, claimId);
     if (!from.includes(claim.status as ClaimStatus)) {
       throw new ClaimError(
         `Cannot move claim from ${claim.status} to ${to}`,
@@ -615,8 +485,7 @@ export const financeReviewClaim = (claimId: string, userId: string) =>
 
 export const rejectClaim = (claimId: string, userId: string, note?: string) =>
   db.$transaction(async (tx) => {
-    const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
-    if (!claim) throw new ClaimError("Claim not found", 404);
+    const claim = await lockClaimForMutation(tx, claimId);
     if (!["SUBMITTED", "VERIFIED", "FINANCE_REVIEW"].includes(claim.status)) {
       throw new ClaimError(`Cannot reject a claim in status ${claim.status}`, 409);
     }
