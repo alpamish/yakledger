@@ -312,6 +312,16 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "FuelTransaction",
+          entityId: created.id,
+          details: `Created fuel ${data.type === "PURCHASE" ? "purchase" : data.type === "TRANSFER" ? "transfer" : "issue"}: ${data.quantity}L ${data.fuelType}`,
+          userId: user.id,
+        },
+      });
+
       return created;
     });
 
