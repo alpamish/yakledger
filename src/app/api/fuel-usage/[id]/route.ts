@@ -279,7 +279,11 @@ export async function PUT(
           freshTransaction.containerId !== linkedTransaction.containerId ||
           freshTransaction.quantity !== linkedTransaction.quantity ||
           freshTransaction.fuelType !== linkedTransaction.fuelType ||
-          freshTransaction.type !== linkedTransaction.type
+          freshTransaction.type !== linkedTransaction.type ||
+          linkedTransaction.containerId !== linkedFuelTxn?.containerId ||
+          linkedTransaction.quantity !== linkedFuelTxn?.quantity ||
+          linkedTransaction.fuelType !== linkedFuelTxn?.fuelType ||
+          linkedTransaction.type !== linkedFuelTxn?.type
         ) {
           throw new InventoryError("Fuel transaction changed concurrently; reload and retry", 409);
         }

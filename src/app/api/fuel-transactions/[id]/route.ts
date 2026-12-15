@@ -162,7 +162,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       ]);
       const fresh = await tx.fuelTransaction.findUnique({
         where: { id },
-        select: { containerId: true, destinationContainerId: true, type: true, fuelType: true, quantity: true },
+        select: { containerId: true, destinationContainerId: true, type: true, fuelType: true, quantity: true, unitPrice: true, totalCost: true, billingUnitPrice: true, contractorId: true, machineryId: true },
       });
       if (!fresh) throw new InventoryError("Fuel transaction not found", 404);
       if (
@@ -170,7 +170,12 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         fresh.destinationContainerId !== existing.destinationContainerId ||
         fresh.type !== existing.type ||
         fresh.fuelType !== existing.fuelType ||
-        fresh.quantity !== existing.quantity
+        fresh.quantity !== existing.quantity ||
+        fresh.unitPrice !== existing.unitPrice ||
+        fresh.totalCost !== existing.totalCost ||
+        fresh.billingUnitPrice !== existing.billingUnitPrice ||
+        fresh.contractorId !== existing.contractorId ||
+        fresh.machineryId !== existing.machineryId
       ) {
         throw new InventoryError("Fuel transaction changed concurrently; reload and retry", 409);
       }
