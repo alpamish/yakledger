@@ -166,10 +166,6 @@ export async function POST(request: NextRequest) {
       const approvedById = approvalStatus === APPROVED ? user.id : null;
       const approvedAt = approvalStatus === APPROVED ? new Date() : null;
 
-      // Lock source/destination containers before deriving stock. Concurrent
-      // issues must not both validate against the same pre-issue balance.
-      await lockFuelContainers(tx, [data.containerId, data.destinationContainerId]);
-
       // Validate every referenced parent record before the transaction is
       // created. The create route must enforce the same record scopes as PUT.
       const assetScope = await buildAccessScope(user, "asset");
@@ -181,6 +177,10 @@ export async function POST(request: NextRequest) {
         });
         if (!asset) throw new InventoryError("Fuel asset or container not found", 404);
       }
+
+      // Lock only after scope validation, but before deriving the stock balance.
+      // Concurrent issues must not both validate against the same pre-issue balance.
+      await lockFuelContainers(tx, [data.containerId, data.destinationContainerId]);
 
       let assignedContractorId: string | null = null;
       if (data.contractorId) {

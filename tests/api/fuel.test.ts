@@ -222,6 +222,37 @@ describe("/api/fuel-transactions — no negative stock", () => {
     expect(res.status).toBe(400);
   });
 
+  it("serializes concurrent issues so a container cannot be overdrawn", async () => {
+    const container = await createContainer("Concurrent Issue Tank", "DIESEL", 200);
+    const purchase = await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 100,
+      unitPrice: 60,
+      totalCost: 6000,
+      containerId: container.id,
+    });
+    expect(purchase.status).toBe(201);
+
+    const results = await Promise.all([
+      txn({
+        type: "ISSUE", fuelType: "DIESEL", quantity: 60,
+        unitPrice: 60, totalCost: 3600, containerId: container.id,
+      }),
+      txn({
+        type: "ISSUE", fuelType: "DIESEL", quantity: 60,
+        unitPrice: 60, totalCost: 3600, containerId: container.id,
+      }),
+    ]);
+
+    expect(results.map((result) => result.status).sort()).toEqual([201, 400]);
+    const balance = await GET_STOCK(
+      buildRequest(`/api/fuel-transactions/stock?containerId=${container.id}`, { token: tokens.adminToken })
+    );
+    expect((await balance.json()).data.balance).toBe(40);
+    expect(await db.fuelTransaction.count({ where: { containerId: container.id, type: "ISSUE" } })).toBe(1);
+  });
+
   it("valid ISSUE deducts the container balance", async () => {
     const a = await createContainer("Deduct Tank", "DIESEL", 100);
     await txn({
