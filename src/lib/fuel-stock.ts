@@ -23,7 +23,9 @@ export async function lockFuelContainers(
     const count = await client.$executeRaw`
       UPDATE "Asset" SET "updatedAt" = "updatedAt" WHERE "id" = ${id}
     `;
-    if (count !== 1) throw new Error("Fuel container not found");
+    // Missing or inaccessible assets are reported by the caller's scoped
+    // validation immediately after locking; do not turn a normal 404 into 500.
+    if (count !== 1) continue;
   }
 }
 
