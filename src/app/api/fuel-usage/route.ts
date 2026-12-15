@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
 import { buildAccessScope, buildListScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
-import { ensureSufficientStock, ensureContainerFuelTypeMatches, InsufficientStockError } from "@/lib/fuel-stock";
+import { ensureSufficientStock, ensureContainerFuelTypeMatches, InsufficientStockError, lockFuelContainers } from "@/lib/fuel-stock";
 import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor } from "@/lib/money";
 
@@ -220,6 +220,7 @@ export async function POST(request: NextRequest) {
       if (machinery.assignedContractorId !== data.contractorId) {
         throw new InventoryError("Machinery does not belong to the selected contractor", 400);
       }
+      await lockFuelContainers(tx, [data.containerId]);
       if (data.linkedExpenseId) {
         const expense = await tx.expense.findFirst({
           where: withScope({ id: data.linkedExpenseId }, await buildAccessScope(user, "expense")),
@@ -286,7 +287,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      return tx.fuelUsage.create({
+      const createdUsage = await tx.fuelUsage.create({
         data: {
           contractorId: data.contractorId,
           machineryId: data.machineryId,
@@ -308,17 +309,16 @@ export async function POST(request: NextRequest) {
         },
         include: includes,
       });
-    });
-
-    // Create audit log entry
-    await db.auditLog.create({
-      data: {
-        action: "CREATE",
-        entity: "FuelUsage",
-        entityId: fuelUsage.id,
-        details: `Created fuel usage record: ${data.quantity} ${data.fuelType} for AFN ${totalCost} (deducted from container)`,
-        userId: user.id,
-      },
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "FuelUsage",
+          entityId: createdUsage.id,
+          details: `Created fuel usage record: ${data.quantity} ${data.fuelType} for AFN ${totalCost} (deducted from container)`,
+          userId: user.id,
+        },
+      });
+      return createdUsage;
     });
 
     return NextResponse.json(

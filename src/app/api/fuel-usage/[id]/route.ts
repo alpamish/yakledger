@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, isAdminUser } from "@/lib/permissions";
 import { buildAccessScope, buildListScope, withScope, resolveApprovalStatusOnEdit, APPROVED } from "@/lib/access-control";
-import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
+import { ensureSufficientStock, InsufficientStockError, lockFuelContainers } from "@/lib/fuel-stock";
 import { computeFuelCharge, createFuelSettlement, syncFuelSettlement, voidFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor } from "@/lib/money";
 
@@ -159,7 +159,7 @@ export async function PUT(
     const linkedFuelTxn = existing.fuelTransactionId
       ? await db.fuelTransaction.findFirst({
           where: withScope({ id: existing.fuelTransactionId }, fuelTransactionScope),
-          select: { billingUnitPrice: true },
+          select: { billingUnitPrice: true, containerId: true, quantity: true, fuelType: true, type: true },
         })
       : null;
     if (existing.fuelTransactionId && !linkedFuelTxn) {
@@ -266,9 +266,23 @@ export async function PUT(
             { id: existing.fuelTransactionId },
             await buildAccessScope(user, "fuelTransaction")
           ),
-          select: { containerId: true },
+          select: { containerId: true, quantity: true, fuelType: true, type: true },
         });
         if (!linkedTransaction) throw new InventoryError("Linked fuel transaction not found", 404);
+        await lockFuelContainers(tx, [linkedTransaction.containerId]);
+        const freshTransaction = await tx.fuelTransaction.findUnique({
+          where: { id: existing.fuelTransactionId },
+          select: { containerId: true, quantity: true, fuelType: true, type: true },
+        });
+        if (
+          !freshTransaction ||
+          freshTransaction.containerId !== linkedTransaction.containerId ||
+          freshTransaction.quantity !== linkedTransaction.quantity ||
+          freshTransaction.fuelType !== linkedTransaction.fuelType ||
+          freshTransaction.type !== linkedTransaction.type
+        ) {
+          throw new InventoryError("Fuel transaction changed concurrently; reload and retry", 409);
+        }
         if (linkedTransaction.containerId) {
           const container = await tx.asset.findFirst({
             where: withScope(
@@ -377,18 +391,16 @@ export async function PUT(
         }
       }
 
+      await tx.auditLog.create({
+        data: {
+          action: "UPDATE",
+          entity: "FuelUsage",
+          entityId: fuelUsage.id,
+          details: `Updated fuel usage record${existing.fuelTransactionId ? ' (and linked stock transaction)' : ''}`,
+          userId: user.id,
+        },
+      });
       return fuelUsage;
-    });
-
-    // Create audit log entry
-    await db.auditLog.create({
-      data: {
-        action: "UPDATE",
-        entity: "FuelUsage",
-        entityId: fuelUsage.id,
-        details: `Updated fuel usage record${existing.fuelTransactionId ? ' (and linked stock transaction)' : ''}`,
-        userId: user.id,
-      },
     });
 
     return NextResponse.json({
@@ -426,7 +438,10 @@ export async function DELETE(
     // Get fuel usage info before deletion for audit log and linked transaction
     const fuelUsage = await db.fuelUsage.findFirst({
       where: withScope({ id }, await buildAccessScope(user, "fuelUsage")),
-      select: { fuelType: true, quantity: true, totalCost: true, fuelTransactionId: true, approvalStatus: true },
+      select: {
+        fuelType: true, quantity: true, totalCost: true, fuelTransactionId: true, approvalStatus: true,
+        fuelTransaction: { select: { containerId: true } },
+      },
     });
 
     if (!fuelUsage) {
@@ -443,20 +458,27 @@ export async function DELETE(
       );
     }
 
-    // Create audit log entry before deletion
-    await db.auditLog.create({
-      data: {
-        action: "DELETE",
-        entity: "FuelUsage",
-        entityId: id,
-        details: `Deleted fuel usage record: ${fuelUsage.quantity} ${fuelUsage.fuelType} (AFN ${fuelUsage.totalCost})${fuelUsage.fuelTransactionId ? ' and linked stock transaction' : ''}`,
-        userId: user.id,
-      },
-    });
-
-    // Delete both FuelUsage and linked FuelTransaction in a transaction
+    // Delete the usage and its stock movement under the same container lock.
     await db.$transaction(async (tx) => {
       if (fuelUsage.fuelTransactionId) {
+        await lockFuelContainers(tx, [fuelUsage.fuelTransaction?.containerId]);
+        const fresh = await tx.fuelUsage.findUnique({
+          where: { id },
+          select: {
+            fuelType: true, quantity: true, totalCost: true, fuelTransactionId: true, approvalStatus: true,
+            fuelTransaction: { select: { containerId: true } },
+          },
+        });
+        if (!fresh) throw new InventoryError("Fuel usage record not found", 404);
+        if (fresh.approvalStatus === APPROVED && !isAdminUser(user)) {
+          throw new InventoryError("Approved fuel usage can only be deleted by an admin", 403);
+        }
+        if (
+          fresh.fuelTransactionId !== fuelUsage.fuelTransactionId ||
+          fresh.fuelTransaction?.containerId !== fuelUsage.fuelTransaction?.containerId
+        ) {
+          throw new InventoryError("Fuel usage changed concurrently; reload and retry", 409);
+        }
         // Remove/void the billed charge before the source row (FK is Restrict).
         await voidFuelSettlement(fuelUsage.fuelTransactionId, user.id, tx);
         await tx.fuelTransaction.delete({
@@ -464,6 +486,13 @@ export async function DELETE(
         });
       }
       await tx.fuelUsage.delete({ where: { id } });
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE", entity: "FuelUsage", entityId: id,
+          details: `Deleted fuel usage record: ${fuelUsage.quantity} ${fuelUsage.fuelType} (AFN ${fuelUsage.totalCost})${fuelUsage.fuelTransactionId ? " and linked stock transaction" : ""}`,
+          userId: user.id,
+        },
+      });
     });
 
     return NextResponse.json({
