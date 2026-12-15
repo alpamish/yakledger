@@ -5,6 +5,8 @@ import { db } from "@/lib/db";
 import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
 import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
+import { findScopedPayroll } from "@/lib/payroll-access";
+import { companyWalletService } from "@/services/company-wallet.service";
 
 export async function PATCH(
   request: NextRequest,
@@ -48,6 +50,31 @@ export async function PATCH(
       );
     }
 
+    if (d.walletId) {
+      const wallet = await db.wallet.findFirst({
+        where: {
+          id: d.walletId,
+          isActive: true,
+          OR: [
+            { employees: { none: {} } },
+            { employees: { some: { employeeId: line.payroll.employeeId } } },
+          ],
+        },
+        select: { id: true },
+      });
+      const hasUserAccess = await companyWalletService.hasUserAccess(
+        d.walletId,
+        result.user.id,
+        result.user.role
+      );
+      if (!wallet || !hasUserAccess) {
+        return NextResponse.json(
+          { success: false, error: "Wallet not found or not accessible" },
+          { status: 404 }
+        );
+      }
+    }
+
     const updated = await updatePayrollLine(d.lineId, {
       ...(d.overtimeHours !== undefined && { overtimeHours: d.overtimeHours }),
       ...(d.allowancesMinor !== undefined && { allowancesMinor: toMinor(d.allowancesMinor) }),
@@ -80,6 +107,10 @@ export async function DELETE(
   const user = result.user;
 
   try {
+    const payroll = await findScopedPayroll(user, id);
+    if (!payroll) {
+      return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
+    }
     await deletePayroll(id, user.id, user.role);
     return NextResponse.json({
       success: true,

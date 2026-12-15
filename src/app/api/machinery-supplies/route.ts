@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { InventoryError } from "@/services/inventory.service";
 import {
   issueMachinerySupply,
@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
       to: p.get("to") ?? undefined,
       page: p.get("page") ? Number(p.get("page")) : undefined,
       pageSize: p.get("pageSize") ? Number(p.get("pageSize")) : undefined,
-    });
+    }, result.user);
     return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error("GET /api/machinery-supplies error:", error);
@@ -39,6 +39,14 @@ export async function POST(request: NextRequest) {
     const result = await requirePermission(request, "machinerySupplies:create");
     if ("status" in result) return result;
     const user = result.user;
+    const canViewInventory = await checkUserPermission(user.id, user.role, "inventory:view");
+    const canIssueInventory = await checkUserPermission(user.id, user.role, "inventory:issue");
+    if (!canViewInventory || !canIssueInventory) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: inventory view and issue permissions are required" },
+        { status: 403 }
+      );
+    }
 
     const body = await request.json();
     const parsed = supplyIssueSchema.safeParse(body);
@@ -47,7 +55,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: errors.join(", ") }, { status: 400 });
     }
 
-    const supply = await issueMachinerySupply(parsed.data, user.id);
+    const supply = await issueMachinerySupply(parsed.data, user);
     return NextResponse.json({ success: true, data: supply }, { status: 201 });
   } catch (error) {
     if (error instanceof InventoryError) {

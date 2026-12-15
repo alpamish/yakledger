@@ -89,6 +89,22 @@ describe("/api/employees/[id]/reimbursements", () => {
     expect(listed.body.data.totals.reimbursedMinor).toBe(toMinor(400));
   });
 
+  it("does not create a second payment when an expense is submitted for reimbursement twice", async () => {
+    const expense = await makeExpense({ amount: 175 });
+    const first = await pay({ expenseIds: [expense.id], paymentMethod: "CASH" });
+    expect(first.status).toBe(200);
+
+    const second = await pay({ expenseIds: [expense.id], paymentMethod: "CASH" });
+    expect(second.status).toBe(400);
+    expect(second.body.error).toMatch(/already reimbursed/i);
+    expect(await db.cashTransaction.count({
+      where: { employeeId: s.employee.id, type: "REIMBURSEMENT" },
+    })).toBe(1);
+    expect(await db.accountingEntry.count({
+      where: { expenseId: expense.id, type: "EXPENSE_REIMBURSEMENT" },
+    })).toBe(1);
+  });
+
   it("filters by reimbursement status", async () => {
     const expense = await makeExpense({ amount: 100 });
     await pay({ expenseIds: [expense.id], paymentMethod: "CASH" });
@@ -129,8 +145,11 @@ describe("/api/employees/[id]/reimbursements", () => {
       expenseIds: [foreign.id],
       paymentMethod: "CASH",
     });
-    expect(status).toBe(400);
-    expect(body.error).toMatch(/belong/i);
+    expect(status).toBe(404);
+    expect(body.error).toMatch(/not accessible/i);
+    expect(await db.cashTransaction.count({
+      where: { employeeId: s.employee.id, type: "REIMBURSEMENT" },
+    })).toBe(0);
   });
 
   it("requires a wallet when paying from the company wallet", async () => {

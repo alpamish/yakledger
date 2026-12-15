@@ -6,6 +6,7 @@ import * as SalaryHistoryRoute from "@/app/api/employees/[id]/salary-history/rou
 import * as ContractsRoute from "@/app/api/employees/[id]/contracts/route";
 import * as DocumentsRoute from "@/app/api/employees/[id]/documents/route";
 import * as LeaveRoute from "@/app/api/employees/[id]/leave/route";
+import { PATCH as PATCH_LEAVE } from "@/app/api/employees/[id]/leave/[leaveId]/route";
 import * as AssignmentsRoute from "@/app/api/employees/[id]/assignments/route";
 import * as EmployeePayrollRoute from "@/app/api/employees/[id]/payroll/route";
 import * as AlertsRoute from "@/app/api/employees/alerts/route";
@@ -14,6 +15,11 @@ import * as PayrollRoute from "@/app/api/payroll/route";
 import * as PayrollDetailRoute from "@/app/api/payroll/[id]/route";
 import * as PeriodExpensesRoute from "@/app/api/payroll/period-expenses/route";
 import * as PayrollExportRoute from "@/app/api/payroll/export/route";
+import * as PayrollAllocationsRoute from "@/app/api/payroll/[id]/allocations/route";
+import * as PayrollAuditRoute from "@/app/api/payroll/[id]/audit/route";
+import * as PayrollPaymentsRoute from "@/app/api/payroll/[id]/payments/route";
+import * as PayrollAdjustmentsRoute from "@/app/api/payroll/adjustments/route";
+import { DELETE as DELETE_PAYROLL_ADJUSTMENT } from "@/app/api/payroll/adjustments/[id]/route";
 import { generatePayroll } from "@/services/hr.service";
 
 let tokens: SeedResult;
@@ -411,12 +417,212 @@ describe("HR access for MANAGER on its own employee", () => {
     expect(mixedPeriodPayrolls).toHaveLength(0);
   });
 
+  it("scopes payroll allocations, audit, payments and adjustment deletion to the employee", async () => {
+    await db.employee.update({ where: { id: adminEmpId }, data: { baseSalaryMinor: 2500000 } });
+    await db.salaryHistory.deleteMany({ where: { employeeId: adminEmpId } });
+    await db.salaryHistory.create({
+      data: {
+        employeeId: adminEmpId,
+        amountMinor: 2500000,
+        currency: "AFN",
+        effectiveFrom: new Date("2026-01-01"),
+      },
+    });
+    const { payroll: foreignPayroll } = await generatePayroll({
+      employeeId: adminEmpId,
+      periodStart: new Date("2026-12-01"),
+      periodEnd: new Date("2026-12-31"),
+      createdById: tokens.admin.id,
+    });
+    const adjustment = await db.payrollAdjustment.create({
+      data: {
+        employeeId: adminEmpId,
+        payrollId: foreignPayroll.id,
+        kind: "OTHER",
+        amountMinor: 100,
+        reason: "scope test",
+        createdById: tokens.admin.id,
+      },
+    });
+
+    const allocations = await PayrollAllocationsRoute.GET(
+      buildRequest(`/api/payroll/${foreignPayroll.id}/allocations`, { token: tokens.managerToken }),
+      ctx(foreignPayroll.id)
+    );
+    const audit = await PayrollAuditRoute.GET(
+      buildRequest(`/api/payroll/${foreignPayroll.id}/audit`, { token: tokens.managerToken }),
+      ctx(foreignPayroll.id)
+    );
+    const payments = await PayrollPaymentsRoute.GET(
+      buildRequest(`/api/payroll/${foreignPayroll.id}/payments`, { token: tokens.managerToken }),
+      ctx(foreignPayroll.id)
+    );
+    const payrollDelete = await PayrollDetailRoute.DELETE(
+      buildRequest(`/api/payroll/${foreignPayroll.id}`, { token: tokens.managerToken, method: "DELETE" }),
+      ctx(foreignPayroll.id)
+    );
+    const deleted = await DELETE_PAYROLL_ADJUSTMENT(
+      buildRequest(`/api/payroll/adjustments/${adjustment.id}`, { token: tokens.managerToken, method: "DELETE" }),
+      ctx(adjustment.id)
+    );
+    const createdForeignAdjustment = await PayrollAdjustmentsRoute.POST(
+      buildRequest("/api/payroll/adjustments", {
+        token: tokens.managerToken,
+        method: "POST",
+        body: {
+          employeeId: adminEmpId,
+          kind: "OTHER",
+          amount: 50,
+          reason: "foreign adjustment",
+        },
+      })
+    );
+
+    expect(allocations.status).toBe(404);
+    expect(audit.status).toBe(404);
+    expect(payments.status).toBe(404);
+    expect(payrollDelete.status).toBe(404);
+    expect(deleted.status).toBe(404);
+    expect(await db.payroll.findUnique({ where: { id: foreignPayroll.id } })).toBeTruthy();
+    expect(createdForeignAdjustment.status).toBe(404);
+    expect(await db.payrollAdjustment.findUnique({ where: { id: adjustment.id } })).toBeTruthy();
+
+    await db.payrollAdjustment.delete({ where: { id: adjustment.id } });
+    await db.payroll.delete({ where: { id: foreignPayroll.id } });
+  });
+
   it("MANAGER can read salary history of an employee it owns", async () => {
     const get = await SalaryHistoryRoute.GET(
       buildRequest(`/api/employees/${mgrEmpId}/salary-history`, { token: tokens.managerToken }),
       ctx(mgrEmpId)
     );
     expect(get.status).toBe(200);
+  });
+
+  it("does not let a leave ID from another employee be approved through the URL parent", async () => {
+    const created = await LeaveRoute.POST(
+      buildRequest(`/api/employees/${adminEmpId}/leave`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { startDate: "2026-12-20", endDate: "2026-12-21", reason: "parent binding test" },
+      }),
+      ctx(adminEmpId)
+    );
+    expect(created.status).toBe(201);
+    const leaveId = (await created.json()).data.id as string;
+    const response = await PATCH_LEAVE(
+      buildRequest(`/api/employees/${mgrEmpId}/leave/${leaveId}`, {
+        token: tokens.adminToken,
+        method: "PATCH",
+        body: { status: "APPROVED" },
+      }),
+      { params: Promise.resolve({ id: mgrEmpId, leaveId }) }
+    );
+    expect(response.status).toBe(404);
+    const unchanged = await db.employeeLeave.findUniqueOrThrow({ where: { id: leaveId } });
+    expect(unchanged.status).not.toBe("APPROVED");
+    await db.employeeLeave.delete({ where: { id: leaveId } });
+  });
+
+  it("MANAGER cannot create contracts, documents or leave for an employee outside its scope", async () => {
+    const permissionNames = [
+      "employees:contract:manage",
+      "employees:documents:manage",
+      "employees:leave:manage",
+    ];
+    const previousGrants: Array<{ permissionId: string; granted: boolean } | null> = [];
+    const grantedIds: string[] = [];
+    for (const name of permissionNames) {
+      const permission = await db.permission.findUnique({ where: { name } });
+      expect(permission).toBeTruthy();
+      grantedIds.push(permission!.id);
+      const previous = await db.userPermission.findUnique({
+        where: { userId_permissionId: { userId: tokens.manager.id, permissionId: permission!.id } },
+      });
+      previousGrants.push(previous ? { permissionId: permission!.id, granted: previous.granted } : null);
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: tokens.manager.id, permissionId: permission!.id } },
+        create: { userId: tokens.manager.id, permissionId: permission!.id, granted: true },
+        update: { granted: true },
+      });
+    }
+
+    try {
+      const contractNumber = "SCOPE-FOREIGN-CONTRACT";
+      const contract = await ContractsRoute.POST(
+        buildRequest(`/api/employees/${adminEmpId}/contracts`, {
+          token: tokens.managerToken,
+          method: "POST",
+          body: { contractNumber, startDate: "2026-04-01" },
+        }),
+        ctx(adminEmpId)
+      );
+      const document = await DocumentsRoute.POST(
+        buildRequest(`/api/employees/${adminEmpId}/documents`, {
+          token: tokens.managerToken,
+          method: "POST",
+          body: { documentType: "PASSPORT", documentNumber: "FOREIGN-SCOPE-DOC" },
+        }),
+        ctx(adminEmpId)
+      );
+      const leave = await LeaveRoute.POST(
+        buildRequest(`/api/employees/${adminEmpId}/leave`, {
+          token: tokens.managerToken,
+          method: "POST",
+          body: { startDate: "2026-04-10", endDate: "2026-04-11", reason: "foreign scope" },
+        }),
+        ctx(adminEmpId)
+      );
+
+      expect(contract.status).toBe(404);
+      expect(document.status).toBe(404);
+      expect(leave.status).toBe(404);
+      expect(await db.employeeContract.count({ where: { employeeId: adminEmpId, contractNumber } })).toBe(0);
+      expect(await db.employeeDocument.count({ where: { employeeId: adminEmpId, documentNumber: "FOREIGN-SCOPE-DOC" } })).toBe(0);
+      expect(await db.employeeLeave.count({ where: { employeeId: adminEmpId, reason: "foreign scope" } })).toBe(0);
+    } finally {
+      for (let i = 0; i < grantedIds.length; i++) {
+        const previous = previousGrants[i];
+        if (previous) {
+          await db.userPermission.update({
+            where: { userId_permissionId: { userId: tokens.manager.id, permissionId: previous.permissionId } },
+            data: { granted: previous.granted },
+          });
+        } else {
+          await db.userPermission.deleteMany({
+            where: { userId: tokens.manager.id, permissionId: grantedIds[i] },
+          });
+        }
+      }
+    }
+  });
+
+  it("MANAGER cannot create an assignment for an employee outside its scope", async () => {
+    const response = await AssignmentsRoute.POST(
+      buildRequest(`/api/employees/${adminEmpId}/assignments`, {
+        token: tokens.managerToken,
+        method: "POST",
+        body: { project: "Foreign Project", startDate: "2026-02-01" },
+      }),
+      ctx(adminEmpId)
+    );
+    expect(response.status).toBe(404);
+    expect(await db.employeeProjectAssignment.count({ where: { employeeId: adminEmpId, project: "Foreign Project" } })).toBe(0);
+  });
+
+  it("MANAGER cannot create salary history for an employee outside its scope", async () => {
+    const response = await SalaryHistoryRoute.POST(
+      buildRequest(`/api/employees/${adminEmpId}/salary-history`, {
+        token: tokens.managerToken,
+        method: "POST",
+        body: { amount: 50000, effectiveFrom: "2026-03-01", reason: "foreign raise" },
+      }),
+      ctx(adminEmpId)
+    );
+    expect(response.status).toBe(404);
+    expect(await db.salaryHistory.findUnique({
+      where: { employeeId_effectiveFrom: { employeeId: adminEmpId, effectiveFrom: new Date("2026-03-01") } },
+    })).toBeNull();
   });
 
   it("MANAGER can create a salary change for an employee it owns", async () => {

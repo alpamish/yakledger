@@ -11,6 +11,8 @@ export type SeedResult = {
   userToken: string;
   managerToken: string;
   admin: typeof TEST_ADMIN;
+  user: typeof TEST_USER;
+  manager: typeof TEST_MANAGER;
   employee: { id: string; fullName: string };
 };
 
@@ -49,6 +51,8 @@ export async function seedUsers(): Promise<SeedResult> {
     userToken: mk(TEST_USER),
     managerToken: mk(TEST_MANAGER),
     admin: TEST_ADMIN,
+    user: TEST_USER,
+    manager: TEST_MANAGER,
     employee: { id: employee.id, fullName: employee.fullName },
   };
 }

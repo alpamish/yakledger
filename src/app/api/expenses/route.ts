@@ -7,6 +7,7 @@ import { walletService } from "@/services/wallet.service";
 import { companyWalletService } from "@/services/company-wallet.service";
 import {
   buildListScope,
+  buildAccessScope,
   withScope,
   resolveApprovalStatusOnCreate,
   APPROVED,
@@ -207,27 +208,20 @@ export async function GET(request: NextRequest) {
 
     const scope = await buildListScope(user, "expense");
     const scopedWhere = withScope(where, scope);
+    const employeeScope = await buildAccessScope(user, "employee");
+    const contractorScope = await buildAccessScope(user, "contractor");
 
-    // Execute queries
-    const [expenses, total] = await Promise.all([
+    // Related people are independently scoped: access to an expense does not
+    // automatically disclose employee or contractor profile details.
+    const [expenses, total, visibleEmployees, visibleContractors] = await Promise.all([
       db.expense.findMany({
         where: scopedWhere,
         include: {
           paidToEmployee: {
-            select: {
-              id: true,
-              fullName: true,
-              jobTitle: true,
-              department: true,
-            },
+            select: { id: true, fullName: true, jobTitle: true, department: true },
           },
           paidToContractor: {
-            select: {
-              id: true,
-              contractorName: true,
-              fatherName: true,
-              contractorType: true,
-            },
+            select: { id: true, contractorName: true, fatherName: true, contractorType: true },
           },
         },
         orderBy: { [sortField]: order },
@@ -235,7 +229,20 @@ export async function GET(request: NextRequest) {
         take: pageSize,
       }),
       db.expense.count({ where: scopedWhere }),
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.contractor.findMany({ where: contractorScope, select: { id: true } }),
     ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleContractorIds = new Set(visibleContractors.map((contractor) => contractor.id));
+    const safeExpenses = expenses.map((expense) => ({
+      ...expense,
+      paidToEmployee: expense.paidToEmployee && visibleEmployeeIds.has(expense.paidToEmployee.id)
+        ? expense.paidToEmployee
+        : null,
+      paidToContractor: expense.paidToContractor && visibleContractorIds.has(expense.paidToContractor.id)
+        ? expense.paidToContractor
+        : null,
+    }));
 
     const totalPages = Math.ceil(total / pageSize);
 
@@ -243,7 +250,7 @@ export async function GET(request: NextRequest) {
       {
         success: true,
         data: {
-          data: expenses,
+          data: safeExpenses,
           total,
           page,
           pageSize,
@@ -264,6 +271,8 @@ export async function GET(request: NextRequest) {
     );
   }
 }
+
+class ExpenseReferenceScopeError extends Error {}
 
 // POST /api/expenses - Create a new expense
 export async function POST(request: NextRequest) {
@@ -304,7 +313,44 @@ export async function POST(request: NextRequest) {
       expenseDate = new Date(data.expenseDate);
     }
 
+    const [employeeScope, contractorScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "contractor"),
+    ]);
+    const referencedEmployeeIds = [...new Set([data.paidById, data.paidToId].filter((id): id is string => Boolean(id)))];
+    const referencedContractorIds = [...new Set([data.paidByContractorId, data.paidToContractorId].filter((id): id is string => Boolean(id)))];
+
     const expense = await db.$transaction(async (tx) => {
+      if (referencedEmployeeIds.length > 0) {
+        const visibleEmployees = await tx.employee.findMany({
+          where: withScope({ id: { in: referencedEmployeeIds } }, employeeScope),
+          select: { id: true },
+        });
+        if (visibleEmployees.length !== referencedEmployeeIds.length) {
+          throw new ExpenseReferenceScopeError("One or more employees are not accessible");
+        }
+      }
+      if (referencedContractorIds.length > 0) {
+        const visibleContractors = await tx.contractor.findMany({
+          where: withScope({ id: { in: referencedContractorIds } }, contractorScope),
+          select: { id: true },
+        });
+        if (visibleContractors.length !== referencedContractorIds.length) {
+          throw new ExpenseReferenceScopeError("One or more contractors are not accessible");
+        }
+      }
+      if (data.walletId) {
+        const wallet = await tx.wallet.findFirst({
+          where: { id: data.walletId, isActive: true },
+          include: { users: { select: { userId: true } } },
+        });
+        const privilegedWalletUser = user.role === "ADMIN" || user.role === "MANAGER";
+        if (!wallet || (!privilegedWalletUser && wallet.users.length > 0 &&
+          !wallet.users.some((walletUser) => walletUser.userId === user.id))) {
+          throw new ExpenseReferenceScopeError("Company wallet not found or not accessible");
+        }
+      }
+
       const approvalStatus = resolveApprovalStatusOnCreate(user);
       const created = await tx.expense.create({
         data: {
@@ -389,6 +435,9 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof ExpenseReferenceScopeError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
     console.error("Create expense error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to create expense" },

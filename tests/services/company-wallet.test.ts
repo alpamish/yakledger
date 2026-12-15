@@ -80,6 +80,36 @@ describe("Company wallet service", () => {
     ).rejects.toThrow(/Insufficient balance/);
   });
 
+
+  it("serializes concurrent debits so a wallet cannot be overspent", async () => {
+    const wallet = await companyWalletService.create({
+      name: `Concurrent debit ${Date.now()}`,
+      currency: "AFN",
+      initialBalance: 10000,
+      createdBy: user.id,
+    });
+
+    const attempts = await Promise.allSettled([
+      db.$transaction((tx) =>
+        companyWalletService.deductForAdvance(tx, wallet.id, 7000, user.id, "first concurrent debit")
+      ),
+      db.$transaction((tx) =>
+        companyWalletService.deductForAdvance(tx, wallet.id, 7000, user.id, "second concurrent debit")
+      ),
+    ]);
+
+    expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.filter((attempt) => attempt.status === "rejected")).toHaveLength(1);
+
+    const stored = await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    const ledger = await db.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id },
+    });
+    expect(stored.balance).toBe(3000);
+    expect(ledger._sum.amount ?? 0).toBe(3000);
+  });
+
   it("lists only active wallets in listActive", async () => {
     const a = await companyWalletService.create({
       name: "A",

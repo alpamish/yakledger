@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 8080 2>&1 | tee dev.log",
-    "build": "next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/",
+    "build": "next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/ && rm -rf .next/standalone/public/uploads",
     "start": "NODE_ENV=production bun .next/standalone/server.js 2>&1 | tee server.log",
     "analyze": "ANALYZE=true next build",
     "lint": "eslint .",
@@ -20,7 +20,11 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:types": "tsc -p tests/tsconfig.json --noEmit",
-    "typecheck": "tsc --noEmit"
+    "test:db:setup": "tsx scripts/test-db.ts setup",
+    "test:db:check": "tsx scripts/test-db.ts check",
+    "test:db:reset": "tsx scripts/test-db.ts reset",
+    "typecheck": "tsc --noEmit",
+    "uploads:migrate": "tsx scripts/migrate-public-uploads.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

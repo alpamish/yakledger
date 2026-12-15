@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await rm(path.join(process.cwd(), "public", "uploads", "assets"), {
+  await rm(path.join(process.cwd(), "var", "uploads", "assets"), {
     recursive: true,
     force: true,
   }).catch(() => {});
@@ -44,9 +44,10 @@ describe("Asset document upload", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.data.path).toMatch(/^\/uploads\/assets\/asset-.*\.png$/);
+    expect(body.data.path).toContain("/uploads/assets/" + tokens.admin.id + "/asset-");
+    expect(body.data.path).toMatch(/\.png$/);
 
-    const saved = path.join(process.cwd(), "public", body.data.path);
+    const saved = path.join(process.cwd(), "var", "uploads", "assets", tokens.admin.id, path.basename(body.data.path));
     const meta = await sharp(saved).metadata();
     expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(1920);
   });
@@ -58,9 +59,10 @@ describe("Asset document upload", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.data.path).toMatch(/^\/uploads\/assets\/asset-.*\.pdf$/);
+    expect(body.data.path).toContain("/uploads/assets/" + tokens.admin.id + "/asset-");
+    expect(body.data.path).toMatch(/\.pdf$/);
 
-    const saved = path.join(process.cwd(), "public", body.data.path);
+    const saved = path.join(process.cwd(), "var", "uploads", "assets", tokens.admin.id, path.basename(body.data.path));
     const contents = await (await import("fs/promises")).readFile(saved, "utf8");
     expect(contents).toContain("%PDF");
   });

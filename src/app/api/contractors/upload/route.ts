@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
-import { writeFile, mkdir } from "fs/promises";
-import path from "path";
+import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import { writePrivateUpload } from "@/lib/uploads";
 import sharp from "sharp";
 import { CONTRACTOR_ID_UPLOAD } from "@/lib/upload-config";
 
@@ -18,6 +19,16 @@ export async function POST(request: NextRequest) {
     const permission = contractorId ? "contractors:edit" : "contractors:create";
     const permResult = await requirePermission(request, permission);
     if ("status" in permResult) return permResult;
+    if (contractorId) {
+      const scope = await buildAccessScope(permResult.user, "contractor");
+      const contractor = await db.contractor.findFirst({
+        where: withScope({ id: contractorId }, scope),
+        select: { id: true },
+      });
+      if (!contractor) {
+        return NextResponse.json({ success: false, error: "Contractor not found" }, { status: 404 });
+      }
+    }
 
     if (!frontFile && !backFile) {
       return NextResponse.json(
@@ -83,18 +94,8 @@ async function saveImage(file: File, contractorId: string | null, side: string):
     .jpeg({ quality: CONTRACTOR_ID_UPLOAD.jpegQuality })
     .toBuffer();
 
-  let uploadsDir: string;
-  if (contractorId) {
-    uploadsDir = path.join(process.cwd(), "public", "uploads", "contractors", contractorId, "id", side);
-  } else {
-    uploadsDir = path.join(process.cwd(), "public", "uploads", "contractors", "temp", side);
-  }
-
-  await mkdir(uploadsDir, { recursive: true });
-
   const uniqueName = `id-${side}-${Date.now()}.jpg`;
-  const filePath = path.join(uploadsDir, uniqueName);
-  await writeFile(filePath, processedBuffer);
+  await writePrivateUpload(["contractors", contractorId || "temp", "id", side, uniqueName], processedBuffer);
 
   let publicPath: string;
   if (contractorId) {

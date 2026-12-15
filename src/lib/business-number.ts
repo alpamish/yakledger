@@ -73,15 +73,28 @@ export async function generateBusinessNumber(
     select: { [spec.column]: true },
   });
 
-  let next = 1;
+  let seed = 1;
   const lastNumber = last?.[spec.column] as string | undefined;
   if (lastNumber) {
     const match = lastNumber.match(new RegExp(`^${spec.prefix}-(\\d+)$`));
-    if (match) next = parseInt(match[1], 10) + 1;
+    if (match) seed = parseInt(match[1], 10) + 1;
   }
 
-  await tx.sequence.create({
-    data: { name: spec.sequenceName, value: next },
-  });
-  return formatBusinessNumber(spec.prefix, next);
+  // First use must be atomic. Two transactions that do not share a lock (e.g.
+  // advances for two different contractors) can both observe no sequence row
+  // and both try to create it; a plain create loses that race with P2002,
+  // which also aborts a PostgreSQL transaction. The upsert below either
+  // inserts the seed or increments the winner's value in one statement, so
+  // every caller still gets a unique, gap-free number.
+  const rows = await tx.$queryRaw<Array<{ value: number | bigint }>>`
+    INSERT INTO "Sequence" ("name", "value")
+    VALUES (${spec.sequenceName}, ${seed})
+    ON CONFLICT ("name") DO UPDATE SET "value" = "Sequence"."value" + 1
+    RETURNING "value"
+  `;
+  const value = Number(rows[0]?.value);
+  if (!Number.isFinite(value)) {
+    throw new Error(`Failed to allocate sequence ${spec.sequenceName}`);
+  }
+  return formatBusinessNumber(spec.prefix, value);
 }

@@ -11,13 +11,15 @@ export async function GET(request: NextRequest) {
   const user = result.user;
 
   try {
-    const [expenseScope, fuelScope, machineryScope, machineryRateScope, timesheetScope] =
+    const [expenseScope, fuelScope, machineryScope, machineryRateScope, timesheetScope, employeeScope, contractorScope] =
       await Promise.all([
         buildAccessScope(user, "expense"),
         buildAccessScope(user, "fuelTransaction"),
         buildAccessScope(user, "machinery"),
         buildAccessScope(user, "machineryRate"),
         buildAccessScope(user, "timesheet"),
+        buildAccessScope(user, "employee"),
+        buildAccessScope(user, "contractor"),
       ]);
 
     const scopedExpenses = (extra: Record<string, unknown> = {}) =>
@@ -62,9 +64,16 @@ export async function GET(request: NextRequest) {
         contractDaysPerMonth: true,
       },
     });
-    const machineryContractorIds = [
-      ...new Set(machineryList.map((m) => m.assignedContractorId)),
+    const assignedContractorIds = [
+      ...new Set(machineryList.map((m) => m.assignedContractorId).filter((id): id is string => Boolean(id))),
     ];
+    const visibleContractors = assignedContractorIds.length > 0
+      ? await db.contractor.findMany({
+          where: withScope({ id: { in: assignedContractorIds } }, contractorScope) as never,
+          select: { id: true },
+        })
+      : [];
+    const machineryContractorIds = visibleContractors.map((contractor) => contractor.id);
     const machineryById = new Map<string, (typeof machineryList)[number]>(
       machineryList.map((m) => [m.id, m])
     );
@@ -98,7 +107,7 @@ export async function GET(request: NextRequest) {
 
     const machineryTimesheets = await db.timesheet.findMany({
       where: withScope(
-        { ...approvedOnly(), machineryId: { not: null } },
+        { ...approvedOnly(), machineryId: { not: null }, contractor: { is: withScope({}, contractorScope) } },
         timesheetScope
       ) as never,
       select: {
@@ -170,6 +179,7 @@ export async function GET(request: NextRequest) {
 
     // ── 3. Employee Salaries ─────────────────────────────────────
     const allEmployees = await db.employee.findMany({
+      where: withScope({}, employeeScope),
       select: { id: true, fullName: true, salary: true, status: true, hireDate: true },
     });
     const activeEmployees = allEmployees.filter((e) => e.status === "ACTIVE");

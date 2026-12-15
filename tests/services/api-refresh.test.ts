@@ -30,7 +30,7 @@ describe("API session refresh", () => {
     installBrowserStorage("expired-legacy-token");
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ error: "expired" }, 401))
-      .mockResolvedValueOnce(jsonResponse({ success: true, token: "new-legacy-token" }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, legacy_compatibility: true }))
       .mockResolvedValueOnce(jsonResponse({ success: true, data: { id: "expense-1" } }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -40,8 +40,26 @@ describe("API session refresh", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[1][0])).toBe("/api/bff/auth/refresh");
     const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
-    expect(retryHeaders.get("Authorization")).toBe("Bearer new-legacy-token");
-    expect(localStorage.getItem("auth_token")).toBe("new-legacy-token");
+    expect(retryHeaders.has("Authorization")).toBe(false);
+    expect(localStorage.getItem("auth_token")).toBeNull();
+  });
+
+  it("refreshes a legacy same-origin API request from HttpOnly cookies without a localStorage token", async () => {
+    installBrowserStorage(null);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "expired cookie session" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ success: true, legacy_compatibility: true }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { employeesApi } = await import("@/services/api");
+    await employeesApi.list();
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[1][0])).toBe("/api/bff/auth/refresh");
+    const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
+    expect(retryHeaders.has("Authorization")).toBe(false);
+    expect(localStorage.getItem("auth_token")).toBeNull();
   });
 
   it("does not hard-reload the login page when the initial session check is unauthenticated", async () => {
@@ -81,7 +99,6 @@ describe("API session refresh", () => {
         await Promise.resolve();
         return jsonResponse({
           success: true,
-          token: null,
           user_id: "rust-user",
           company_id: "company-1",
         });
@@ -145,7 +162,6 @@ describe("API session refresh", () => {
         refreshCalls += 1;
         return Promise.resolve(jsonResponse({
           success: true,
-          token: null,
           user_id: "rust-user",
           company_id: "company-1",
         }));
@@ -165,16 +181,31 @@ describe("API session refresh", () => {
     expect(window.location.href).toBe("");
   });
 
-  it("does not rotate or redirect a Rust-only session for an unavailable legacy endpoint", async () => {
+  it("does not invent a legacy bearer or redirect a Rust-only session for an unavailable legacy endpoint", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "legacy endpoint requires compatibility auth" }, 401))
+      // The canonical refresh succeeds but the session stays Rust-only: no
+      // legacy compatibility token is issued.
+      .mockResolvedValueOnce(jsonResponse({
+        success: true,
+        token: null,
+        legacy_compatibility: false,
+        user_id: "rust-user",
+        company_id: "company-1",
+      }))
       .mockResolvedValueOnce(jsonResponse({ error: "legacy endpoint requires compatibility auth" }, 401));
     vi.stubGlobal("fetch", fetchMock);
 
     const { expensesApi } = await import("@/services/api");
     await expect(expensesApi.getAll()).rejects.toMatchObject({ status: 401 });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[1][0])).toBe("/api/bff/auth/refresh");
+    const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
+    expect(retryHeaders.has("Authorization")).toBe(false);
+    expect(localStorage.getItem("auth_token")).toBeNull();
+    // A refreshed session must not bounce to the login page.
     expect(window.location.href).toBe("");
   });
 
@@ -188,14 +219,14 @@ describe("API session refresh", () => {
       if (url === "/api/bff/auth/refresh") {
         refreshCalls += 1;
         await Promise.resolve();
-        return jsonResponse({ success: true, token: "rotated-legacy-token" });
+        return jsonResponse({ success: true, legacy_compatibility: true });
       }
 
       const count = (originalCalls.get(url) ?? 0) + 1;
       originalCalls.set(url, count);
       if (count === 1) return jsonResponse({ error: "expired" }, 401);
       const headers = new Headers(init?.headers);
-      expect(headers.get("Authorization")).toBe("Bearer rotated-legacy-token");
+      expect(headers.has("Authorization")).toBe(false);
       return jsonResponse({ success: true, data: { id: url } });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -207,6 +238,6 @@ describe("API session refresh", () => {
     ]);
 
     expect(refreshCalls).toBe(1);
-    expect(localStorage.getItem("auth_token")).toBe("rotated-legacy-token");
+    expect(localStorage.getItem("auth_token")).toBeNull();
   });
 });

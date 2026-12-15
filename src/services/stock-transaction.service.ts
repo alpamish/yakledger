@@ -16,6 +16,7 @@
  * - Ledger append, balance write, and audit happen in ONE db transaction.
  */
 import { Prisma } from "@prisma/client";
+import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { generateBusinessNumber } from "@/lib/business-number";
 import { STOCK_NUMBER } from "@/lib/inventory-number";
@@ -302,8 +303,7 @@ export async function postTransfer(input: TransferInput, userId: string) {
     // after its transaction rolls back, return the committed transfer pair.
     if (
       input.idempotencyKey &&
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
+      isPrismaErrorCode(error, "P2002")
     ) {
       const replay = await findTransferReplay(input.idempotencyKey);
       if (replay) return replay;
@@ -399,10 +399,15 @@ export async function approveAdjustment(txnId: string, userId: string) {
  * The reversal is the mirrored movement; the original flips to REVERSED and
  * can never be reversed again (unique reversalOfId).
  */
-export async function reverseStockTransaction(txnId: string, reason: string, userId: string) {
+export async function reverseStockTransaction(
+  txnId: string,
+  reason: string,
+  userId: string,
+  client?: Prisma.TransactionClient
+) {
   if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
 
-  return db.$transaction(async (tx) => {
+  const execute = async (tx: Prisma.TransactionClient) => {
     const original = await tx.stockTransaction.findUnique({ where: { id: txnId } });
     if (!original) throw new InventoryError("Transaction not found", 404);
     if (original.status !== "POSTED") {
@@ -429,8 +434,6 @@ export async function reverseStockTransaction(txnId: string, reason: string, use
       where: { id: original.id },
       data: { status: "REVERSED" },
     });
-    // Point the pair at each other using the unique link and reflect it in
-    // the returned reversal (it was created before the link existed).
     await tx.stockTransaction.update({
       where: { id: reversal.id },
       data: { reversalOfId: original.id },
@@ -446,8 +449,12 @@ export async function reverseStockTransaction(txnId: string, reason: string, use
       `Reversed ${original.txnNumber} with ${reversal.txnNumber}: ${reason}`
     );
     return { original: updated, reversal: linkedReversal };
-  }).catch((e) => {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+  };
+
+  try {
+    return client ? await execute(client) : await db.$transaction(execute);
+  } catch (e) {
+    if (isPrismaErrorCode(e, "P2002")) {
       throw new InventoryError("This transaction has already been reversed", 409);
     }
     if (e instanceof InventoryError && e.status === 400 && /Insufficient stock/.test(e.message)) {
@@ -457,7 +464,7 @@ export async function reverseStockTransaction(txnId: string, reason: string, use
       );
     }
     throw e;
-  });
+  }
 }
 
 // ── reading balances / stock card ────────────────────────────────────────────

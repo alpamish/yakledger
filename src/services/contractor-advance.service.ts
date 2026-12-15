@@ -8,7 +8,7 @@
 import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
 import { generateBusinessNumber, ADVANCE_NUMBER } from "@/lib/business-number";
-import { writeLedgerEntry } from "@/services/contractor-ledger.service";
+import { writeLedgerEntry, lockContractor } from "@/services/contractor-ledger.service";
 import { companyWalletService } from "@/services/company-wallet.service";
 
 export const ADVANCE_STATUSES = [
@@ -68,6 +68,12 @@ export async function createAdvance(input: CreateAdvanceInput) {
   if (!contractor) throw new AdvanceError("Contractor not found", 404);
 
   return db.$transaction(async (tx) => {
+    // Serialize advances with every other financial mutation for this
+    // contractor (claims, payments, other advances). The disbursement, its
+    // expense row, the wallet debit and the ledger entry stay in this one
+    // transaction.
+    await lockContractor(tx, contractorId);
+
     const advanceNumber = await generateBusinessNumber(tx, ADVANCE_NUMBER);
 
     const expense = await tx.expense.create({
@@ -153,6 +159,15 @@ export async function writeOffAdvance(input: {
   const { advanceId, reason, userId } = input;
 
   return db.$transaction(async (tx) => {
+    // Find the owning contractor, lock, then re-read so a concurrent recovery
+    // or write-off cannot change the remaining balance under us.
+    const advanceRef = await tx.contractorAdvance.findUnique({
+      where: { id: advanceId },
+      select: { contractorId: true },
+    });
+    if (!advanceRef) throw new AdvanceError("Advance not found", 404);
+    await lockContractor(tx, advanceRef.contractorId);
+
     const advance = await tx.contractorAdvance.findUnique({ where: { id: advanceId } });
     if (!advance) throw new AdvanceError("Advance not found", 404);
     if (advance.status === "RECOVERED") {

@@ -13,7 +13,7 @@ import { POST as POST_CONTRACTOR } from "@/app/api/contractors/route";
 import { POST as POST_MACHINERY } from "@/app/api/machinery/route";
 import { POST as POST_RATE } from "@/app/api/machinery/[id]/rates/route";
 import { db } from "@/lib/db";
-import { seedUsers, TEST_ADMIN, buildRequest } from "../helpers";
+import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let machineryContractorId: string;
@@ -146,6 +146,44 @@ describe("GET /api/project-cost/summary (Reports → Cost Summary)", () => {
     expect(detail.unpaid).toBe(900);
     // Effective rate verifies by hand: hours × rate ≈ cost.
     expect(detail.hourlyRate).toBe(Math.round((EARNED / HOURS) * 100) / 100);
+  });
+
+  it("does not expose salary details for employees outside the actor's employee scope", async () => {
+    const hiddenEmployee = await db.employee.create({
+      data: {
+        fullName: "Project Cost Hidden Salary Employee",
+        fatherName: "Test",
+        phoneNumber: "0704999000",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        salary: 30000,
+        hireDate: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000),
+        status: "ACTIVE",
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    const permission = await db.permission.findUnique({ where: { name: "projectCost:view" } });
+    expect(permission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    try {
+      const response = await GET_SUMMARY(
+        buildRequest("/api/project-cost/summary", { token: tokens.userToken })
+      );
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.data.salaryDetails.some(
+        (detail: { name: string }) => detail.name === hiddenEmployee.fullName
+      )).toBe(false);
+    } finally {
+      await db.userPermission.deleteMany({
+        where: { userId: TEST_USER.id, permissionId: permission!.id },
+      });
+      await db.employee.delete({ where: { id: hiddenEmployee.id } });
+    }
   });
 
   it("ties out exactly with the Work Hours per Machinery report", async () => {

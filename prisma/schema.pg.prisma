@@ -51,6 +51,8 @@ enum Role {
   USER
   WATCHER
   TIMESHEET_USER
+  EXPENSE_USER
+  DATA_ENTRY
 }
 
 enum Department {
@@ -63,6 +65,12 @@ enum Department {
   MACHINERY_TEAM
   LABOR
   KITCHEN
+  PROCUREMENT
+  SAFETY
+  SITE_MANAGEMENT
+  FLEET
+  QUALITY_CONTROL
+  HOUSEKEEPING
 }
 
 enum EmploymentType {
@@ -223,6 +231,8 @@ enum AttendanceStatus {
   HALF_DAY
   LEAVE
   HOLIDAY
+  SICK
+  OFF_DAY
 }
 
 enum CashTransactionType {
@@ -233,6 +243,7 @@ enum CashTransactionType {
   REIMBURSEMENT
   LOAN
   LOAN_REPAYMENT
+  DEBIT
 }
 
 enum FuelType {

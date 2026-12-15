@@ -119,6 +119,7 @@ export async function POST(request: NextRequest) {
       if (record.paidById) referencedEmployees.add(record.paidById);
       if (record.paidToId) referencedEmployees.add(record.paidToId);
       if (record.paidToContractorId) referencedContractors.add(record.paidToContractorId);
+      if (record.paidByContractorId) referencedContractors.add(record.paidByContractorId);
       if (record.walletId) referencedWallets.add(record.walletId);
     }
     if (referencedEmployees.size > 0 || referencedContractors.size > 0) {
@@ -158,6 +159,16 @@ export async function POST(request: NextRequest) {
       }
     }
     if (referencedWallets.size > 0) {
+      const activeWallets = await db.wallet.findMany({
+        where: { id: { in: [...referencedWallets] }, isActive: true },
+        select: { id: true },
+      });
+      if (activeWallets.length !== referencedWallets.size) {
+        return NextResponse.json(
+          { success: false, error: "One or more company wallets are not active or do not exist" },
+          { status: 400 }
+        );
+      }
       const accessChecks = await Promise.all(
         [...referencedWallets].map((walletId) =>
           companyWalletService.hasUserAccess(walletId, user.id, user.role)

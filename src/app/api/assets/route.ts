@@ -3,9 +3,11 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { buildAccessScope, buildListScope, withScope } from "@/lib/access-control";
 import { createPurchaseExpense, assetCategoryToExpenseCategory } from "@/services/purchase-expense.service";
 import { PAYMENT_METHODS } from "@/types/expense";
+
+class AssetReferenceScopeError extends Error {}
 
 const createAssetSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -89,24 +91,48 @@ export async function GET(request: NextRequest) {
 
     const scopedWhere = withScope(where, await buildAccessScope(user, "asset"));
 
-    const [assets, total] = await Promise.all([
+    const [employeeScope, maintenanceScope, assetLogScope, fuelTransactionScope, expenseScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "maintenance"),
+      buildListScope(user, "assetLog"),
+      buildAccessScope(user, "fuelTransaction"),
+      buildListScope(user, "expense"),
+    ]);
+    const [assets, total, visibleEmployees] = await Promise.all([
       db.asset.findMany({
         where: scopedWhere,
         include: {
           assignedTo: { select: { id: true, fullName: true, jobTitle: true } },
-          _count: { select: { maintenanceRecords: true, assetLogs: true, fuelTransactions: true } },
-          expenses: { select: { id: true, amount: true, approvalStatus: true, walletId: true } },
+          _count: {
+            select: {
+              maintenanceRecords: { where: maintenanceScope },
+              assetLogs: { where: assetLogScope },
+              fuelTransactions: { where: fuelTransactionScope },
+            },
+          },
+          expenses: {
+            where: expenseScope,
+            select: { id: true, amount: true, approvalStatus: true, walletId: true },
+          },
         },
         orderBy: { [sortField]: order },
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
       db.asset.count({ where: scopedWhere }),
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
     ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeAssets = assets.map((asset) => ({
+      ...asset,
+      assignedTo: asset.assignedTo && visibleEmployeeIds.has(asset.assignedTo.id)
+        ? asset.assignedTo
+        : null,
+    }));
 
     return NextResponse.json({
       success: true,
-      data: { data: assets, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
+      data: { data: safeAssets, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
     });
   } catch (error) {
     console.error("Get assets error:", error);
@@ -141,7 +167,27 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const employeeScope = await buildAccessScope(user, "employee");
     const asset = await db.$transaction(async (tx) => {
+      if (data.assignedToId) {
+        const employee = await tx.employee.findFirst({
+          where: withScope({ id: data.assignedToId }, employeeScope),
+          select: { id: true },
+        });
+        if (!employee) throw new AssetReferenceScopeError("Assigned employee not found");
+      }
+      if (data.createExpense && data.payNow && data.walletId) {
+        const wallet = await tx.wallet.findFirst({
+          where: { id: data.walletId, isActive: true },
+          include: { users: { select: { userId: true } } },
+        });
+        const privilegedWalletUser = user.role === "ADMIN" || user.role === "MANAGER";
+        if (!wallet || (!privilegedWalletUser && wallet.users.length > 0 &&
+          !wallet.users.some((walletUser) => walletUser.userId === user.id))) {
+          throw new AssetReferenceScopeError("Company wallet not found or not accessible");
+        }
+      }
+
       const created = await tx.asset.create({
         data: {
           name: data.name,
@@ -191,6 +237,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: asset, message: "Asset created successfully" }, { status: 201 });
   } catch (error) {
+    if (error instanceof AssetReferenceScopeError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
     console.error("Create asset error:", error);
     return NextResponse.json({ success: false, error: "Failed to create asset" }, { status: 500 });
   }

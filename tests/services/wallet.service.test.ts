@@ -143,6 +143,17 @@ describe("wallet.service → ledger", () => {
     const ret = ledger.find((e) => e.type === "RETURN");
     expect(ret).toBeDefined();
     expect(ret!.amount).toBe(-500);
+
+    const page1 = await walletService.getFilteredLedger(employeeId, { page: 1, pageSize: 2 });
+    const page2 = await walletService.getFilteredLedger(employeeId, { page: 2, pageSize: 2 });
+    expect(page1.total).toBe(4);
+    expect(page1.ledger).toHaveLength(2);
+    expect(page2.ledger).toHaveLength(2);
+    expect(page2.ledger[page2.ledger.length - 1].runningBalance).toBe(500);
+
+    const returnsOnly = await walletService.getFilteredLedger(employeeId, { type: "RETURN", page: 1, pageSize: 10 });
+    expect(returnsOnly.total).toBe(1);
+    expect(returnsOnly.ledger[0].amount).toBe(-500);
   });
 
   it("includes an EXPENSE entry (paid by employee) with negative amount", async () => {

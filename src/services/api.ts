@@ -108,7 +108,7 @@ let refreshPromise: Promise<RefreshResult> | null = null;
 // refresh cookie that a newer login or refresh has already replaced.
 let sessionGeneration = 0;
 
-/** Rotate the HttpOnly Rust session and refresh the short-lived legacy JWT. */
+/** Rotate the HttpOnly Rust session; the compatibility JWT remains in an HttpOnly cookie. */
 function refreshSession(): Promise<RefreshResult> {
   if (refreshPromise) return refreshPromise;
 
@@ -216,7 +216,9 @@ async function request<T>(
     "/bff/auth/refresh",
     "/bff/auth/logout",
   ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
-  const usesCanonicalCookieSession = endpoint === "/auth/me" || endpoint.startsWith("/bff/");
+  // All authenticated same-origin API routes receive the HttpOnly cookies.
+  // Refresh cookie sessions even when no legacy localStorage bearer exists.
+  const usesCanonicalCookieSession = !skipRefresh;
   const hasLegacyBearerSession = token !== null;
 
   let canonicalSessionRefreshed = false;
@@ -912,18 +914,33 @@ export const cashAdvanceApi = {
 
   getEmployeeWallet: async (
     employeeId: string,
-    params?: { dateFrom?: string; dateTo?: string; page?: number; pageSize?: number }
-  ): Promise<ApiResponse<{ account: EmployeeCashAccount | null; ledger: LedgerEntry[]; total?: number; page?: number; pageSize?: number }>> => {
+    params?: { dateFrom?: string; dateTo?: string; page?: number; pageSize?: number; type?: string; search?: string }
+  ): Promise<ApiResponse<{ account: EmployeeCashAccount | null; ledger: LedgerEntry[]; total?: number; page?: number; pageSize?: number; summary?: { totalAdvances: number; totalExpenseSpend: number; totalReturns: number; transfersIn: number; transfersOut: number } }>> => {
     const searchParams = new URLSearchParams({ employeeId });
     if (params?.dateFrom) searchParams.set("dateFrom", params.dateFrom);
     if (params?.dateTo) searchParams.set("dateTo", params.dateTo);
     if (params?.page) searchParams.set("page", String(params.page));
     if (params?.pageSize) searchParams.set("pageSize", String(params.pageSize));
+    if (params?.type && params.type !== "ALL") searchParams.set("type", params.type);
+    if (params?.search) searchParams.set("search", params.search);
     return request<ApiResponse<{ account: EmployeeCashAccount | null; ledger: LedgerEntry[]; total?: number; page?: number; pageSize?: number }>>(`/employee-wallet?${searchParams.toString()}`);
   },
 
-  getEmployeeLedger: async (employeeId: string): Promise<ApiResponse<LedgerEntry[]>> => {
-    return request<ApiResponse<LedgerEntry[]>>(`/employee-wallet/ledger/${employeeId}`);
+  getEmployeeLedger: async (
+    employeeId: string,
+    params?: { dateFrom?: string; dateTo?: string; page?: number; pageSize?: number; type?: string; search?: string }
+  ): Promise<ApiResponse<{ ledger: LedgerEntry[]; total: number; page: number; pageSize: number }>> => {
+    const searchParams = new URLSearchParams();
+    if (params?.dateFrom) searchParams.set("dateFrom", params.dateFrom);
+    if (params?.dateTo) searchParams.set("dateTo", params.dateTo);
+    if (params?.page) searchParams.set("page", String(params.page));
+    if (params?.pageSize) searchParams.set("pageSize", String(params.pageSize));
+    if (params?.type && params.type !== "ALL") searchParams.set("type", params.type);
+    if (params?.search) searchParams.set("search", params.search);
+    const query = searchParams.toString();
+    return request<ApiResponse<{ ledger: LedgerEntry[]; total: number; page: number; pageSize: number }>>(
+      `/employee-wallet/ledger/${employeeId}${query ? `?${query}` : ""}`
+    );
   },
 
   getTransfers: async (): Promise<ApiResponse<Transfer[]>> => {

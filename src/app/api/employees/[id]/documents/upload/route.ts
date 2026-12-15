@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { saveEmployeeUpload } from "@/lib/uploads";
 
 export async function POST(
@@ -9,6 +11,9 @@ export async function POST(
   const { id } = await params;
   const result = await requirePermission(request, "employees:documents:manage");
   if ("status" in result) return result;
+  const scope = await buildAccessScope(result.user, "employee");
+  const employee = await db.employee.findFirst({ where: withScope({ id }, scope), select: { id: true } });
+  if (!employee) return NextResponse.json({ success: false, error: "Employee not found" }, { status: 404 });
 
   try {
     const formData = await request.formData();

@@ -18,3 +18,11 @@ timesheet.html
 public/uploads/contractors/
 public/uploads/employees/
 public/uploads/assets/
+
+# Isolated test database (never commit; throwaway test data)
+var/test/
+
+# Runtime-private uploads (never commit)
+var/uploads/
+public/uploads/
+public/company-logos/

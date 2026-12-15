@@ -18,10 +18,17 @@ export async function GET(request: NextRequest) {
     if ("status" in result) return result;
     const user = result.user;
 
-    const scope = await buildAccessScope(user, "transfer");
+    const transferScope = await buildAccessScope(user, "transfer");
+    const employeeScope = await buildAccessScope(user, "employee");
 
     const transfers = await db.transfer.findMany({
-      where: withScope({}, scope),
+      where: {
+        AND: [
+          withScope({}, transferScope),
+          { fromEmployee: { is: withScope({}, employeeScope) } },
+          { toEmployee: { is: withScope({}, employeeScope) } },
+        ],
+      },
       include: {
         fromEmployee: { select: { id: true, fullName: true } },
         toEmployee: { select: { id: true, fullName: true } },
@@ -60,6 +67,15 @@ export async function POST(request: NextRequest) {
         { success: false, error: "Cannot transfer to the same employee" },
         { status: 400 }
       );
+    }
+
+    const employeeScope = await buildAccessScope(user, "employee");
+    const [fromEmployee, toEmployee] = await Promise.all([
+      db.employee.findFirst({ where: withScope({ id: data.fromEmployeeId }, employeeScope), select: { id: true } }),
+      db.employee.findFirst({ where: withScope({ id: data.toEmployeeId }, employeeScope), select: { id: true } }),
+    ]);
+    if (!fromEmployee || !toEmployee) {
+      return NextResponse.json({ success: false, error: "One or both employees were not found" }, { status: 404 });
     }
 
     const transfer = await walletService.createTransfer(

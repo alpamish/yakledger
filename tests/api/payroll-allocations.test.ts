@@ -28,6 +28,9 @@ describe("Project salary allocation (Plan-payroll.pdf §2 action 11)", () => {
     await db.employee.update({
       where: { id: s.employee.id },
       data: {
+        // MANAGER lacks content:employees, so payroll access is scoped to
+        // employees the acting manager created.
+        createdBy: TEST_MANAGER.id,
         hireDate: new Date("2026-01-01"),
         baseSalaryMinor: toMinor(25000),
         workStartTime: "07:00",

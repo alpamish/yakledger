@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest } from "../helpers";
+import { seedUsers, buildRequest, TEST_USER } from "../helpers";
 import { GET as LIST_SUPPLIES, POST as CREATE_SUPPLY } from "@/app/api/machinery-supplies/route";
 import { GET as GET_SUPPLY } from "@/app/api/machinery-supplies/[id]/route";
 import { POST as SUPPLY_ACTION } from "@/app/api/machinery-supplies/[id]/actions/route";
@@ -183,6 +183,34 @@ describe("/api/machinery-supplies — auth & validation", () => {
     expect(res.status).toBe(403);
   });
 
+  it("does not allow an authorized creator to issue stock against another user machinery", async () => {
+    const permissions = await db.permission.findMany({
+      where: { name: { in: ["machinerySupplies:create", "inventory:view", "inventory:issue", "content:machinery"] } },
+    });
+    expect(permissions).toHaveLength(4);
+    for (const permission of permissions) {
+      const granted = permission.name !== "content:machinery";
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission.id } },
+        create: { userId: TEST_USER.id, permissionId: permission.id, granted },
+        update: { granted },
+      });
+    }
+    try {
+      const res = await CREATE_SUPPLY(
+        buildRequest("/api/machinery-supplies", {
+          token: userToken,
+          method: "POST",
+          body: { itemId, warehouseId, machineryId: contractorMachineId, quantity: 1, supplyType: "OIL", settlementMethod: "DEDUCT_FROM_CONTRACTOR" },
+        })
+      );
+      expect(res.status).toBe(404);
+    } finally {
+      await db.userPermission.deleteMany({
+        where: { userId: TEST_USER.id, permissionId: { in: permissions.map((permission) => permission.id) } },
+      });
+    }
+  });
   it("validates the issue payload", async () => {
     const res = await CREATE_SUPPLY(
       buildRequest("/api/machinery-supplies", {
@@ -220,6 +248,42 @@ describe("/api/machinery-supplies — issue & read", () => {
     expect(body.data.aggregates.length).toBeGreaterThan(0);
   });
 
+  it("scopes list and detail reads for a user with view permission but no machinery grant", async () => {
+    const permission = await db.permission.findUnique({ where: { name: "machinerySupplies:view" } });
+    expect(permission).toBeTruthy();
+    // The USER role receives content:machinery via timesheets/fuel dependencies;
+    // deny it so this actor really has no machinery grant.
+    const contentPermission = await db.permission.findUnique({
+      where: { name: "content:machinery" },
+    });
+    expect(contentPermission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: contentPermission!.id } },
+      create: { userId: TEST_USER.id, permissionId: contentPermission!.id, granted: false },
+      update: { granted: false },
+    });
+    try {
+      const created = await createSupply(1);
+      const supply = (await created.json()).data;
+      const list = await LIST_SUPPLIES(buildRequest("/api/machinery-supplies", { token: userToken }));
+      expect(list.status).toBe(200);
+      const listBody = await list.json();
+      expect(listBody.data.data.some((row: { id: string }) => row.id === supply.id)).toBe(false);
+      const detail = await GET_SUPPLY(
+        buildRequest("/api/machinery-supplies/" + supply.id, { token: userToken }),
+        { params: Promise.resolve({ id: supply.id }) }
+      );
+      expect(detail.status).toBe(404);
+    } finally {
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: contentPermission!.id } });
+    }
+  });
   it("returns one supply with its settlement", async () => {
     const created = await createSupply(2);
     const supply = (await created.json()).data;
@@ -244,14 +308,17 @@ describe("/api/machinery-supplies — issue & read", () => {
 
   it("lists pending settlements for the contractor", async () => {
     const res = await LIST_SETTLEMENTS(
-      buildRequest(`/api/machinery-supplies/settlements?contractorId=${contractorId}`, {
+      buildRequest(`/api/machinery-supplies/settlements?contractorId=${contractorId}&page=1&pageSize=1`, {
         token: adminToken,
       })
     );
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.data.length).toBeGreaterThan(0);
+    expect(body.data).toHaveLength(1);
+    expect(body.pagination.total).toBeGreaterThan(0);
+    expect(body.pagination.page).toBe(1);
+    expect(body.pagination.pageSize).toBe(1);
     expect(body.data.every((s: { status: string }) => s.status === "PENDING")).toBe(true);
   });
 });
@@ -299,6 +366,35 @@ describe("/api/machinery-supplies/[id]/actions", () => {
     expect(body.data.original.settlementStatus).toBe("REVERSED");
   });
 
+  it("keeps stock and supply unchanged when reversal is blocked by a posted claim", async () => {
+    const created = await createSupply(2);
+    const supply = (await created.json()).data;
+    const settlement = await db.supplySettlement.findUniqueOrThrow({ where: { machinerySupplyId: supply.id } });
+    const claim = await makeClaim(500);
+    const applied = await APPLY_SETTLEMENT(
+      buildRequest("/api/contractor-claims/" + claim.id + "/supply-settlements", {
+        token: adminToken, method: "POST", body: { settlementId: settlement.id },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(applied.status).toBe(201);
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: "SUBMITTED" } });
+    const stockBefore = await db.stockTransaction.findUniqueOrThrow({ where: { id: supply.stockTransactionId } });
+
+    const reversed = await SUPPLY_ACTION(
+      buildRequest("/api/machinery-supplies/" + supply.id + "/actions", {
+        token: adminToken, method: "POST", body: { action: "REVERSE", reason: "claim already submitted" },
+      }),
+      { params: Promise.resolve({ id: supply.id }) }
+    );
+    expect(reversed.status).toBe(409);
+    const [stockAfter, supplyAfter] = await Promise.all([
+      db.stockTransaction.findUniqueOrThrow({ where: { id: supply.stockTransactionId } }),
+      db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } }),
+    ]);
+    expect(stockAfter.status).toBe(stockBefore.status);
+    expect(supplyAfter.status).toBe("ACTIVE");
+  });
   it("rejects an unknown action", async () => {
     const created = await createSupply(1);
     const supply = (await created.json()).data;
@@ -333,13 +429,15 @@ describe("/api/machinery-supplies/[id]/actions", () => {
     );
 
     const res = await LIST_INSTALLATIONS(
-      buildRequest(`/api/machinery-supplies/installations?machineryId=${contractorMachineId}`, {
+      buildRequest(`/api/machinery-supplies/installations?machineryId=${contractorMachineId}&page=1&pageSize=1`, {
         token: adminToken,
       })
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.data.length).toBeGreaterThan(0);
+    expect(body.data).toHaveLength(1);
+    expect(body.pagination.total).toBeGreaterThan(0);
+    expect(body.pagination.pageSize).toBe(1);
     expect(body.data[0].machinery.machineryName).toBe("Truck T300");
     expect(body.data[0].nextDueMeter).toBe(750);
   });
@@ -406,6 +504,38 @@ describe("/api/contractor-claims/[id]/supply-settlements", () => {
     const settled = await db.supplySettlement.findUnique({ where: { id: settlementId } });
     expect(settled?.status).toBe("PENDING");
     expect(settled?.claimId).toBeNull();
+  });
+
+  it("cannot detach a settlement through a different accessible claim URL", async () => {
+    const created = await createSupply(2);
+    const supply = (await created.json()).data;
+    const settlementId = (await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    })).id;
+    const actualClaim = await makeClaim(500);
+    const otherClaim = await makeClaim(600);
+
+    const applyRes = await APPLY_SETTLEMENT(
+      buildRequest("/api/contractor-claims/" + actualClaim.id + "/supply-settlements", {
+        token: adminToken,
+        method: "POST",
+        body: { settlementId },
+      }),
+      { params: Promise.resolve({ id: actualClaim.id }) }
+    );
+    expect(applyRes.status).toBe(201);
+
+    const detachRes = await DETACH_SETTLEMENT(
+      buildRequest("/api/contractor-claims/" + otherClaim.id + "/supply-settlements?settlementId=" + settlementId, {
+        token: adminToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: otherClaim.id }) }
+    );
+    expect(detachRes.status).toBe(404);
+    const unchanged = await db.supplySettlement.findUniqueOrThrow({ where: { id: settlementId } });
+    expect(unchanged.claimId).toBe(actualClaim.id);
+    expect(unchanged.status).toBe("APPLIED");
   });
 
   it("requires the settlementId query parameter on detach", async () => {

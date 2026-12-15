@@ -4,6 +4,7 @@ import { buildAccessScope, withScope } from "@/lib/access-control";
 import type { AuthUser } from "@/lib/permissions";
 import { reimbursementSchema } from "@/lib/validations/hr";
 import { db } from "@/lib/db";
+import { companyWalletService } from "@/services/company-wallet.service";
 import {
   listReimbursements,
   recordReimbursement,
@@ -42,7 +43,16 @@ export async function GET(
       | "REIMBURSED"
       | "REJECTED"
       | null;
-    const data = await listReimbursements(id, status ? { status } : undefined);
+    const expenseScope = await buildAccessScope(result.user, "expense");
+    const accessibleExpenses = await db.expense.findMany({
+      where: withScope({ paidById: id }, expenseScope),
+      select: { id: true },
+    });
+    const data = await listReimbursements(
+      id,
+      status ? { status } : undefined,
+      accessibleExpenses.map((expense) => expense.id)
+    );
     return NextResponse.json({ success: true, data });
   } catch (e: any) {
     return NextResponse.json(
@@ -72,10 +82,7 @@ export async function POST(
       );
     }
 
-    const employee = await db.employee.findUnique({
-      where: { id },
-      select: { id: true },
-    });
+    const employee = await findScopedEmployee(user, id);
     if (!employee) {
       return NextResponse.json(
         { success: false, error: "Employee not found" },
@@ -83,6 +90,49 @@ export async function POST(
       );
     }
 
+    const expenseScope = await buildAccessScope(user, "expense");
+    const requestedExpenseIds = [...new Set(parsed.data.expenseIds)];
+    const accessibleExpenses = await db.expense.findMany({
+      where: withScope({ id: { in: requestedExpenseIds }, paidById: id }, expenseScope),
+      select: { id: true },
+    });
+    if (accessibleExpenses.length !== requestedExpenseIds.length) {
+      return NextResponse.json(
+        { success: false, error: "One or more expenses are not accessible for this employee" },
+        { status: 404 }
+      );
+    }
+
+    if (parsed.data.paymentMethod === "COMPANY_WALLET" && parsed.data.walletId) {
+      const wallet = await db.wallet.findFirst({
+        where: {
+          id: parsed.data.walletId,
+          isActive: true,
+          OR: [
+            { employees: { none: {} } },
+            { employees: { some: { employeeId: id } } },
+          ],
+        },
+        select: { id: true },
+      });
+      const hasUserAccess = await companyWalletService.hasUserAccess(
+        parsed.data.walletId,
+        user.id,
+        user.role
+      );
+      if (!wallet || !hasUserAccess) {
+        return NextResponse.json(
+          { success: false, error: "Wallet not found or not accessible" },
+          { status: 404 }
+        );
+      }
+    }
+
+    const employeeAccessWhere = withScope(
+      { id },
+      await buildAccessScope(user, "employee")
+    );
+    const expenseAccessWhere = withScope({ paidById: id }, expenseScope);
     const data = await recordReimbursement({
       employeeId: id,
       expenseIds: parsed.data.expenseIds,
@@ -90,6 +140,8 @@ export async function POST(
       walletId: parsed.data.walletId ?? null,
       paidById: user.id,
       note: parsed.data.note ?? null,
+      employeeAccessWhere,
+      expenseAccessWhere,
     });
 
     return NextResponse.json({ success: true, data });

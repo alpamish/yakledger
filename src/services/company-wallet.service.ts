@@ -14,6 +14,13 @@ import { formatMajor } from "@/lib/money";
  */
 type Tx = Prisma.TransactionClient;
 
+async function lockWalletLedger(tx: Tx, walletId: string) {
+  const lockedCount = await tx.$executeRaw`
+    UPDATE "Wallet" SET "balance" = "balance" WHERE "id" = ${walletId}
+  `;
+  if (lockedCount !== 1) throw new Error("Selected wallet not found");
+}
+
 async function apply(
   tx: Tx,
   walletId: string,
@@ -24,6 +31,14 @@ async function apply(
   payrollId?: string | null,
   expenseId?: string | null
 ) {
+  // Serialize ledger writes for this wallet before recomputing its cached
+  // balance. Different employees can credit the same company wallet in
+  // parallel, so locking only the employee row is not sufficient.
+  const lockedWalletCount = await tx.$executeRaw`
+    UPDATE "Wallet" SET "balance" = "balance" WHERE "id" = ${walletId}
+  `;
+  if (lockedWalletCount !== 1) throw new Error("Selected wallet not found");
+
   await tx.walletTransaction.create({
     data: {
       walletId,
@@ -118,6 +133,59 @@ export const companyWalletService = {
     if (!wallet) return false;
     if (wallet.users.length === 0) return true;
     return wallet.users.some((wu) => wu.userId === userId);
+  },
+
+  async hasEmployeeWalletAccess(
+    tx: Tx,
+    walletId: string,
+    userId: string,
+    role: string,
+    employeeId: string
+  ): Promise<boolean> {
+    const where: Prisma.WalletWhereInput = {
+      id: walletId,
+      isActive: true,
+      OR: [
+        { employees: { none: {} } },
+        { employees: { some: { employeeId } } },
+      ],
+    };
+    if (!ADMIN_ROLES.includes(role)) {
+      where.AND = [{
+        OR: [
+          { users: { none: {} } },
+          { users: { some: { userId } } },
+        ],
+      }];
+    }
+    return (await tx.wallet.findFirst({ where, select: { id: true } })) !== null;
+  },
+
+  async hasPayrollPaymentAccess(
+    tx: Tx,
+    walletId: string,
+    userId: string,
+    role: string,
+    employeeId: string
+  ): Promise<boolean> {
+    const where: Prisma.WalletWhereInput = {
+      id: walletId,
+      isActive: true,
+      OR: [
+        { employees: { none: {} } },
+        { employees: { some: { employeeId } } },
+      ],
+    };
+    if (!ADMIN_ROLES.includes(role)) {
+      where.AND = [{
+        OR: [
+          { users: { none: {} } },
+          { users: { some: { userId } } },
+        ],
+      }];
+    }
+    const wallet = await tx.wallet.findFirst({ where, select: { id: true } });
+    return wallet !== null;
   },
 
   async get(id: string) {
@@ -305,9 +373,15 @@ export const companyWalletService = {
     if (fromId === toId) throw new Error("Cannot transfer to the same wallet");
     if (amount <= 0) throw new Error("Amount must be positive");
     return db.$transaction(async (tx) => {
+      await lockWalletLedger(tx, fromId);
       const from = await tx.wallet.findUnique({ where: { id: fromId } });
       if (!from) throw new Error("Source wallet not found");
-      if (from.balance < amount) {
+      const sourceLedger = await tx.walletTransaction.aggregate({
+        _sum: { amount: true },
+        where: { walletId: fromId },
+      });
+      const currentBalance = sourceLedger._sum.amount ?? 0;
+      if (currentBalance < amount) {
         throw new Error(`Insufficient balance in wallet "${from.name}"`);
       }
       await apply(tx, fromId, "TRANSFER_OUT", -amount, createdBy, note ?? "Transfer out");
@@ -329,6 +403,7 @@ export const companyWalletService = {
     createdBy: string
   ) {
     if (amount <= 0) return;
+    await lockWalletLedger(tx, walletId);
     const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
     if (!wallet) throw new Error("Selected wallet not found");
     if (!wallet.isActive) {
@@ -360,6 +435,7 @@ export const companyWalletService = {
     note?: string
   ) {
     if (amount <= 0) return;
+    await lockWalletLedger(tx, walletId);
     const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
     if (!wallet) throw new Error("Selected wallet not found");
     if (!wallet.isActive) {
@@ -441,6 +517,7 @@ export const companyWalletService = {
     note?: string
   ) {
     if (amount <= 0) throw new Error("Amount must be positive");
+    await lockWalletLedger(tx, walletId);
     const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
     if (!wallet) throw new Error("Selected wallet not found");
     if (!wallet.isActive) {

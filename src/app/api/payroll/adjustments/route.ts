@@ -59,6 +59,14 @@ export async function POST(request: NextRequest) {
     }
 
     const d = parsed.data;
+    const employeeScope = await buildAccessScope(result.user, "employee");
+    const employee = await db.employee.findFirst({
+      where: withScope({ id: d.employeeId }, employeeScope),
+      select: { id: true },
+    });
+    if (!employee) {
+      return NextResponse.json({ success: false, error: "Employee not found" }, { status: 404 });
+    }
     const adjustment = await createPayrollAdjustment({
       employeeId: d.employeeId,
       kind: d.kind,

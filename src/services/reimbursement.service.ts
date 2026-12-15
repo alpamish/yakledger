@@ -84,10 +84,14 @@ function toRecord(e: {
 /** Employee-paid expenses and their reimbursement state, newest first. */
 export async function listReimbursements(
   employeeId: string,
-  opts?: { status?: ReimbursementStatus }
+  opts?: { status?: ReimbursementStatus },
+  allowedExpenseIds?: string[]
 ) {
   const expenses = await db.expense.findMany({
-    where: { paidById: employeeId },
+    where: {
+      paidById: employeeId,
+      ...(allowedExpenseIds !== undefined ? { id: { in: allowedExpenseIds } } : {}),
+    },
     orderBy: { expenseDate: "desc" },
     select: expenseSelect,
   });
@@ -115,6 +119,15 @@ export interface ReimbursementPaymentInput {
   walletId?: string | null;
   paidById: string;
   note?: string | null;
+  /**
+   * Actor access predicates (`buildAccessScope` results). API routes always
+   * pass them; domain-level callers may omit them. Omitting a predicate does
+   * not widen access: the queries below still pin the expense to `employeeId`
+   * and require the employee to exist, so another employee's expenses can
+   * never be reimbursed.
+   */
+  employeeAccessWhere?: Prisma.EmployeeWhereInput;
+  expenseAccessWhere?: Prisma.ExpenseWhereInput;
 }
 
 /**
@@ -134,47 +147,59 @@ export async function recordReimbursement(input: ReimbursementPaymentInput) {
     throw new Error("Select a wallet to pay this reimbursement from");
   }
 
-  const expenses = await db.expense.findMany({
-    where: { id: { in: expenseIds } },
-    select: { ...expenseSelect, paidById: true },
-  });
-  if (expenses.length !== expenseIds.length) {
-    throw new Error("One or more expenses were not found");
-  }
-
-  const foreign = expenses.find((e) => e.paidById !== input.employeeId);
-  if (foreign) {
-    throw new Error(`Expense "${foreign.title}" does not belong to this employee`);
-  }
-
-  const alreadyPaid = expenses.filter((e) => e.reimbursedAt);
-  if (alreadyPaid.length > 0) {
-    throw new Error(
-      `Already reimbursed: ${alreadyPaid.map((e) => `"${e.title}"`).join(", ")}`
-    );
-  }
-
-  const unapproved = expenses.filter((e) => e.approvalStatus !== "APPROVED");
-  if (unapproved.length > 0) {
-    const labels = unapproved
-      .map((e) => `"${e.title}" (${e.approvalStatus.toLowerCase()})`)
-      .join(", ");
-    throw new Error(`Reimbursement requires approval before payment: ${labels}`);
-  }
-
-  const invalid = expenses.filter((e) => !(e.amount > 0));
-  if (invalid.length > 0) {
-    throw new Error(`Expense "${invalid[0].title}" has no amount to reimburse`);
-  }
-
-  const totalMajor = expenses.reduce((s, e) => s + e.amount, 0);
-  const totalMinor = expenses.reduce((s, e) => s + Math.round(e.amount * 100), 0);
   const now = new Date();
   const note =
     input.note ??
-    `Reimbursement of ${expenses.length} expense${expenses.length > 1 ? "s" : ""}`;
+    `Reimbursement of ${expenseIds.length} expense${expenseIds.length > 1 ? "s" : ""}`;
 
-  const transaction = await db.$transaction(async (tx) => {
+  // Optional actor predicates default to an empty (no extra) restriction; the
+  // ownership and approval checks below still run in full.
+  const employeeAccessWhere = input.employeeAccessWhere ?? {};
+  const expenseAccessWhere = input.expenseAccessWhere ?? {};
+
+  const result = await db.$transaction(async (tx) => {
+    const employee = await tx.employee.findFirst({
+      where: { AND: [{ id: input.employeeId }, employeeAccessWhere] },
+      select: { id: true },
+    });
+    if (!employee) throw new Error("Employee not found or outside your access scope");
+
+    const expenses = await tx.expense.findMany({
+      where: {
+        AND: [
+          expenseAccessWhere,
+          { id: { in: expenseIds }, paidById: input.employeeId },
+        ],
+      },
+      select: { ...expenseSelect, paidById: true },
+    });
+    if (expenses.length !== expenseIds.length) {
+      throw new Error("One or more expenses are not accessible for this employee");
+    }
+
+    const alreadyPaid = expenses.filter((e) => e.reimbursedAt);
+    if (alreadyPaid.length > 0) {
+      throw new Error(
+        `Already reimbursed: ${alreadyPaid.map((e) => `"${e.title}"`).join(", ")}`
+      );
+    }
+
+    const unapproved = expenses.filter((e) => e.approvalStatus !== "APPROVED");
+    if (unapproved.length > 0) {
+      const labels = unapproved
+        .map((e) => `"${e.title}" (${e.approvalStatus.toLowerCase()})`)
+        .join(", ");
+      throw new Error(`Reimbursement requires approval before payment: ${labels}`);
+    }
+
+    const invalid = expenses.filter((e) => !(e.amount > 0));
+    if (invalid.length > 0) {
+      throw new Error(`Expense "${invalid[0].title}" has no amount to reimburse`);
+    }
+
+    const totalMajor = expenses.reduce((sum, e) => sum + e.amount, 0);
+    const totalMinor = expenses.reduce((sum, e) => sum + Math.round(e.amount * 100), 0);
+
     const txn = await tx.cashTransaction.create({
       data: {
         employeeId: input.employeeId,
@@ -191,6 +216,26 @@ export async function recordReimbursement(input: ReimbursementPaymentInput) {
     });
 
     for (const expense of expenses) {
+      // Conditional claim prevents two concurrent requests from reimbursing
+      // the same expense. A losing transaction rolls back its cash/wallet rows.
+      const claimed = await tx.expense.updateMany({
+        where: {
+          id: expense.id,
+          paidById: input.employeeId,
+          approvalStatus: "APPROVED",
+          reimbursedAt: null,
+        },
+        data: {
+          reimbursedAt: now,
+          reimbursedById: input.paidById,
+          reimbursementMethod: input.paymentMethod,
+          reimbursementTransactionId: txn.id,
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new Error(`Expense "${expense.title}" was already reimbursed or is no longer eligible`);
+      }
+
       if (input.paymentMethod === "COMPANY_WALLET") {
         await companyWalletService.deductForExpense(
           tx,
@@ -202,24 +247,13 @@ export async function recordReimbursement(input: ReimbursementPaymentInput) {
         );
       }
 
-      await tx.expense.update({
-        where: { id: expense.id },
-        data: {
-          reimbursedAt: now,
-          reimbursedById: input.paidById,
-          reimbursementMethod: input.paymentMethod,
-          reimbursementTransactionId: txn.id,
-        },
-      });
-
       await tx.accountingEntry.create({
         data: {
           type: "EXPENSE_REIMBURSEMENT",
           amountMinor: -Math.round(expense.amount * 100),
           description: `Reimbursement of expense "${expense.title}"`,
           expenseId: expense.id,
-          walletId:
-            input.paymentMethod === "COMPANY_WALLET" ? input.walletId : null,
+          walletId: input.paymentMethod === "COMPANY_WALLET" ? input.walletId : null,
           postedById: input.paidById,
         },
       });
@@ -235,16 +269,16 @@ export async function recordReimbursement(input: ReimbursementPaymentInput) {
       });
     }
 
-    return txn;
+    return { transaction: txn, totalMajor, totalMinor };
   });
 
   await walletService.recomputeBalance(input.employeeId);
 
   return {
-    transaction,
+    transaction: result.transaction,
     expenseIds,
-    totalMajor,
-    totalMinor,
+    totalMajor: result.totalMajor,
+    totalMinor: result.totalMinor,
     paymentMethod: input.paymentMethod,
   };
 }

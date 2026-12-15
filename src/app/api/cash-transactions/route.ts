@@ -111,9 +111,19 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, data: transaction, message: "Transaction created successfully" }, { status: 201 });
   } catch (error) {
     console.error("Create cash transaction error:", error);
-    return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : "Failed to create transaction" },
-      { status: 500 }
-    );
+    const message = error instanceof Error ? error.message : "Failed to create transaction";
+    const errorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code ?? "")
+        : "";
+    const status =
+      /employee not found or outside your access scope|selected wallet not found|wallet not found or not accessible/i.test(message)
+        ? 404
+        : /database is locked|SQLITE_BUSY|P2034|P1008|insufficient balance/i.test(`${message} ${errorCode}`)
+          ? 409
+          : /amount must be positive|requires a wallet/i.test(message)
+            ? 400
+            : 500;
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }

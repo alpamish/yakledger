@@ -18,7 +18,7 @@ import { round2 } from "@/lib/money";
 import { APPROVED as FRAMEWORK_APPROVED } from "@/lib/access-control";
 import { generateBusinessNumber, CLAIM_NUMBER } from "@/lib/business-number";
 import { allowsManualClaimLines } from "@/lib/contract-types";
-import { writeLedgerEntry, recomputeBalance } from "@/services/contractor-ledger.service";
+import { writeLedgerEntry, recomputeBalance, lockContractor } from "@/services/contractor-ledger.service";
 import {
   extendScheduleWindow,
   releaseClaimedScheduleItems,
@@ -650,6 +650,15 @@ export const rejectClaim = (claimId: string, userId: string, note?: string) =>
  */
 export const voidClaim = (claimId: string, userId: string) =>
   db.$transaction(async (tx) => {
+    // Serialize with approval/payment: a void must not race a post, and two
+    // voids must not both release the same schedule periods.
+    const claimRef = await tx.contractorClaim.findUnique({
+      where: { id: claimId },
+      select: { contractorId: true },
+    });
+    if (!claimRef) throw new ClaimError("Claim not found", 404);
+    await lockContractor(tx, claimRef.contractorId);
+
     const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
     if (!claim) throw new ClaimError("Claim not found", 404);
     if (claim.postedAt) {
@@ -686,6 +695,17 @@ export const voidClaim = (claimId: string, userId: string) =>
  */
 export async function approveAndPostClaim(claimId: string, userId: string, note?: string) {
   return db.$transaction(async (tx) => {
+    // Serialize with every other financial mutation for this contractor: two
+    // concurrent approvals must not both pass the postedAt guard below.
+    const claimRef = await tx.contractorClaim.findUnique({
+      where: { id: claimId },
+      select: { contractorId: true },
+    });
+    if (!claimRef) throw new ClaimError("Claim not found", 404);
+    await lockContractor(tx, claimRef.contractorId);
+
+    // Re-read after acquiring the lock: the postedAt/status checks below must
+    // reflect the state committed by any approval that ran before ours.
     const claim = await tx.contractorClaim.findUniqueOrThrow({
       where: { id: claimId },
       include: { lines: true },
@@ -851,6 +871,16 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
  */
 export async function reverseClaim(claimId: string, userId: string, reason: string) {
   return db.$transaction(async (tx) => {
+    // Same contractor lock as approval/payment: revalidate postedAt and
+    // paidAmount after acquiring it so a concurrent reversal cannot double-post
+    // the compensating ledger entries.
+    const claimRef = await tx.contractorClaim.findUnique({
+      where: { id: claimId },
+      select: { contractorId: true },
+    });
+    if (!claimRef) throw new ClaimError("Claim not found", 404);
+    await lockContractor(tx, claimRef.contractorId);
+
     const claim = await tx.contractorClaim.findUniqueOrThrow({ where: { id: claimId } });
     if (!claim.postedAt) {
       throw new ClaimError("Only a posted claim can be reversed", 409);
@@ -860,6 +890,9 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
         "A claim with payments must have those payments reversed first",
         409
       );
+    }
+    if (claim.status === "VOID") {
+      throw new ClaimError("Claim was already reversed", 409);
     }
 
     const now = new Date();
@@ -977,6 +1010,15 @@ export async function releaseRetention(input: {
   if (amount <= 0) throw new ClaimError("Release amount must be positive");
 
   return db.$transaction(async (tx) => {
+    // Serialize retention releases per contractor so two concurrent releases
+    // cannot both pass the "amount <= remaining" check and over-release.
+    const claimRef = await tx.contractorClaim.findUnique({
+      where: { id: claimId },
+      select: { contractorId: true },
+    });
+    if (!claimRef) throw new ClaimError("Claim not found", 404);
+    await lockContractor(tx, claimRef.contractorId);
+
     const claim = await tx.contractorClaim.findUniqueOrThrow({ where: { id: claimId } });
     if (!claim.postedAt) {
       throw new ClaimError("Retention can only be released on a posted claim", 409);

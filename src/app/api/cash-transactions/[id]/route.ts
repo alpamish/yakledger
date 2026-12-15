@@ -106,10 +106,20 @@ export async function PATCH(
     });
   } catch (error) {
     console.error("Update cash transaction error:", error);
-    return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : "Failed to update transaction" },
-      { status: 500 }
-    );
+    const message = error instanceof Error ? error.message : "Failed to update transaction";
+    const errorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code ?? "")
+        : "";
+    const status =
+      /transaction not found/i.test(message)
+        ? 404
+        : /changed while being edited|database is locked|SQLITE_BUSY|P2034|P1008/i.test(`${message} ${errorCode}`)
+          ? 409
+          : /only cash advances|amount must be positive/i.test(message)
+            ? 400
+            : 500;
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }
 
@@ -143,32 +153,55 @@ export async function DELETE(
     }
 
     await db.$transaction(async (tx) => {
+      // Lock the employee first, then re-read the cash transaction and its
+      // scope. A concurrent approval can otherwise change a pending advance
+      // while this delete waits for the same employee lock.
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${existing.employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
+
+      const current = await tx.cashTransaction.findFirst({
+        where: withScope({ id }, scope),
+      });
+      if (!current || current.employeeId !== existing.employeeId) {
+        throw new Error("Transaction not found");
+      }
+      if (current.type === "ADVANCE" && current.approvalStatus === APPROVED) {
+        throw new Error("Paid advances cannot be deleted. Edit the advance instead.");
+      }
+
+      const deleted = await tx.cashTransaction.deleteMany({
+        where: withScope({ id }, scope),
+      });
+      if (deleted.count !== 1) throw new Error("Transaction not found");
+
       await tx.auditLog.create({
         data: {
           action: "DELETE",
           entity: "CashTransaction",
           entityId: id,
-          details: `Deleted cash transaction: ${existing.type} ${existing.amount}`,
+          details: `Deleted cash transaction: ${current.type} ${current.amount}`,
           userId: user.id,
         },
       });
 
-      await tx.cashTransaction.delete({ where: { id } });
-    });
-
-    if (existing.approvalStatus === APPROVED) {
-      // The row itself is gone, so the derived balance simply needs a refresh
-      // (no compensating entry — that would double count).
-      try {
-        await walletService.recomputeBalance(existing.employeeId);
-      } catch (walletErr) {
-        console.warn("Wallet recompute on cash transaction delete failed:", walletErr);
+      if (current.approvalStatus === APPROVED) {
+        // The row itself is gone, so the derived balance simply needs a
+        // refresh (no compensating entry — that would double count).
+        await walletService.recomputeBalance(current.employeeId, tx);
       }
-    }
+    });
 
     return NextResponse.json({ success: true, message: "Transaction deleted successfully" });
   } catch (error) {
     console.error("Delete cash transaction error:", error);
-    return NextResponse.json({ success: false, error: "Failed to delete transaction" }, { status: 500 });
+    const message = error instanceof Error ? error.message : "Failed to delete transaction";
+    const status = /transaction not found/i.test(message)
+      ? 404
+      : /paid advances cannot be deleted/i.test(message)
+        ? 409
+        : 500;
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePermission } from "@/lib/permissions";
+import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { walletService } from "@/services/wallet.service";
 
 const createTransferToWalletSchema = z.object({
@@ -30,6 +32,18 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
+    const employeeScope = await buildAccessScope(user, "employee");
+    const employee = await db.employee.findFirst({
+      where: withScope({ id: data.employeeId }, employeeScope),
+      select: { id: true },
+    });
+    if (!employee) {
+      return NextResponse.json({ success: false, error: "Employee not found" }, { status: 404 });
+    }
+    if (data.force) {
+      const approvalResult = await requirePermission(request, "cashAdvance:approve");
+      if ("status" in approvalResult) return approvalResult;
+    }
 
     const txn = await walletService.transferToCompanyWallet(
       data.employeeId,
@@ -46,9 +60,17 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     console.error("Transfer to wallet error:", error);
-    return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : "Failed to transfer cash to wallet" },
-      { status: 500 }
-    );
+    const message = error instanceof Error ? error.message : "Failed to transfer cash to wallet";
+    const errorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code ?? "")
+        : "";
+    const status =
+      /insufficient employee wallet balance|database is locked|SQLITE_BUSY|P2034|P1008/i.test(`${message} ${errorCode}`)
+        ? 409
+        : /employee not found|wallet not found|selected wallet not found|does not have a wallet/i.test(message)
+          ? 404
+          : 500;
+    return NextResponse.json({ success: false, error: message }, { status });
   }
 }

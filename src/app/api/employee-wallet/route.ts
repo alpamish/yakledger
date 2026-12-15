@@ -26,30 +26,41 @@ export async function GET(request: NextRequest) {
 
       const dateFrom = searchParams.get("dateFrom") || undefined;
       const dateTo = searchParams.get("dateTo") || undefined;
-      const page = searchParams.get("page") ? parseInt(searchParams.get("page")!) : undefined;
-      const pageSize = searchParams.get("pageSize") ? parseInt(searchParams.get("pageSize")!) : undefined;
+      const type = searchParams.get("type") || undefined;
+      const search = searchParams.get("search") || undefined;
+      const page = Number(searchParams.get("page") || 1);
+      const pageSize = Number(searchParams.get("pageSize") || 15);
 
-      if (dateFrom || dateTo || page || pageSize) {
-        const { account } = await walletService.getAccountWithLedger(employeeId);
-        const { ledger, total, page: pg, pageSize: ps } = await walletService.getFilteredLedger(employeeId, { dateFrom, dateTo, page, pageSize });
-        return NextResponse.json({ success: true, data: { account, ledger, total, page: pg, pageSize: ps } });
-      }
-
-      const { account, ledger } = await walletService.getAccountWithLedger(employeeId);
-      return NextResponse.json({ success: true, data: { account, ledger } });
+      const [account, result, summary] = await Promise.all([
+        walletService.getAccount(employeeId),
+        walletService.getFilteredLedger(employeeId, { dateFrom, dateTo, type, search, page, pageSize }),
+        walletService.getLedgerSummary(employeeId),
+      ]);
+      return NextResponse.json({
+        success: true,
+        data: {
+          account,
+          ledger: result.ledger,
+          total: result.total,
+          page: result.page,
+          pageSize: result.pageSize,
+          summary,
+        },
+      });
     }
 
-    const accounts = await walletService.getAllAccounts();
-    const scopedAccounts = await Promise.all(
-      accounts.map(async (acct) => {
-        const emp = await db.employee.findFirst({
-          where: withScope({ id: acct.employeeId }, scope),
-          select: { id: true },
-        });
-        return emp ? acct : null;
-      })
-    );
-    return NextResponse.json({ success: true, data: scopedAccounts.filter(Boolean) });
+    // Apply employee scope in the database instead of loading every wallet
+    // and issuing one employee lookup per account.
+    const scopedAccounts = await db.employeeCashAccount.findMany({
+      where: { employee: { is: withScope({}, scope) } },
+      include: {
+        employee: {
+          select: { id: true, fullName: true, jobTitle: true, department: true, status: true },
+        },
+      },
+      orderBy: { updatedAt: "desc" },
+    });
+    return NextResponse.json({ success: true, data: scopedAccounts });
   } catch (error) {
     console.error("Get employee wallets error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch wallets" }, { status: 500 });

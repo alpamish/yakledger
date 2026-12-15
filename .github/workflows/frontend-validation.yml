@@ -8,6 +8,7 @@ on:
       - "phase1c/**"
       - "phase1d/**"
       - "phase2a/**"
+      - "phase-b/**"
     paths:
       - "src/**"
       - "app/**"
@@ -20,6 +21,7 @@ on:
       - "bun.lock"
       - "tsconfig.json"
       - "vitest.config.ts"
+      - "vitest.pg.config.ts"
       - ".github/workflows/frontend-validation.yml"
   pull_request:
     branches:
@@ -36,6 +38,7 @@ on:
       - "bun.lock"
       - "tsconfig.json"
       - "vitest.config.ts"
+      - "vitest.pg.config.ts"
       - ".github/workflows/frontend-validation.yml"
   workflow_dispatch:
 
@@ -80,3 +83,55 @@ jobs:
 
       - name: Run test suite
         run: bun run test
+
+  postgres:
+    name: PostgreSQL 16 / Vitest (pg)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: yakledger_pgtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      # Loopback service container; the safety gate in tests/pg/db-safety.ts
+      # rejects non-loopback hosts, protected names, and dev/Neon targets.
+      TEST_PG_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yakledger_pgtest?schema=public
+      JWT_SECRET: ci-postgres-secret-with-at-least-32-characters
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate Prisma clients
+        run: bun run db:generate
+
+      - name: Push PostgreSQL schema to the disposable database
+        run: bun run db:push:pg
+        env:
+          DATABASE_URL: ${{ env.TEST_PG_DATABASE_URL }}
+          PG_DATABASE_URL: ${{ env.TEST_PG_DATABASE_URL }}
+          PG_DIRECT_URL: ${{ env.TEST_PG_DATABASE_URL }}
+
+      - name: Run PostgreSQL test suites
+        run: bunx vitest run -c vitest.pg.config.ts tests/pg
+

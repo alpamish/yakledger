@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { buildAccessScope, buildListScope, withScope } from "@/lib/access-control";
+
+class AssetReferenceScopeError extends Error {}
 
 const updateAssetSchema = z.object({
   name: z.string().min(1).optional(),
@@ -30,25 +32,39 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const user = result.user;
 
     const { id } = await params;
+    const [employeeScope, maintenanceScope, assetLogScope, fuelTransactionScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "maintenance"),
+      buildListScope(user, "assetLog"),
+      buildAccessScope(user, "fuelTransaction"),
+    ]);
     const asset = await db.asset.findFirst({
       where: withScope({ id }, await buildAccessScope(user, "asset")),
       include: {
         assignedTo: { select: { id: true, fullName: true, jobTitle: true } },
         maintenanceRecords: {
+          where: maintenanceScope,
           orderBy: { serviceDate: "desc" },
           include: { creator: { select: { id: true, name: true } } },
         },
         assetLogs: {
+          where: assetLogScope,
           orderBy: { date: "desc" },
           take: 20,
           include: { operator: { select: { id: true, fullName: true } } },
         },
         fuelTransactions: {
-          where: { type: "ISSUE" },
+          where: withScope({ type: "ISSUE" }, fuelTransactionScope),
           orderBy: { date: "desc" },
           take: 20,
         },
-        _count: { select: { maintenanceRecords: true, assetLogs: true, fuelTransactions: true } },
+        _count: {
+          select: {
+            maintenanceRecords: { where: maintenanceScope },
+            assetLogs: { where: assetLogScope },
+            fuelTransactions: { where: fuelTransactionScope },
+          },
+        },
       },
     });
 
@@ -56,7 +72,25 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ success: false, error: "Asset not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: asset });
+    const visibleEmployees = await db.employee.findMany({
+      where: employeeScope,
+      select: { id: true },
+    });
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeAsset = {
+      ...asset,
+      assignedTo: asset.assignedTo && visibleEmployeeIds.has(asset.assignedTo.id)
+        ? asset.assignedTo
+        : null,
+      assetLogs: asset.assetLogs.map((log) => ({
+        ...log,
+        operator: log.operator && visibleEmployeeIds.has(log.operator.id)
+          ? log.operator
+          : null,
+      })),
+    };
+
+    return NextResponse.json({ success: true, data: safeAsset });
   } catch (error) {
     console.error("Get asset error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch asset" }, { status: 500 });
@@ -101,18 +135,43 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (data.fuelLocation !== undefined) updateData.fuelLocation = data.fuelLocation ?? null;
     if (data.isMainContainer !== undefined) updateData.isMainContainer = data.isMainContainer;
 
-    const asset = await db.asset.update({
-      where: { id },
-      data: updateData,
-      include: { assignedTo: { select: { id: true, fullName: true, jobTitle: true } } },
+    const employeeScope = await buildAccessScope(user, "employee");
+    const asset = await db.$transaction(async (tx) => {
+      if (data.assignedToId) {
+        const employee = await tx.employee.findFirst({
+          where: withScope({ id: data.assignedToId }, employeeScope),
+          select: { id: true },
+        });
+        if (!employee) throw new AssetReferenceScopeError("Assigned employee not found");
+      }
+      const updated = await tx.asset.update({
+        where: { id },
+        data: updateData,
+        include: { assignedTo: { select: { id: true, fullName: true, jobTitle: true } } },
+      });
+      await tx.auditLog.create({
+        data: { action: "UPDATE", entity: "Asset", entityId: id, details: `Updated asset: ${updated.name}`, userId: user.id },
+      });
+      return updated;
     });
 
-    await db.auditLog.create({
-      data: { action: "UPDATE", entity: "Asset", entityId: id, details: `Updated asset: ${asset.name}`, userId: user.id },
+    const visibleEmployees = await db.employee.findMany({
+      where: employeeScope,
+      select: { id: true },
     });
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeAsset = {
+      ...asset,
+      assignedTo: asset.assignedTo && visibleEmployeeIds.has(asset.assignedTo.id)
+        ? asset.assignedTo
+        : null,
+    };
 
-    return NextResponse.json({ success: true, data: asset, message: "Asset updated successfully" });
+    return NextResponse.json({ success: true, data: safeAsset, message: "Asset updated successfully" });
   } catch (error) {
+    if (error instanceof AssetReferenceScopeError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
     console.error("Update asset error:", error);
     return NextResponse.json({ success: false, error: "Failed to update asset" }, { status: 500 });
   }
@@ -125,17 +184,27 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const user = result.user;
 
     const { id } = await params;
-    const existing = await db.asset.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "asset")),
-      select: { name: true },
-    });
-    if (!existing) return NextResponse.json({ success: false, error: "Asset not found" }, { status: 404 });
+    const assetScope = await buildAccessScope(user, "asset");
+    const deleted = await db.$transaction(async (tx) => {
+      const existing = await tx.asset.findFirst({
+        where: withScope({ id }, assetScope),
+        select: { id: true, name: true },
+      });
+      if (!existing) return false;
 
-    await db.asset.delete({ where: { id } });
-
-    await db.auditLog.create({
-      data: { action: "DELETE", entity: "Asset", entityId: id, details: `Deleted asset: ${existing.name}`, userId: user.id },
+      await tx.asset.delete({ where: { id: existing.id } });
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE",
+          entity: "Asset",
+          entityId: existing.id,
+          details: `Deleted asset: ${existing.name}`,
+          userId: user.id,
+        },
+      });
+      return true;
     });
+    if (!deleted) return NextResponse.json({ success: false, error: "Asset not found" }, { status: 404 });
 
     return NextResponse.json({ success: true, message: "Asset deleted successfully" });
   } catch (error) {

@@ -4,6 +4,8 @@ import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { assignmentSchema } from "@/lib/validations/hr";
 
+class EmployeeAssignmentScopeError extends Error {}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -57,22 +59,33 @@ export async function POST(
       );
     }
     const d = parsed.data;
-    const created = await db.employeeProjectAssignment.create({
-      data: {
-        employeeId: id,
-        project: d.project,
-        position: d.position,
-        startDate: new Date(d.startDate),
-        endDate: d.endDate ? new Date(d.endDate) : null,
-        notes: d.notes,
-        createdById: user.id,
-      },
+    const employeeScope = await buildAccessScope(user, "employee");
+    const created = await db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new EmployeeAssignmentScopeError("Employee not found");
+      return tx.employeeProjectAssignment.create({
+        data: {
+          employeeId: id,
+          project: d.project,
+          position: d.position,
+          startDate: new Date(d.startDate),
+          endDate: d.endDate ? new Date(d.endDate) : null,
+          notes: d.notes,
+          createdById: user.id,
+        },
+      });
     });
     return NextResponse.json(
       { success: true, data: created, message: "Assignment created" },
       { status: 201 }
     );
   } catch (e: any) {
+    if (e instanceof EmployeeAssignmentScopeError) {
+      return NextResponse.json({ success: false, error: e.message }, { status: 404 });
+    }
     return NextResponse.json(
       { success: false, error: e?.message || "Failed to create assignment" },
       { status: 400 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
 import { db } from "@/lib/db";
+import { findScopedPayroll } from "@/lib/payroll-access";
 
 /**
  * Audit trail of every change made to a payroll (Plan-payroll.pdf §2
@@ -16,6 +17,8 @@ export async function GET(
   if ("status" in result) return result;
 
   try {
+    const payroll = await findScopedPayroll(result.user, id);
+    if (!payroll) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     const rows = await db.payrollAuditLog.findMany({
       where: { payrollId: id },
       orderBy: { createdAt: "desc" },

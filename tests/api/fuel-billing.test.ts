@@ -258,7 +258,7 @@ describe("fuel issue — billed charge", () => {
       where: { fuelTransactionId: data.id },
     });
     const claim = await makeDraftClaim(5000);
-    await applySettlementToClaim(settlement!.id, claim.id, adminId);
+    await applySettlementToClaim(settlement!.id, claim.id, { id: adminId, role: "ADMIN" } as never);
 
     const res = await PUT_TRANSACTION(
       buildRequest(`/api/fuel-transactions/${data.id}`, {
@@ -307,7 +307,7 @@ describe("fuel issue — billed charge", () => {
       where: { fuelTransactionId: data.id },
     });
     const claim = await makeDraftClaim(5000);
-    await applySettlementToClaim(settlement!.id, claim.id, adminId);
+    await applySettlementToClaim(settlement!.id, claim.id, { id: adminId, role: "ADMIN" } as never);
     // Submit the claim so the charge becomes immutable.
     await db.contractorClaim.update({
       where: { id: claim.id },

@@ -45,7 +45,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       // Reversals restore ledger stock — approval-level action.
       const result = await requirePermission(request, "machinerySupplies:approve");
       if ("status" in result) return result;
-      const data = await reverseMachinerySupply(id, parsed.data.reason, result.user.id);
+      const data = await reverseMachinerySupply(id, parsed.data.reason, result.user);
       return NextResponse.json({ success: true, data });
     }
 
@@ -54,7 +54,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     if ("status" in result) return result;
     const record = await recordInstallation(
       installationSchema.parse({ machinerySupplyId: id, ...parsed.data }),
-      result.user.id
+      result.user
     );
     return NextResponse.json({ success: true, data: record }, { status: 201 });
   } catch (error) {

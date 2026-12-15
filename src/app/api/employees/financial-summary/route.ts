@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
 
 export async function POST(request: NextRequest) {
@@ -8,6 +8,20 @@ export async function POST(request: NextRequest) {
     const result = await requirePermission(request, "employees:view");
     if ("status" in result) return result;
     const user = result.user;
+
+    // This endpoint returns salary, earned pay and overtime compensation.
+    // employees:view alone must not expose employee financial details.
+    const canViewSalary = await checkUserPermission(
+      user.id,
+      user.role,
+      "employees:salary:view"
+    );
+    if (!canViewSalary) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: salary permission required" },
+        { status: 403 }
+      );
+    }
 
     const [employeeScope, expenseScope, cashTransactionScope, attendanceScope] =
       await Promise.all([

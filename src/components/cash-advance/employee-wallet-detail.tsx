@@ -23,6 +23,10 @@ interface Props {
 export function EmployeeWalletDetail({ employeeId, onBack }: Props) {
   const [account, setAccount] = React.useState<EmployeeCashAccount | null>(null);
   const [ledger, setLedger] = React.useState<LedgerEntry[]>([]);
+  const [total, setTotal] = React.useState(0);
+  const [summary, setSummary] = React.useState({
+    totalAdvances: 0, totalExpenseSpend: 0, totalReturns: 0, transfersIn: 0, transfersOut: 0,
+  });
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [transferOpen, setTransferOpen] = React.useState(false);
@@ -44,7 +48,7 @@ export function EmployeeWalletDetail({ employeeId, onBack }: Props) {
 
   React.useEffect(() => {
     loadData();
-  }, [employeeId]);
+  }, [employeeId, currentPage, pageSize, debouncedSearch, typeFilter, dateFrom, dateTo]);
 
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -61,10 +65,21 @@ export function EmployeeWalletDetail({ employeeId, onBack }: Props) {
     try {
       setLoading(true);
       setError(null);
-      const res = await cashAdvanceApi.getEmployeeWallet(employeeId);
+      const res = await cashAdvanceApi.getEmployeeWallet(employeeId, {
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        page: currentPage,
+        pageSize,
+        type: typeFilter,
+        search: debouncedSearch,
+      });
       if (res.success && res.data) {
         setAccount(res.data.account);
         setLedger(res.data.ledger);
+        setTotal(res.data.total ?? 0);
+        setSummary(res.data.summary ?? {
+          totalAdvances: 0, totalExpenseSpend: 0, totalReturns: 0, transfersIn: 0, transfersOut: 0,
+        });
       }
     } catch (err) {
       setError('Failed to load employee wallet details');
@@ -73,71 +88,18 @@ export function EmployeeWalletDetail({ employeeId, onBack }: Props) {
     }
   }
 
-  const summary = React.useMemo(() => {
-    let totalAdvances = 0;
-    let totalExpenseSpend = 0;
-    let totalReturns = 0;
-    let transfersIn = 0;
-    let transfersOut = 0;
 
-    for (const entry of ledger) {
-      switch (entry.type) {
-        case 'ADVANCE':
-          totalAdvances += entry.amount;
-          break;
-        case 'EXPENSE':
-          totalExpenseSpend += Math.abs(entry.amount);
-          break;
-        case 'RETURN':
-          totalReturns += Math.abs(entry.amount);
-          break;
-        case 'TRANSFER':
-          if (entry.amount > 0) transfersIn += entry.amount;
-          else transfersOut += Math.abs(entry.amount);
-          break;
-      }
-    }
 
-    return { totalAdvances, totalExpenseSpend, totalReturns, transfersIn, transfersOut };
-  }, [ledger]);
-
-  const hasActiveFilters = typeFilter !== 'ALL' || dateFrom || dateTo;
+  const hasActiveFilters = typeFilter !== 'ALL' || dateFrom || dateTo || Boolean(debouncedSearch);
   const activeFilterCount = (typeFilter !== 'ALL' ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0);
 
-  const filteredEntries = React.useMemo(() => {
-    let entries = [...ledger];
-
-    if (debouncedSearch) {
-      const q = debouncedSearch.toLowerCase();
-      entries = entries.filter((e) => e.description.toLowerCase().includes(q));
-    }
-
-    if (typeFilter !== 'ALL') {
-      entries = entries.filter((e) => e.type === typeFilter);
-    }
-
-    if (dateFrom) {
-      const from = new Date(dateFrom);
-      from.setHours(0, 0, 0, 0);
-      entries = entries.filter((e) => new Date(e.date) >= from);
-    }
-
-    if (dateTo) {
-      const to = new Date(dateTo);
-      to.setHours(23, 59, 59, 999);
-      entries = entries.filter((e) => new Date(e.date) <= to);
-    }
-
-    return entries;
-  }, [ledger, debouncedSearch, typeFilter, dateFrom, dateTo]);
-
-  const totalFiltered = filteredEntries.length;
+  const totalFiltered = total;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
-  const paginatedEntries = filteredEntries.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const paginatedEntries = ledger;
 
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, typeFilter, dateFrom, dateTo, pageSize]);
+  }, [employeeId, debouncedSearch, typeFilter, dateFrom, dateTo, pageSize]);
 
   const startIndex = totalFiltered > 0 ? (currentPage - 1) * pageSize + 1 : 0;
   const endIndex = Math.min(currentPage * pageSize, totalFiltered);
@@ -432,11 +394,11 @@ export function EmployeeWalletDetail({ employeeId, onBack }: Props) {
       )}
 
       {/* Transaction List */}
-      {ledger.length === 0 ? (
+      {ledger.length === 0 && total === 0 && !hasActiveFilters ? (
         <div className="py-8 text-center text-sm text-muted-foreground">
           No transactions found for this employee.
         </div>
-      ) : filteredEntries.length === 0 ? (
+      ) : total === 0 ? (
         <div className="py-8 text-center text-sm text-muted-foreground">
           No transactions match the current filters.
         </div>

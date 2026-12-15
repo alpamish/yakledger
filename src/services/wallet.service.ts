@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import type { AuthUser } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
 import { companyWalletService } from "@/services/company-wallet.service";
 import type { LedgerEntry } from "@/types/expense";
@@ -177,6 +179,22 @@ async function markAdvancePaid(
   if (paymentMethod === "COMPANY_WALLET" && !walletId) {
     throw new Error("Paying an advance from a company wallet requires a wallet");
   }
+  if (paymentMethod === "COMPANY_WALLET" && walletId) {
+    const actor = await client.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+    const allowed = actor
+      ? await companyWalletService.hasEmployeeWalletAccess(
+          client as Prisma.TransactionClient,
+          walletId,
+          userId,
+          actor.role,
+          txn.employeeId
+        )
+      : false;
+    if (!allowed) throw new Error("Wallet not found or not accessible");
+  }
 
   const updated = await client.cashTransaction.update({
     where: { id: txnId },
@@ -228,10 +246,32 @@ export const walletService = {
       throw new Error("Paying an advance from a company wallet requires a wallet");
     }
 
-    const account = await getOrCreateAccount(employeeId);
-
+    const employeeScope = await buildAccessScope(user as AuthUser, "employee");
     const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const txn = await db.$transaction(async (tx) => {
+    return db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new Error("Employee not found or outside your access scope");
+
+      const lockedCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+      `;
+      if (lockedCount !== 1) throw new Error("Employee not found or outside your access scope");
+
+      if (opts?.paymentMethod === "COMPANY_WALLET" && opts.walletId) {
+        const walletAllowed = await companyWalletService.hasEmployeeWalletAccess(
+          tx,
+          opts.walletId,
+          user.id,
+          user.role,
+          employeeId
+        );
+        if (!walletAllowed) throw new Error("Wallet not found or not accessible");
+      }
+
+      await getOrCreateAccount(employeeId, tx);
       const created = await tx.cashTransaction.create({
         data: {
           employeeId,
@@ -249,28 +289,28 @@ export const walletService = {
         },
       });
       if (approvalStatus === APPROVED) {
-        // Born approved = the cash is handed over right away, so record the
-        // payment and the company financial transaction atomically.
         await markAdvancePaid(
           created.id,
           user.id,
           { paymentMethod: opts?.paymentMethod, walletId: opts?.walletId },
           tx
         );
+        await recalculateBalance(employeeId, tx);
       }
-      return created;
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: created.id,
+          details: `Cash advance of ${amount} to employee ${employeeId}`,
+          userId: user.id,
+        },
+      });
+      return tx.cashTransaction.findUniqueOrThrow({ where: { id: created.id } });
     });
-
-    if (approvalStatus === APPROVED) {
-      await recalculateBalance(employeeId);
-    }
-
-    await createAuditLog(user.id, txn.id, "CREATE", `Cash advance of ${amount} to employee ${employeeId}`);
-
-    return db.cashTransaction.findUnique({ where: { id: txn.id } });
   },
 
-  /**
+    /**
    * Edit a cash advance. Editing a *paid* advance is an allowed exception
    * (Plan-payroll.pdf §2 action 3) for users holding `cashAdvance:edit`;
    * amount changes additionally trigger payroll recalculation / adjustment
@@ -288,7 +328,10 @@ export const walletService = {
       walletId?: string | null;
     }
   ) {
-    const existing = await db.cashTransaction.findUnique({ where: { id: txnId } });
+    const scope = await buildAccessScope(user as AuthUser, "cashTransaction");
+    const existing = await db.cashTransaction.findFirst({
+      where: withScope({ id: txnId }, scope),
+    });
     if (!existing) throw new Error("Transaction not found");
     if (existing.type !== "ADVANCE") {
       throw new Error("Only cash advances can be edited");
@@ -333,10 +376,38 @@ export const walletService = {
     }
 
     const updated = await db.$transaction(async (tx) => {
+      // Lock first, then re-read the scoped cash row. A concurrent update may
+      // commit while this transaction waits for the employee lock.
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${existing.employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
+
+      const current = await tx.cashTransaction.findFirst({
+        where: withScope({ id: txnId }, scope),
+      });
+      if (!current || current.type !== "ADVANCE" || current.employeeId !== existing.employeeId) {
+        throw new Error("Transaction not found");
+      }
+      if (
+        current.amount !== existing.amount ||
+        current.note !== existing.note ||
+        current.referenceNumber !== existing.referenceNumber ||
+        (current.dueDate?.getTime() ?? null) !== (existing.dueDate?.getTime() ?? null) ||
+        (current.editedAt?.getTime() ?? null) !== (existing.editedAt?.getTime() ?? null) ||
+        (current.paidAt?.getTime() ?? null) !== (existing.paidAt?.getTime() ?? null) ||
+        current.approvalStatus !== existing.approvalStatus
+      ) {
+        throw new Error("Cash advance changed while being edited; retry the update");
+      }
+
       const u = await tx.cashTransaction.update({
         where: { id: txnId },
         data: { ...data, editedById: user.id, editedAt: new Date() },
       });
+      if (current.approvalStatus === APPROVED) {
+        await recalculateBalance(current.employeeId, tx);
+      }
       await tx.auditLog.create({
         data: {
           action: "UPDATE",
@@ -351,10 +422,6 @@ export const walletService = {
       return u;
     });
 
-    if (existing.approvalStatus === APPROVED) {
-      await recalculateBalance(existing.employeeId);
-    }
-
     return {
       transaction: updated,
       amountChanged: changes.amount !== undefined,
@@ -362,7 +429,6 @@ export const walletService = {
       newAmountMinor,
     };
   },
-
   async createReturn(
     employeeId: string,
     amount: number,
@@ -371,31 +437,46 @@ export const walletService = {
     referenceNumber?: string
   ) {
     if (amount <= 0) throw new Error("Amount must be positive");
-
-    const account = await getOrCreateAccount(employeeId);
-
+    const employeeScope = await buildAccessScope(user as AuthUser, "employee");
     const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const txn = await db.cashTransaction.create({
-      data: {
-        employeeId,
-        type: "RETURN",
-        amount,
-        note: note ?? null,
-        referenceNumber: referenceNumber ?? null,
-        createdBy: user.id,
-        approvalStatus,
-        approvedById: approvalStatus === APPROVED ? user.id : null,
-        approvedAt: approvalStatus === APPROVED ? new Date() : null,
-      },
+
+    return db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new Error("Employee not found or outside your access scope");
+      const lockedCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+      `;
+      if (lockedCount !== 1) throw new Error("Employee not found or outside your access scope");
+
+      await getOrCreateAccount(employeeId, tx);
+      const txn = await tx.cashTransaction.create({
+        data: {
+          employeeId,
+          type: "RETURN",
+          amount,
+          note: note ?? null,
+          referenceNumber: referenceNumber ?? null,
+          createdBy: user.id,
+          approvalStatus,
+          approvedById: approvalStatus === APPROVED ? user.id : null,
+          approvedAt: approvalStatus === APPROVED ? new Date() : null,
+        },
+      });
+      if (approvalStatus === APPROVED) await recalculateBalance(employeeId, tx);
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: txn.id,
+          details: `Cash return of ${amount} from employee ${employeeId}`,
+          userId: user.id,
+        },
+      });
+      return txn;
     });
-
-    if (approvalStatus === APPROVED) {
-      await recalculateBalance(employeeId);
-    }
-
-    await createAuditLog(user.id, txn.id, "CREATE", `Cash return of ${amount} from employee ${employeeId}`);
-
-    return txn;
   },
 
   async createAdjustment(
@@ -404,29 +485,46 @@ export const walletService = {
     user: Actor,
     note?: string,
   ) {
-    const account = await getOrCreateAccount(employeeId);
-
+    if (amount <= 0) throw new Error("Amount must be positive");
+    const employeeScope = await buildAccessScope(user as AuthUser, "employee");
     const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const txn = await db.cashTransaction.create({
-      data: {
-        employeeId,
-        type: "ADJUSTMENT",
-        amount,
-        note: note ?? null,
-        createdBy: user.id,
-        approvalStatus,
-        approvedById: approvalStatus === APPROVED ? user.id : null,
-        approvedAt: approvalStatus === APPROVED ? new Date() : null,
-      },
+
+    return db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new Error("Employee not found or outside your access scope");
+      const lockedCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+      `;
+      if (lockedCount !== 1) throw new Error("Employee not found or outside your access scope");
+
+      await getOrCreateAccount(employeeId, tx);
+      const txn = await tx.cashTransaction.create({
+        data: {
+          employeeId,
+          type: "ADJUSTMENT",
+          amount,
+          note: note ?? null,
+          createdBy: user.id,
+          approvalStatus,
+          approvedById: approvalStatus === APPROVED ? user.id : null,
+          approvedAt: approvalStatus === APPROVED ? new Date() : null,
+        },
+      });
+      if (approvalStatus === APPROVED) await recalculateBalance(employeeId, tx);
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: txn.id,
+          details: `Adjustment of ${amount} to employee ${employeeId} wallet`,
+          userId: user.id,
+        },
+      });
+      return txn;
     });
-
-    if (approvalStatus === APPROVED) {
-      await recalculateBalance(employeeId);
-    }
-
-    await createAuditLog(user.id, txn.id, "CREATE", `Adjustment of ${amount} to employee ${employeeId} wallet`);
-
-    return txn;
   },
 
   async createTransfer(
@@ -443,34 +541,56 @@ export const walletService = {
       throw new Error("Amount must be positive");
     }
 
-    const fromAccount = await getOrCreateAccount(fromEmployeeId);
-    const toAccount = await getOrCreateAccount(toEmployeeId);
+    const employeeScope = await buildAccessScope(user as AuthUser, "employee");
+    return db.$transaction(async (tx) => {
+      const [fromEmployee, toEmployee] = await Promise.all([
+        tx.employee.findFirst({
+          where: withScope({ id: fromEmployeeId }, employeeScope),
+          select: { id: true },
+        }),
+        tx.employee.findFirst({
+          where: withScope({ id: toEmployeeId }, employeeScope),
+          select: { id: true },
+        }),
+      ]);
+      if (!fromEmployee || !toEmployee) {
+        throw new Error("One or both employees were not found or are outside your access scope");
+      }
 
-    const referenceNumber = `TRF-${Date.now()}`;
+      await getOrCreateAccount(fromEmployeeId, tx);
+      await getOrCreateAccount(toEmployeeId, tx);
+      const referenceNumber = `TRF-${Date.now()}`;
+      const approvalStatus = resolveApprovalStatusOnCreate(user);
+      const transfer = await tx.transfer.create({
+        data: {
+          fromEmployeeId,
+          toEmployeeId,
+          amount,
+          note: note ?? null,
+          referenceNumber,
+          createdBy: user.id,
+          approvalStatus,
+          approvedById: approvalStatus === APPROVED ? user.id : null,
+          approvedAt: approvalStatus === APPROVED ? new Date() : null,
+        },
+      });
 
-    const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const transfer = await db.transfer.create({
-      data: {
-        fromEmployeeId,
-        toEmployeeId,
-        amount,
-        note: note ?? null,
-        referenceNumber,
-        createdBy: user.id,
-        approvalStatus,
-        approvedById: approvalStatus === APPROVED ? user.id : null,
-        approvedAt: approvalStatus === APPROVED ? new Date() : null,
-      },
+      if (approvalStatus === APPROVED) {
+        await recalculateBalance(fromEmployeeId, tx);
+        await recalculateBalance(toEmployeeId, tx);
+      }
+
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: transfer.id,
+          details: `Transfer of ${amount} from ${fromEmployeeId} to ${toEmployeeId}`,
+          userId: user.id,
+        },
+      });
+      return transfer;
     });
-
-    if (approvalStatus === APPROVED) {
-      await recalculateBalance(fromEmployeeId);
-      await recalculateBalance(toEmployeeId);
-    }
-
-    await createAuditLog(user.id, transfer.id, "CREATE", `Transfer of ${amount} from ${fromEmployeeId} to ${toEmployeeId}`);
-
-    return transfer;
   },
 
   async createSalaryPayment(
@@ -665,29 +785,192 @@ export const walletService = {
 
   async getFilteredLedger(
     employeeId: string,
-    options?: { dateFrom?: string; dateTo?: string; page?: number; pageSize?: number }
+    options?: {
+      dateFrom?: string;
+      dateTo?: string;
+      page?: number;
+      pageSize?: number;
+      type?: string;
+      search?: string;
+    }
   ): Promise<{ ledger: LedgerEntry[]; total: number; page: number; pageSize: number }> {
-    const fullLedger = await this.getLedger(employeeId);
+    const requestedPage = Number.isFinite(options?.page) ? Math.trunc(options!.page!) : 1;
+    const requestedPageSize = Number.isFinite(options?.pageSize) ? Math.trunc(options!.pageSize!) : 15;
+    const page = Math.max(1, requestedPage);
+    const pageSize = Math.min(100, Math.max(1, requestedPageSize));
+    const skip = (page - 1) * pageSize;
 
-    let filtered = fullLedger;
+    const conditions: Prisma.Sql[] = [];
     if (options?.dateFrom) {
       const from = new Date(options.dateFrom);
+      if (Number.isNaN(from.getTime())) throw new Error("Invalid ledger start date");
       from.setHours(0, 0, 0, 0);
-      filtered = filtered.filter((e) => new Date(e.date) >= from);
+      conditions.push(Prisma.sql`eventDate >= ${from}`);
     }
     if (options?.dateTo) {
       const to = new Date(options.dateTo);
+      if (Number.isNaN(to.getTime())) throw new Error("Invalid ledger end date");
       to.setHours(23, 59, 59, 999);
-      filtered = filtered.filter((e) => new Date(e.date) <= to);
+      conditions.push(Prisma.sql`eventDate <= ${to}`);
     }
+    if (options?.type && options.type !== "ALL") {
+      conditions.push(Prisma.sql`entryType = ${options.type}`);
+    }
+    const search = options?.search?.trim();
+    if (search) {
+      conditions.push(Prisma.sql`LOWER(description) LIKE ${`%${search.toLowerCase()}%`}`);
+    }
+    const where = conditions.length
+      ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}`
+      : Prisma.empty;
 
-    const total = filtered.length;
-    const page = Math.max(1, options?.page ?? 1);
-    const pageSize = Math.min(100, Math.max(1, options?.pageSize ?? 10));
-    const skip = (page - 1) * pageSize;
-    const paginated = filtered.slice(skip, skip + pageSize);
+    // Merge the four event sources in SQL before pagination. The window sum is
+    // calculated over the complete approved ledger before date/type/search
+    // filters are applied, preserving the historical running-balance meaning.
+    // Stable source/id tie-breakers make equal-timestamp pages deterministic.
+    const ledgerCte = Prisma.sql`
+      WITH ledger AS (
+        SELECT
+          'cash:' || ct.id AS id,
+          ct."createdAt" AS eventDate,
+          CAST(ct.type AS TEXT) AS entryType,
+          COALESCE(ct.note, CASE ct.type
+            WHEN 'ADVANCE' THEN 'Cash Advance'
+            WHEN 'RETURN' THEN 'Cash Return'
+            WHEN 'SALARY_PAYMENT' THEN 'Salary Payment'
+            WHEN 'REIMBURSEMENT' THEN 'Expense Reimbursement'
+            WHEN 'LOAN' THEN 'Loan'
+            WHEN 'LOAN_REPAYMENT' THEN 'Loan Repayment'
+            ELSE 'Adjustment'
+          END) AS description,
+          CASE
+            WHEN ct.type IN ('ADVANCE', 'LOAN', 'SALARY_PAYMENT', 'ADJUSTMENT', 'REIMBURSEMENT')
+            THEN ct.amount ELSE -ct.amount
+          END AS amount,
+          0 AS sourceOrder,
+          ct.id AS sortId
+        FROM "CashTransaction" ct
+        WHERE ct."employeeId" = ${employeeId} AND ct."approvalStatus" = ${APPROVED}
 
-    return { ledger: paginated, total, page, pageSize };
+        UNION ALL
+
+        SELECT
+          'expense:' || e.id AS id,
+          e."expenseDate" AS eventDate,
+          'EXPENSE' AS entryType,
+          e.title || ' (' || e.category || ')' AS description,
+          -e.amount AS amount,
+          1 AS sourceOrder,
+          e.id AS sortId
+        FROM "Expense" e
+        WHERE e."paidById" = ${employeeId} AND e."approvalStatus" = ${APPROVED}
+
+        UNION ALL
+
+        SELECT
+          'transfer-out:' || t.id AS id,
+          t."createdAt" AS eventDate,
+          'TRANSFER' AS entryType,
+          'Transfer to ' || COALESCE(toEmployee."fullName", 'Unknown') ||
+            CASE WHEN t.note IS NOT NULL AND t.note <> '' THEN ' - ' || t.note ELSE '' END AS description,
+          -t.amount AS amount,
+          2 AS sourceOrder,
+          t.id AS sortId
+        FROM "Transfer" t
+        LEFT JOIN "Employee" toEmployee ON toEmployee.id = t."toEmployeeId"
+        WHERE t."fromEmployeeId" = ${employeeId} AND t."approvalStatus" = ${APPROVED}
+
+        UNION ALL
+
+        SELECT
+          'transfer-in:' || t.id AS id,
+          t."createdAt" AS eventDate,
+          'TRANSFER' AS entryType,
+          'Transfer from ' || COALESCE(fromEmployee."fullName", 'Unknown') ||
+            CASE WHEN t.note IS NOT NULL AND t.note <> '' THEN ' - ' || t.note ELSE '' END AS description,
+          t.amount AS amount,
+          3 AS sourceOrder,
+          t.id AS sortId
+        FROM "Transfer" t
+        LEFT JOIN "Employee" fromEmployee ON fromEmployee.id = t."fromEmployeeId"
+        WHERE t."toEmployeeId" = ${employeeId} AND t."approvalStatus" = ${APPROVED}
+      ),
+      ledger_with_balance AS (
+        SELECT
+          id, eventDate, entryType, description, amount, sourceOrder, sortId,
+          SUM(amount) OVER (
+            ORDER BY eventDate ASC, sourceOrder ASC, sortId ASC
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+          ) AS runningBalance
+        FROM ledger
+      )
+    `;
+
+    const [countRows, rows] = await Promise.all([
+      db.$queryRaw(
+        Prisma.sql`${ledgerCte} SELECT COUNT(*) AS total FROM ledger_with_balance ${where}`
+      ) as Promise<Array<{ total: bigint | number }>>,
+      db.$queryRaw(
+        Prisma.sql`${ledgerCte}
+          SELECT id, eventDate AS date, entryType AS type, description, amount, runningBalance AS "runningBalance"
+          FROM ledger_with_balance
+          ${where}
+          ORDER BY eventDate ASC, sourceOrder ASC, sortId ASC
+          LIMIT ${pageSize} OFFSET ${skip}`
+      ) as Promise<Array<{
+        id: string;
+        date: Date | string;
+        type: string;
+        description: string;
+        amount: number;
+        runningBalance: number;
+      }>>,
+    ]);
+
+    return {
+      ledger: rows.map((entry) => ({
+        id: entry.id,
+        date: entry.date instanceof Date ? entry.date.toISOString() : new Date(entry.date).toISOString(),
+        type: entry.type as LedgerEntry["type"],
+        description: entry.description,
+        amount: Number(entry.amount),
+        runningBalance: Number(entry.runningBalance),
+      })),
+      total: Number(countRows[0]?.total ?? 0),
+      page,
+      pageSize,
+    };
+  },
+
+  async getLedgerSummary(employeeId: string) {
+    const [cashByType, expensesAgg, transfersFromAgg, transfersToAgg] = await Promise.all([
+      db.cashTransaction.groupBy({
+        by: ["type"],
+        _sum: { amount: true },
+        where: { employeeId, approvalStatus: APPROVED },
+      }),
+      db.expense.aggregate({
+        _sum: { amount: true },
+        where: { paidById: employeeId, approvalStatus: APPROVED },
+      }),
+      db.transfer.aggregate({
+        _sum: { amount: true },
+        where: { fromEmployeeId: employeeId, approvalStatus: APPROVED },
+      }),
+      db.transfer.aggregate({
+        _sum: { amount: true },
+        where: { toEmployeeId: employeeId, approvalStatus: APPROVED },
+      }),
+    ]);
+    const totalFor = (type: string) =>
+      cashByType.find((row) => row.type === type)?._sum.amount ?? 0;
+    return {
+      totalAdvances: totalFor("ADVANCE"),
+      totalExpenseSpend: expensesAgg._sum.amount ?? 0,
+      totalReturns: totalFor("RETURN"),
+      transfersIn: transfersToAgg._sum.amount ?? 0,
+      transfersOut: transfersFromAgg._sum.amount ?? 0,
+    };
   },
 
   async getAccountWithLedger(employeeId: string) {
@@ -729,15 +1012,35 @@ export const walletService = {
     force?: boolean,
   ) {
     if (amount <= 0) throw new Error("Amount must be positive");
+    const employeeScope = await buildAccessScope(user, "employee");
 
     const txn = await db.$transaction(async (tx) => {
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: { id: true },
+      });
+      if (!employee) throw new Error("Employee not found or outside your access scope");
+
+      // Serialize balance-consuming transfers for this employee. The no-op
+      // UPDATE acquires a write/row lock on both supported database providers;
+      // only after the lock is held do we rebuild the balance from the ledger.
+      // This prevents two concurrent requests from both spending the same
+      // cached EmployeeCashAccount.currentBalance.
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) {
+        throw new Error("Employee not found or outside your access scope");
+      }
+
       const account = await tx.employeeCashAccount.findUnique({
         where: { employeeId },
       });
       if (!account) {
         throw new Error("Employee does not have a wallet");
       }
-      if (!force && account.currentBalance < amount) {
+      const currentBalance = await recalculateBalance(employeeId, tx);
+      if (!force && currentBalance < amount) {
         throw new Error("Insufficient employee wallet balance");
       }
 
@@ -767,16 +1070,18 @@ export const walletService = {
       );
 
       await recalculateBalance(employeeId, tx);
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "CashTransaction",
+          entityId: returned.id,
+          details: `Cash of ${amount} transferred from employee ${employeeId} to wallet ${walletId}${force ? " (forced)" : ""}`,
+          userId: user.id,
+        },
+      });
 
       return returned;
     });
-
-    await createAuditLog(
-      user.id,
-      txn.id,
-      "CREATE",
-      `Cash of ${amount} transferred from employee ${employeeId} to wallet ${walletId}${force ? " (forced)" : ""}`
-    );
 
     return txn;
   },

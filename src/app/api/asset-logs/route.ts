@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
-import { buildListScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
+import { buildListScope, buildAccessScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 
 const createAssetLogSchema = z.object({
   assetId: z.string().min(1, "Asset is required"),
@@ -59,8 +59,12 @@ export async function GET(request: NextRequest) {
     const order = sortOrder === "asc" ? "asc" : "desc";
 
     const scopedWhere = withScope(where, await buildListScope(user, "assetLog"));
+    const [employeeScope, assetScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "asset"),
+    ]);
 
-    const [logs, total] = await Promise.all([
+    const [logs, total, visibleEmployees, visibleAssets] = await Promise.all([
       db.assetLog.findMany({
         where: scopedWhere,
         include: {
@@ -73,11 +77,20 @@ export async function GET(request: NextRequest) {
         take: pageSize,
       }),
       db.assetLog.count({ where: scopedWhere }),
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.asset.findMany({ where: assetScope, select: { id: true } }),
     ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleAssetIds = new Set(visibleAssets.map((asset) => asset.id));
+    const safeLogs = logs.map((log) => ({
+      ...log,
+      operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+      asset: log.asset && visibleAssetIds.has(log.asset.id) ? log.asset : null,
+    }));
 
     return NextResponse.json({
       success: true,
-      data: { data: logs, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
+      data: { data: safeLogs, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
     });
   } catch (error) {
     console.error("Get asset logs error:", error);
@@ -98,6 +111,24 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
+    const assetScope = await buildAccessScope(user, "asset");
+    const asset = await db.asset.findFirst({
+      where: withScope({ id: data.assetId }, assetScope),
+      select: { id: true, name: true },
+    });
+    if (!asset) {
+      return NextResponse.json({ success: false, error: "Asset not found" }, { status: 404 });
+    }
+    if (data.operatorId) {
+      const employeeScope = await buildAccessScope(user, "employee");
+      const operator = await db.employee.findFirst({
+        where: withScope({ id: data.operatorId }, employeeScope),
+        select: { id: true },
+      });
+      if (!operator) {
+        return NextResponse.json({ success: false, error: "Operator not found" }, { status: 404 });
+      }
+    }
 
     let distanceTraveled = data.distanceTraveled;
     if (distanceTraveled === null || distanceTraveled === undefined) {
@@ -117,7 +148,8 @@ export async function POST(request: NextRequest) {
     const approvedById = approvalStatus === APPROVED ? user.id : null;
     const approvedAt = approvalStatus === APPROVED ? new Date() : null;
 
-    const log = await db.assetLog.create({
+    const log = await db.$transaction(async (tx) => {
+      const created = await tx.assetLog.create({
       data: {
         assetId: data.assetId,
         date: new Date(data.date),
@@ -147,10 +179,11 @@ export async function POST(request: NextRequest) {
         operator: { select: { id: true, fullName: true } },
         approvedBy: { select: { id: true, name: true } },
       },
-    });
-
-    await db.auditLog.create({
-      data: { action: "CREATE", entity: "AssetLog", entityId: log.id, details: `Created asset log for ${log.asset?.name}`, userId: user.id },
+      });
+      await tx.auditLog.create({
+        data: { action: "CREATE", entity: "AssetLog", entityId: created.id, details: `Created asset log for ${created.asset?.name}`, userId: user.id },
+      });
+      return created;
     });
 
     return NextResponse.json({ success: true, data: log, message: "Asset log created successfully" }, { status: 201 });

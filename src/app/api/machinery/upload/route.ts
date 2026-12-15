@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
-import { writeFile, mkdir } from "fs/promises";
-import path from "path";
+import { db } from "@/lib/db";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import { writePrivateUpload } from "@/lib/uploads";
 import sharp from "sharp";
 import { MACHINERY_DRIVER_ID_UPLOAD } from "@/lib/upload-config";
 
@@ -15,6 +16,16 @@ export async function POST(request: NextRequest) {
     const frontFile = formData.get("front") as File | null;
     const backFile = formData.get("back") as File | null;
     const machineryId = formData.get("machineryId") as string | null;
+    if (machineryId) {
+      const scope = await buildAccessScope(permResult.user, "machinery");
+      const machinery = await db.machinery.findFirst({
+        where: withScope({ id: machineryId }, scope),
+        select: { id: true },
+      });
+      if (!machinery) {
+        return NextResponse.json({ success: false, error: "Machinery not found" }, { status: 404 });
+      }
+    }
 
     if (!frontFile && !backFile) {
       return NextResponse.json(
@@ -80,18 +91,8 @@ async function saveImage(file: File, machineryId: string | null, side: string): 
     .jpeg({ quality: MACHINERY_DRIVER_ID_UPLOAD.jpegQuality })
     .toBuffer();
 
-  let uploadsDir: string;
-  if (machineryId) {
-    uploadsDir = path.join(process.cwd(), "public", "uploads", "machinery", machineryId, "id", side);
-  } else {
-    uploadsDir = path.join(process.cwd(), "public", "uploads", "machinery", "temp", side);
-  }
-
-  await mkdir(uploadsDir, { recursive: true });
-
   const uniqueName = `id-${side}-${Date.now()}.jpg`;
-  const filePath = path.join(uploadsDir, uniqueName);
-  await writeFile(filePath, processedBuffer);
+  await writePrivateUpload(["machinery", machineryId || "temp", "id", side, uniqueName], processedBuffer);
 
   let publicPath: string;
   if (machineryId) {

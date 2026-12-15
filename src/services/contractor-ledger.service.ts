@@ -42,6 +42,25 @@ export interface LedgerWrite {
 }
 
 /**
+ * Serialize every financial mutation for a contractor.
+ *
+ * An UPDATE that assigns `updatedAt` to itself acquires the contractor's row
+ * write lock without changing data. It works on both the SQLite schema and the
+ * PostgreSQL schema. MUST be the first statement in a financial $transaction,
+ * and every financial path MUST use it, so all of them take the same lock in
+ * the same order and cannot deadlock against one another.
+ */
+export async function lockContractor(
+  tx: Prisma.TransactionClient,
+  contractorId: string
+): Promise<void> {
+  const count = await tx.$executeRaw`
+    UPDATE "Contractor" SET "updatedAt" = "updatedAt" WHERE "id" = ${contractorId}
+  `;
+  if (count !== 1) throw new Error("Contractor not found");
+}
+
+/**
  * Recompute the contractor's balance from the ledger sum.
  * Returns the current balance (rounded to 2 decimals).
  */

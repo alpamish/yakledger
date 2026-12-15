@@ -285,16 +285,17 @@ describe("visibility-scoping — employee dashboard", () => {
 
 describe("visibility-scoping — employee financial summary", () => {
   it("POST financial-summary only returns accessible employees", async () => {
+    // salary figures require employees:salary:view, which the MANAGER holds.
     const res = await POST_FINANCIAL_SUMMARY(
       buildRequest("/api/employees/financial-summary", {
-        token: tokens.userToken,
+        token: tokens.managerToken,
         method: "POST",
         body: { ids: [employeeUser, employeeManager] },
       })
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.data.employees.map((e: { id: string }) => e.id)).toEqual([employeeUser]);
+    expect(body.data.employees.map((e: { id: string }) => e.id)).toEqual([employeeManager]);
     expect(body.data.totals.employeeCount).toBe(1);
   });
 

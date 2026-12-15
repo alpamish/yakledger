@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { db } from "@/lib/db";
-import { seedUsers } from "../helpers";
+import { seedUsers, TEST_USER } from "../helpers";
 import sharp from "sharp";
 import { rm } from "fs/promises";
 import path from "path";
@@ -31,7 +31,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (employeeId) {
-    await rm(path.join(process.cwd(), "public", "uploads", "employees", employeeId), {
+    await rm(path.join(process.cwd(), "var", "uploads", "employees", employeeId), {
       recursive: true,
       force: true,
     }).catch(() => {});
@@ -85,7 +85,7 @@ describe("Document upload", () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    const saved = path.join(process.cwd(), "public", body.data.fileUrl);
+    const saved = path.join(process.cwd(), "var", "uploads", "employees", employeeId, path.basename(body.data.fileUrl));
     const meta = await sharp(saved).metadata();
     expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(1920);
   });
@@ -109,6 +109,25 @@ describe("Document upload", () => {
     expect(res.status).toBe(400);
   });
 
+  it("does not upload a document to an employee outside the actor scope", async () => {
+    const permission = await db.permission.findUnique({ where: { name: "employees:documents:manage" } });
+    expect(permission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
+      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
+      update: { granted: true },
+    });
+    try {
+      const file = new File(["%PDF-1.4"], "foreign.pdf", { type: "application/pdf" });
+      const res = await DocumentUploadRoute.POST(
+        uploadRequest("/api/employees/" + employeeId + "/documents/upload", file, tokens.userToken),
+        { params: Promise.resolve({ id: employeeId }) }
+      );
+      expect(res.status).toBe(404);
+    } finally {
+      await db.userPermission.deleteMany({ where: { userId: TEST_USER.id, permissionId: permission!.id } });
+    }
+  });
   it("USER cannot upload documents", async () => {
     const buffer = await sharp({
       create: { width: 10, height: 10, channels: 3, background: "green" },

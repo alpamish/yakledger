@@ -35,6 +35,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const user = result.user;
 
     const { id } = await params;
+    const [employeeScope, assetScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "asset"),
+    ]);
     const log = await db.assetLog.findFirst({
       where: withScope({ id }, await buildListScope(user, "assetLog")),
       include: {
@@ -44,7 +48,18 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       },
     });
     if (!log) return NextResponse.json({ success: false, error: "Asset log not found" }, { status: 404 });
-    return NextResponse.json({ success: true, data: log });
+    const [visibleEmployees, visibleAssets] = await Promise.all([
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.asset.findMany({ where: assetScope, select: { id: true } }),
+    ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleAssetIds = new Set(visibleAssets.map((asset) => asset.id));
+    const safeLog = {
+      ...log,
+      operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+      asset: log.asset && visibleAssetIds.has(log.asset.id) ? log.asset : null,
+    };
+    return NextResponse.json({ success: true, data: safeLog });
   } catch (error) {
     console.error("Get asset log error:", error);
     return NextResponse.json({ success: false, error: "Failed to fetch asset log" }, { status: 500 });
@@ -82,7 +97,19 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (data.date !== undefined) updateData.date = new Date(data.date);
     if (data.startTime !== undefined) updateData.startTime = data.startTime ?? null;
     if (data.endTime !== undefined) updateData.endTime = data.endTime ?? null;
-    if (data.operatorId !== undefined) updateData.operatorId = data.operatorId ?? null;
+    if (data.operatorId !== undefined) {
+      if (data.operatorId) {
+        const employeeScope = await buildAccessScope(user, "employee");
+        const operator = await db.employee.findFirst({
+          where: withScope({ id: data.operatorId }, employeeScope),
+          select: { id: true },
+        });
+        if (!operator) {
+          return NextResponse.json({ success: false, error: "Operator not found" }, { status: 404 });
+        }
+      }
+      updateData.operatorId = data.operatorId ?? null;
+    }
     if (data.startOdometer !== undefined) updateData.startOdometer = data.startOdometer ?? null;
     if (data.endOdometer !== undefined) updateData.endOdometer = data.endOdometer ?? null;
 
@@ -132,7 +159,23 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       data: { action: "UPDATE", entity: "AssetLog", entityId: id, details: `Updated asset log`, userId: user.id },
     });
 
-    return NextResponse.json({ success: true, data: log, message: "Asset log updated successfully" });
+    const [employeeScope, assetScope] = await Promise.all([
+      buildAccessScope(user, "employee"),
+      buildAccessScope(user, "asset"),
+    ]);
+    const [visibleEmployees, visibleAssets] = await Promise.all([
+      db.employee.findMany({ where: employeeScope, select: { id: true } }),
+      db.asset.findMany({ where: assetScope, select: { id: true } }),
+    ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleAssetIds = new Set(visibleAssets.map((asset) => asset.id));
+    const safeLog = {
+      ...log,
+      operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+      asset: log.asset && visibleAssetIds.has(log.asset.id) ? log.asset : null,
+    };
+
+    return NextResponse.json({ success: true, data: safeLog, message: "Asset log updated successfully" });
   } catch (error) {
     console.error("Update asset log error:", error);
     return NextResponse.json({ success: false, error: "Failed to update asset log" }, { status: 500 });
@@ -184,7 +227,18 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       },
     });
 
-    return NextResponse.json({ success: true, data: log, message: `Log ${parsed.data.status === "APPROVED" ? "approved" : "rejected"} successfully` });
+    const employeeScope = await buildAccessScope(user, "employee");
+    const visibleEmployees = await db.employee.findMany({
+      where: employeeScope,
+      select: { id: true },
+    });
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const safeLog = {
+      ...log,
+      operator: log.operator && visibleEmployeeIds.has(log.operator.id) ? log.operator : null,
+    };
+
+    return NextResponse.json({ success: true, data: safeLog, message: `Log ${parsed.data.status === "APPROVED" ? "approved" : "rejected"} successfully` });
   } catch (error) {
     console.error("Approve asset log error:", error);
     return NextResponse.json({ success: false, error: "Failed to update log status" }, { status: 500 });
@@ -198,17 +252,27 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const user = result.user;
 
     const { id } = await params;
-    const existing = await db.assetLog.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "assetLog")),
-      select: { id: true },
-    });
-    if (!existing) return NextResponse.json({ success: false, error: "Asset log not found" }, { status: 404 });
+    const assetLogScope = await buildAccessScope(user, "assetLog");
+    const deleted = await db.$transaction(async (tx) => {
+      const existing = await tx.assetLog.findFirst({
+        where: withScope({ id }, assetLogScope),
+        select: { id: true },
+      });
+      if (!existing) return false;
 
-    await db.assetLog.delete({ where: { id } });
-
-    await db.auditLog.create({
-      data: { action: "DELETE", entity: "AssetLog", entityId: id, details: `Deleted asset log`, userId: user.id },
+      await tx.assetLog.delete({ where: { id: existing.id } });
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE",
+          entity: "AssetLog",
+          entityId: existing.id,
+          details: "Deleted asset log",
+          userId: user.id,
+        },
+      });
+      return true;
     });
+    if (!deleted) return NextResponse.json({ success: false, error: "Asset log not found" }, { status: 404 });
 
     return NextResponse.json({ success: true, message: "Asset log deleted successfully" });
   } catch (error) {

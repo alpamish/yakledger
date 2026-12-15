@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const fileUrl = await saveAssetUpload(file);
+    const fileUrl = await saveAssetUpload(result.user.id, file);
     return NextResponse.json({
       success: true,
       data: { path: fileUrl, originalName: file.name, size: file.size },
