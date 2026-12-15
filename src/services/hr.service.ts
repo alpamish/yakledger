@@ -1600,27 +1600,37 @@ export async function recomputeOpenPayrollsForEmployee(
   employeeId: string,
   userId: string
 ): Promise<{ updated: string[] }> {
-  const before = await db.payroll.findMany({
-    where: {
-      employeeId,
-      status: { in: ["APPROVED", "PARTIALLY_PAID"] },
-    },
-    select: { id: true, lines: { select: { netPayMinor: true } } },
-  });
-  const previous = new Map(before.map((p) => [p.id, p.lines[0]?.netPayMinor ?? 0]));
+  return db.$transaction(async (tx) => {
+    // Manual carry-forward repair must serialize with payroll approvals,
+    // reversions, and payments just like those operations serialize with one
+    // another. Otherwise it could publish intermediate payroll figures.
+    const lockedEmployeeCount = await tx.$executeRaw`
+      UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+    `;
+    if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
 
-  // Epoch anchor: every open payroll is "later" than it, so all are repriced
-  // and the function's own ordering (periodStart asc) repairs the chain.
-  await repriceLaterPayrolls(employeeId, new Date(0), userId);
+    const before = await tx.payroll.findMany({
+      where: {
+        employeeId,
+        status: { in: ["APPROVED", "PARTIALLY_PAID"] },
+      },
+      select: { id: true, lines: { select: { netPayMinor: true } } },
+    });
+    const previous = new Map(before.map((p) => [p.id, p.lines[0]?.netPayMinor ?? 0]));
 
-  const after = await db.payroll.findMany({
-    where: { id: { in: [...previous.keys()] } },
-    select: { id: true, lines: { select: { netPayMinor: true } } },
+    // Epoch anchor: every open payroll is "later" than it, so all are repriced
+    // and the function's own ordering (periodStart asc) repairs the chain.
+    await repriceLaterPayrolls(employeeId, new Date(0), userId, tx);
+
+    const after = await tx.payroll.findMany({
+      where: { id: { in: [...previous.keys()] } },
+      select: { id: true, lines: { select: { netPayMinor: true } } },
+    });
+    const updated = after
+      .filter((p) => (p.lines[0]?.netPayMinor ?? 0) !== previous.get(p.id))
+      .map((p) => p.id);
+    return { updated };
   });
-  const updated = after
-    .filter((p) => (p.lines[0]?.netPayMinor ?? 0) !== previous.get(p.id))
-    .map((p) => p.id);
-  return { updated };
 }
 
 /**
@@ -1971,25 +1981,41 @@ export async function revertPayroll(
   userId: string,
   reason?: string
 ) {
-  const payroll = await db.payroll.findUnique({
+  // Read only the employee key before opening the transaction. All mutable
+  // payroll state is re-read after acquiring the employee lock below.
+  const preflight = await db.payroll.findUnique({
     where: { id: payrollId },
-    include: { lines: true },
+    select: { employeeId: true },
   });
-  if (!payroll) throw new Error("Payroll not found");
-  if (
-    payroll.status !== "APPROVED" &&
-    payroll.status !== "PARTIALLY_PAID" &&
-    payroll.status !== "NEEDS_RECALCULATION"
-  ) {
-    throw new Error("Only an unpaid or partially paid payroll can be reverted");
-  }
-  if (payroll.revertedAt) {
-    throw new Error("Payroll has already been reverted");
-  }
-
-  const employeeId = payroll.employeeId;
+  if (!preflight) throw new Error("Payroll not found");
+  const employeeId = preflight.employeeId;
 
   await db.$transaction(async (tx) => {
+    // Serialize reversion with every approval, payment, and carry-forward
+    // recomputation for this employee.
+    const lockedEmployeeCount = await tx.$executeRaw`
+      UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+    `;
+    if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
+
+    // The preflight read may be stale if a payment or another reversion won
+    // the lock first. Revalidate the current state before changing anything.
+    const payroll = await tx.payroll.findUnique({
+      where: { id: payrollId },
+      include: { lines: true },
+    });
+    if (!payroll) throw new Error("Payroll not found");
+    if (
+      payroll.status !== "APPROVED" &&
+      payroll.status !== "PARTIALLY_PAID" &&
+      payroll.status !== "NEEDS_RECALCULATION"
+    ) {
+      throw new Error("Only an unpaid or partially paid payroll can be reverted");
+    }
+    if (payroll.revertedAt) {
+      throw new Error("Payroll has already been reverted");
+    }
+
     // Recorded payments (cash transactions, company expenses and the
     // PayrollPayment rows behind them) are real financial history and survive
     // the correction (PDF §1 "Payroll Editing & Correction"): only the
@@ -2056,16 +2082,16 @@ export async function revertPayroll(
       reason: reason ?? null,
       userId,
     });
+
+    // Reprice dependent payrolls and refresh the employee wallet before the
+    // lock is released. Any failure rolls the reversion and all derived
+    // balance changes back together.
+    await repriceLaterPayrolls(employeeId, payroll.periodStart, userId, tx);
+    await walletService.recomputeBalance(employeeId, tx);
   });
 
-  await walletService.recomputeBalance(employeeId);
-
-  // A reverted payroll no longer earns an approved balance: refresh any later
-  // approved payrolls that were carrying its open amount.
-  await repriceLaterPayrolls(employeeId, payroll.periodStart, userId);
-
   return db.payroll.findUnique({
-    where: { id: payroll.id },
+    where: { id: payrollId },
     include: { lines: true },
   });
 }

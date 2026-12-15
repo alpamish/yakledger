@@ -4,6 +4,7 @@ import {
   generatePayroll,
   approvePayroll,
   recordPayrollPayment,
+  revertPayroll,
 } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
@@ -226,4 +227,56 @@ describe("Payroll concurrency remediation", () => {
     const juneAfter = payrolls.find((p) => p.id === june.payroll.id)!;
     expect(["APPROVED", "PARTIALLY_PAID", "PAID"]).toContain(juneAfter.status);
   });
+
+  it("serializes payroll reversion against a concurrent payment and keeps carry-forward consistent", async () => {
+    const june = await generatePayroll({ employeeId: emp.id, ...JUNE, createdById: user.id });
+    await approvePayroll(june.payroll.id, user.id);
+    const july = await generatePayroll({ employeeId: emp.id, ...JULY, createdById: user.id });
+    await approvePayroll(july.payroll.id, user.id);
+
+    await Promise.allSettled([
+      revertPayroll(june.payroll.id, user.id, "Concurrency regression"),
+      recordPayrollPayment(july.payroll.id, user.id, { paymentMethod: "CASH" }),
+    ]);
+
+    const payrolls = await db.payroll.findMany({
+      where: { employeeId: emp.id },
+      include: { lines: true, payments: true },
+      orderBy: { periodStart: "asc" },
+    });
+    const juneAfter = payrolls.find((p) => p.id === june.payroll.id)!;
+    const julyAfter = payrolls.find((p) => p.id === july.payroll.id)!;
+
+    const cashOut = await db.cashTransaction.aggregate({
+      _sum: { amount: true },
+      where: { employeeId: emp.id, type: "SALARY_PAYMENT" },
+    });
+    const cashOutMinor = Math.round((cashOut._sum.amount ?? 0) * 100);
+    const storedPaidMinor = payrolls.reduce((sum, p) => sum + p.totalPaidMinor, 0);
+    expect(storedPaidMinor).toBe(cashOutMinor);
+
+    // Either payment wins first (both periods settle and reversion is rejected),
+    // or reversion wins first (June becomes draft and July is repriced before
+    // a payment can settle it). No intermediate carry-forward is observable.
+    if (juneAfter.status === "DRAFT") {
+      expect(juneAfter.totalPaidMinor).toBe(0);
+      expect(julyAfter.lines[0].netPayMinor).toBe(toMinor(25000));
+      expect(julyAfter.totalPaidMinor).toBeLessThanOrEqual(toMinor(25000));
+    } else {
+      expect(juneAfter.status).toBe("PAID");
+      expect(julyAfter.status).toBe("PAID");
+      expect(juneAfter.totalPaidMinor).toBe(JUNE_GROSS);
+      expect(julyAfter.totalPaidMinor).toBe(toMinor(25000));
+    }
+
+    for (const payroll of payrolls) {
+      expect(payroll.totalPaidMinor).toBe(
+        payroll.payments.reduce((sum, payment) => sum + payment.amountMinor, 0)
+      );
+      expect(Math.max(payroll.lines[0].netPayMinor, 0)).toBeGreaterThanOrEqual(
+        payroll.totalPaidMinor
+      );
+    }
+  });
+
 });
