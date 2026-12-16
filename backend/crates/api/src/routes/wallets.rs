@@ -991,33 +991,42 @@ pub async fn transfer_wallet(
     if payload.from_wallet_id == payload.to_wallet_id {
         return Err(AppError::Validation("from and to wallets must differ".into()));
     }
-    let date = chrono::Utc::now().date_naive();
-    let currency = yl_core::Currency::AFN;
     let amount = yl_core::MoneyMinor(payload.amount_minor);
 
     let mut tx = state.pool.begin().await?;
 
-    // A transfer writes two mirrored wallet_transaction rows (out of the source,
-    // into the destination). Each leg needs its own idempotency key because the
-    // table enforces UNIQUE (company_id, idempotency_key); sharing one key would
-    // trip the unique constraint on the second insert.
+    // Serialize retries for the same company/idempotency key before checking
+    // either mirrored transfer leg.
     let idem_out = payload.idempotency_key.as_deref().map(|k| format!("{k}:out"));
     let idem_in = payload.idempotency_key.as_deref().map(|k| format!("{k}:in"));
+    if let (Some(key), Some(out), Some(input)) =
+        (payload.idempotency_key.as_deref(), idem_out.as_deref(), idem_in.as_deref())
+    {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("wallet-transfer:{}:{key}", user.0.company_id))
+            .execute(&mut *tx)
+            .await?;
 
-    if let Some(key) = idem_out.as_deref() {
-        if sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM wallets.wallet_transaction WHERE company_id = $1 AND idempotency_key = $2",
+        let existing_legs: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction \
+             WHERE company_id = $1 AND idempotency_key IN ($2, $3)"
         )
         .bind(user.0.company_id)
-        .bind(key)
-        .fetch_optional(&mut *tx)
-        .await?
-        .is_some()
-        {
-            let from = fetch_wallet(&mut tx, user.0.company_id, payload.from_wallet_id).await?;
-            let to = fetch_wallet(&mut tx, user.0.company_id, payload.to_wallet_id).await?;
-            tx.commit().await?;
-            return Ok((StatusCode::OK, Json(vec![from, to])));
+        .bind(out)
+        .bind(input)
+        .fetch_one(&mut *tx)
+        .await?;
+        match existing_legs {
+            2 => {
+                let from = fetch_wallet(&mut tx, user.0.company_id, payload.from_wallet_id).await?;
+                let to = fetch_wallet(&mut tx, user.0.company_id, payload.to_wallet_id).await?;
+                tx.commit().await?;
+                return Ok((StatusCode::OK, Json(vec![from, to])));
+            }
+            1 => return Err(AppError::Conflict(
+                "wallet transfer idempotency record is incomplete; manual reconciliation required".into()
+            )),
+            _ => {}
         }
     }
 
@@ -1026,26 +1035,22 @@ pub async fn transfer_wallet(
         None => default_cost_center(&mut tx, user.0.company_id).await?,
     });
 
-    let from_wallet = sqlx::query_as::<_, Wallet>(&format!(
+    // Lock both wallets in a stable UUID order to prevent opposite-direction
+    // transfers from deadlocking while acquiring the same pair.
+    let mut locked_wallets = sqlx::query_as::<_, Wallet>(&format!(
         "SELECT {WALLET_COLUMNS} FROM wallets.wallet w \
          JOIN accounting.account a ON a.id = w.account_id \
-         WHERE w.company_id = $1 AND w.id = $2 FOR UPDATE"
+         WHERE w.company_id = $1 AND w.id = ANY($2) ORDER BY w.id FOR UPDATE"
     ))
     .bind(user.0.company_id)
-    .bind(payload.from_wallet_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("wallet {}", payload.from_wallet_id)))?;
-    let to_wallet = sqlx::query_as::<_, Wallet>(&format!(
-        "SELECT {WALLET_COLUMNS} FROM wallets.wallet w \
-         JOIN accounting.account a ON a.id = w.account_id \
-         WHERE w.company_id = $1 AND w.id = $2 FOR UPDATE"
-    ))
-    .bind(user.0.company_id)
-    .bind(payload.to_wallet_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("wallet {}", payload.to_wallet_id)))?;
+    .bind(vec![payload.from_wallet_id, payload.to_wallet_id])
+    .fetch_all(&mut *tx)
+    .await?;
+    if locked_wallets.len() != 2 {
+        return Err(AppError::NotFound("one or both transfer wallets were not found".into()));
+    }
+    let to_wallet = locked_wallets.pop().expect("two wallets were locked");
+    let from_wallet = locked_wallets.pop().expect("two wallets were locked");
 
     for w in &[&from_wallet, &to_wallet] {
         if w.status != "ACTIVE" {
@@ -1058,6 +1063,15 @@ pub async fn transfer_wallet(
     // balance decreases. A cross-type (CUSTODIAL <-> PERSONAL) transfer is a
     // settlement, not a simple value move, so reject it explicitly rather than
     // inverting one side's balance.
+    if from_wallet.currency != to_wallet.currency {
+        return Err(AppError::Conflict(
+            "wallet transfers require both wallets to use the same currency; use an FX workflow for conversion".into(),
+        ));
+    }
+    let currency = Currency::from_code(&from_wallet.currency)
+        .ok_or_else(|| AppError::Validation(format!("unsupported wallet currency: {}", from_wallet.currency)))?;
+    let date = payload.date.unwrap_or_else(|| Utc::now().date_naive());
+
     if from_wallet.wallet_type != to_wallet.wallet_type {
         return Err(AppError::Conflict(
             "transfers between CUSTODIAL and PERSONAL wallets are not supported; use a settlement".into(),
