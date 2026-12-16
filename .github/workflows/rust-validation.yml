@@ -8,6 +8,7 @@ on:
       - "phase1c/**"
       - "phase1d/**"
       - "phase2a/**"
+      - "phase-b/**"
     paths:
       - "backend/**"
       - ".github/workflows/rust-validation.yml"
