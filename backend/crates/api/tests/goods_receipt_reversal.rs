@@ -263,6 +263,11 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     )
     .bind(company_id).bind(format!("SUP-SUCCESS-{suffix}")).bind(partner_id)
     .fetch_one(&pool).await.expect("insert supplier");
+    let po_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.purchase_order (company_id, po_no, supplier_id, order_date, status, subtotal_minor, total_minor, created_by) VALUES ($1, $2, $3, DATE '2026-01-10', 'APPROVED', 500, 500, $4) RETURNING id",
+    )
+    .bind(company_id).bind(format!("PO-SUCCESS-{suffix}")).bind(supplier_id).bind(user_id)
+    .fetch_one(&pool).await.expect("insert purchase order");
     let warehouse_id: Uuid = sqlx::query_scalar(
         "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Successful Reversal Warehouse') RETURNING id",
     )
@@ -317,10 +322,15 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .execute(&pool).await.expect("insert balanced receipt journal lines");
 
     sqlx::query(
-        "INSERT INTO procurement.goods_receipt (id, company_id, grn_no, supplier_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-15', 'POSTED', 500, $6, $7)",
+        "INSERT INTO procurement.goods_receipt (id, company_id, grn_no, supplier_id, po_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, $8, $5, DATE '2026-01-15', 'POSTED', 500, $6, $7)",
     )
-    .bind(grn_id).bind(company_id).bind(format!("GRN-SUCCESS-{suffix}")).bind(supplier_id).bind(warehouse_id).bind(journal_id).bind(user_id)
+    .bind(grn_id).bind(company_id).bind(format!("GRN-SUCCESS-{suffix}")).bind(supplier_id).bind(warehouse_id).bind(journal_id).bind(user_id).bind(po_id)
     .execute(&pool).await.expect("insert posted receipt");
+    let invoice_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.supplier_invoice (company_id, invoice_no, supplier_invoice_no, supplier_id, po_id, invoice_date, status, subtotal_minor, total_minor, created_by) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-16', 'MATCHED', 500, 500, $6) RETURNING id",
+    )
+    .bind(company_id).bind(format!("SINV-{suffix}")).bind(format!("SUP-INV-{suffix}")).bind(supplier_id).bind(po_id).bind(user_id)
+    .fetch_one(&pool).await.expect("insert matched supplier invoice");
     sqlx::query(
         "INSERT INTO procurement.goods_receipt_line (company_id, grn_id, item_id, quantity, unit_cost, value_minor, project_id, cost_center_id) VALUES ($1, $2, $3, 5, 1, 500, $4, $5)",
     )
@@ -349,6 +359,27 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
         reason: Some("integration test successful reversal".to_string()),
     });
+    // A matched invoice reserves the full receipt value; reversal must fail
+    // before accounting or stock mutations occur.
+    let blocked = procurement::reverse_goods_receipt(
+        State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
+    ).await;
+    assert!(
+        matches!(blocked, Err(AppError::Conflict(_))),
+        "receipt value reserved by a matched invoice must not be reversed: {blocked:?}"
+    );
+    let (blocked_status, blocked_version): (String, i32) = sqlx::query_as(
+        "SELECT status, version FROM procurement.goods_receipt WHERE company_id = $1 AND id = $2",
+    ).bind(company_id).bind(grn_id).fetch_one(&pool).await.expect("read receipt after invoice-protected rejection");
+    assert_eq!(blocked_status, "POSTED");
+    assert_eq!(blocked_version, 1);
+    let blocked_reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id = $1 AND reversal_of_id = $2",
+    ).bind(company_id).bind(journal_id).fetch_one(&pool).await.expect("count reversals after protected rejection");
+    assert_eq!(blocked_reversal_count, 0);
+    sqlx::query("UPDATE procurement.supplier_invoice SET status = 'REVERSED' WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(invoice_id).execute(&pool).await.expect("release matched invoice reservation");
+
     // Race two independent requests against the same posted receipt. The row
     // lock must serialize them so exactly one reversal commits.
     let (first, second) = tokio::join!(
