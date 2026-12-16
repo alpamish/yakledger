@@ -1105,6 +1105,25 @@ pub async fn transfer_wallet(
 
     let mut tx = state.pool.begin().await?;
 
+    // Bind a retry key to the complete transfer request, not merely its amount
+    // and wallet pair. Omitted dates remain omitted so retries are stable.
+    let transfer_fingerprint = blake3::hash(
+        format!(
+            "{:?}",
+            (
+                payload.from_wallet_id,
+                payload.to_wallet_id,
+                payload.amount_minor,
+                payload.date,
+                payload.description.as_deref(),
+                payload.cost_center_id,
+            )
+        )
+        .as_bytes(),
+    )
+    .to_hex()
+    .to_string();
+
     // Serialize retries for the same company/idempotency key before checking
     // either mirrored transfer leg.
     let idem_out = payload.idempotency_key.as_deref().map(|k| format!("{k}:out"));
@@ -1139,7 +1158,8 @@ pub async fn transfer_wallet(
                         row.0 == payload.to_wallet_id
                             && row.1 == "WALLET_TRANSFER"
                             && row.3 == payload.amount_minor)
-                    && existing_legs[0].2 == existing_legs[1].2;
+                    && existing_legs[0].2 == existing_legs[1].2
+                    && existing_legs.iter().all(|row| row.5.as_deref() == Some(&transfer_fingerprint));
                 if !same_transfer {
                     return Err(AppError::Conflict(
                         "wallet transfer idempotency key belongs to a different operation".into()
@@ -1295,8 +1315,8 @@ pub async fn transfer_wallet(
                 INSERT INTO wallets.wallet_transaction
                     (company_id, wallet_id, transaction_type, amount_minor, journal_id,
                      project_id, cost_center_id, description, source_type, source_id,
-                     idempotency_key, created_by)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                     idempotency_key, request_fingerprint, created_by)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 "#,
             )
             .bind(user.0.company_id)
@@ -1310,6 +1330,7 @@ pub async fn transfer_wallet(
             .bind("WALLET_TRANSFER")
             .bind(transfer_source_id)
             .bind($idem)
+            .bind(&transfer_fingerprint)
             .bind(user.0.user_id)
             .execute(&mut *tx)
             .await?
