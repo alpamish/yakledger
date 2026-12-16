@@ -318,7 +318,7 @@ pub async fn reconcile_wallets(
         FROM wallets.wallet w
         JOIN accounting.account a ON a.id = w.account_id
         LEFT JOIN wallets.wallet_transaction wt ON wt.wallet_id = w.id
-        WHERE w.company_id = $1 AND w.status = 'ACTIVE'
+        WHERE w.company_id = $1
         GROUP BY w.id, w.name, w.wallet_type, w.account_id, a.code, a.name
         ORDER BY w.name
         "#,
