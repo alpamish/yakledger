@@ -495,14 +495,14 @@ export async function reverseStockTransaction(
     const initial = await tx.stockTransaction.findUnique({ where: { id: txnId } });
     if (!initial) throw new InventoryError("Transaction not found", 404);
     const locked = await tx.$executeRaw(
-      Prisma.sql\`UPDATE "InventoryItem" SET "id" = "id" WHERE "id" = \${initial.itemId}\`
+      Prisma.sql`UPDATE "InventoryItem" SET "id" = "id" WHERE "id" = ${initial.itemId}`
     );
     if (locked === 0) throw new InventoryError("Item not found", 404);
 
     const original = await tx.stockTransaction.findUnique({ where: { id: txnId } });
     if (!original) throw new InventoryError("Transaction not found", 404);
     if (original.status !== "POSTED") {
-      throw new InventoryError(\`Only POSTED movements can be reversed (\${original.txnNumber} is \${original.status})\`, 409);
+      throw new InventoryError(`Only POSTED movements can be reversed (${original.txnNumber} is ${original.status})`, 409);
     }
     if (original.type === "REVERSAL") {
       throw new InventoryError("Reversals cannot be reversed — post a corrective movement instead", 400);
@@ -532,13 +532,13 @@ export async function reverseStockTransaction(
     const reversed: Array<{ original: typeof original; reversal: Awaited<ReturnType<typeof applyMovement>> }> = [];
     for (const source of originals) {
       if (source.status !== "POSTED") {
-        throw new InventoryError(\`\${source.txnNumber} is no longer POSTED\`, 409);
+        throw new InventoryError(`${source.txnNumber} is no longer POSTED`, 409);
       }
       const reversal = await applyMovement(tx, {
         itemId: source.itemId,
         warehouseId: source.warehouseId,
         quantity: source.quantity,
-        remarks: \`Reversal of \${source.txnNumber}: \${reason}\`,
+        remarks: `Reversal of ${source.txnNumber}: ${reason}`,
         referenceDoc: source.txnNumber,
         machineryId: source.machineryId,
         projectId: source.projectId,
@@ -562,7 +562,7 @@ export async function reverseStockTransaction(
         "REVERSE",
         "StockTransaction",
         source.id,
-        \`Reversed \${source.txnNumber} with \${reversal.txnNumber}: \${reason}\`
+        `Reversed ${source.txnNumber} with ${reversal.txnNumber}: ${reason}`
       );
       reversed.push({ original: updated, reversal: { ...reversal, reversalOfId: source.id } });
     }
@@ -583,7 +583,7 @@ export async function reverseStockTransaction(
     }
     if (e instanceof InventoryError && e.status === 400 && /Insufficient stock/.test(e.message)) {
       throw new InventoryError(
-        \`Cannot reverse: the stock has already been consumed further (\${e.message})\`,
+        `Cannot reverse: the stock has already been consumed further (${e.message})`,
         409
       );
     }
