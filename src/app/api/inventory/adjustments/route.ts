@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const pendingOnly = searchParams.get("pending") === "1";
 
-    const where: Prisma.StockTransactionWhereInput = { type: "ADJUSTMENT" };
+    const where: Prisma.StockTransactionWhereInput = { type: "ADJUSTMENT", adjustmentRequest: null };
     if (pendingOnly) where.status = "DRAFT";
 
     const rows = await db.stockTransaction.findMany({

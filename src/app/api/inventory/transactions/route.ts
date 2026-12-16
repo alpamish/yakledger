@@ -120,6 +120,7 @@ export async function GET(request: NextRequest) {
     if (warehouseId) where.warehouseId = warehouseId;
     if (type) where.type = type;
     if (status) where.status = status;
+    else where.status = { not: "APPROVED" }; // Approval request is metadata, not a ledger movement.
     if (from || to) {
       where.postedAt = {
         ...(from ? { gte: new Date(from.length === 10 ? `${from}T00:00:00` : from) } : {}),
