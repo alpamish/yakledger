@@ -14,7 +14,7 @@
  */
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { movingAverageUnitCost } from "@/lib/stock-math";
+import { movingAverageUnitCost, movingAverageUnitCostAfterRemoval } from "@/lib/stock-math";
 
 export interface ValuationGroupBy {
   warehouseId?: string;
@@ -124,6 +124,20 @@ async function loadHistoricalItemRows(params: ValuationGroupBy): Promise<Valuati
       if (movement.unitCostMinor != null) bucket.avgUnitCostMinor = movingAverageUnitCost(bucket.quantity, bucket.avgUnitCostMinor, movement.quantity, movement.unitCostMinor);
       bucket.quantity += movement.quantity;
     } else {
+      if (movement.type === "REVERSAL" && movement.unitCostMinor != null) {
+        try {
+          bucket.avgUnitCostMinor = movingAverageUnitCostAfterRemoval(
+            bucket.quantity,
+            bucket.avgUnitCostMinor,
+            movement.quantity,
+            movement.unitCostMinor
+          );
+        } catch (error) {
+          throw new Error(
+            `Historical reversal valuation failed at ${movement.txnNumber}: ${error instanceof Error ? error.message : "invalid cost"}`
+          );
+        }
+      }
       bucket.quantity -= movement.quantity;
     }
     if (bucket.quantity < -0.000001) throw new Error(`Historical stock became negative at ${movement.txnNumber}`);

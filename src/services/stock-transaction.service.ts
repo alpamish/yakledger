@@ -22,6 +22,7 @@ import { generateBusinessNumber } from "@/lib/business-number";
 import { STOCK_NUMBER } from "@/lib/inventory-number";
 import {
   movingAverageUnitCost,
+  movingAverageUnitCostAfterRemoval,
   type StockTransactionType,
   type TransactionDirection,
 } from "@/lib/stock-math";
@@ -157,6 +158,22 @@ export async function applyMovement(tx: Tx, opts: ApplyOptions) {
     // Explicit cost is used by reversals to mirror the source movement;
     // ordinary issues have no supplied cost and use the locked moving average.
     effectiveUnitCostMinor = opts.unitCostMinor ?? balanceBefore?.avgUnitCostMinor ?? null;
+    let reversalAverage: number | undefined;
+    if (opts.type === "REVERSAL" && opts.unitCostMinor != null && balanceBefore) {
+      try {
+        reversalAverage = movingAverageUnitCostAfterRemoval(
+          balanceBefore.quantity,
+          balanceBefore.avgUnitCostMinor,
+          quantity,
+          opts.unitCostMinor
+        );
+      } catch (error) {
+        throw new InventoryError(
+          error instanceof Error ? error.message : "Reversal cost is incompatible with the remaining stock value",
+          409
+        );
+      }
+    }
 
     // Conditional decrement remains the final guard against negative stock.
     const applied = await tx.inventoryBalance.updateMany({
@@ -165,7 +182,11 @@ export async function applyMovement(tx: Tx, opts: ApplyOptions) {
         warehouseId: opts.warehouseId,
         quantity: { gte: quantity },
       },
-      data: { quantity: { decrement: quantity }, lastMovementAt: new Date() },
+      data: {
+        quantity: { decrement: quantity },
+        ...(reversalAverage !== undefined ? { avgUnitCostMinor: reversalAverage } : {}),
+        lastMovementAt: new Date(),
+      },
     });
     if (applied.count === 0) {
       const existing = await tx.inventoryBalance.findUnique({

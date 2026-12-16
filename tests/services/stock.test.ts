@@ -69,6 +69,13 @@ beforeEach(async () => {
 });
 
 describe("stock ledger (Phase 2)", () => {
+  it("recomputes average cost when a reversal removes stock at its original value", async () => {
+    const { movingAverageUnitCostAfterRemoval } = await import("@/lib/stock-math");
+    expect(movingAverageUnitCostAfterRemoval(10, 2_000, 5, 1_000)).toBe(3_000);
+    expect(() => movingAverageUnitCostAfterRemoval(10, 1_000, 5, 3_000)).toThrow(
+      "Removal cost exceeds the current stock value"
+    );
+  });
   it("receipts build stock and moving average; costless receipts keep the average", async () => {
     const r1 = await postReceipt(
       { itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: toMinor(100) + 50 }, // 10,050 minor
@@ -428,7 +435,7 @@ describe("stock ledger (Phase 2)", () => {
 
     const afterReversal = await getValuation({ warehouseId: whMainId, asOf: "2026-12-04" });
     expect(afterReversal.items[0]).toMatchObject({
-      itemId, quantity: 6, avgUnitCostMinor: 2_250, valueMinor: 13_500,
+      itemId, quantity: 6, avgUnitCostMinor: 1_000, valueMinor: 6_000,
     });
     await expect(getValuation({ asOf: "2026-02-30" })).rejects.toThrow("Invalid valuation as-of date");
   });

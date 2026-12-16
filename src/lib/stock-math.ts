@@ -55,6 +55,37 @@ export function movingAverageUnitCost(
   return Math.round(totalValue / newQuantity);
 }
 
+/**
+ * Moving weighted average after removing stock at an explicitly known cost.
+ * Used for reversals: the compensating movement must remove the original
+ * movement's value, not silently revalue it at today's average.
+ */
+export function movingAverageUnitCostAfterRemoval(
+  currentQuantity: number,
+  currentAvgUnitCostMinor: number,
+  outgoingQuantity: number,
+  outgoingUnitCostMinor: number
+): number {
+  if (!(outgoingQuantity > 0) || currentQuantity + 1e-9 < outgoingQuantity) {
+    throw new RangeError("Removal quantity exceeds the current stock balance");
+  }
+
+  const remainingQuantity = currentQuantity - outgoingQuantity;
+  const remainingValue =
+    currentQuantity * currentAvgUnitCostMinor - outgoingQuantity * outgoingUnitCostMinor;
+
+  if (remainingQuantity <= 1e-9) {
+    if (Math.abs(remainingValue) > 0.5) {
+      throw new RangeError("Removal cost would leave value without remaining stock");
+    }
+    return 0;
+  }
+  if (remainingValue < -0.5) {
+    throw new RangeError("Removal cost exceeds the current stock value");
+  }
+  return Math.round(Math.max(0, remainingValue) / remainingQuantity);
+}
+
 /** Round a major-unit AFN amount to integer minor units (never float-math). */
 export function toMinorUnits(amount: number): number {
   return Math.round(amount * MINOR_PER_UNIT);
