@@ -760,3 +760,67 @@ async fn employee_loan_issue_repayment_and_reversals_reconcile_at_each_stage() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn inactive_wallet_with_outstanding_balance_is_included_in_reconciliation() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let cash_account = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await
+        .expect("resolve cash account");
+    let wallet_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO wallets.wallet
+            (company_id, code, name, wallet_type, holder_type, holder_name,
+             account_id, currency, status, created_by)
+        VALUES ($1, $2, 'Inactive custodial wallet', 'CUSTODIAL', 'OTHER',
+                'Integration Test Holder', $3, 'AFN', 'INACTIVE', $4)
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("WALLET-{}", Uuid::now_v7().simple()))
+    .bind(cash_account.id)
+    .bind(fx.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert inactive wallet");
+
+    sqlx::query(
+        r#"
+        INSERT INTO wallets.wallet_transaction
+            (company_id, wallet_id, transaction_type, amount_minor,
+             project_id, cost_center_id, description, source_type, source_id,
+             created_by)
+        VALUES ($1, $2, 'ADJUSTMENT', 12500, $3, $4,
+                'Outstanding balance on inactive wallet', 'TEST', $5, $6)
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(wallet_id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .bind(Uuid::now_v7())
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert wallet subledger transaction");
+
+    let lines = reconciliation::reconcile_wallets(&mut *tx, fx.company_id)
+        .await
+        .expect("reconcile wallets");
+    let wallet_line = lines
+        .iter()
+        .find(|line| line.subledger == format!("wallet_{wallet_id}"))
+        .expect("inactive wallet must be present in reconciliation");
+
+    assert_eq!(wallet_line.subledger_balance_minor, 12_500);
+    assert_eq!(wallet_line.gl_balance_minor, 0);
+    assert_eq!(wallet_line.difference_minor, 12_500);
+    assert!(!wallet_line.reconciled);
+
+    tx.rollback().await.expect("rollback");
+}
