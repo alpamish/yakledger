@@ -1007,17 +1007,26 @@ pub async fn transfer_wallet(
             .execute(&mut *tx)
             .await?;
 
-        let existing_legs: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction \
-             WHERE company_id = $1 AND idempotency_key IN ($2, $3)"
+        let existing_legs = sqlx::query_as::<_, (Uuid, String, Uuid)>(
+            "SELECT wallet_id, source_type, source_id FROM wallets.wallet_transaction \
+             WHERE company_id = $1 AND idempotency_key IN ($2, $3) ORDER BY idempotency_key"
         )
         .bind(user.0.company_id)
         .bind(out)
         .bind(input)
-        .fetch_one(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
-        match existing_legs {
+        match existing_legs.len() {
             2 => {
+                let same_transfer = existing_legs.iter().all(|row| row.1 == "WALLET_TRANSFER")
+                    && existing_legs[0].2 == existing_legs[1].2
+                    && existing_legs.iter().any(|row| row.0 == payload.from_wallet_id)
+                    && existing_legs.iter().any(|row| row.0 == payload.to_wallet_id);
+                if !same_transfer {
+                    return Err(AppError::Conflict(
+                        "wallet transfer idempotency key belongs to a different operation".into()
+                    ));
+                }
                 let from = fetch_wallet(&mut tx, user.0.company_id, payload.from_wallet_id).await?;
                 let to = fetch_wallet(&mut tx, user.0.company_id, payload.to_wallet_id).await?;
                 tx.commit().await?;
@@ -1049,8 +1058,14 @@ pub async fn transfer_wallet(
     if locked_wallets.len() != 2 {
         return Err(AppError::NotFound("one or both transfer wallets were not found".into()));
     }
-    let to_wallet = locked_wallets.pop().expect("two wallets were locked");
-    let from_wallet = locked_wallets.pop().expect("two wallets were locked");
+    let from_wallet = locked_wallets.iter()
+        .find(|wallet| wallet.id == payload.from_wallet_id)
+        .cloned()
+        .ok_or_else(|| AppError::NotFound(format!("wallet {}", payload.from_wallet_id)))?;
+    let to_wallet = locked_wallets.iter()
+        .find(|wallet| wallet.id == payload.to_wallet_id)
+        .cloned()
+        .ok_or_else(|| AppError::NotFound(format!("wallet {}", payload.to_wallet_id)))?;
 
     for w in &[&from_wallet, &to_wallet] {
         if w.status != "ACTIVE" {
