@@ -400,6 +400,38 @@ async fn wallet_transfer_replay_uses_shared_source_identity_and_preserves_curren
     assert!(matches!(changed_description, Err(AppError::Conflict(_))),
         "reusing a key with a changed description must conflict: {changed_description:?}");
 
+    // A replay is valid only when both mirrored legs retain their semantic
+    // transaction types and the shared posted journal identity.
+    sqlx::query(
+        "UPDATE wallets.wallet_transaction SET transaction_type='ADJUSTMENT' \
+         WHERE company_id=$1 AND idempotency_key=$2"
+    )
+    .bind(f.company)
+    .bind(format!("{key}:out"))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let malformed_type = wallets::transfer_wallet(
+        state(f.pool.clone()), transfer_actor(f.user, f.company), request()
+    ).await;
+    assert!(matches!(malformed_type, Err(AppError::Conflict(_))),
+        "replay with a corrupted transfer leg type must conflict: {malformed_type:?}");
+
+    sqlx::query(
+        "UPDATE wallets.wallet_transaction SET transaction_type='TRANSFER_OUT', journal_id=NULL \
+         WHERE company_id=$1 AND idempotency_key=$2"
+    )
+    .bind(f.company)
+    .bind(format!("{key}:out"))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let missing_journal = wallets::transfer_wallet(
+        state(f.pool.clone()), transfer_actor(f.user, f.company), request()
+    ).await;
+    assert!(matches!(missing_journal, Err(AppError::Conflict(_))),
+        "replay with a missing shared journal must conflict: {missing_journal:?}");
+
     f.pool.close().await;
 }
 
