@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   CheckCircle2,
+  XCircle,
   ClipboardCheck,
   DollarSign,
   History,
@@ -608,6 +609,8 @@ function AdjustmentsPanel({
   const [reqRemarks, setReqRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [approveTarget, setApproveTarget] = useState<StockTransaction | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<StockTransaction | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
@@ -671,6 +674,25 @@ function AdjustmentsPanel({
     }
   };
 
+  const reject = async () => {
+    if (!rejectTarget) return;
+    const reason = rejectReason.trim();
+    if (!reason) return void toast.error('A rejection reason is required');
+    setSubmitting(true);
+    try {
+      await stockApi.rejectAdjustment(rejectTarget.id, reason);
+      toast.success(`${rejectTarget.txnNumber} rejected`);
+      setRejectTarget(null);
+      setRejectReason('');
+      fetchRows();
+      emitRefresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Rejection failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {canAdjust && (
@@ -729,17 +751,25 @@ function AdjustmentsPanel({
                       <Badge
                         variant={r.status === 'DRAFT' ? 'outline' : r.status === 'APPROVED' || r.status === 'POSTED' ? 'secondary' : 'destructive'}
                       >
-                        {r.status === 'DRAFT' ? 'Pending approval' : r.status === 'APPROVED' ? 'Approved' : r.status}
+                        {r.status === 'DRAFT' ? 'Pending approval' : r.status === 'APPROVED' ? 'Approved' : r.status === 'REJECTED' ? 'Rejected' : r.status}
                       </Badge>
+                      {r.rejectionReason && (
+                        <p className="text-xs text-muted-foreground">Reason: {r.rejectionReason}</p>
+                      )}
                       {r.approvedPosting && (
                         <p className="text-xs text-muted-foreground">Posted: {r.approvedPosting.txnNumber}</p>
                       )}
                     </TableCell>
                     <TableCell>
                       {canApprove && r.status === 'DRAFT' && (
-                        <Button variant="ghost" size="icon" title="Approve" onClick={() => setApproveTarget(r)}>
-                          <CheckCircle2 className="h-4 w-4" />
-                        </Button>
+                        <div className="flex items-center">
+                          <Button variant="ghost" size="icon" title="Approve" onClick={() => setApproveTarget(r)}>
+                            <CheckCircle2 className="h-4 w-4" />
+                          </Button>
+                          <Button variant="ghost" size="icon" title="Reject" onClick={() => { setRejectTarget(r); setRejectReason(''); }}>
+                            <XCircle className="h-4 w-4" />
+                          </Button>
+                        </div>
                       )}
                     </TableCell>
                   </TableRow>
@@ -760,6 +790,33 @@ function AdjustmentsPanel({
           onConfirm={() => void approve(approveTarget)}
         />
       )}
+
+      <Dialog open={Boolean(rejectTarget)} onOpenChange={(v) => { if (!v && !submitting) setRejectTarget(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Reject adjustment {rejectTarget?.txnNumber}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="adjustment-rejection-reason">Rejection reason *</Label>
+            <Textarea
+              id="adjustment-rejection-reason"
+              rows={3}
+              maxLength={500}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Explain why this stock adjustment is not approved."
+            />
+            <p className="text-xs text-muted-foreground">The reason and your decision will be retained in the audit history. Rejection does not change stock.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRejectTarget(null)} disabled={submitting}>Cancel</Button>
+            <Button variant="destructive" onClick={() => void reject()} disabled={submitting || !rejectReason.trim()}>
+              {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Reject request
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={requestOpen} onOpenChange={(v) => (!v ? setRequestOpen(false) : undefined)}>
         <DialogContent className="max-w-md">
