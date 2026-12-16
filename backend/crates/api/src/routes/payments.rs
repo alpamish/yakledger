@@ -797,7 +797,7 @@ pub async fn reverse_payment(
         .journal_id
         .ok_or_else(|| AppError::Conflict("payment has no journal".to_string()))?;
 
-    yl_accounting::posting::reverse(
+    let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
         user.0.user_id,
@@ -850,7 +850,7 @@ pub async fn reverse_payment(
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(-original.amount_minor)
-        .bind(journal_id)
+        .bind(reversal_journal.entry.id)
         .bind(original.project_id)
         .bind(original.cost_center_id)
         .bind(&format!("Reversal of {} — {}", original.description, reason))
