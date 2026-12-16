@@ -277,3 +277,129 @@ async fn direct_wallet_reversal_links_to_the_reversal_journal() {
     assert_eq!(reversal_of, Some(f.journal));
     f.pool.close().await;
 }
+
+
+async fn transfer_wallet_pair(f: &Fixture, opening_balance: Option<i64>) -> (Uuid, Uuid) {
+    let suffix = Uuid::now_v7().simple().to_string();
+    let from_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Transfer Source','ASSET','CASH','DEBIT') RETURNING id"
+    ).bind(f.company).bind(format!("XFER-FROM-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let to_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Transfer Destination','ASSET','CASH','DEBIT') RETURNING id"
+    ).bind(f.company).bind(format!("XFER-TO-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let from_wallet: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Transfer Source','CUSTODIAL','OTHER','Test Holder',$3,'USD') RETURNING id"
+    ).bind(f.company).bind(format!("XFER-FROM-W-{suffix}")).bind(from_account).fetch_one(&f.pool).await.unwrap();
+    let to_wallet: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Transfer Destination','CUSTODIAL','OTHER','Test Holder',$3,'USD') RETURNING id"
+    ).bind(f.company).bind(format!("XFER-TO-W-{suffix}")).bind(to_account).fetch_one(&f.pool).await.unwrap();
+
+    if let Some(amount) = opening_balance {
+        let offset_account: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Transfer Opening Offset','LIABILITY','PAYABLE','CREDIT') RETURNING id"
+        ).bind(f.company).bind(format!("XFER-OFFSET-{suffix}")).fetch_one(&f.pool).await.unwrap();
+        let source_id = Uuid::now_v7();
+        let journal: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'POSTED','WALLET_OPENING',$4,'Wallet opening balance','USD',$5,$5,now(),$6) RETURNING id"
+        ).bind(f.company).bind(format!("XFER-OPEN-{suffix}")).bind(f.journal).bind(source_id).bind(amount).bind(f.user).fetch_one(&f.pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO accounting.journal_line (journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,1,$2,$4,0,$5,'Wallet opening balance','USD'),($1,2,$3,0,$4,$5,'Wallet opening offset','USD')"
+        ).bind(journal).bind(from_account).bind(offset_account).bind(amount).bind(f.cost_center).execute(&f.pool).await.unwrap();
+    }
+    (from_wallet, to_wallet)
+}
+
+fn transfer_actor(user: Uuid, company: Uuid) -> CurrentUser {
+    CurrentUser(AuthUser {
+        user_id: user, company_id: company, email: "wallet-transfer@test.invalid".into(),
+        session_id: Uuid::now_v7(), is_super_admin: false,
+        permissions: PermissionSet(["wallets:transfer".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    })
+}
+
+#[tokio::test]
+async fn wallet_transfer_replay_uses_shared_source_identity_and_preserves_currency_date() {
+    let Some(f) = fixture(500).await else { return };
+    let (from_wallet, to_wallet) = transfer_wallet_pair(&f, Some(1_000)).await;
+    let key = format!("transfer-replay-{}", Uuid::now_v7());
+    let request = || Json(wallets::TransferWallet {
+        from_wallet_id: from_wallet,
+        to_wallet_id: to_wallet,
+        date: Some(NaiveDate::from_ymd_opt(2026, 1, 22).unwrap()),
+        amount_minor: 600,
+        description: Some("USD wallet transfer test".into()),
+        cost_center_id: Some(f.cost_center),
+        idempotency_key: Some(key.clone()),
+    });
+
+    let first = wallets::transfer_wallet(state(f.pool.clone()), transfer_actor(f.user, f.company), request()).await;
+    assert!(first.is_ok(), "first wallet transfer should succeed: {first:?}");
+    assert_eq!(first.unwrap().0, axum::http::StatusCode::CREATED);
+
+    let (source_id, journal_id, source_amount, destination_amount): (Uuid, Uuid, i64, i64) =
+        sqlx::query_as(
+            "SELECT out_leg.source_id, out_leg.journal_id, out_leg.amount_minor, in_leg.amount_minor FROM wallets.wallet_transaction out_leg JOIN wallets.wallet_transaction in_leg ON in_leg.company_id=out_leg.company_id AND in_leg.source_id=out_leg.source_id AND in_leg.idempotency_key=$3 WHERE out_leg.company_id=$1 AND out_leg.idempotency_key=$2"
+        ).bind(f.company).bind(format!("{key}:out")).bind(format!("{key}:in")).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(source_amount, -600);
+    assert_eq!(destination_amount, 600);
+    let source_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND source_id=$2 AND source_type='WALLET_TRANSFER'"
+    ).bind(f.company).bind(source_id).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(source_count, 2, "both ledger legs must share one transfer source identity");
+    let (posting_date, currency): (NaiveDate, String) = sqlx::query_as(
+        "SELECT posting_date,currency FROM accounting.journal_entry WHERE company_id=$1 AND id=$2"
+    ).bind(f.company).bind(journal_id).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(posting_date, NaiveDate::from_ymd_opt(2026, 1, 22).unwrap());
+    assert_eq!(currency, "USD");
+
+    let replay = wallets::transfer_wallet(state(f.pool.clone()), transfer_actor(f.user, f.company), request()).await;
+    assert!(replay.is_ok(), "same transfer retry should return the original result: {replay:?}");
+    assert_eq!(replay.unwrap().0, axum::http::StatusCode::OK);
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND idempotency_key IN ($2,$3)"
+    ).bind(f.company).bind(format!("{key}:out")).bind(format!("{key}:in")).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(total, 2, "idempotent retry must not create additional wallet legs");
+    let journal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM accounting.journal_entry WHERE company_id=$1 AND source_type='WALLET_TRANSFER' AND source_id=$2"
+    ).bind(f.company).bind(source_id).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_count, 1);
+
+    let conflicting = wallets::transfer_wallet(
+        state(f.pool.clone()), transfer_actor(f.user, f.company),
+        Json(wallets::TransferWallet {
+            from_wallet_id: from_wallet, to_wallet_id: to_wallet,
+            date: Some(NaiveDate::from_ymd_opt(2026, 1, 22).unwrap()),
+            amount_minor: 700, description: None, cost_center_id: Some(f.cost_center),
+            idempotency_key: Some(key),
+        })
+    ).await;
+    assert!(matches!(conflicting, Err(AppError::Conflict(_))), "reusing a key with a different amount must conflict: {conflicting:?}");
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn wallet_transfer_rejects_insufficient_balance_without_posting() {
+    let Some(f) = fixture(500).await else { return };
+    let (from_wallet, to_wallet) = transfer_wallet_pair(&f, None).await;
+    let key = format!("transfer-insufficient-{}", Uuid::now_v7());
+    let result = wallets::transfer_wallet(
+        state(f.pool.clone()), transfer_actor(f.user, f.company),
+        Json(wallets::TransferWallet {
+            from_wallet_id: from_wallet, to_wallet_id: to_wallet,
+            date: Some(NaiveDate::from_ymd_opt(2026, 1, 22).unwrap()),
+            amount_minor: 100, description: None, cost_center_id: Some(f.cost_center),
+            idempotency_key: Some(key.clone()),
+        })
+    ).await;
+    assert!(matches!(result, Err(AppError::Conflict(_))), "empty source wallet must reject transfer: {result:?}");
+    let transfers: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND idempotency_key IN ($2,$3)"
+    ).bind(f.company).bind(format!("{key}:out")).bind(format!("{key}:in")).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(transfers, 0);
+    let journals: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM accounting.journal_entry WHERE company_id=$1 AND source_type='WALLET_TRANSFER'"
+    ).bind(f.company).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journals, 0, "failed transfer must not leave a journal");
+    f.pool.close().await;
+}
