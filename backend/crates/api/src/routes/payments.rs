@@ -68,14 +68,14 @@ const PAYMENT_COLUMNS: &str = "id, company_id, payment_no, direction, party_type
     payment_date, cash_account_id, wallet_id, total_minor, unallocated_minor, currency, method, \
     reference, status, journal_id, idempotency_key, created_by, created_at, posted_at, version";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct AllocationRequest {
     pub target_type: String,
     pub target_id: Uuid,
     pub amount_minor: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct CreatePayment {
     pub direction: Option<String>,
     pub party_type: Option<String>,
@@ -94,6 +94,41 @@ pub struct CreatePayment {
     pub cost_center_id: Option<Uuid>,
     pub description: Option<String>,
     pub allocations: Vec<AllocationRequest>,
+}
+
+/// Stable request identity for idempotent payment creation. Allocation order is
+/// not semantically meaningful, so normalize target types and sort the tuples
+/// before hashing. Optional fields are retained so materially different
+/// requests cannot silently reuse a key.
+fn payment_request_fingerprint(payload: &CreatePayment) -> String {
+    let mut allocations: Vec<(String, Uuid, i64)> = payload
+        .allocations
+        .iter()
+        .map(|a| (a.target_type.trim().to_ascii_uppercase(), a.target_id, a.amount_minor))
+        .collect();
+    allocations.sort_unstable();
+
+    let canonical = format!(
+        "{:?}",
+        (
+            payload.direction.as_deref().unwrap_or("PAY").trim().to_ascii_uppercase(),
+            payload.party_type.as_deref().map(|v| v.trim().to_ascii_uppercase()),
+            payload.party_id,
+            payload.payment_date,
+            payload.cash_account_code.as_deref().unwrap_or("1001").trim(),
+            payload.wallet_id,
+            payload.total_minor,
+            payload.unallocated_minor,
+            payload.currency.as_deref().unwrap_or("AFN").trim().to_ascii_uppercase(),
+            payload.method.as_deref().unwrap_or("CASH").trim().to_ascii_uppercase(),
+            payload.reference.as_deref().map(str::trim),
+            payload.project_id,
+            payload.cost_center_id,
+            payload.description.as_deref(),
+            allocations,
+        )
+    );
+    blake3::hash(canonical.as_bytes()).to_hex().to_string()
 }
 
 #[derive(Debug, Deserialize)]
@@ -356,16 +391,29 @@ pub async fn create_payment(
 
     let mut tx = state.pool.begin().await?;
 
-    // Idempotent replay: return the already-created payment.
+    // Serialize requests sharing an idempotency key, including requests that
+    // race while creating their first payment.
     if let Some(key) = payload.idempotency_key.as_deref() {
-        if let Some(existing_id) = sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM payments.payment WHERE company_id = $1 AND idempotency_key = $2",
-        )
-        .bind(user.0.company_id)
-        .bind(key)
-        .fetch_optional(&mut *tx)
-        .await?
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("payment:{}:{key}", user.0.company_id))
+            .execute(&mut *tx)
+            .await?;
+
+        if let Some((existing_id, existing_fingerprint)) =
+            sqlx::query_as::<_, (Uuid, Option<String>)>(
+                "SELECT id, request_fingerprint FROM payments.payment WHERE company_id = $1 AND idempotency_key = $2 FOR UPDATE",
+            )
+            .bind(user.0.company_id)
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await?
         {
+            let fingerprint = payment_request_fingerprint(&payload);
+            if existing_fingerprint.as_deref() != Some(fingerprint.as_str()) {
+                return Err(AppError::Conflict(
+                    "payment idempotency key was already used for a different or unverifiable request".into(),
+                ));
+            }
             let existing =
                 payment_with_allocations(&mut tx, user.0.company_id, existing_id).await?;
             tx.commit().await?;
@@ -574,8 +622,8 @@ pub async fn create_payment(
         "INSERT INTO payments.payment \
             (company_id, payment_no, direction, party_type, party_id, payment_date, \
              cash_account_id, wallet_id, total_minor, unallocated_minor, currency, method, \
-             reference, status, idempotency_key, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'DRAFT', $14, $15) \
+             reference, status, idempotency_key, request_fingerprint, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'DRAFT', $14, $15, $16) \
          RETURNING {PAYMENT_COLUMNS}"
     ))
     .bind(user.0.company_id)
@@ -592,6 +640,7 @@ pub async fn create_payment(
     .bind(payload.method.as_deref().unwrap_or("CASH"))
     .bind(&payload.reference)
     .bind(&payload.idempotency_key)
+    .bind(&payload.idempotency_key.as_ref().map(|_| payment_request_fingerprint(&payload)))
     .bind(user.0.user_id)
     .fetch_one(&mut *tx)
     .await?;
