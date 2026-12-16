@@ -617,6 +617,10 @@ pub async fn create_payment(
     let payment_no =
         yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "payment", "PAY-", 6)
             .await?;
+    let request_fingerprint = payload
+        .idempotency_key
+        .as_ref()
+        .map(|_| payment_request_fingerprint(&payload));
 
     let payment = sqlx::query_as::<_, Payment>(&format!(
         "INSERT INTO payments.payment \
@@ -640,7 +644,7 @@ pub async fn create_payment(
     .bind(payload.method.as_deref().unwrap_or("CASH"))
     .bind(&payload.reference)
     .bind(&payload.idempotency_key)
-    .bind(&payload.idempotency_key.as_ref().map(|_| payment_request_fingerprint(&payload)))
+    .bind(&request_fingerprint)
     .bind(user.0.user_id)
     .fetch_one(&mut *tx)
     .await?;
