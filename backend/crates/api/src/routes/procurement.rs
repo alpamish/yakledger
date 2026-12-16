@@ -31,6 +31,22 @@ use crate::routes::inventory::{
 use crate::routes::journals::ReverseJournal;
 
 /// A goods receipt can only be reversed while its full quantity remains on hand.
+fn cumulative_receipt_quantity(
+    already_requested: Decimal,
+    requested: Decimal,
+    remaining: Decimal,
+) -> AppResult<Decimal> {
+    let cumulative = already_requested.checked_add(requested).ok_or_else(|| {
+        AppError::Validation("cumulative receipt quantity overflow".to_string())
+    })?;
+    if cumulative > remaining {
+        return Err(AppError::Conflict(format!(
+            "cumulative receipt quantity {cumulative} exceeds remaining {remaining} on the purchase order line"
+        )));
+    }
+    Ok(cumulative)
+}
+
 fn ensure_receipt_quantity_available(on_hand: Decimal, receipt_quantity: Decimal) -> AppResult<()> {
     if on_hand < receipt_quantity {
         return Err(AppError::Conflict(format!(
@@ -889,6 +905,7 @@ pub async fn create_goods_receipt(
         cost_center_id: Option<Uuid>,
     }
     let mut prepared: Vec<PreparedLine> = Vec::with_capacity(payload.lines.len());
+    let mut requested_by_po_line: BTreeMap<Uuid, Decimal> = BTreeMap::new();
     for input in &payload.lines {
         if input.quantity <= Decimal::ZERO {
             return Err(AppError::Validation("received quantity must be positive".to_string()));
@@ -919,12 +936,23 @@ pub async fn create_goods_receipt(
             }
         }
         let remaining = line.quantity - line.received_quantity;
-        if input.quantity > remaining {
-            return Err(AppError::Conflict(format!(
-                "receipt quantity {} exceeds remaining {} on line {}",
-                input.quantity, remaining, line.line_no
-            )));
-        }
+        let already_requested = requested_by_po_line
+            .get(&line.id)
+            .copied()
+            .unwrap_or(Decimal::ZERO);
+        let cumulative = cumulative_receipt_quantity(
+            already_requested,
+            input.quantity,
+            remaining,
+        )
+        .map_err(|error| match error {
+            AppError::Conflict(_) => AppError::Conflict(format!(
+                "receipt quantities exceed remaining {} on purchase order line {}",
+                remaining, line.line_no
+            )),
+            other => other,
+        })?;
+        requested_by_po_line.insert(line.id, cumulative);
         let unit_cost = input.unit_cost.unwrap_or(line.unit_price);
         if unit_cost < Decimal::ZERO {
             return Err(AppError::Validation("unit_cost cannot be negative".to_string()));
@@ -1717,7 +1745,9 @@ pub async fn reverse_supplier_invoice(
 
 #[cfg(test)]
 mod goods_receipt_reversal_tests {
-    use super::{ensure_receipt_quantity_available, validate_po_invoice_tax};
+    use super::{
+        cumulative_receipt_quantity, ensure_receipt_quantity_available, validate_po_invoice_tax,
+    };
     use rust_decimal::Decimal;
 
     #[test]
@@ -1725,6 +1755,26 @@ mod goods_receipt_reversal_tests {
         assert!(validate_po_invoice_tax(Some(uuid::Uuid::nil()), 0).is_ok());
         assert!(validate_po_invoice_tax(Some(uuid::Uuid::nil()), 100).is_err());
         assert!(validate_po_invoice_tax(None, 0).is_ok());
+    }
+
+    #[test]
+    fn duplicate_po_line_receipt_inputs_are_checked_cumulatively() {
+        let remaining = Decimal::new(10, 0);
+        assert_eq!(
+            cumulative_receipt_quantity(
+                Decimal::new(4, 0),
+                Decimal::new(6, 0),
+                remaining,
+            )
+            .unwrap(),
+            remaining
+        );
+        assert!(cumulative_receipt_quantity(
+            Decimal::new(6, 0),
+            Decimal::new(6, 0),
+            remaining,
+        )
+        .is_err());
     }
 
     #[test]
