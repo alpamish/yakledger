@@ -1007,9 +1007,10 @@ pub async fn transfer_wallet(
             .execute(&mut *tx)
             .await?;
 
-        let existing_legs = sqlx::query_as::<_, (Uuid, String, Uuid)>(
-            "SELECT wallet_id, source_type, source_id FROM wallets.wallet_transaction \
-             WHERE company_id = $1 AND idempotency_key IN ($2, $3) ORDER BY idempotency_key"
+        let existing_legs = sqlx::query_as::<_, (Uuid, String, Uuid, i64, String)>(
+            "SELECT wallet_id, source_type, source_id, amount_minor, idempotency_key \
+             FROM wallets.wallet_transaction \
+             WHERE company_id = $1 AND idempotency_key IN ($2, $3)"
         )
         .bind(user.0.company_id)
         .bind(out)
@@ -1018,10 +1019,17 @@ pub async fn transfer_wallet(
         .await?;
         match existing_legs.len() {
             2 => {
-                let same_transfer = existing_legs.iter().all(|row| row.1 == "WALLET_TRANSFER")
-                    && existing_legs[0].2 == existing_legs[1].2
-                    && existing_legs.iter().any(|row| row.0 == payload.from_wallet_id)
-                    && existing_legs.iter().any(|row| row.0 == payload.to_wallet_id);
+                let out_leg = existing_legs.iter().find(|row| row.4 == *out);
+                let in_leg = existing_legs.iter().find(|row| row.4 == *input);
+                let same_transfer = out_leg.is_some_and(|row|
+                        row.0 == payload.from_wallet_id
+                            && row.1 == "WALLET_TRANSFER"
+                            && row.3 == -payload.amount_minor)
+                    && in_leg.is_some_and(|row|
+                        row.0 == payload.to_wallet_id
+                            && row.1 == "WALLET_TRANSFER"
+                            && row.3 == payload.amount_minor)
+                    && existing_legs[0].2 == existing_legs[1].2;
                 if !same_transfer {
                     return Err(AppError::Conflict(
                         "wallet transfer idempotency key belongs to a different operation".into()
