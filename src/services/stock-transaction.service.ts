@@ -521,7 +521,10 @@ export async function reverseStockTransaction(
         originals.some((row) => row.status !== "POSTED") ||
         originals.filter((row) => row.type === "TRANSFER_OUT").length !== 1 ||
         originals.filter((row) => row.type === "TRANSFER_IN").length !== 1 ||
-        originals.some((row) => row.itemId !== original.itemId))
+        originals.some((row) => row.itemId !== original.itemId) ||
+        originals.some((row) => row.type === "TRANSFER_OUT" && row.direction !== -1) ||
+        originals.some((row) => row.type === "TRANSFER_IN" && row.direction !== 1) ||
+        originals[0]?.warehouseId === originals[1]?.warehouseId)
     ) {
       throw new InventoryError("The original transfer pair is incomplete or no longer reversible", 409);
     }
@@ -564,8 +567,10 @@ export async function reverseStockTransaction(
       reversed.push({ original: updated, reversal: { ...reversal, reversalOfId: source.id } });
     }
 
+    const primary = reversed[0];
+    if (!primary) throw new InventoryError("No stock movement was reversed", 409);
     return {
-      ...reversed[0],
+      ...primary,
       ...(reversed.length > 1 ? { paired: reversed.slice(1) } : {}),
     };
   };
