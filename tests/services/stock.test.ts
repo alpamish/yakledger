@@ -166,6 +166,33 @@ describe("stock ledger (Phase 2)", () => {
     expect(kitchen.quantity).toBe(3);
   });
 
+  it("reverses both halves of a transfer atomically", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
+    const transfer = await postTransfer(
+      { itemId, fromWarehouseId: whMainId, toWarehouseId: whKitchenId, quantity: 4 },
+      USER
+    ) as { out: { id: string; transferGroupId: string }; back: { id: string } };
+
+    const result = await reverseStockTransaction(transfer.out.id, "wrong destination", USER);
+    expect(result.original.status).toBe("REVERSED");
+    expect(result.paired).toHaveLength(1);
+    expect(result.paired?.[0].original.id).toBe(transfer.back.id);
+    expect(result.paired?.[0].original.status).toBe("REVERSED");
+
+    const main = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    const kitchen = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whKitchenId } },
+    });
+    expect(main.quantity).toBe(10);
+    expect(kitchen.quantity).toBe(0);
+    expect(await db.stockTransaction.count({ where: { reversalOfId: { in: [transfer.out.id, transfer.back.id] } } })).toBe(2);
+
+    await expect(
+      reverseStockTransaction(transfer.back.id, "retry pair reversal", USER)
+    ).rejects.toMatchObject({ status: 409 });
+  });
   it("reverses a posted movement once and rebuilds the balance; double reversal → 409", async () => {
     const receipt = await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 5000 }, USER);
     const { original, reversal } = await reverseStockTransaction(receipt!.id, "wrong delivery", USER);
