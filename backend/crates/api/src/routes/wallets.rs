@@ -1136,8 +1136,8 @@ pub async fn transfer_wallet(
             .execute(&mut *tx)
             .await?;
 
-        let existing_legs = sqlx::query_as::<_, (Uuid, String, Uuid, i64, String)>(
-            "SELECT wallet_id, source_type, source_id, amount_minor, idempotency_key \
+        let existing_legs = sqlx::query_as::<_, (Uuid, String, Uuid, i64, String, Option<String>)>(
+            "SELECT wallet_id, source_type, source_id, amount_minor, idempotency_key, request_fingerprint \
              FROM wallets.wallet_transaction \
              WHERE company_id = $1 AND idempotency_key IN ($2, $3)"
         )
