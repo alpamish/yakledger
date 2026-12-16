@@ -278,6 +278,11 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     )
     .bind(company_id).bind(format!("ITEM-SUCCESS-{suffix}"))
     .fetch_one(&pool).await.expect("insert item");
+    let po_line_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.purchase_order_line (company_id, po_id, line_no, item_id, description, quantity, unit_price, line_total_minor, received_quantity) VALUES ($1, $2, 1, $3, 'Reversible item', 5, 1, 500, 5) RETURNING id",
+    )
+    .bind(company_id).bind(po_id).bind(item_id)
+    .fetch_one(&pool).await.expect("insert received purchase-order line");
     let cost_center_id: Uuid = sqlx::query_scalar(
         "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Reversal Test Cost Center') RETURNING id",
     )
@@ -332,9 +337,9 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .bind(company_id).bind(format!("SINV-{suffix}")).bind(format!("SUP-INV-{suffix}")).bind(supplier_id).bind(po_id).bind(user_id)
     .fetch_one(&pool).await.expect("insert matched supplier invoice");
     sqlx::query(
-        "INSERT INTO procurement.goods_receipt_line (company_id, grn_id, item_id, quantity, unit_cost, value_minor, project_id, cost_center_id) VALUES ($1, $2, $3, 5, 1, 500, $4, $5)",
+        "INSERT INTO procurement.goods_receipt_line (company_id, grn_id, po_line_id, item_id, quantity, unit_cost, value_minor, project_id, cost_center_id) VALUES ($1, $2, $3, $4, 5, 1, 500, $5, $6)",
     )
-    .bind(company_id).bind(grn_id).bind(item_id).bind(project_id).bind(cost_center_id)
+    .bind(company_id).bind(grn_id).bind(po_line_id).bind(item_id).bind(project_id).bind(cost_center_id)
     .execute(&pool).await.expect("insert receipt line");
     sqlx::query(
         "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'RECEIPT', 5, 1, 500, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Fixture receipt', $9)",
