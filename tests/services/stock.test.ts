@@ -15,6 +15,7 @@ import {
   getStockCard,
 } from "@/services/stock-transaction.service";
 import { toMinor } from "@/lib/money";
+import { getValuation } from "@/services/inventory-valuation.service";
 
 // AuditLog has a real FK on userId — use a seeded user.
 const USER = TEST_ADMIN.id;
@@ -320,6 +321,54 @@ describe("stock ledger (Phase 2)", () => {
     expect(main.quantity).toBe(4); // 10 - 4 - 2, return reversed
     expect(kitchen.quantity).toBe(2);
     expect(main.avgUnitCostMinor).toBe(5000);
+  });
+
+  it("reconstructs historical moving-average valuation across later reversals", async () => {
+    const first = await postReceipt(
+      { itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 1_000 },
+      USER
+    );
+    const issue = await postIssue({ itemId, warehouseId: whMainId, quantity: 4 }, USER);
+    const second = await postReceipt(
+      { itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 3_000 },
+      USER
+    );
+    await db.stockTransaction.update({
+      where: { id: first!.id },
+      data: { postedAt: new Date("2026-12-01T10:00:00.000Z") },
+    });
+    await db.stockTransaction.update({
+      where: { id: issue!.id },
+      data: { postedAt: new Date("2026-12-02T10:00:00.000Z") },
+    });
+    await db.stockTransaction.update({
+      where: { id: second!.id },
+      data: { postedAt: new Date("2026-12-03T10:00:00.000Z") },
+    });
+
+    const beforeSecondReceipt = await getValuation({ warehouseId: whMainId, asOf: "2026-12-02" });
+    expect(beforeSecondReceipt.items[0]).toMatchObject({
+      itemId, quantity: 6, avgUnitCostMinor: 1_000, valueMinor: 6_000,
+    });
+
+    const reversal = await reverseStockTransaction(second!.id, "supplier return", USER);
+    await db.stockTransaction.update({
+      where: { id: reversal.reversal.id },
+      data: { postedAt: new Date("2026-12-04T10:00:00.000Z") },
+    });
+
+    // The original row is now REVERSED in today's database, but it still
+    // existed on Dec 3. The compensating event did not exist until Dec 4.
+    const beforeReversal = await getValuation({ warehouseId: whMainId, asOf: "2026-12-03" });
+    expect(beforeReversal.items[0]).toMatchObject({
+      itemId, quantity: 16, avgUnitCostMinor: 2_250, valueMinor: 36_000,
+    });
+
+    const afterReversal = await getValuation({ warehouseId: whMainId, asOf: "2026-12-04" });
+    expect(afterReversal.items[0]).toMatchObject({
+      itemId, quantity: 6, avgUnitCostMinor: 2_250, valueMinor: 13_500,
+    });
+    await expect(getValuation({ asOf: "2026-02-30" })).rejects.toThrow("Invalid valuation as-of date");
   });
 
   it("stock card shows the running balance and reversed rows excluded", async () => {

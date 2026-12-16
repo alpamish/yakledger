@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { seedUsers } from "../helpers";
 import { createUnit, createCategory, createItem, createWarehouse } from "@/services/inventory.service";
 import { postReceipt, postIssue, recomputeBalances, requestAdjustment, approveAdjustment, rejectAdjustment, reverseStockTransaction } from "@/services/stock-transaction.service";
+import { getValuation } from "@/services/inventory-valuation.service";
 
 let adminId: string;
 let sequence = 0;
@@ -170,6 +171,26 @@ describe("PostgreSQL stock balance concurrency", () => {
       });
       expect(balance.quantity).toBe(8);
     }
+  }, 30_000);
+
+  it("replays historical valuation using reversal posting time, not current status", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    const first = await postReceipt({ itemId, warehouseId, quantity: 10, unitCostMinor: 1_000 }, adminId);
+    const issue = await postIssue({ itemId, warehouseId, quantity: 4 }, adminId);
+    const second = await postReceipt({ itemId, warehouseId, quantity: 10, unitCostMinor: 3_000 }, adminId);
+    await db.stockTransaction.update({ where: { id: first!.id }, data: { postedAt: new Date("2026-12-01T10:00:00Z") } });
+    await db.stockTransaction.update({ where: { id: issue!.id }, data: { postedAt: new Date("2026-12-02T10:00:00Z") } });
+    await db.stockTransaction.update({ where: { id: second!.id }, data: { postedAt: new Date("2026-12-03T10:00:00Z") } });
+
+    const dayTwo = await getValuation({ warehouseId, asOf: "2026-12-02" });
+    expect(dayTwo.items[0]).toMatchObject({ itemId, quantity: 6, avgUnitCostMinor: 1_000, valueMinor: 6_000 });
+
+    const reversal = await reverseStockTransaction(second!.id, "supplier return", adminId);
+    await db.stockTransaction.update({ where: { id: reversal.reversal.id }, data: { postedAt: new Date("2026-12-04T10:00:00Z") } });
+    const dayThree = await getValuation({ warehouseId, asOf: "2026-12-03" });
+    expect(dayThree.items[0]).toMatchObject({ itemId, quantity: 16, avgUnitCostMinor: 2_250, valueMinor: 36_000 });
+    const dayFour = await getValuation({ warehouseId, asOf: "2026-12-04" });
+    expect(dayFour.items[0]).toMatchObject({ itemId, quantity: 6, avgUnitCostMinor: 2_250, valueMinor: 13_500 });
   }, 30_000);
 
   it("serializes ledger reconciliation with concurrent stock receipts", async () => {
