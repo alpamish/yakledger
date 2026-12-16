@@ -986,7 +986,8 @@ pub async fn reverse_payment(
 
 #[cfg(test)]
 mod allocation_validation_tests {
-    use super::{ensure_unique_allocation_targets, parse_party, validate_supported_payment_shape, AllocationRequest};
+    use super::{ensure_unique_allocation_targets, parse_party, payment_request_fingerprint, validate_supported_payment_shape, AllocationRequest, CreatePayment};
+    use chrono::NaiveDate;
     use uuid::Uuid;
 
     #[test]
