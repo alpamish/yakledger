@@ -203,7 +203,7 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
     assert_eq!(version, 1);
 
     let (quantity, value): (rust_decimal::Decimal, i64) = sqlx::query_as(
-        "SELECT SUM(quantity), SUM(value_minor) FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
+        "SELECT SUM(quantity), SUM(value_minor)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
     )
     .bind(company_id)
     .bind(item_id)
