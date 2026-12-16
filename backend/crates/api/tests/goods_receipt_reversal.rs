@@ -1,0 +1,238 @@
+//! PostgreSQL route-level regression coverage for goods-receipt reversal.
+//! Exercises duplicate-line aggregation and verifies a rejected reversal is atomic.
+
+use axum::{extract::{Path, State}, Json};
+use chrono::NaiveDate;
+use sqlx::{postgres::PgPoolOptions, PgPool};
+use uuid::Uuid;
+use yl_api::{
+    app::AppState,
+    auth_ext::CurrentUser,
+    routes::{journals::ReverseJournal, procurement},
+};
+use yl_core::{
+    config::Config,
+    errors::AppError,
+    session::{AuthUser, PermissionSet, ProjectScope},
+};
+
+async fn test_pool() -> Option<PgPool> {
+    let Some(url) = std::env::var("YL_TEST_DATABASE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+        {
+            panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
+        }
+        eprintln!("SKIP: no PostgreSQL test database configured");
+        return None;
+    };
+    Some(
+        PgPoolOptions::new()
+            .max_connections(4)
+            .connect(&url)
+            .await
+            .expect("connect isolated PostgreSQL test database"),
+    )
+}
+
+#[tokio::test]
+async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consumed() {
+    let Some(pool) = test_pool().await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(format!("GRN-REV-{suffix}"))
+    .bind(format!("Goods receipt reversal test {suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert company");
+    let user_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.app_user (company_id, email, password_hash, full_name) VALUES ($1, $2, 'test-hash', 'GRN Reversal Test') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("grn-reversal-{suffix}@test.invalid"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert actor");
+    let partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', 'GRN Reversal Supplier') RETURNING id",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert supplier business partner");
+    let supplier_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.supplier (company_id, code, name, business_partner_id) VALUES ($1, $2, 'GRN Reversal Supplier', $3) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("SUP-{suffix}"))
+    .bind(partner_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert supplier");
+    let warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'GRN Reversal Warehouse') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("WH-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert warehouse");
+    let item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name) VALUES ($1, $2, 'Duplicate receipt line item') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("ITEM-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert item");
+
+    let fiscal_year_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("FY-GRN-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert fiscal year");
+    let period_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.accounting_period (company_id, fiscal_year_id, period_no, start_date, end_date) VALUES ($1, $2, 1, DATE '2026-01-01', DATE '2026-01-31') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(fiscal_year_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert accounting period");
+    // The stock guard runs before accounting::reverse. A draft journal is
+    // sufficient as the existing receipt's FK target for this rejection case.
+    let journal_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, description, currency) VALUES ($1, $2, 'STOCK', DATE '2026-01-15', $3, 'DRAFT', 'Fixture receipt journal', 'AFN') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("JE-GRN-{suffix}"))
+    .bind(period_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert fixture journal");
+
+    let grn_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.goods_receipt (company_id, grn_no, supplier_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, DATE '2026-01-15', 'POSTED', 1200, $5, $6) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("GRN-{suffix}"))
+    .bind(supplier_id)
+    .bind(warehouse_id)
+    .bind(journal_id)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert posted goods receipt");
+
+    // Two lines for the same item total 12 units. Only 9 remain in stock:
+    // a per-line check would incorrectly accept each 6-unit line.
+    for _ in 0..2 {
+        sqlx::query(
+            "INSERT INTO procurement.goods_receipt_line (company_id, grn_id, item_id, quantity, unit_cost, value_minor) VALUES ($1, $2, $3, 6, 1, 600)",
+        )
+        .bind(company_id)
+        .bind(grn_id)
+        .bind(item_id)
+        .execute(&pool)
+        .await
+        .expect("insert duplicate receipt line");
+    }
+    sqlx::query(
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'RECEIPT', 12, 1, 1200, $5, 'GOODS_RECEIPT', $6, 'Fixture receipt', $7), ($1, $8, DATE '2026-01-16', $3, $4, 'ISSUE', -3, 1, -300, $5, 'STOCK_ISSUE', $6, 'Fixture partial issue', $7)",
+    )
+    .bind(company_id)
+    .bind(format!("SM-GRN-R-{suffix}"))
+    .bind(item_id)
+    .bind(warehouse_id)
+    .bind(journal_id)
+    .bind(grn_id)
+    .bind(user_id)
+    .bind(format!("SM-GRN-I-{suffix}"))
+    .execute(&pool)
+    .await
+    .expect("insert receipt and issue movements");
+
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let actor = AuthUser {
+        user_id,
+        company_id,
+        email: format!("grn-reversal-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(
+            ["procurement:goodsReceipts:reverse"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        ),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    };
+    let result = procurement::reverse_goods_receipt(
+        State(state),
+        CurrentUser(actor),
+        Path(grn_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            reason: Some("integration test: stock was partially consumed".to_string()),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "reversal must reject when aggregate receipt quantity exceeds on-hand stock: {result:?}"
+    );
+
+    let (status, version): (String, i32) = sqlx::query_as(
+        "SELECT status, version FROM procurement.goods_receipt WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(grn_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read receipt after rejected reversal");
+    assert_eq!(status, "POSTED");
+    assert_eq!(version, 1);
+
+    let (quantity, value): (rust_decimal::Decimal, i64) = sqlx::query_as(
+        "SELECT SUM(quantity), SUM(value_minor) FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
+    )
+    .bind(company_id)
+    .bind(item_id)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read stock after rejected reversal");
+    assert_eq!(quantity, rust_decimal::Decimal::new(9, 0));
+    assert_eq!(value, 900);
+
+    let reversal_moves: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT_REVERSAL' AND source_id = $2",
+    )
+    .bind(company_id)
+    .bind(grn_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count reversal movements");
+    assert_eq!(reversal_moves, 0);
+
+    let journal_status: String = sqlx::query_scalar(
+        "SELECT status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read original journal");
+    assert_eq!(journal_status, "DRAFT");
+
+    pool.close().await;
+}
