@@ -362,7 +362,8 @@ async fn uninvoiced_received_value(
         r#"
         SELECT COALESCE(SUM(subtotal_minor), 0)::bigint
         FROM procurement.supplier_invoice
-        WHERE company_id = $1 AND po_id = $2 AND status = 'POSTED'
+        WHERE company_id = $1 AND po_id = $2
+          AND status IN ('MATCHED', 'POSTED')
           AND ($3::uuid IS NULL OR id <> $3)
         "#,
     )
@@ -1325,13 +1326,25 @@ pub async fn create_supplier_invoice(
         )));
     }
     if let Some(po_id) = payload.po_id {
-        let po = po_by_id(&mut tx, user.0.company_id, po_id).await?;
+        // Serialize invoice matching per PO. The received-value reservation
+        // below must observe any earlier MATCHED invoice before accepting
+        // another invoice against the same receipts.
+        let po = sqlx::query_as::<_, PurchaseOrder>(&format!(
+            "SELECT {PO_COLUMNS} FROM procurement.purchase_order \\
+             WHERE company_id = $1 AND id = $2 FOR UPDATE"
+        ))
+        .bind(user.0.company_id)
+        .bind(po_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("purchase order {po_id}")))?;
         if po.supplier_id != supplier.id {
             return Err(AppError::Validation(
                 "purchase order belongs to a different supplier".to_string(),
             ));
         }
     }
+
     let duplicate = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM procurement.supplier_invoice \
          WHERE company_id = $1 AND supplier_id = $2 AND supplier_invoice_no = $3",
