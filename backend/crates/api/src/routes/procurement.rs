@@ -56,6 +56,52 @@ fn ensure_receipt_quantity_available(on_hand: Decimal, receipt_quantity: Decimal
     Ok(())
 }
 
+/// A receipt reversal must not remove value already reserved by a matched or
+/// posted supplier invoice. Receipt-level allocation is not yet modeled, so
+/// enforce coverage across the remaining posted receipts for the PO.
+fn ensure_reversal_preserves_invoice_coverage(
+    remaining_received_minor: Decimal,
+    reserved_invoice_minor: Decimal,
+) -> AppResult<()> {
+    if reserved_invoice_minor > remaining_received_minor {
+        return Err(AppError::Conflict(format!(
+            "cannot reverse goods receipt: remaining posted receipts cover {remaining_received_minor} minor units, but matched or posted supplier invoices reserve {reserved_invoice_minor}"
+        )));
+    }
+    Ok(())
+}
+
+async fn ensure_po_invoice_coverage_after_receipt_reversal(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    po_id: Uuid,
+    receipt_id: Uuid,
+) -> AppResult<()> {
+    let (remaining_received, reserved_invoices): (Decimal, Decimal) = sqlx::query_as(
+        r#"
+        SELECT
+            COALESCE((
+                SELECT SUM(total_value_minor)::numeric
+                FROM procurement.goods_receipt
+                WHERE company_id = $1 AND po_id = $2
+                  AND id <> $3 AND status = 'POSTED'
+            ), 0)::numeric,
+            COALESCE((
+                SELECT SUM(subtotal_minor)::numeric
+                FROM procurement.supplier_invoice
+                WHERE company_id = $1 AND po_id = $2
+                  AND status IN ('MATCHED', 'POSTED')
+            ), 0)::numeric
+        "#,
+    )
+    .bind(company_id)
+    .bind(po_id)
+    .bind(receipt_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    ensure_reversal_preserves_invoice_coverage(remaining_received, reserved_invoices)
+}
+
 // ── Models ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -1192,6 +1238,16 @@ pub async fn reverse_goods_receipt(
         .journal_id
         .ok_or_else(|| AppError::Conflict("goods receipt has no journal".to_string()))?;
 
+    if let Some(po_id) = grn.po_id {
+        ensure_po_invoice_coverage_after_receipt_reversal(
+            &mut tx,
+            user.0.company_id,
+            po_id,
+            grn.id,
+        )
+        .await?;
+    }
+
     let lines = grn_lines(&mut tx, user.0.company_id, grn.id).await?;
 
     // Aggregate duplicate item lines before checking stock, then acquire
@@ -1780,6 +1836,21 @@ mod goods_receipt_reversal_tests {
             Decimal::MAX,
         )
         .is_err());
+    }
+
+    #[test]
+    fn receipt_reversal_cannot_remove_value_reserved_by_supplier_invoices() {
+        assert!(super::ensure_reversal_preserves_invoice_coverage(
+            Decimal::new(10_000, 0),
+            Decimal::new(9_500, 0),
+        ).is_ok());
+        assert!(matches!(
+            super::ensure_reversal_preserves_invoice_coverage(
+                Decimal::new(9_000, 0),
+                Decimal::new(9_500, 0),
+            ),
+            Err(yl_core::errors::AppError::Conflict(_))
+        ));
     }
 
     #[test]
