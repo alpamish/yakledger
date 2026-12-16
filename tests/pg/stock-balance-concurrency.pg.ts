@@ -68,4 +68,52 @@ describe("PostgreSQL stock balance concurrency", () => {
       await db.stockTransaction.count({ where: { itemId, warehouseId, status: "POSTED" } })
     ).toBe(3);
   }, 30_000);
+
+  it("returns the same posting for concurrent identical idempotent receipts", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    const input = {
+      itemId,
+      warehouseId,
+      quantity: 7,
+      unitCostMinor: 2_500,
+      idempotencyKey: `PG-STOCK-REPLAY-${Date.now()}-same`,
+    };
+
+    const [first, second] = await Promise.all([
+      postReceipt(input, adminId),
+      postReceipt(input, adminId),
+    ]);
+
+    expect(first.id).toBe(second.id);
+    expect(
+      await db.stockTransaction.count({ where: { idempotencyKey: input.idempotencyKey } })
+    ).toBe(1);
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(balance.quantity).toBe(7);
+  }, 30_000);
+
+  it("rejects an idempotency key reused for a different movement", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    const key = `PG-STOCK-REPLAY-${Date.now()}-mismatch`;
+    const first = await postReceipt(
+      { itemId, warehouseId, quantity: 7, unitCostMinor: 2_500, idempotencyKey: key },
+      adminId
+    );
+
+    await expect(
+      postReceipt(
+        { itemId, warehouseId, quantity: 8, unitCostMinor: 2_500, idempotencyKey: key },
+        adminId
+      )
+    ).rejects.toMatchObject({ status: 409 });
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(balance.quantity).toBe(7);
+    expect(await db.stockTransaction.count({ where: { idempotencyKey: key } })).toBe(1);
+    expect(first.quantity).toBe(7);
+  }, 30_000);
 });

@@ -203,25 +203,91 @@ export async function applyMovement(tx: Tx, opts: ApplyOptions) {
   return created;
 }
 
-async function ensureNotReplayed(idempotencyKey: string | null | undefined) {
-  if (!idempotencyKey) return false;
+function normalized(value: string | null | undefined) {
+  return value ?? null;
+}
+
+function assertMovementReplayMatches(
+  existing: {
+    type: string; itemId: string; warehouseId: string; quantity: number; direction: number;
+    unitCostMinor: number | null; remarks: string | null; referenceDoc: string | null;
+    machineryId: string | null; projectId: string | null; createdBy: string;
+  },
+  expected: {
+    type: string; itemId: string; warehouseId: string; quantity: number; direction: number;
+    unitCostMinor?: number | null; remarks?: string | null; referenceDoc?: string | null;
+    machineryId?: string | null; projectId?: string | null; createdBy: string;
+  }
+) {
+  const matches =
+    existing.type === expected.type &&
+    existing.itemId === expected.itemId &&
+    existing.warehouseId === expected.warehouseId &&
+    existing.quantity === expected.quantity &&
+    existing.direction === expected.direction &&
+    existing.unitCostMinor === (expected.unitCostMinor ?? null) &&
+    existing.remarks === normalized(expected.remarks) &&
+    existing.referenceDoc === normalized(expected.referenceDoc) &&
+    existing.machineryId === normalized(expected.machineryId) &&
+    existing.projectId === normalized(expected.projectId) &&
+    existing.createdBy === expected.createdBy;
+  if (!matches) {
+    throw new InventoryError("This idempotency key was already used for a different stock movement", 409);
+  }
+}
+
+async function findMovementReplay(
+  idempotencyKey: string | null | undefined,
+  expected: Parameters<typeof assertMovementReplayMatches>[1]
+) {
+  if (!idempotencyKey) return null;
   const existing = await db.stockTransaction.findUnique({ where: { idempotencyKey } });
-  if (existing) return true; // already posted — replay, do nothing
-  return false;
+  if (!existing) return null;
+  assertMovementReplayMatches(existing, expected);
+  return existing;
+}
+
+async function replayAfterUniqueConflict(
+  error: unknown,
+  idempotencyKey: string | null | undefined,
+  expected: Parameters<typeof assertMovementReplayMatches>[1]
+) {
+  if (!idempotencyKey || !isPrismaErrorCode(error, "P2002")) throw error;
+  const replay = await findMovementReplay(idempotencyKey, expected);
+  if (replay) return replay;
+  throw error;
 }
 
 /** Return both halves of a previously posted transfer, or fail on key reuse. */
-async function findTransferReplay(idempotencyKey: string) {
+async function findTransferReplay(
+  idempotencyKey: string,
+  expected: {
+    itemId: string; fromWarehouseId: string; toWarehouseId: string; quantity: number;
+    remarks?: string | null; referenceDoc?: string | null; createdBy: string;
+  }
+) {
   const out = await db.stockTransaction.findUnique({ where: { idempotencyKey } });
   if (!out) return null;
   if (out.type !== "TRANSFER_OUT" || !out.transferGroupId) {
     throw new InventoryError("This idempotency key belongs to a different stock movement", 409);
   }
+  assertMovementReplayMatches(out, {
+    type: "TRANSFER_OUT", itemId: expected.itemId, warehouseId: expected.fromWarehouseId,
+    quantity: expected.quantity, direction: -1, unitCostMinor: null,
+    remarks: expected.remarks, referenceDoc: expected.referenceDoc,
+    machineryId: null, projectId: null, createdBy: expected.createdBy,
+  });
   const back = await db.stockTransaction.findFirst({
     where: { transferGroupId: out.transferGroupId, type: "TRANSFER_IN" },
   });
   if (!back) {
     throw new InventoryError("The original transfer is incomplete; contact an administrator", 409);
+  }
+  if (
+    back.itemId !== expected.itemId || back.warehouseId !== expected.toWarehouseId ||
+    back.quantity !== expected.quantity || back.direction !== 1 || back.createdBy !== expected.createdBy
+  ) {
+    throw new InventoryError("The original transfer pair does not match this request", 409);
   }
   return { out, back };
 }
@@ -229,53 +295,59 @@ async function findTransferReplay(idempotencyKey: string) {
 // ── singular movements ───────────────────────────────────────────────────────
 
 export async function postReceipt(input: ReceiptInput, userId: string) {
-  if (await ensureNotReplayed(input.idempotencyKey)) {
-    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  const expected = { ...input, type: "RECEIPT", direction: 1, unitCostMinor: input.unitCostMinor ?? null, createdBy: userId };
+  const replay = await findMovementReplay(input.idempotencyKey, expected);
+  if (replay) return replay;
+  try {
+    return await db.$transaction((tx) => applyMovement(tx, expected));
+  } catch (error) {
+    return replayAfterUniqueConflict(error, input.idempotencyKey, expected);
   }
-  return db.$transaction((tx) =>
-    applyMovement(tx, {
-      ...input,
-      type: "RECEIPT",
-      direction: 1,
-      unitCostMinor: input.unitCostMinor ?? null,
-      createdBy: userId,
-    })
-  );
 }
 
 export async function postIssue(input: IssueInput, userId: string) {
-  if (await ensureNotReplayed(input.idempotencyKey)) {
-    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  const expected = { ...input, type: "ISSUE", direction: -1, createdBy: userId };
+  const replay = await findMovementReplay(input.idempotencyKey, expected);
+  if (replay) return replay;
+  try {
+    return await db.$transaction((tx) => applyMovement(tx, expected));
+  } catch (error) {
+    return replayAfterUniqueConflict(error, input.idempotencyKey, expected);
   }
-  return db.$transaction((tx) =>
-    applyMovement(tx, { ...input, type: "ISSUE", direction: -1, createdBy: userId })
-  );
 }
 
 export async function postReturn(input: ReturnInput, userId: string) {
-  if (await ensureNotReplayed(input.idempotencyKey)) {
-    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  const expected = { ...input, type: "RETURN", direction: 1, createdBy: userId };
+  const replay = await findMovementReplay(input.idempotencyKey, expected);
+  if (replay) return replay;
+  try {
+    return await db.$transaction((tx) => applyMovement(tx, expected));
+  } catch (error) {
+    return replayAfterUniqueConflict(error, input.idempotencyKey, expected);
   }
-  return db.$transaction((tx) =>
-    applyMovement(tx, { ...input, type: "RETURN", direction: 1, createdBy: userId })
-  );
 }
 
 export async function postConsumption(input: ConsumptionInput, userId: string) {
-  if (await ensureNotReplayed(input.idempotencyKey)) {
-    return db.stockTransaction.findUnique({ where: { idempotencyKey: input.idempotencyKey! } });
+  const expected = { ...input, type: "CONSUMPTION", direction: -1, createdBy: userId };
+  const replay = await findMovementReplay(input.idempotencyKey, expected);
+  if (replay) return replay;
+  try {
+    return await db.$transaction((tx) => applyMovement(tx, expected));
+  } catch (error) {
+    return replayAfterUniqueConflict(error, input.idempotencyKey, expected);
   }
-  return db.$transaction((tx) =>
-    applyMovement(tx, { ...input, type: "CONSUMPTION", direction: -1, createdBy: userId })
-  );
 }
 
 export async function postTransfer(input: TransferInput, userId: string) {
   if (input.fromWarehouseId === input.toWarehouseId) {
     throw new InventoryError("Source and destination warehouses must differ", 400);
   }
+  const replayInput = {
+    itemId: input.itemId, fromWarehouseId: input.fromWarehouseId, toWarehouseId: input.toWarehouseId,
+    quantity: input.quantity, remarks: input.remarks, referenceDoc: input.referenceDoc, createdBy: userId,
+  };
   if (input.idempotencyKey) {
-    const replay = await findTransferReplay(input.idempotencyKey);
+    const replay = await findTransferReplay(input.idempotencyKey, replayInput);
     if (replay) return replay;
   }
   const transferGroupId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -316,7 +388,7 @@ export async function postTransfer(input: TransferInput, userId: string) {
       input.idempotencyKey &&
       isPrismaErrorCode(error, "P2002")
     ) {
-      const replay = await findTransferReplay(input.idempotencyKey);
+      const replay = await findTransferReplay(input.idempotencyKey, replayInput);
       if (replay) return replay;
     }
     throw error;
