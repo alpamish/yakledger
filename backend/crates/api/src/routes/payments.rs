@@ -968,7 +968,7 @@ mod allocation_validation_tests {
     }
 
     #[test]
-    fn permits_distinct_targets_and_target_types() {
+    fn permits_distinct_targets_within_one_allocation_family() {
         let first = Uuid::now_v7();
         let second = Uuid::now_v7();
         let allocations = vec![
@@ -982,14 +982,11 @@ mod allocation_validation_tests {
                 target_id: second,
                 amount_minor: 40,
             },
-            AllocationRequest {
-                target_type: "CLAIM".to_string(),
-                target_id: first,
-                amount_minor: 20,
-            },
         ];
 
         ensure_unique_allocation_targets(&allocations)
-            .expect("distinct allocation targets must remain valid");
+            .expect("distinct invoice targets must remain valid");
+        validate_supported_payment_shape("PAY", &allocations)
+            .expect("same-family invoice allocations must remain valid");
     }
 }
