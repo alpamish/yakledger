@@ -168,7 +168,7 @@ describe("stock ledger (Phase 2)", () => {
   });
 
   it("replays a transfer idempotently as the complete linked pair", async () => {
-    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 1_000 }, USER);
     const input = {
       itemId,
       fromWarehouseId: whMainId,
@@ -177,16 +177,20 @@ describe("stock ledger (Phase 2)", () => {
       idempotencyKey: `transfer-retry-${Date.now()}`,
     };
     const first = await postTransfer(input, USER) as {
-      out: { id: string; transferGroupId: string | null };
-      back: { id: string; transferGroupId: string | null };
+      out: { id: string; transferGroupId: string | null; unitCostMinor: number | null; totalCostMinor: number | null };
+      back: { id: string; transferGroupId: string | null; unitCostMinor: number | null; totalCostMinor: number | null };
     };
     const replay = await postTransfer(input, USER) as {
-      out: { id: string; transferGroupId: string | null };
-      back: { id: string; transferGroupId: string | null };
+      out: { id: string; transferGroupId: string | null; unitCostMinor: number | null; totalCostMinor: number | null };
+      back: { id: string; transferGroupId: string | null; unitCostMinor: number | null; totalCostMinor: number | null };
     };
 
     expect(replay.out.id).toBe(first.out.id);
     expect(replay.back.id).toBe(first.back.id);
+    expect(first.out).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 3_000 });
+    expect(first.back).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 3_000 });
+    expect(replay.out.unitCostMinor).toBe(1_000);
+    expect(replay.back.unitCostMinor).toBe(1_000);
     expect(first.out.transferGroupId).toBe(first.back.transferGroupId);
     expect(await db.stockTransaction.count({ where: { transferGroupId: first.out.transferGroupId } })).toBe(2);
 

@@ -234,7 +234,10 @@ function assertMovementReplayMatches(
     existing.warehouseId === expected.warehouseId &&
     existing.quantity === expected.quantity &&
     existing.direction === expected.direction &&
-    existing.unitCostMinor === (expected.unitCostMinor ?? null) &&
+    // Some movement costs (notably issues and transfers) are derived from
+    // the locked moving-average balance, not supplied by the retrying caller.
+    // Compare cost only when the caller supplied an explicit expected cost.
+    (expected.unitCostMinor === undefined || existing.unitCostMinor === expected.unitCostMinor) &&
     existing.remarks === normalized(expected.remarks) &&
     existing.referenceDoc === normalized(expected.referenceDoc) &&
     existing.machineryId === normalized(expected.machineryId) &&
@@ -282,7 +285,8 @@ async function findTransferReplay(
   }
   assertMovementReplayMatches(out, {
     type: "TRANSFER_OUT", itemId: expected.itemId, warehouseId: expected.fromWarehouseId,
-    quantity: expected.quantity, direction: -1, unitCostMinor: null,
+    quantity: expected.quantity, direction: -1,
+    // Issue-time cost is calculated from the source warehouse balance.
     remarks: expected.remarks, referenceDoc: expected.referenceDoc,
     machineryId: null, projectId: null, createdBy: expected.createdBy,
   });
