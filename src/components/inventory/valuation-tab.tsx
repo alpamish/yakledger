@@ -163,6 +163,7 @@ export function ValuationTab() {
       <Card>
         <CardContent className="pt-4">
           <div className="flex flex-wrap items-end gap-3">
+            <p className="w-full text-xs text-muted-foreground">Date filters select items with movements in this period; displayed quantities and values are current on-hand balances, not historical snapshots.</p>
             <div className="w-52">
               <Label className="text-xs">Warehouse</Label>
               <Select value={warehouseId} onValueChange={setWarehouseId}>
@@ -200,11 +201,11 @@ export function ValuationTab() {
               </Select>
             </div>
             <div>
-              <Label className="text-xs">From</Label>
+              <Label className="text-xs">Movement from</Label>
               <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
             </div>
             <div>
-              <Label className="text-xs">To</Label>
+              <Label className="text-xs">Movement to</Label>
               <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
             </div>
             <Button variant="outline" onClick={load} disabled={loading}>
