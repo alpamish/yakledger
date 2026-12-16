@@ -3,7 +3,7 @@ use axum::{extract::{Path, State}, Json};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
-use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals::ReverseJournal, payments}};
+use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals::ReverseJournal, payments, wallets}};
 use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSet, ProjectScope}};
 
 struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid, cost_center: Uuid }
@@ -237,5 +237,43 @@ async fn wallet_reversal_links_to_the_reversal_journal_and_mirrors_amount() {
     let reversal_of:Option<Uuid>=sqlx::query_scalar("SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(reversal_journal).fetch_one(&f.pool).await.unwrap();
     assert_eq!(reversal_of,Some(f.journal));
+    f.pool.close().await;
+}
+
+
+#[tokio::test]
+async fn direct_wallet_reversal_links_to_the_reversal_journal() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let wallet_account: Uuid = sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Direct Reversal Wallet','ASSET','CASH','DEBIT') RETURNING id")
+        .bind(f.company).bind(format!("WALLET-REV-ACCT-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let wallet: Uuid = sqlx::query_scalar("INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Direct Reversal Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id")
+        .bind(f.company).bind(format!("WALLET-REV-{suffix}")).bind(wallet_account).fetch_one(&f.pool).await.unwrap();
+    let source_id = Uuid::now_v7();
+    let transaction: Uuid = sqlx::query_scalar("INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'ADJUSTMENT',500,$3,$4,'Original wallet adjustment','WALLET_ADJUSTMENT',$5,$6) RETURNING id")
+        .bind(f.company).bind(wallet).bind(f.journal).bind(f.cost_center).bind(source_id).bind(f.user).fetch_one(&f.pool).await.unwrap();
+
+    let wallet_actor = CurrentUser(AuthUser {
+        user_id: f.user, company_id: f.company, email: "wallet-test@test.invalid".into(),
+        session_id: Uuid::now_v7(), is_super_admin: false,
+        permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let result = wallets::reverse_wallet_transaction(
+        state(f.pool.clone()), wallet_actor, Path(wallet), Path(transaction), payload(),
+    ).await;
+    assert!(result.is_ok(), "direct wallet reversal should succeed: {result:?}");
+
+    let (amount, reversal_journal): (i64, Uuid) = sqlx::query_as(
+        "SELECT amount_minor,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL' AND source_type='WALLET_REVERSAL' AND source_id=$3"
+    )
+        .bind(f.company).bind(wallet).bind(source_id).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(amount, -500, "wallet reversal must mirror the original transaction sign");
+    assert_ne!(reversal_journal, f.journal, "wallet reversal must link to the new reversal journal");
+    let reversal_of: Option<Uuid> = sqlx::query_scalar(
+        "SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2"
+    )
+        .bind(f.company).bind(reversal_journal).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(reversal_of, Some(f.journal));
     f.pool.close().await;
 }
