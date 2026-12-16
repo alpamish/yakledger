@@ -375,6 +375,31 @@ async fn wallet_transfer_replay_uses_shared_source_identity_and_preserves_curren
         })
     ).await;
     assert!(matches!(conflicting, Err(AppError::Conflict(_))), "reusing a key with a different amount must conflict: {conflicting:?}");
+
+    let changed_date = wallets::transfer_wallet(
+        state(f.pool.clone()), transfer_actor(f.user, f.company),
+        Json(wallets::TransferWallet {
+            from_wallet_id: from_wallet, to_wallet_id: to_wallet,
+            date: Some(NaiveDate::from_ymd_opt(2026, 1, 23).unwrap()),
+            amount_minor: 600, description: Some("USD wallet transfer test".into()),
+            cost_center_id: Some(f.cost_center), idempotency_key: Some(key.clone()),
+        })
+    ).await;
+    assert!(matches!(changed_date, Err(AppError::Conflict(_))),
+        "reusing a key with a changed posting date must conflict: {changed_date:?}");
+
+    let changed_description = wallets::transfer_wallet(
+        state(f.pool.clone()), transfer_actor(f.user, f.company),
+        Json(wallets::TransferWallet {
+            from_wallet_id: from_wallet, to_wallet_id: to_wallet,
+            date: Some(NaiveDate::from_ymd_opt(2026, 1, 22).unwrap()),
+            amount_minor: 600, description: Some("different description".into()),
+            cost_center_id: Some(f.cost_center), idempotency_key: Some(key.clone()),
+        })
+    ).await;
+    assert!(matches!(changed_description, Err(AppError::Conflict(_))),
+        "reusing a key with a changed description must conflict: {changed_description:?}");
+
     f.pool.close().await;
 }
 
