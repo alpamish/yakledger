@@ -79,6 +79,7 @@ interface ApplyOptions extends MovementCommon {
  */
 export async function applyMovement(tx: Tx, opts: ApplyOptions) {
   const quantity = opts.quantity;
+  let effectiveUnitCostMinor = opts.unitCostMinor ?? null;
   if (!(quantity > 0)) throw new InventoryError("Quantity must be greater than zero");
 
   // Serialize every movement for this item before reading its balance. A
@@ -147,7 +148,15 @@ export async function applyMovement(tx: Tx, opts: ApplyOptions) {
       });
     }
   } else {
-    // ── Outbound: conditional decrement — refuses to go negative ──
+    // ── Outbound: retain the moving-average cost at the time of issue ──
+    // The item lock above makes this read stable against every stock writer.
+    const balanceBefore = await tx.inventoryBalance.findUnique({
+      where: { itemId_warehouseId: { itemId: opts.itemId, warehouseId: opts.warehouseId } },
+      select: { quantity: true, avgUnitCostMinor: true },
+    });
+    effectiveUnitCostMinor = balanceBefore?.avgUnitCostMinor ?? opts.unitCostMinor ?? null;
+
+    // Conditional decrement remains the final guard against negative stock.
     const applied = await tx.inventoryBalance.updateMany({
       where: {
         itemId: opts.itemId,
@@ -179,8 +188,8 @@ export async function applyMovement(tx: Tx, opts: ApplyOptions) {
       warehouseId: opts.warehouseId,
       quantity,
       direction: opts.direction,
-      unitCostMinor: opts.unitCostMinor ?? null,
-      totalCostMinor: opts.unitCostMinor != null ? Math.round(quantity * opts.unitCostMinor) : null,
+      unitCostMinor: effectiveUnitCostMinor,
+      totalCostMinor: effectiveUnitCostMinor != null ? Math.round(quantity * effectiveUnitCostMinor) : null,
       remarks: opts.remarks ?? null,
       referenceDoc: opts.referenceDoc ?? null,
       machineryId: opts.machineryId ?? null,
@@ -375,6 +384,8 @@ export async function postTransfer(input: TransferInput, userId: string) {
         idempotencyKey: null,
         type: "TRANSFER_IN",
         direction: 1,
+        // Carry the source warehouse's moving-average cost into the destination.
+        unitCostMinor: out.unitCostMinor,
         createdBy: userId,
         transferGroupId,
       });
@@ -593,6 +604,8 @@ export async function reverseStockTransaction(
         idempotencyKey: null,
         type: "REVERSAL",
         direction: source.direction === 1 ? -1 : 1,
+        // Restore outbound movements at their originally recorded issue cost.
+        unitCostMinor: source.unitCostMinor,
         createdBy: userId,
       });
 

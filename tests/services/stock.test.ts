@@ -98,6 +98,38 @@ describe("stock ledger (Phase 2)", () => {
     expect(bal.avgUnitCostMinor).toBe(10350);
   });
 
+  it("records issue cost and restores the original moving average on reversal", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 1_000 }, USER);
+    const issue = await postIssue({ itemId, warehouseId: whMainId, quantity: 5 }, USER);
+    expect(issue).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 5_000 });
+
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 2_000 }, USER);
+    const { reversal } = await reverseStockTransaction(issue!.id, "restore issue valuation", USER);
+    expect(reversal).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 5_000 });
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(balance).toMatchObject({ quantity: 20, avgUnitCostMinor: 1_500 });
+  });
+
+  it("carries source moving-average cost across warehouse transfers", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 1_000 }, USER);
+    await postReceipt({ itemId, warehouseId: whKitchenId, quantity: 10, unitCostMinor: 2_000 }, USER);
+
+    const { out, back } = await postTransfer(
+      { itemId, fromWarehouseId: whMainId, toWarehouseId: whKitchenId, quantity: 10 },
+      USER
+    ) as { out: { unitCostMinor: number | null; totalCostMinor: number | null }; back: { unitCostMinor: number | null; totalCostMinor: number | null } };
+
+    expect(out).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 10_000 });
+    expect(back).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 10_000 });
+    const destination = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whKitchenId } },
+    });
+    expect(destination).toMatchObject({ quantity: 20, avgUnitCostMinor: 1_500 });
+  });
+
   it("refuses to issue more than available (negative stock prohibited)", async () => {
     await postReceipt({ itemId, warehouseId: whMainId, quantity: 5 }, USER);
     await expect(

@@ -225,6 +225,26 @@ describe("PostgreSQL stock balance concurrency", () => {
   }, 30_000);
 
 
+  it("preserves issue cost when reversing after a later weighted-average receipt", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    await postReceipt({ itemId, warehouseId, quantity: 10, unitCostMinor: 1_000 }, adminId);
+    const issue = await postIssue({ itemId, warehouseId, quantity: 5 }, adminId);
+    expect(issue).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 5_000 });
+
+    await postReceipt({ itemId, warehouseId, quantity: 10, unitCostMinor: 2_000 }, adminId);
+    const { reversal } = await reverseStockTransaction(issue!.id, "restore issue valuation", adminId);
+    expect(reversal).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 5_000 });
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(balance).toMatchObject({ quantity: 20, avgUnitCostMinor: 1_500 });
+    const snapshot = await getValuation({ warehouseId });
+    expect(snapshot.items[0]).toMatchObject({
+      itemId, quantity: 20, avgUnitCostMinor: 1_500, valueMinor: 30_000,
+    });
+  }, 30_000);
+
   it("serializes a receipt reversal against a concurrent issue", async () => {
     const { itemId, warehouseId } = await createFixture();
     const receipt = await postReceipt(
