@@ -71,6 +71,19 @@ async fn insert_user(pool: &PgPool, company_id: Uuid) -> Uuid {
     .expect("insert test user")
 }
 
+async fn insert_contractor(pool: &PgPool, company_id: Uuid, code: &str, name: &str) -> Uuid {
+    let partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', $2) RETURNING id",
+    ).bind(company_id).bind(name).fetch_one(pool).await.expect("insert test business partner");
+    let contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, $3, $4) RETURNING id",
+    ).bind(company_id).bind(code).bind(name).bind(partner_id).fetch_one(pool).await.expect("insert test contractor");
+    sqlx::query("INSERT INTO core.business_partner_role (company_id, business_partner_id, role_code) VALUES ($1, $2, 'CONTRACTOR')")
+        .bind(company_id).bind(partner_id).execute(pool).await.expect("insert contractor role");
+    sqlx::query("INSERT INTO core.business_partner_source_link (company_id, business_partner_id, source_system, source_type, source_id, link_status) VALUES ($1, $2, 'YAKLEDGER_RUST', 'CONTRACTOR', $3, 'LINKED')")
+        .bind(company_id).bind(partner_id).bind(contractor_id.to_string()).execute(pool).await.expect("insert contractor source link");
+    contractor_id
+}
 async fn insert_project(pool: &PgPool, company_id: Uuid, code: &str) -> Uuid {
     sqlx::query_scalar(
         "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, $3, 'AFN') RETURNING id",
@@ -548,14 +561,8 @@ async fn contractor_contracts_claims_and_claim_transitions_are_project_scoped() 
     let project_a = insert_project(&pool, company_id, "CLAIM-A").await;
     let project_b = insert_project(&pool, company_id, "CLAIM-B").await;
 
-    let contractor_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Scope Contractor') RETURNING id",
-    )
-    .bind(company_id)
-    .bind(format!("CON-{}", Uuid::now_v7().simple()))
-    .fetch_one(&pool)
-    .await
-    .expect("insert test contractor");
+    let contractor_code = format!("CON-{}", Uuid::now_v7().simple());
+    let contractor_id = insert_contractor(&pool, company_id, &contractor_code, "Scope Contractor").await;
 
     let contract_a: Uuid = sqlx::query_scalar(
         r#"
@@ -788,11 +795,16 @@ async fn contractor_contracts_claims_and_claim_transitions_are_project_scoped() 
         .execute(&pool)
         .await
         .expect("delete test contracts");
+    let partner_id: Uuid = sqlx::query_scalar("SELECT business_partner_id FROM contractors.contractor WHERE id = $1")
+        .bind(contractor_id).fetch_one(&pool).await.expect("read test contractor partner");
     sqlx::query("DELETE FROM contractors.contractor WHERE company_id = $1")
-        .bind(company_id)
-        .execute(&pool)
-        .await
-        .expect("delete test contractor");
+        .bind(company_id).execute(&pool).await.expect("delete test contractor");
+    sqlx::query("DELETE FROM core.business_partner_source_link WHERE company_id = $1 AND business_partner_id = $2")
+        .bind(company_id).bind(partner_id).execute(&pool).await.expect("delete contractor source link");
+    sqlx::query("DELETE FROM core.business_partner_role WHERE company_id = $1 AND business_partner_id = $2")
+        .bind(company_id).bind(partner_id).execute(&pool).await.expect("delete contractor role");
+    sqlx::query("DELETE FROM core.business_partner WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(partner_id).execute(&pool).await.expect("delete business partner");
     sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
         .bind(company_id)
         .execute(&pool)
