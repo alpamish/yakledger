@@ -1521,7 +1521,7 @@ mod claim_financial_arithmetic_tests {
 
 #[cfg(test)]
 mod concurrent_advance_recovery_tests {
-    use super::open_advances_for_claim;
+    use super::{insert_test_contractor, open_advances_for_claim};
     use chrono::NaiveDate;
     use sqlx::postgres::PgPoolOptions;
     use uuid::Uuid;
