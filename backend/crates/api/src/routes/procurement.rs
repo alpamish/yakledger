@@ -1107,8 +1107,31 @@ pub async fn reverse_goods_receipt(
     let reason = payload.reason.unwrap_or_default();
 
     let mut tx = state.pool.begin().await?;
+
+    // Receipt creation locks PO -> PO line. Reversal must use the same lock
+    // order before touching the receipt, stock items, or PO lines; otherwise
+    // concurrent receipt/reversal transactions can deadlock.
+    let receipt_po_id = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT po_id FROM procurement.goods_receipt WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("goods receipt {id}")))?;
+    if let Some(po_id) = receipt_po_id {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM procurement.purchase_order WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.0.company_id)
+        .bind(po_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("purchase order {po_id}")))?;
+    }
+
     let grn = sqlx::query_as::<_, GoodsReceipt>(&format!(
-        "SELECT {GRN_COLUMNS} FROM procurement.goods_receipt \
+        "SELECT {GRN_COLUMNS} FROM procurement.goods_receipt \\
          WHERE company_id = $1 AND id = $2 FOR UPDATE"
     ))
     .bind(user.0.company_id)
@@ -1116,6 +1139,11 @@ pub async fn reverse_goods_receipt(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("goods receipt {id}")))?;
+    if grn.po_id != receipt_po_id {
+        return Err(AppError::Conflict(
+            "goods receipt purchase order changed while reversal was starting".to_string(),
+        ));
+    }
     if grn.status != "POSTED" {
         return Err(AppError::Conflict(format!(
             "goods receipt {} is {} and cannot be reversed",
