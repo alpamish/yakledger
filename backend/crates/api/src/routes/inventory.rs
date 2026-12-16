@@ -614,6 +614,15 @@ pub async fn issue_stock(
     let mut tx = state.pool.begin().await?;
 
     if let Some(key) = payload.idempotency_key.as_deref() {
+        // Serialize requests sharing an idempotency key before checking for an
+        // existing movement. The item lock alone is insufficient: concurrent
+        // retries can target different items and otherwise both pass this read.
+        let lock_key = format!("stock-issue:{}:{key}", user.0.company_id);
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(lock_key)
+            .execute(&mut *tx)
+            .await?;
+
         if let Some(existing) = sqlx::query_as::<_, StockMove>(&format!(
             "SELECT {MOVE_COLUMNS} FROM inventory.stock_move \
              WHERE company_id = $1 AND idempotency_key = $2"
