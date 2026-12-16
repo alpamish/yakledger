@@ -1106,4 +1106,55 @@ mod allocation_validation_tests {
         validate_supported_payment_shape("PAY", &allocations)
             .expect("same-family invoice allocations must remain valid");
     }
+    #[test]
+    fn payment_request_fingerprint_normalizes_allocation_order_and_target_case() {
+        let first_id = Uuid::now_v7();
+        let second_id = Uuid::now_v7();
+        let base = CreatePayment {
+            direction: Some(" pay ".into()),
+            party_type: Some(" supplier ".into()),
+            party_id: Some(Uuid::now_v7()),
+            payment_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            cash_account_code: Some("1001".into()),
+            wallet_id: None,
+            total_minor: 1_000,
+            unallocated_minor: Some(0),
+            currency: Some("afn".into()),
+            method: Some("cash".into()),
+            reference: Some("REF-1".into()),
+            idempotency_key: Some("idem-1".into()),
+            project_id: None,
+            cost_center_id: Some(Uuid::now_v7()),
+            description: Some("Supplier settlement".into()),
+            allocations: vec![
+                AllocationRequest { target_type: "invoice".into(), target_id: first_id, amount_minor: 600 },
+                AllocationRequest { target_type: "INVOICE".into(), target_id: second_id, amount_minor: 400 },
+            ],
+        };
+        let mut reordered = CreatePayment {
+            direction: Some("PAY".into()),
+            party_type: Some("SUPPLIER".into()),
+            party_id: base.party_id,
+            payment_date: base.payment_date,
+            cash_account_code: base.cash_account_code.clone(),
+            wallet_id: base.wallet_id,
+            total_minor: base.total_minor,
+            unallocated_minor: base.unallocated_minor,
+            currency: Some("AFN".into()),
+            method: Some("CASH".into()),
+            reference: base.reference.clone(),
+            idempotency_key: base.idempotency_key.clone(),
+            project_id: base.project_id,
+            cost_center_id: base.cost_center_id,
+            description: base.description.clone(),
+            allocations: vec![
+                AllocationRequest { target_type: "INVOICE".into(), target_id: second_id, amount_minor: 400 },
+                AllocationRequest { target_type: "invoice".into(), target_id: first_id, amount_minor: 600 },
+            ],
+        };
+        assert_eq!(payment_request_fingerprint(&base), payment_request_fingerprint(&reordered));
+        reordered.allocations[0].amount_minor += 1;
+        assert_ne!(payment_request_fingerprint(&base), payment_request_fingerprint(&reordered));
+    }
+
 }
