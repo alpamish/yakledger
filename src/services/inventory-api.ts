@@ -255,7 +255,7 @@ export type StockTransactionTypeValue =
   | "CONSUMPTION"
   | "REVERSAL";
 
-export type StockTransactionStatusValue = "DRAFT" | "APPROVED" | "POSTED" | "REVERSED";
+export type StockTransactionStatusValue = "DRAFT" | "APPROVED" | "REJECTED" | "POSTED" | "REVERSED";
 export type StockMovementKind = "RECEIPT" | "ISSUE" | "RETURN" | "CONSUMPTION" | "TRANSFER";
 
 /** Serialized dates are ISO strings; minor-unit costs are plain numbers. */
@@ -283,6 +283,9 @@ export interface StockTransaction {
   approvedPosting?: { id: string; txnNumber: string; postedAt: string } | null;
   approvedBy?: string | null;
   approvedAt?: string | null;
+  rejectedBy?: string | null;
+  rejectedAt?: string | null;
+  rejectionReason?: string | null;
   postedAt: string;
   createdBy: string;
 }
@@ -410,6 +413,12 @@ export const stockApi = {
     request<ApiResponse<StockTransaction>>(`/inventory/transactions/${id}/actions`, {
       method: "POST",
       body: JSON.stringify({ action: "APPROVE_ADJUSTMENT" }),
+    }),
+  /** Reject a pending adjustment with a mandatory audit reason. */
+  rejectAdjustment: (id: string, reason: string) =>
+    request<ApiResponse<StockTransaction>>(`/inventory/transactions/${id}/actions`, {
+      method: "POST",
+      body: JSON.stringify({ action: "REJECT_ADJUSTMENT", reason }),
     }),
   /** Request a stock adjustment (DRAFT until approved by inventory:approve). */
   requestAdjustment: (data: PostAdjustmentPayload) =>

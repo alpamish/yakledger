@@ -5,12 +5,14 @@ import { InventoryError } from "@/services/inventory.service";
 import {
   reverseStockTransaction,
   approveAdjustment,
+  rejectAdjustment,
 } from "@/services/stock-transaction.service";
 
 /**
  * POST /api/inventory/transactions/[id]/actions
  *   { action: "REVERSE", reason }  → inventory:approve
  *   { action: "APPROVE_ADJUSTMENT" } → inventory:approve
+ *   { action: "REJECT_ADJUSTMENT", reason } → inventory:approve
  */
 export async function POST(
   request: NextRequest,
@@ -34,8 +36,13 @@ export async function POST(
       const posted = await approveAdjustment(id, user.id);
       return NextResponse.json({ success: true, data: posted, message: "Adjustment approved and applied" });
     }
+    if (action === "REJECT_ADJUSTMENT") {
+      const reason = typeof body?.reason === "string" ? body.reason : "";
+      const rejected = await rejectAdjustment(id, reason, user.id);
+      return NextResponse.json({ success: true, data: rejected, message: "Adjustment rejected" });
+    }
     return NextResponse.json(
-      { success: false, error: "action must be REVERSE or APPROVE_ADJUSTMENT" },
+      { success: false, error: "action must be REVERSE, APPROVE_ADJUSTMENT, or REJECT_ADJUSTMENT" },
       { status: 400 }
     );
   } catch (error) {
