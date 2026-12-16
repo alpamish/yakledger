@@ -81,6 +81,17 @@ export async function applyMovement(tx: Tx, opts: ApplyOptions) {
   const quantity = opts.quantity;
   if (!(quantity > 0)) throw new InventoryError("Quantity must be greater than zero");
 
+  // Serialize every movement for this item before reading its balance. A
+  // no-op row update obtains a PostgreSQL row lock (and a SQLite write lock)
+  // without changing business fields or relying on dialect-specific
+  // SELECT ... FOR UPDATE syntax. Item-scoped locking also prevents first
+  // receipts racing to create the unique item+warehouse balance row, and
+  // prevents issues racing a weighted-average receipt using stale quantity.
+  const lockedItems = await tx.$executeRaw(
+    Prisma.sql`UPDATE "InventoryItem" SET "id" = "id" WHERE "id" = ${opts.itemId}`
+  );
+  if (lockedItems === 0) throw new InventoryError("Item not found", 404);
+
   const item = await tx.inventoryItem.findUnique({
     where: { id: opts.itemId },
     select: { id: true, itemCode: true, name: true, isActive: true },
