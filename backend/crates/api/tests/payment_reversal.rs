@@ -6,7 +6,7 @@ use uuid::Uuid;
 use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals::ReverseJournal, payments}};
 use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSet, ProjectScope}};
 
-struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid }
+struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid, cost_center: Uuid }
 
 async fn fixture(paid_minor: i64) -> Option<Fixture> {
     let Some(url) = std::env::var("YL_TEST_DATABASE_URL").ok().filter(|v| !v.trim().is_empty()) else {
@@ -48,7 +48,7 @@ async fn fixture(paid_minor: i64) -> Option<Fixture> {
         .bind(journal).bind(company).bind(payment).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO payments.payment_allocation (payment_id,target_type,target_id,amount_minor) VALUES ($1,'INVOICE',$2,500)")
         .bind(payment).bind(invoice).execute(&pool).await.unwrap();
-    Some(Fixture { pool, company, user, payment, journal, invoice })
+    Some(Fixture { pool, company, user, payment, journal, invoice, cost_center: cc })
 }
 
 
@@ -210,5 +210,30 @@ async fn wallet_payment_without_original_wallet_transaction_cannot_be_reversed()
     let paid:i64=sqlx::query_scalar("SELECT paid_minor FROM procurement.supplier_invoice WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(f.invoice).fetch_one(&f.pool).await.unwrap();
     assert_eq!(paid,500);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn wallet_reversal_links_to_the_reversal_journal_and_mirrors_amount() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let wallet_account: Uuid = sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Test Wallet','ASSET','CASH','DEBIT') RETURNING id")
+        .bind(f.company).bind(format!("WALLET-ACCT-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let wallet: Uuid = sqlx::query_scalar("INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Test Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id")
+        .bind(f.company).bind(format!("WALLET-{suffix}")).bind(wallet_account).fetch_one(&f.pool).await.unwrap();
+    sqlx::query("UPDATE payments.payment SET wallet_id=$1 WHERE company_id=$2 AND id=$3")
+        .bind(wallet).bind(f.company).bind(f.payment).execute(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'PAYMENT',-500,$3,$4,'Original wallet payment','PAYMENT',$5,$6)")
+        .bind(f.company).bind(wallet).bind(f.journal).bind(f.cost_center).bind(f.payment).bind(f.user).execute(&f.pool).await.unwrap();
+
+    let result = payments::reverse_payment(state(f.pool.clone()),actor(f.user,f.company),Path(f.payment),payload()).await;
+    assert!(result.is_ok(),"wallet payment reversal should succeed: {result:?}");
+    let (amount,reversal_journal):(i64,Uuid)=sqlx::query_as("SELECT amount_minor,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL' AND source_type='PAYMENT_REVERSAL' AND source_id=$3")
+        .bind(f.company).bind(wallet).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(amount,500,"custodial wallet outflow must be mirrored by an equal inflow");
+    assert_ne!(reversal_journal,f.journal,"wallet reversal must reference the reversal journal, not the original journal");
+    let reversal_of:Option<Uuid>=sqlx::query_scalar("SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(reversal_journal).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(reversal_of,Some(f.journal));
     f.pool.close().await;
 }
