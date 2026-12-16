@@ -831,28 +831,33 @@ pub async fn reverse_payment(
         .fetch_optional(&mut *tx)
         .await?;
 
-        if let Some(original) = original {
-            sqlx::query(
-                r#"
-                INSERT INTO wallets.wallet_transaction
-                    (company_id, wallet_id, transaction_type, amount_minor, journal_id,
-                     project_id, cost_center_id, description, source_type, source_id,
-                     created_by)
-                VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'PAYMENT_REVERSAL', $8, $9)
-                "#,
-            )
-            .bind(user.0.company_id)
-            .bind(wallet_id)
-            .bind(-original.amount_minor)
-            .bind(journal_id)
-            .bind(original.project_id)
-            .bind(original.cost_center_id)
-            .bind(&format!("Reversal of {} — {}", original.description, reason))
-            .bind(original.source_id)
-            .bind(user.0.user_id)
-            .execute(&mut *tx)
-            .await?;
-        }
+        let original = original.ok_or_else(|| {
+            AppError::Conflict(format!(
+                "payment {} references wallet {} but has no original wallet transaction",
+                payment.payment_no, wallet_id
+            ))
+        })?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id,
+                 created_by)
+            VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'PAYMENT_REVERSAL', $8, $9)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(-original.amount_minor)
+        .bind(journal_id)
+        .bind(original.project_id)
+        .bind(original.cost_center_id)
+        .bind(&format!("Reversal of {} — {}", original.description, reason))
+        .bind(original.source_id)
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     // Undo claim and supplier-invoice paid amounts.
