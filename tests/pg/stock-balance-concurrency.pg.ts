@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers } from "../helpers";
 import { createUnit, createCategory, createItem, createWarehouse } from "@/services/inventory.service";
-import { postReceipt, postIssue, recomputeBalances, requestAdjustment, reverseStockTransaction } from "@/services/stock-transaction.service";
+import { postReceipt, postIssue, recomputeBalances, requestAdjustment, approveAdjustment, reverseStockTransaction } from "@/services/stock-transaction.service";
 
 let adminId: string;
 let sequence = 0;
@@ -108,6 +108,36 @@ describe("PostgreSQL stock balance concurrency", () => {
       where: { itemId_warehouseId: { itemId, warehouseId } },
     });
     expect(balance.quantity).toBe(5);
+  }, 30_000);
+
+  it("approves a stock adjustment only once under concurrent requests", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    await postReceipt({ itemId, warehouseId, quantity: 10, unitCostMinor: 1_000 }, adminId);
+    const draft = await requestAdjustment(
+      { itemId, warehouseId, quantity: 3, direction: -1, remarks: "Concurrent approval check" },
+      adminId
+    );
+
+    const outcomes = await Promise.allSettled([
+      approveAdjustment(draft.id, adminId),
+      approveAdjustment(draft.id, adminId),
+    ]);
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((result) => result.status === "rejected")).toHaveLength(1);
+
+    const request = await db.stockTransaction.findUniqueOrThrow({ where: { id: draft.id } });
+    expect(request.status).toBe("APPROVED");
+    expect(request.approvedBy).toBe(adminId);
+    expect(request.approvedAt).toBeInstanceOf(Date);
+    expect(request.approvedPostingId).toBeTruthy();
+    expect(await db.stockTransaction.count({
+      where: { id: request.approvedPostingId, type: "ADJUSTMENT", status: "POSTED" },
+    })).toBe(1);
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(balance.quantity).toBe(7);
   }, 30_000);
 
   it("serializes ledger reconciliation with concurrent stock receipts", async () => {
