@@ -16,7 +16,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, Postgres, Transaction};
 use uuid::Uuid;
 
 use yl_core::errors::{AppError, AppResult};
@@ -48,6 +48,80 @@ pub struct Wallet {
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
+/// Deterministic identity for a wallet mutation. Optional dates and dimensions
+/// remain optional in the fingerprint, so retries without an explicit date do
+/// not change identity when the calendar day changes.
+fn wallet_request_fingerprint(
+    operation: &str,
+    wallet_id: Uuid,
+    amount_minor: i64,
+    date: Option<NaiveDate>,
+    cash_account_code: Option<&str>,
+    description: Option<&str>,
+    cost_center_id: Option<Uuid>,
+) -> String {
+    let canonical = format!(
+        "{:?}",
+        (
+            operation.trim().to_ascii_uppercase(),
+            wallet_id,
+            amount_minor,
+            date,
+            cash_account_code
+                .map(|value| value.trim().to_ascii_uppercase())
+                .unwrap_or_else(|| "1001".to_string()),
+            description.map(str::trim),
+            cost_center_id,
+        )
+    );
+    blake3::hash(canonical.as_bytes()).to_hex().to_string()
+}
+
+/// Serialize a wallet operation's idempotency key and reject any replay whose
+/// stored operation identity does not exactly match the new request.
+async fn lock_and_check_wallet_idempotency(
+    tx: &mut Transaction<'_, Postgres>,
+    company_id: Uuid,
+    key: &str,
+    wallet_id: Uuid,
+    transaction_type: &str,
+    amount_minor: i64,
+    fingerprint: &str,
+) -> AppResult<bool> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("wallet-operation:{company_id}:{key}"))
+        .execute(&mut **tx)
+        .await?;
+
+    let existing = sqlx::query_as::<_, (Uuid, String, i64, Option<String>)>(
+        "SELECT wallet_id, transaction_type, amount_minor, request_fingerprint \\
+         FROM wallets.wallet_transaction \\
+         WHERE company_id = $1 AND idempotency_key = $2",
+    )
+    .bind(company_id)
+    .bind(key)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    let Some((existing_wallet, existing_type, existing_amount, existing_fingerprint)) = existing
+    else {
+        return Ok(false);
+    };
+
+    if existing_wallet != wallet_id
+        || existing_type != transaction_type
+        || existing_amount != amount_minor
+        || existing_fingerprint.as_deref() != Some(fingerprint)
+    {
+        return Err(AppError::Conflict(
+            "wallet idempotency key was already used for a different or unverifiable request"
+                .into(),
+        ));
+    }
+
+    Ok(true)
+}
+
 pub struct WalletTransaction {
     pub id: Uuid,
     pub wallet_id: Uuid,
@@ -423,6 +497,16 @@ pub async fn fund_wallet(
 
     let mut tx = state.pool.begin().await?;
 
+    let request_fingerprint = wallet_request_fingerprint(
+        "FUNDING",
+        wallet_id,
+        amount.0,
+        payload.date,
+        payload.cash_account_code.as_deref(),
+        payload.description.as_deref(),
+        payload.cost_center_id,
+    );
+
     let wallet = sqlx::query_as::<_, Wallet>(&format!(
         "SELECT {WALLET_COLUMNS} FROM wallets.wallet w \
          JOIN accounting.account a ON a.id = w.account_id \
@@ -443,16 +527,17 @@ pub async fn fund_wallet(
         return Err(AppError::Conflict("wallet is not active".into()));
     }
 
-    // Idempotent replay.
     if let Some(key) = payload.idempotency_key.as_deref() {
-        if sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM wallets.wallet_transaction WHERE company_id = $1 AND idempotency_key = $2",
+        if lock_and_check_wallet_idempotency(
+            &mut tx,
+            user.0.company_id,
+            key,
+            wallet_id,
+            "FUNDING",
+            amount.0,
+            &request_fingerprint,
         )
-        .bind(user.0.company_id)
-        .bind(key)
-        .fetch_optional(&mut *tx)
         .await?
-        .is_some()
         {
             let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
             tx.commit().await?;
@@ -505,8 +590,8 @@ pub async fn fund_wallet(
         INSERT INTO wallets.wallet_transaction
             (company_id, wallet_id, transaction_type, amount_minor, journal_id,
              project_id, cost_center_id, description, source_type, source_id,
-             idempotency_key, created_by)
-        VALUES ($1, $2, 'FUNDING', $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             idempotency_key, request_fingerprint, created_by)
+        VALUES ($1, $2, 'FUNDING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(user.0.company_id)
@@ -519,6 +604,7 @@ pub async fn fund_wallet(
     .bind("WALLET_FUNDING")
     .bind(wallet.id)
     .bind(&payload.idempotency_key)
+    .bind(&request_fingerprint)
     .bind(user.0.user_id)
     .execute(&mut *tx)
     .await?;
@@ -547,6 +633,16 @@ pub async fn reimburse_wallet(
     let amount = MoneyMinor(payload.amount_minor);
 
     let mut tx = state.pool.begin().await?;
+
+    let request_fingerprint = wallet_request_fingerprint(
+        "REIMBURSEMENT",
+        wallet_id,
+        -amount.0,
+        payload.date,
+        payload.cash_account_code.as_deref(),
+        payload.description.as_deref(),
+        payload.cost_center_id,
+    );
 
     let wallet = sqlx::query_as::<_, Wallet>(&format!(
         "SELECT {WALLET_COLUMNS} FROM wallets.wallet w \
@@ -577,16 +673,17 @@ pub async fn reimburse_wallet(
         )));
     }
 
-    // Idempotent replay.
     if let Some(key) = payload.idempotency_key.as_deref() {
-        if sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM wallets.wallet_transaction WHERE company_id = $1 AND idempotency_key = $2",
+        if lock_and_check_wallet_idempotency(
+            &mut tx,
+            user.0.company_id,
+            key,
+            wallet_id,
+            "REIMBURSEMENT",
+            -amount.0,
+            &request_fingerprint,
         )
-        .bind(user.0.company_id)
-        .bind(key)
-        .fetch_optional(&mut *tx)
         .await?
-        .is_some()
         {
             let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
             tx.commit().await?;
@@ -640,8 +737,8 @@ pub async fn reimburse_wallet(
         INSERT INTO wallets.wallet_transaction
             (company_id, wallet_id, transaction_type, amount_minor, journal_id,
              project_id, cost_center_id, description, source_type, source_id,
-             idempotency_key, created_by)
-        VALUES ($1, $2, 'REIMBURSEMENT', $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             idempotency_key, request_fingerprint, created_by)
+        VALUES ($1, $2, 'REIMBURSEMENT', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(user.0.company_id)
@@ -654,6 +751,7 @@ pub async fn reimburse_wallet(
     .bind("WALLET_REIMBURSEMENT")
     .bind(wallet.id)
     .bind(&payload.idempotency_key)
+    .bind(&request_fingerprint)
     .bind(user.0.user_id)
     .execute(&mut *tx)
     .await?;
@@ -856,11 +954,21 @@ pub async fn adjust_wallet(
     if payload.amount_minor == 0 {
         return Err(AppError::Validation("amount_minor must be non-zero".into()));
     }
-    let date = chrono::Utc::now().date_naive();
+    let date = payload.date.unwrap_or_else(|| Utc::now().date_naive());
     let currency = yl_core::Currency::AFN;
     let amount = yl_core::MoneyMinor(payload.amount_minor);
 
     let mut tx = state.pool.begin().await?;
+
+    let request_fingerprint = wallet_request_fingerprint(
+        "ADJUSTMENT",
+        wallet_id,
+        amount.0,
+        payload.date,
+        None,
+        payload.description.as_deref(),
+        payload.cost_center_id,
+    );
 
     let wallet = sqlx::query_as::<_, Wallet>(&format!(
         "SELECT {WALLET_COLUMNS} FROM wallets.wallet w \
@@ -877,16 +985,17 @@ pub async fn adjust_wallet(
         return Err(AppError::Conflict("wallet is not active".into()));
     }
 
-    // Idempotent replay.
     if let Some(key) = payload.idempotency_key.as_deref() {
-        if sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM wallets.wallet_transaction WHERE company_id = $1 AND idempotency_key = $2",
+        if lock_and_check_wallet_idempotency(
+            &mut tx,
+            user.0.company_id,
+            key,
+            wallet_id,
+            "ADJUSTMENT",
+            amount.0,
+            &request_fingerprint,
         )
-        .bind(user.0.company_id)
-        .bind(key)
-        .fetch_optional(&mut *tx)
         .await?
-        .is_some()
         {
             let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
             tx.commit().await?;
@@ -951,8 +1060,8 @@ pub async fn adjust_wallet(
         INSERT INTO wallets.wallet_transaction
             (company_id, wallet_id, transaction_type, amount_minor, journal_id,
              project_id, cost_center_id, description, source_type, source_id,
-             idempotency_key, created_by)
-        VALUES ($1, $2, 'ADJUSTMENT', $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             idempotency_key, request_fingerprint, created_by)
+        VALUES ($1, $2, 'ADJUSTMENT', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(user.0.company_id)
@@ -965,6 +1074,7 @@ pub async fn adjust_wallet(
     .bind("WALLET_ADJUSTMENT")
     .bind(wallet.id)
     .bind(&payload.idempotency_key)
+    .bind(&request_fingerprint)
     .bind(user.0.user_id)
     .execute(&mut *tx)
     .await?;
