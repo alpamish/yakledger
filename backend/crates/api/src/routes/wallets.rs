@@ -1054,7 +1054,7 @@ pub async fn transfer_wallet(
 
     // Lock both wallets in a stable UUID order to prevent opposite-direction
     // transfers from deadlocking while acquiring the same pair.
-    let mut locked_wallets = sqlx::query_as::<_, Wallet>(&format!(
+    let locked_wallets = sqlx::query_as::<_, Wallet>(&format!(
         "SELECT {WALLET_COLUMNS} FROM wallets.wallet w \
          JOIN accounting.account a ON a.id = w.account_id \
          WHERE w.company_id = $1 AND w.id = ANY($2) ORDER BY w.id FOR UPDATE"
