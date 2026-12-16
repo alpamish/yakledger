@@ -331,11 +331,23 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     )
     .bind(grn_id).bind(company_id).bind(format!("GRN-SUCCESS-{suffix}")).bind(supplier_id).bind(warehouse_id).bind(journal_id).bind(user_id).bind(po_id)
     .execute(&pool).await.expect("insert posted receipt");
-    let invoice_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO procurement.supplier_invoice (company_id, invoice_no, supplier_invoice_no, supplier_id, po_id, invoice_date, status, subtotal_minor, total_minor, created_by) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-16', 'MATCHED', 500, 500, $6) RETURNING id",
-    )
-    .bind(company_id).bind(format!("SINV-{suffix}")).bind(format!("SUP-INV-{suffix}")).bind(supplier_id).bind(po_id).bind(user_id)
-    .fetch_one(&pool).await.expect("insert matched supplier invoice");
+    // Two partial matched invoices collectively reserve the full receipt.
+    let mut invoice_ids = Vec::new();
+    for part in 1..=2 {
+        let invoice_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO procurement.supplier_invoice (company_id, invoice_no, supplier_invoice_no, supplier_id, po_id, invoice_date, status, subtotal_minor, total_minor, created_by) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-16', 'MATCHED', 250, 250, $6) RETURNING id",
+        )
+        .bind(company_id)
+        .bind(format!("SINV-{suffix}-{part}"))
+        .bind(format!("SUP-INV-{suffix}-{part}"))
+        .bind(supplier_id)
+        .bind(po_id)
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert partial matched supplier invoice");
+        invoice_ids.push(invoice_id);
+    }
     sqlx::query(
         "INSERT INTO procurement.goods_receipt_line (company_id, grn_id, po_line_id, item_id, quantity, unit_cost, value_minor, project_id, cost_center_id) VALUES ($1, $2, $3, $4, 5, 1, 500, $5, $6)",
     )
@@ -364,7 +376,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
         reason: Some("integration test successful reversal".to_string()),
     });
-    // A matched invoice reserves the full receipt value; reversal must fail
+    // Two partial matched invoices reserve the full receipt value in aggregate; reversal must fail
     // before accounting or stock mutations occur.
     let blocked = procurement::reverse_goods_receipt(
         State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
@@ -382,8 +394,14 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id = $1 AND reversal_of_id = $2",
     ).bind(company_id).bind(journal_id).fetch_one(&pool).await.expect("count reversals after protected rejection");
     assert_eq!(blocked_reversal_count, 0);
-    sqlx::query("UPDATE procurement.supplier_invoice SET status = 'REVERSED' WHERE company_id = $1 AND id = $2")
-        .bind(company_id).bind(invoice_id).execute(&pool).await.expect("release matched invoice reservation");
+    for invoice_id in invoice_ids {
+        sqlx::query("UPDATE procurement.supplier_invoice SET status = 'REVERSED' WHERE company_id = $1 AND id = $2")
+            .bind(company_id)
+            .bind(invoice_id)
+            .execute(&pool)
+            .await
+            .expect("release partial matched invoice reservation");
+    }
 
     // Race two independent requests against the same posted receipt. The row
     // lock must serialize them so exactly one reversal commits.
