@@ -832,7 +832,7 @@ pub async fn reverse_payment(
 
 #[cfg(test)]
 mod allocation_validation_tests {
-    use super::{ensure_unique_allocation_targets, AllocationRequest};
+    use super::{ensure_unique_allocation_targets, validate_supported_payment_shape, AllocationRequest};
     use uuid::Uuid;
 
     #[test]
