@@ -194,7 +194,14 @@ export async function voidFuelSettlement(
       }
       await tx.supplySettlement.update({
         where: { id: settlement.id },
-        data: { status: "REVERSED", claimId: null, appliedAt: null },
+        // Keep the reversed settlement as an audit record, but detach the
+        // optional source FK so the originating fuel transaction can be deleted.
+        data: {
+          status: "REVERSED",
+          claimId: null,
+          appliedAt: null,
+          fuelTransactionId: null,
+        },
       });
       // Removing the deduction changes the draft claim's calculated payable;
       // keep its stored totals in sync in the same transaction.

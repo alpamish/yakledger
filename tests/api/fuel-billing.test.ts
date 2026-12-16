@@ -328,6 +328,8 @@ describe("fuel issue — billed charge", () => {
     });
     expect(reversed!.status).toBe("REVERSED");
     expect(reversed!.claimId).toBeNull();
+    expect(reversed!.fuelTransactionId).toBeNull();
+    expect(await db.fuelTransaction.findUnique({ where: { id: data.id } })).toBeNull();
     expect(
       await db.contractorDeduction.findFirst({
         where: { supplySettlementId: settlement!.id },
