@@ -1952,7 +1952,7 @@ model StockTransaction {
   id            String   @id @default(cuid())
   txnNumber     String   @unique // STK-#####
   type          String // RECEIPT | ISSUE | TRANSFER_OUT | TRANSFER_IN | RETURN | ADJUSTMENT | CONSUMPTION | REVERSAL
-  status        String   @default("POSTED") // DRAFT | POSTED | REVERSED
+  status        String   @default("POSTED") // DRAFT | APPROVED | POSTED | REVERSED
 
   itemId        String
   item          InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
@@ -1983,6 +1983,13 @@ model StockTransaction {
   reversalOfId  String?  @unique
   reversalOf    StockTransaction? @relation("StockReversals", fields: [reversalOfId], references: [id], onDelete: Restrict)
   reversedBy    StockTransaction[] @relation("StockReversals")
+
+  // An approved request is retained and points to its immutable posted ledger row.
+  approvedPostingId String? @unique
+  approvedPosting StockTransaction? @relation("AdjustmentApproval", fields: [approvedPostingId], references: [id], onDelete: Restrict)
+  adjustmentRequest StockTransaction? @relation("AdjustmentApproval")
+  approvedBy String?
+  approvedAt DateTime?
 
   postedAt      DateTime @default(now())
   createdBy     String

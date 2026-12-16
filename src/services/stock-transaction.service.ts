@@ -442,12 +442,29 @@ export async function requestAdjustment(input: AdjustmentInput, userId: string) 
 
 /** Applies a DRAFT adjustment — requires inventory:approve (route-gated). */
 export async function approveAdjustment(txnId: string, userId: string) {
-  const draft = await db.stockTransaction.findUnique({ where: { id: txnId } });
-  if (!draft) throw new InventoryError("Adjustment not found", 404);
-  if (draft.type !== "ADJUSTMENT") throw new InventoryError("Only adjustments require approval", 400);
-  if (draft.status !== "DRAFT") throw new InventoryError(`${draft.txnNumber} is not pending approval`, 409);
-
   return db.$transaction(async (tx) => {
+    const initial = await tx.stockTransaction.findUnique({ where: { id: txnId } });
+    if (!initial) throw new InventoryError("Adjustment not found", 404);
+    if (initial.type !== "ADJUSTMENT") {
+      throw new InventoryError("Only adjustments require approval", 400);
+    }
+
+    // Use the same item lock as stock posting. A concurrent approver must
+    // re-read the request after acquiring this lock before posting anything.
+    const locked = await tx.$executeRaw(
+      Prisma.sql`UPDATE "InventoryItem" SET "id" = "id" WHERE "id" = ${initial.itemId}`
+    );
+    if (locked === 0) throw new InventoryError("Item not found", 404);
+
+    const draft = await tx.stockTransaction.findUnique({ where: { id: txnId } });
+    if (!draft) throw new InventoryError("Adjustment not found", 404);
+    if (draft.type !== "ADJUSTMENT") {
+      throw new InventoryError("Only adjustments require approval", 400);
+    }
+    if (draft.status !== "DRAFT") {
+      throw new InventoryError(`${draft.txnNumber} is not pending approval`, 409);
+    }
+
     const posted = await applyMovement(tx, {
       itemId: draft.itemId,
       warehouseId: draft.warehouseId,
@@ -460,16 +477,19 @@ export async function approveAdjustment(txnId: string, userId: string) {
       direction: draft.direction === 1 ? 1 : -1,
       createdBy: userId,
     });
-    // The applyMovement call created its own row; retire the draft instead of
-    // duplicating number-sequenced rows.
-    await tx.stockTransaction.delete({ where: { id: draft.id } });
+
+    const approvedAt = new Date();
+    await tx.stockTransaction.update({
+      where: { id: draft.id },
+      data: { status: "APPROVED", approvedPostingId: posted.id, approvedBy: userId, approvedAt },
+    });
     await audit(
       tx,
       userId,
       "APPROVE",
       "StockTransaction",
-      posted.id,
-      `Approved adjustment (was draft ${draft.txnNumber}, posted as ${posted.txnNumber})`
+      draft.id,
+      `Approved adjustment ${draft.txnNumber}; posted ledger movement ${posted.txnNumber}`
     );
     return posted;
   });

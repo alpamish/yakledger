@@ -255,7 +255,7 @@ export type StockTransactionTypeValue =
   | "CONSUMPTION"
   | "REVERSAL";
 
-export type StockTransactionStatusValue = "DRAFT" | "POSTED" | "REVERSED";
+export type StockTransactionStatusValue = "DRAFT" | "APPROVED" | "POSTED" | "REVERSED";
 export type StockMovementKind = "RECEIPT" | "ISSUE" | "RETURN" | "CONSUMPTION" | "TRANSFER";
 
 /** Serialized dates are ISO strings; minor-unit costs are plain numbers. */
@@ -279,6 +279,10 @@ export interface StockTransaction {
   transferGroupId?: string | null;
   reversalOfId?: string | null;
   reversalOf?: { txnNumber: string } | null;
+  approvedPostingId?: string | null;
+  approvedPosting?: { id: string; txnNumber: string; postedAt: string } | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
   postedAt: string;
   createdBy: string;
 }

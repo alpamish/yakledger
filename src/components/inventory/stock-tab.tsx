@@ -727,10 +727,13 @@ function AdjustmentsPanel({
                     <TableCell className="text-xs text-muted-foreground">{r.remarks ?? '—'}</TableCell>
                     <TableCell>
                       <Badge
-                        variant={r.status === 'DRAFT' ? 'outline' : r.status === 'POSTED' ? 'secondary' : 'destructive'}
+                        variant={r.status === 'DRAFT' ? 'outline' : r.status === 'APPROVED' || r.status === 'POSTED' ? 'secondary' : 'destructive'}
                       >
-                        {r.status === 'DRAFT' ? 'Pending approval' : r.status}
+                        {r.status === 'DRAFT' ? 'Pending approval' : r.status === 'APPROVED' ? 'Approved' : r.status}
                       </Badge>
+                      {r.approvedPosting && (
+                        <p className="text-xs text-muted-foreground">Posted: {r.approvedPosting.txnNumber}</p>
+                      )}
                     </TableCell>
                     <TableCell>
                       {canApprove && r.status === 'DRAFT' && (

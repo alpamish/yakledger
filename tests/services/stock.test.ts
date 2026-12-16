@@ -244,7 +244,12 @@ describe("stock ledger (Phase 2)", () => {
     });
     expect(bal.quantity).toBe(8);
 
-    await expect(approveAdjustment(draft.id, USER)).rejects.toMatchObject({ status: 404 });
+    const approvedRequest = await db.stockTransaction.findUniqueOrThrow({ where: { id: draft.id } });
+    expect(approvedRequest.status).toBe("APPROVED");
+    expect(approvedRequest.approvedPostingId).toBe(posted.id);
+    expect(approvedRequest.approvedBy).toBe(USER);
+    expect(approvedRequest.approvedAt).toBeInstanceOf(Date);
+    await expect(approveAdjustment(draft.id, USER)).rejects.toMatchObject({ status: 409 });
 
     // Positive adjustment approval adds stock back.
     const up = await requestAdjustment({ itemId, warehouseId: whMainId, quantity: 3, direction: 1 }, USER);
