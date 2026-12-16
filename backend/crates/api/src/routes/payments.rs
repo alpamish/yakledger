@@ -108,24 +108,31 @@ fn payment_request_fingerprint(payload: &CreatePayment) -> String {
         .collect();
     allocations.sort_unstable();
 
+    // Keep the canonical tuple nested: Rust's tuple Debug implementations
+    // are limited to a fixed arity, while this fingerprint covers every
+    // financially meaningful request field.
     let canonical = format!(
         "{:?}",
         (
-            payload.direction.as_deref().unwrap_or("PAY").trim().to_ascii_uppercase(),
-            payload.party_type.as_deref().map(|v| v.trim().to_ascii_uppercase()),
-            payload.party_id,
-            payload.payment_date,
-            payload.cash_account_code.as_deref().unwrap_or("1001").trim(),
-            payload.wallet_id,
-            payload.total_minor,
-            payload.unallocated_minor,
-            payload.currency.as_deref().unwrap_or("AFN").trim().to_ascii_uppercase(),
-            payload.method.as_deref().unwrap_or("CASH").trim().to_ascii_uppercase(),
-            payload.reference.as_deref().map(str::trim),
-            payload.project_id,
-            payload.cost_center_id,
-            payload.description.as_deref(),
-            allocations,
+            (
+                payload.direction.as_deref().unwrap_or("PAY").trim().to_ascii_uppercase(),
+                payload.party_type.as_deref().map(|v| v.trim().to_ascii_uppercase()),
+                payload.party_id,
+                payload.payment_date,
+                payload.cash_account_code.as_deref().unwrap_or("1001").trim(),
+                payload.wallet_id,
+                payload.total_minor,
+                payload.unallocated_minor,
+            ),
+            (
+                payload.currency.as_deref().unwrap_or("AFN").trim().to_ascii_uppercase(),
+                payload.method.as_deref().unwrap_or("CASH").trim().to_ascii_uppercase(),
+                payload.reference.as_deref().map(str::trim),
+                payload.project_id,
+                payload.cost_center_id,
+                payload.description.as_deref(),
+                allocations,
+            ),
         )
     );
     blake3::hash(canonical.as_bytes()).to_hex().to_string()
