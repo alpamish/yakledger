@@ -49,15 +49,23 @@ async fn retention_releases_have_claim_scoped_idempotency_and_reversal_metadata(
     .await
     .expect("insert project");
 
+    let partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', $2) RETURNING id",
+    ).bind(company_id).bind("Retention Test Contractor").fetch_one(&mut *tx).await.expect("insert business partner");
     let contractor_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, $3) RETURNING id",
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(company_id)
     .bind(format!("C-{suffix}"))
     .bind("Retention Test Contractor")
+    .bind(partner_id)
     .fetch_one(&mut *tx)
     .await
     .expect("insert contractor");
+    sqlx::query("INSERT INTO core.business_partner_role (company_id, business_partner_id, role_code) VALUES ($1, $2, 'CONTRACTOR')")
+        .bind(company_id).bind(partner_id).execute(&mut *tx).await.expect("insert contractor role");
+    sqlx::query("INSERT INTO core.business_partner_source_link (company_id, business_partner_id, source_system, source_type, source_id, link_status) VALUES ($1, $2, 'YAKLEDGER_RUST', 'CONTRACTOR', $3, 'LINKED')")
+        .bind(company_id).bind(partner_id).bind(contractor_id.to_string()).execute(&mut *tx).await.expect("insert contractor source link");
 
     let contract_id: Uuid = sqlx::query_scalar(
         r#"
