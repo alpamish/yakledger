@@ -954,3 +954,142 @@ async fn inactive_personal_wallet_reconciles_liability_sign_and_reversal() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn inactive_custodial_wallet_reconciles_asset_sign_and_reversal() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let wallet_account_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, parent_id, code, name, root_type, account_type,
+             is_group, normal_balance, currency)
+        VALUES (
+            $1,
+            (SELECT id FROM accounting.account WHERE company_id = $1 AND code = '1140'),
+            $2, 'Inactive custodial wallet account', 'ASSET', 'CASH',
+            false, 'DEBIT', 'AFN'
+        )
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("W-CUST-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("create dedicated wallet GL account");
+
+    let wallet_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO wallets.wallet
+            (company_id, code, name, wallet_type, holder_type, holder_name,
+             account_id, currency, status, created_by)
+        VALUES ($1, $2, 'Inactive custodial wallet', 'CUSTODIAL', 'OTHER',
+                'Integration Test Holder', $3, 'AFN', 'INACTIVE', $4)
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("WALLET-CUST-{}", Uuid::now_v7().simple()))
+    .bind(wallet_account_id)
+    .bind(fx.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert inactive custodial wallet");
+
+    let journal = command(
+        &fx,
+        JournalType::Manual,
+        "WALLET_CUSTODIAL_TEST",
+        "Fund custodial wallet",
+        vec![
+            JournalLineCommand::debit_account(wallet_account_id, MoneyMinor::new(18_750))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+            JournalLineCommand::credit(AccountRole::Cash, MoneyMinor::new(18_750))
+                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+        ],
+    );
+    let posted = posting::post(&mut *tx, fx.user_id, &journal)
+        .await
+        .expect("post custodial wallet funding");
+
+    sqlx::query(
+        r#"
+        INSERT INTO wallets.wallet_transaction
+            (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+             project_id, cost_center_id, description, source_type, source_id, created_by)
+        VALUES ($1, $2, 'FUNDING', 18750, $3, $4, $5,
+                'Custodial wallet funding', 'TEST', $6, $7)
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(wallet_id)
+    .bind(posted.entry.id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .bind(Uuid::now_v7())
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert custodial wallet transaction");
+
+    let before_reversal = reconciliation::reconcile_wallets(&mut *tx, fx.company_id)
+        .await
+        .expect("reconcile inactive custodial wallet");
+    let line = before_reversal
+        .iter()
+        .find(|line| line.subledger == format!("wallet_{wallet_id}"))
+        .expect("inactive custodial wallet must be included");
+    assert_eq!(line.subledger_balance_minor, 18_750);
+    assert_eq!(line.gl_balance_minor, 18_750);
+    assert_eq!(line.difference_minor, 0);
+    assert!(line.reconciled, "custodial asset uses debit-positive GL sign");
+
+    let reversal = posting::reverse(
+        &mut *tx,
+        fx.company_id,
+        fx.user_id,
+        posted.entry.id,
+        from_dmy(PERIOD_TO),
+        "Reverse custodial wallet funding",
+    )
+    .await
+    .expect("reverse custodial wallet journal");
+
+    sqlx::query(
+        r#"
+        INSERT INTO wallets.wallet_transaction
+            (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+             project_id, cost_center_id, description, source_type, source_id, created_by)
+        VALUES ($1, $2, 'REVERSAL', -18750, $3, $4, $5,
+                'Reverse custodial wallet funding', 'TEST_REVERSAL', $6, $7)
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(wallet_id)
+    .bind(reversal.entry.id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .bind(Uuid::now_v7())
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert custodial wallet reversal transaction");
+
+    let after_reversal = reconciliation::reconcile_wallets(&mut *tx, fx.company_id)
+        .await
+        .expect("reconcile reversed inactive custodial wallet");
+    let line = after_reversal
+        .iter()
+        .find(|line| line.subledger == format!("wallet_{wallet_id}"))
+        .expect("inactive custodial wallet must remain included after reversal");
+    assert_eq!(line.subledger_balance_minor, 0);
+    assert_eq!(line.gl_balance_minor, 0);
+    assert_eq!(line.difference_minor, 0);
+    assert!(line.reconciled);
+
+    tx.rollback().await.expect("rollback");
+}
