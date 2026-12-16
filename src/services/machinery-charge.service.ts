@@ -14,6 +14,7 @@ import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { toMinor } from "@/lib/money";
 import { InventoryError } from "@/services/inventory.service";
+import { lockContractor } from "@/services/contractor-ledger.service";
 
 export { InventoryError };
 
@@ -113,11 +114,23 @@ export async function syncFuelSettlement(
   outerTx?: Tx
 ) {
   const run = async (tx: Tx) => {
+    // Read only the lock key first, then serialize with claim application/removal
+    // before deciding whether the source charge can be repriced.
+    const initial = await tx.supplySettlement.findUnique({
+      where: { fuelTransactionId },
+      select: { contractorId: true },
+    });
+    if (!initial) throw new InventoryError("No settlement exists for this fuel issue", 404);
+    await lockContractor(tx, initial.contractorId);
+
     const settlement = await tx.supplySettlement.findUnique({
       where: { fuelTransactionId },
       include: { fuelTransaction: true },
     });
     if (!settlement) throw new InventoryError("No settlement exists for this fuel issue", 404);
+    if (settlement.contractorId !== initial.contractorId) {
+      throw new InventoryError("Settlement contractor changed concurrently; reload and retry", 409);
+    }
     if (settlement.status === "APPLIED" || settlement.status === "POSTED") {
       throw new InventoryError(
         `Cannot change the billed amount of a settlement already on a claim (${settlement.status})`,
@@ -144,11 +157,23 @@ export async function voidFuelSettlement(
   outerTx?: Tx
 ) {
   const run = async (tx: Tx) => {
+    // Claim application/removal and source deletion must share one contractor
+    // serialization point. Re-read the settlement after acquiring that lock.
+    const initial = await tx.supplySettlement.findUnique({
+      where: { fuelTransactionId },
+      select: { contractorId: true },
+    });
+    if (!initial) return null;
+    await lockContractor(tx, initial.contractorId);
+
     const settlement = await tx.supplySettlement.findUnique({
       where: { fuelTransactionId },
       include: { fuelTransaction: true, claimDeductions: true },
     });
     if (!settlement) return null;
+    if (settlement.contractorId !== initial.contractorId) {
+      throw new InventoryError("Settlement contractor changed concurrently; reload and retry", 409);
+    }
 
     if (settlement.status === "APPLIED" && settlement.claimId) {
       const claim = await tx.contractorClaim.findUnique({

@@ -298,6 +298,45 @@ describe("fuel issue — billed charge", () => {
     ).toBeNull();
   });
 
+  it("removes an applied deduction when deleting its source from a draft claim", async () => {
+    const c = await stockedContainer("Applied draft delete tank");
+    const created = await txn(issueBody(c.id, { billingUnitPrice: 80 }));
+    const { data } = await created.json();
+
+    const settlement = await db.supplySettlement.findUnique({
+      where: { fuelTransactionId: data.id },
+    });
+    const claim = await makeDraftClaim(5000);
+    await applySettlementToClaim(settlement!.id, claim.id, { id: adminId, role: "ADMIN" } as never);
+
+    const deductionBefore = await db.contractorDeduction.findFirst({
+      where: { supplySettlementId: settlement!.id },
+    });
+    expect(deductionBefore).not.toBeNull();
+
+    const res = await DELETE_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${data.id}`, {
+        token: adminToken,
+        method: "DELETE",
+      }),
+      withId(data.id)
+    );
+    expect(res.status).toBe(200);
+
+    const reversed = await db.supplySettlement.findUnique({
+      where: { id: settlement!.id },
+    });
+    expect(reversed!.status).toBe("REVERSED");
+    expect(reversed!.claimId).toBeNull();
+    expect(
+      await db.contractorDeduction.findFirst({
+        where: { supplySettlementId: settlement!.id },
+      })
+    ).toBeNull();
+    const unchangedClaim = await db.contractorClaim.findUnique({ where: { id: claim.id } });
+    expect(unchangedClaim!.status).toBe("DRAFT");
+  });
+
   it("blocks deleting an issue whose charge is locked on a claim", async () => {
     const c = await stockedContainer("Locked delete tank");
     const created = await txn(issueBody(c.id, { billingUnitPrice: 80 }));
