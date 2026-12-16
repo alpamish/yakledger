@@ -1172,7 +1172,7 @@ pub async fn transfer_wallet(
                         "wallet transfer idempotency key belongs to a different operation".into()
                     ));
                 }
-                let journal_id = same_journal.expect("same_transfer requires a shared journal");
+                let (journal_id, _) = same_journal.expect("same_transfer requires a shared journal");
                 let journal_identity = sqlx::query_as::<_, (String, Uuid, String)>(
                     "SELECT source_type, source_id, status FROM accounting.journal_entry \
                      WHERE company_id = $1 AND id = $2"
