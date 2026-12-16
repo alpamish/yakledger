@@ -673,15 +673,6 @@ pub async fn reimburse_wallet(
         }
     }
 
-    // A personal wallet is a liability: only reimburse the outstanding amount.
-    let outstanding = wallet_balance(&mut tx, wallet.account_id).await?;
-    if amount.0 > outstanding {
-        return Err(AppError::Conflict(format!(
-            "reimbursement {} exceeds outstanding wallet balance {}",
-            amount.0, outstanding
-        )));
-    }
-
     if wallet.wallet_type != "PERSONAL" {
         return Err(AppError::Validation(
             "reimbursement is only allowed for PERSONAL wallets".into(),
@@ -689,6 +680,15 @@ pub async fn reimburse_wallet(
     }
     if wallet.status != "ACTIVE" {
         return Err(AppError::Conflict("wallet is not active".into()));
+    }
+
+    // A personal wallet is a liability: only reimburse the outstanding amount.
+    let outstanding = wallet_balance(&mut tx, wallet.account_id).await?;
+    if amount.0 > outstanding {
+        return Err(AppError::Conflict(format!(
+            "reimbursement {} exceeds outstanding wallet balance {}",
+            amount.0, outstanding
+        )));
     }
 
     let cost_center = Some(match payload.cost_center_id {
