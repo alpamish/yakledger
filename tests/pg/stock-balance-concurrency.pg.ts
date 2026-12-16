@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers } from "../helpers";
 import { createUnit, createCategory, createItem, createWarehouse } from "@/services/inventory.service";
-import { postReceipt } from "@/services/stock-transaction.service";
+import { postReceipt, recomputeBalances } from "@/services/stock-transaction.service";
 
 let adminId: string;
 let sequence = 0;
@@ -92,6 +92,37 @@ describe("PostgreSQL stock balance concurrency", () => {
       where: { itemId_warehouseId: { itemId, warehouseId } },
     });
     expect(balance.quantity).toBe(7);
+  }, 30_000);
+
+  it("serializes ledger reconciliation with concurrent stock receipts", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    await postReceipt({ itemId, warehouseId, quantity: 5, unitCostMinor: 1_000 }, adminId);
+
+    await Promise.all([
+      recomputeBalances({ itemId }),
+      ...Array.from({ length: 8 }, (_, index) =>
+        postReceipt(
+          {
+            itemId,
+            warehouseId,
+            quantity: index + 1,
+            unitCostMinor: 2_000 + index * 100,
+          },
+          adminId
+        )
+      ),
+    ]);
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    const ledger = await db.stockTransaction.findMany({
+      where: { itemId, warehouseId, status: { in: ["POSTED", "REVERSED"] } },
+    });
+    const ledgerQuantity = ledger.reduce((total, movement) => total + movement.quantity * movement.direction, 0);
+
+    expect(balance.quantity).toBe(41);
+    expect(balance.quantity).toBe(ledgerQuantity);
   }, 30_000);
 
   it("rejects an idempotency key reused for a different movement", async () => {
