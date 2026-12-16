@@ -1241,8 +1241,57 @@ fn checked_claim_net(
 }
 
 #[cfg(test)]
+async fn insert_test_contractor(
+    pool: &sqlx::PgPool,
+    company_id: Uuid,
+    code: &str,
+    name: &str,
+) -> Uuid {
+    let partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', $2) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .expect("insert test business partner");
+
+    let contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(code)
+    .bind(name)
+    .bind(partner_id)
+    .fetch_one(pool)
+    .await
+    .expect("insert test contractor");
+
+    sqlx::query(
+        "INSERT INTO core.business_partner_role (company_id, business_partner_id, role_code) VALUES ($1, $2, 'CONTRACTOR')",
+    )
+    .bind(company_id)
+    .bind(partner_id)
+    .execute(pool)
+    .await
+    .expect("insert contractor business-partner role");
+
+    sqlx::query(
+        "INSERT INTO core.business_partner_source_link (company_id, business_partner_id, source_system, source_type, source_id, link_status) VALUES ($1, $2, 'YAKLEDGER_RUST', 'CONTRACTOR', $3, 'LINKED')",
+    )
+    .bind(company_id)
+    .bind(partner_id)
+    .bind(contractor_id.to_string())
+    .execute(pool)
+    .await
+    .expect("insert contractor source link");
+
+    contractor_id
+}
+
+#[cfg(test)]
 mod project_scoped_advance_recovery_tests {
-    use super::open_advances_for_claim;
+    use super::{insert_test_contractor, open_advances_for_claim};
     use chrono::NaiveDate;
     use sqlx::postgres::PgPoolOptions;
     use uuid::Uuid;
@@ -1300,14 +1349,12 @@ mod project_scoped_advance_recovery_tests {
         .await
         .expect("insert project B");
 
-        let contractor_id: Uuid = sqlx::query_scalar(
-            "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Advance Scope Contractor') RETURNING id",
-        )
-        .bind(company_id)
-        .bind(format!("ADV-CON-{suffix}"))
-        .fetch_one(&pool)
-        .await
-        .expect("insert test contractor");
+        let contractor_id = insert_test_contractor(
+            &pool,
+            company_id,
+            &format!("ADV-CON-{suffix}"),
+            "Advance Scope Contractor",
+        ).await;
 
         let account_id: Uuid = sqlx::query_scalar(
             r#"
@@ -1492,14 +1539,12 @@ mod concurrent_advance_recovery_tests {
         .fetch_one(&pool)
         .await
         .expect("insert test project");
-        let contractor_id: Uuid = sqlx::query_scalar(
-            "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Advance Lock Contractor') RETURNING id",
-        )
-        .bind(company_id)
-        .bind(format!("ADV-LOCK-C-{suffix}"))
-        .fetch_one(&pool)
-        .await
-        .expect("insert test contractor");
+        let contractor_id = insert_test_contractor(
+            &pool,
+            company_id,
+            &format!("ADV-LOCK-C-{suffix}"),
+            "Advance Lock Contractor",
+        ).await;
         let account_id: Uuid = sqlx::query_scalar(
             r#"
             INSERT INTO accounting.account
