@@ -23,9 +23,20 @@ use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 use crate::app::AppState;
 use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::inventory::{
-    insert_move, inventory_role_for_item, item_by_id, round_minor, NewStockMove,
+    insert_move, inventory_role_for_item, item_by_id, lock_item, round_minor, stock_balance,
+    NewStockMove,
 };
 use crate::routes::journals::ReverseJournal;
+
+/// A goods receipt can only be reversed while its full quantity remains on hand.
+fn ensure_receipt_quantity_available(on_hand: Decimal, receipt_quantity: Decimal) -> AppResult<()> {
+    if on_hand < receipt_quantity {
+        return Err(AppError::Conflict(format!(
+            "cannot reverse goods receipt: {receipt_quantity} units must be removed, but only {on_hand} remain on hand"
+        )));
+    }
+    Ok(())
+}
 
 // ── Models ──────────────────────────────────────────────────────────────────
 
@@ -1111,6 +1122,29 @@ pub async fn reverse_goods_receipt(
     let journal_id = grn
         .journal_id
         .ok_or_else(|| AppError::Conflict("goods receipt has no journal".to_string()))?;
+
+    let lines = grn_lines(&mut tx, user.0.company_id, grn.id).await?;
+
+    // Match the stock writer's item lock and acquire locks in stable order.
+    // This prevents a concurrent issue from consuming stock between the
+    // availability check and the compensating movement.
+    let mut item_ids: Vec<Uuid> = lines.iter().map(|line| line.item_id).collect();
+    item_ids.sort_unstable();
+    item_ids.dedup();
+    for item_id in item_ids {
+        lock_item(&mut tx, user.0.company_id, item_id).await?;
+    }
+    for line in &lines {
+        let (on_hand, _) = stock_balance(
+            &mut tx,
+            user.0.company_id,
+            line.item_id,
+            grn.warehouse_id,
+        )
+        .await?;
+        ensure_receipt_quantity_available(on_hand, line.quantity)?;
+    }
+
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -1122,7 +1156,6 @@ pub async fn reverse_goods_receipt(
     .await?;
     let reversal_journal_id = reversal.entry.id;
 
-    let lines = grn_lines(&mut tx, user.0.company_id, grn.id).await?;
     for line in &lines {
         sqlx::query(
             "UPDATE procurement.purchase_order_line \
@@ -1601,4 +1634,27 @@ pub async fn reverse_supplier_invoice(
     Ok(Json(
         serde_json::json!({ "supplier_invoice": invoice, "lines": lines }),
     ))
+}
+
+
+#[cfg(test)]
+mod goods_receipt_reversal_tests {
+    use super::ensure_receipt_quantity_available;
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn goods_receipt_reversal_requires_full_quantity_on_hand() {
+        assert!(ensure_receipt_quantity_available(
+            Decimal::new(10, 0),
+            Decimal::new(10, 0),
+        ).is_ok());
+        assert!(ensure_receipt_quantity_available(
+            Decimal::new(9, 0),
+            Decimal::new(10, 0),
+        ).is_err());
+        assert!(ensure_receipt_quantity_available(
+            Decimal::new(0, 0),
+            Decimal::new(10, 0),
+        ).is_err());
+    }
 }
