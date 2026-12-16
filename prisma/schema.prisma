@@ -1990,6 +1990,9 @@ model StockTransaction {
   adjustmentRequest StockTransaction? @relation("AdjustmentApproval")
   approvedBy String?
   approvedAt DateTime?
+  rejectedBy String?
+  rejectedAt DateTime?
+  rejectionReason String?
 
   postedAt      DateTime @default(now())
   createdBy     String

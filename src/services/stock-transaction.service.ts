@@ -495,6 +495,34 @@ export async function approveAdjustment(txnId: string, userId: string) {
   });
 }
 
+/**
+ * Reject a pending adjustment without changing stock. The request remains
+ * queryable as immutable decision history; approval and rejection serialize
+ * on the same inventory-item lock.
+ */
+export async function rejectAdjustment(txnId: string, reason: string, userId: string) {
+  const normalizedReason = reason.trim();
+  if (!normalizedReason) throw new InventoryError("A rejection reason is required", 400);
+  if (normalizedReason.length > 500) throw new InventoryError("Rejection reason must be 500 characters or fewer", 400);
+  return db.$transaction(async (tx) => {
+    const initial = await tx.stockTransaction.findUnique({ where: { id: txnId } });
+    if (!initial) throw new InventoryError("Adjustment not found", 404);
+    if (initial.type !== "ADJUSTMENT") throw new InventoryError("Only adjustments can be rejected", 400);
+    const locked = await tx.$executeRaw(Prisma.sql`UPDATE "InventoryItem" SET "id" = "id" WHERE "id" = ${initial.itemId}`);
+    if (locked === 0) throw new InventoryError("Item not found", 404);
+    const request = await tx.stockTransaction.findUnique({ where: { id: txnId } });
+    if (!request) throw new InventoryError("Adjustment not found", 404);
+    if (request.type !== "ADJUSTMENT") throw new InventoryError("Only adjustments can be rejected", 400);
+    if (request.status !== "DRAFT") throw new InventoryError(`${request.txnNumber} is not pending a decision`, 409);
+    const rejectedAt = new Date();
+    const rejected = await tx.stockTransaction.update({
+      where: { id: request.id },
+      data: { status: "REJECTED", rejectedBy: userId, rejectedAt, rejectionReason: normalizedReason },
+    });
+    await audit(tx, userId, "REJECT", "StockTransaction", request.id, `Rejected adjustment ${request.txnNumber}: ${normalizedReason}`);
+    return rejected;
+  });
+}
 // ── reversals ────────────────────────────────────────────────────────────────
 
 /**
