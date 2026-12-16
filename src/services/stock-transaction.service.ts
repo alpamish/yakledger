@@ -295,7 +295,7 @@ async function findTransferReplay(
 // ── singular movements ───────────────────────────────────────────────────────
 
 export async function postReceipt(input: ReceiptInput, userId: string) {
-  const expected = { ...input, type: "RECEIPT", direction: 1, unitCostMinor: input.unitCostMinor ?? null, createdBy: userId };
+  const expected: ApplyOptions = { ...input, type: "RECEIPT", direction: 1, unitCostMinor: input.unitCostMinor ?? null, createdBy: userId };
   const replay = await findMovementReplay(input.idempotencyKey, expected);
   if (replay) return replay;
   try {
@@ -306,7 +306,7 @@ export async function postReceipt(input: ReceiptInput, userId: string) {
 }
 
 export async function postIssue(input: IssueInput, userId: string) {
-  const expected = { ...input, type: "ISSUE", direction: -1, createdBy: userId };
+  const expected: ApplyOptions = { ...input, type: "ISSUE", direction: -1, createdBy: userId };
   const replay = await findMovementReplay(input.idempotencyKey, expected);
   if (replay) return replay;
   try {
@@ -317,7 +317,7 @@ export async function postIssue(input: IssueInput, userId: string) {
 }
 
 export async function postReturn(input: ReturnInput, userId: string) {
-  const expected = { ...input, type: "RETURN", direction: 1, createdBy: userId };
+  const expected: ApplyOptions = { ...input, type: "RETURN", direction: 1, createdBy: userId };
   const replay = await findMovementReplay(input.idempotencyKey, expected);
   if (replay) return replay;
   try {
@@ -328,7 +328,7 @@ export async function postReturn(input: ReturnInput, userId: string) {
 }
 
 export async function postConsumption(input: ConsumptionInput, userId: string) {
-  const expected = { ...input, type: "CONSUMPTION", direction: -1, createdBy: userId };
+  const expected: ApplyOptions = { ...input, type: "CONSUMPTION", direction: -1, createdBy: userId };
   const replay = await findMovementReplay(input.idempotencyKey, expected);
   if (replay) return replay;
   try {
@@ -650,52 +650,69 @@ export async function recomputeBalances(
   params: { itemId?: string; warehouseId?: string } = {},
   sourceUserId?: string
 ) {
-  const rows = await db.stockTransaction.findMany({
-    where: {
-      ...(params.itemId ? { itemId: params.itemId } : {}),
-      ...(params.warehouseId ? { warehouseId: params.warehouseId } : {}),
-    },
-    orderBy: { postedAt: "asc" },
-  });
+  return db.$transaction(async (tx) => {
+    // Movement posting takes the same InventoryItem row lock before reading or
+    // writing a balance. Lock items in a stable order, then read the ledger
+    // only after all locks are held so reconciliation cannot overwrite a
+    // movement that commits while the ledger snapshot is being rebuilt.
+    const items = await tx.inventoryItem.findMany({
+      where: params.itemId ? { id: params.itemId } : {},
+      select: { id: true },
+      orderBy: { id: "asc" },
+    });
+    for (const item of items) {
+      const locked = await tx.$executeRaw(
+        Prisma.sql`UPDATE "InventoryItem" SET "id" = "id" WHERE "id" = ${item.id}`
+      );
+      if (locked === 0) throw new InventoryError("Item not found during stock reconciliation", 404);
+    }
 
-  // Aggregate item+warehouse buckets in posting order so the moving average
-  // replays the EXACT physical history — every row is processed, including
-  // REVERSED originals and their REVERSAL twins (the balance went up and back
-  // down in reality). Reversals are guarded at post time, so a valid ledger
-  // never replays to negative.
-  interface Bucket {
-    quantity: number;
-    avgUnitCostMinor: number;
-    lastMovementAt: Date | null;
-  }
-  const buckets = new Map<string, Bucket>();
-  for (const r of rows) {
-    const key = `${r.itemId}__${r.warehouseId}`;
-    const bucket = buckets.get(key) ?? { quantity: 0, avgUnitCostMinor: 0, lastMovementAt: null };
-    if (r.direction === 1) {
-      if (r.unitCostMinor != null) {
-        bucket.avgUnitCostMinor = movingAverageUnitCost(
-          bucket.quantity,
-          bucket.avgUnitCostMinor,
-          r.quantity,
-          r.unitCostMinor
+    const rows = await tx.stockTransaction.findMany({
+      where: {
+        ...(params.itemId ? { itemId: params.itemId } : {}),
+        ...(params.warehouseId ? { warehouseId: params.warehouseId } : {}),
+      },
+      orderBy: [{ postedAt: "asc" }, { txnNumber: "asc" }],
+    });
+
+    // Replay the physical history in deterministic order. REVERSED originals
+    // and their REVERSAL twins both remain in the ledger and cancel naturally.
+    interface Bucket {
+      quantity: number;
+      avgUnitCostMinor: number;
+      lastMovementAt: Date | null;
+    }
+    const buckets = new Map<string, Bucket>();
+    for (const row of rows) {
+      const key = `${row.itemId}__${row.warehouseId}`;
+      const bucket = buckets.get(key) ?? {
+        quantity: 0,
+        avgUnitCostMinor: 0,
+        lastMovementAt: null,
+      };
+      if (row.direction === 1) {
+        if (row.unitCostMinor != null) {
+          bucket.avgUnitCostMinor = movingAverageUnitCost(
+            bucket.quantity,
+            bucket.avgUnitCostMinor,
+            row.quantity,
+            row.unitCostMinor
+          );
+        }
+        bucket.quantity += row.quantity;
+      } else {
+        bucket.quantity -= row.quantity;
+      }
+      bucket.lastMovementAt = row.postedAt;
+      if (bucket.quantity < 0) {
+        throw new InventoryError(
+          `Reconcile failed for ${row.itemId}/${row.warehouseId}: ledger replays to a negative balance at ${row.txnNumber}`,
+          500
         );
       }
-      bucket.quantity += r.quantity;
-    } else {
-      bucket.quantity -= r.quantity;
+      buckets.set(key, bucket);
     }
-    bucket.lastMovementAt = r.postedAt;
-    if (bucket.quantity < 0) {
-      throw new InventoryError(
-        `Reconcile failed for ${r.itemId}/${r.warehouseId}: ledger replays to a negative balance at ${r.txnNumber}`,
-        500
-      );
-    }
-    buckets.set(key, bucket);
-  }
 
-  const result = await db.$transaction(async (tx) => {
     const existing = await tx.inventoryBalance.findMany({
       where: {
         ...(params.itemId ? { itemId: params.itemId } : {}),
@@ -704,24 +721,29 @@ export async function recomputeBalances(
     });
     const snapshots: Array<{ id: string; quantity: number; avgUnitCostMinor: number }> = [];
 
-    for (const e of existing) {
-      const key = `${e.itemId}__${e.warehouseId}`;
+    for (const balance of existing) {
+      const key = `${balance.itemId}__${balance.warehouseId}`;
       const bucket = buckets.get(key);
       if (bucket) {
         const updated = await tx.inventoryBalance.update({
-          where: { id: e.id },
+          where: { id: balance.id },
           data: {
             quantity: bucket.quantity,
             avgUnitCostMinor: bucket.avgUnitCostMinor,
             lastMovementAt: bucket.lastMovementAt,
           },
         });
-        snapshots.push({ id: updated.id, quantity: updated.quantity, avgUnitCostMinor: updated.avgUnitCostMinor });
+        snapshots.push({
+          id: updated.id,
+          quantity: updated.quantity,
+          avgUnitCostMinor: updated.avgUnitCostMinor,
+        });
         buckets.delete(key);
       } else {
-        await tx.inventoryBalance.delete({ where: { id: e.id } });
+        await tx.inventoryBalance.delete({ where: { id: balance.id } });
       }
     }
+
     for (const [key, bucket] of buckets) {
       const [itemId, warehouseId] = key.split("__");
       const created = await tx.inventoryBalance.create({
@@ -734,13 +756,23 @@ export async function recomputeBalances(
           createdBy: sourceUserId ?? "reconcile",
         },
       });
-      snapshots.push({ id: created.id, quantity: created.quantity, avgUnitCostMinor: created.avgUnitCostMinor });
+      snapshots.push({
+        id: created.id,
+        quantity: created.quantity,
+        avgUnitCostMinor: created.avgUnitCostMinor,
+      });
     }
+
     if (sourceUserId) {
-      await audit(tx, sourceUserId, "RECONCILE", "InventoryBalance", null, `Recomputed ${snapshots.length} balance row(s) from ledger`);
+      await audit(
+        tx,
+        sourceUserId,
+        "RECONCILE",
+        "InventoryBalance",
+        null,
+        `Recomputed ${snapshots.length} balance row(s) from ledger`
+      );
     }
     return snapshots;
   });
-
-  return result;
 }
