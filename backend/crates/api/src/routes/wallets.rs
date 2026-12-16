@@ -1019,8 +1019,8 @@ pub async fn transfer_wallet(
         .await?;
         match existing_legs.len() {
             2 => {
-                let out_leg = existing_legs.iter().find(|row| row.4 == *out);
-                let in_leg = existing_legs.iter().find(|row| row.4 == *input);
+                let out_leg = existing_legs.iter().find(|row| row.4.as_str() == out);
+                let in_leg = existing_legs.iter().find(|row| row.4.as_str() == input);
                 let same_transfer = out_leg.is_some_and(|row|
                         row.0 == payload.from_wallet_id
                             && row.1 == "WALLET_TRANSFER"
