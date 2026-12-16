@@ -51,6 +51,58 @@ async fn fixture(paid_minor: i64) -> Option<Fixture> {
     Some(Fixture { pool, company, user, payment, journal, invoice })
 }
 
+
+struct ClaimFixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, claim: Uuid }
+
+async fn claim_fixture(paid_minor: i64) -> Option<ClaimFixture> {
+    let Some(url) = std::env::var("YL_TEST_DATABASE_URL").ok().filter(|v| !v.trim().is_empty()) else {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false) {
+            panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
+        }
+        eprintln!("SKIP: no PostgreSQL test database configured");
+        return None;
+    };
+    let pool = PgPoolOptions::new().max_connections(6).connect(&url).await.expect("isolated test DB");
+    let s = Uuid::now_v7().simple().to_string();
+    let company: Uuid = sqlx::query_scalar("INSERT INTO core.company (code,name) VALUES ($1,$2) RETURNING id")
+        .bind(format!("PAY-CLM-{s}")).bind(format!("Payment claim reversal {s}")).fetch_one(&pool).await.unwrap();
+    let user: Uuid = sqlx::query_scalar("INSERT INTO core.app_user (company_id,email,password_hash,full_name) VALUES ($1,$2,'test-hash','Payment Test') RETURNING id")
+        .bind(company).bind(format!("pay-claim-{s}@test.invalid")).fetch_one(&pool).await.unwrap();
+    let project: Uuid = sqlx::query_scalar("INSERT INTO projects.project (company_id,code,name,currency) VALUES ($1,$2,'Payment Claim Project','AFN') RETURNING id")
+        .bind(company).bind(format!("PRJ-{s}")).fetch_one(&pool).await.unwrap();
+    let partner: Uuid = sqlx::query_scalar("INSERT INTO core.business_partner (company_id,party_type,display_name) VALUES ($1,'UNCLASSIFIED','Payment Test Contractor') RETURNING id")
+        .bind(company).fetch_one(&pool).await.unwrap();
+    let contractor: Uuid = sqlx::query_scalar("INSERT INTO contractors.contractor (company_id,code,name,business_partner_id) VALUES ($1,$2,'Payment Test Contractor',$3) RETURNING id")
+        .bind(company).bind(format!("CTR-{s}")).bind(partner).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core.business_partner_role (company_id,business_partner_id,role_code) VALUES ($1,$2,'CONTRACTOR')")
+        .bind(company).bind(partner).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core.business_partner_source_link (company_id,business_partner_id,source_system,source_type,source_id,link_status) VALUES ($1,$2,'YAKLEDGER_RUST','CONTRACTOR',$3,'LINKED')")
+        .bind(company).bind(partner).bind(contractor.to_string()).execute(&pool).await.unwrap();
+    let contract: Uuid = sqlx::query_scalar("INSERT INTO contractors.contract (company_id,contractor_id,project_id,contract_no,title,start_date,status) VALUES ($1,$2,$3,$4,'Payment Test Contract',DATE '2026-01-01','ACTIVE') RETURNING id")
+        .bind(company).bind(contractor).bind(project).bind(format!("CON-{s}")).fetch_one(&pool).await.unwrap();
+    let claim: Uuid = sqlx::query_scalar("INSERT INTO contractors.claim (company_id,claim_no,contract_id,contractor_id,project_id,period_start,period_end,status,gross_minor,net_minor,paid_minor) VALUES ($1,$2,$3,$4,$5,DATE '2026-01-01',DATE '2026-01-31','POSTED',500,500,$6) RETURNING id")
+        .bind(company).bind(format!("CLM-{s}")).bind(contract).bind(contractor).bind(project).bind(paid_minor).fetch_one(&pool).await.unwrap();
+    let cash: Uuid = sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Test Cash','ASSET','CASH','DEBIT') RETURNING id")
+        .bind(company).bind(format!("CASH-{s}")).fetch_one(&pool).await.unwrap();
+    let payable: Uuid = sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Contractor Payable','LIABILITY','PAYABLE','CREDIT') RETURNING id")
+        .bind(company).bind(format!("AP-{s}")).fetch_one(&pool).await.unwrap();
+    let fy: Uuid = sqlx::query_scalar("INSERT INTO accounting.fiscal_year (company_id,code,start_date,end_date) VALUES ($1,$2,DATE '2026-01-01',DATE '2026-12-31') RETURNING id")
+        .bind(company).bind(format!("FY-{s}")).fetch_one(&pool).await.unwrap();
+    let period: Uuid = sqlx::query_scalar("INSERT INTO accounting.accounting_period (company_id,fiscal_year_id,period_no,start_date,end_date) VALUES ($1,$2,1,DATE '2026-01-01',DATE '2026-01-31') RETURNING id")
+        .bind(company).bind(fy).fetch_one(&pool).await.unwrap();
+    let payment: Uuid = sqlx::query_scalar("INSERT INTO payments.payment (company_id,payment_no,direction,party_type,party_id,payment_date,cash_account_id,total_minor,unallocated_minor,currency,method,status,created_by,posted_at) VALUES ($1,$2,'PAY','CONTRACTOR',$3,DATE '2026-01-16',$4,500,0,'AFN','CASH','POSTED',$5,now()) RETURNING id")
+        .bind(company).bind(format!("PAY-{s}")).bind(contractor).bind(cash).bind(user).fetch_one(&pool).await.unwrap();
+    let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'POSTED','PAYMENT_TEST',$4,'Test claim payment','AFN',500,500,now(),$5) RETURNING id")
+        .bind(company).bind(format!("JE-{s}")).bind(period).bind(payment).bind(user).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO accounting.journal_line (journal_id,line_no,account_id,debit_minor,credit_minor,description,currency) VALUES ($1,1,$2,500,0,'Contractor payable settlement','AFN'),($1,2,$3,0,500,'Cash payment','AFN')")
+        .bind(journal).bind(payable).bind(cash).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE payments.payment SET journal_id=$1 WHERE company_id=$2 AND id=$3")
+        .bind(journal).bind(company).bind(payment).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO payments.payment_allocation (payment_id,target_type,target_id,amount_minor) VALUES ($1,'CLAIM',$2,500)")
+        .bind(payment).bind(claim).execute(&pool).await.unwrap();
+    Some(ClaimFixture { pool, company, user, payment, journal, claim })
+}
+
 fn actor(user: Uuid, company: Uuid) -> CurrentUser {
     CurrentUser(AuthUser {
         user_id: user, company_id: company, email: "payment-test@test.invalid".into(),
@@ -98,6 +150,40 @@ async fn insufficient_invoice_paid_balance_rolls_back_payment_and_journal_revers
     assert_eq!(journal_status,"POSTED"); assert_eq!(reversals,0);
     let paid:i64=sqlx::query_scalar("SELECT paid_minor FROM procurement.supplier_invoice WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(f.invoice).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(paid,0);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn claim_reversal_releases_exact_allocation_amount() {
+    let Some(f) = claim_fixture(500).await else { return };
+    let result = payments::reverse_payment(state(f.pool.clone()),actor(f.user,f.company),Path(f.payment),payload()).await;
+    assert!(result.is_ok(),"claim payment reversal should succeed: {result:?}");
+    let paid:i64=sqlx::query_scalar("SELECT paid_minor FROM contractors.claim WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.claim).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(paid,0);
+    let status:String=sqlx::query_scalar("SELECT status FROM payments.payment WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(status,"REVERSED");
+    let journal_status:String=sqlx::query_scalar("SELECT status FROM accounting.journal_entry WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.journal).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_status,"REVERSED");
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn insufficient_claim_paid_balance_rolls_back_payment_and_journal_reversal() {
+    let Some(f) = claim_fixture(0).await else { return };
+    let result = payments::reverse_payment(state(f.pool.clone()),actor(f.user,f.company),Path(f.payment),payload()).await;
+    assert!(matches!(result,Err(AppError::Conflict(_))),"must reject inconsistent claim balance: {result:?}");
+    let (status,version):(String,i32)=sqlx::query_as("SELECT status,version FROM payments.payment WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    assert_eq!((status.as_str(),version),("POSTED",1));
+    let journal_status:String=sqlx::query_scalar("SELECT status FROM accounting.journal_entry WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.journal).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_status,"POSTED");
+    let paid:i64=sqlx::query_scalar("SELECT paid_minor FROM contractors.claim WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.claim).fetch_one(&f.pool).await.unwrap();
     assert_eq!(paid,0);
     f.pool.close().await;
 }
