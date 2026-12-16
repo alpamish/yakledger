@@ -532,6 +532,19 @@ pub async fn create_payment(
             )));
         }
     }
+    // Persist the same inferred counterparty used by the journal. Otherwise
+    // the ledger line has a party while the payment header appears unassigned.
+    let (stored_party_type, stored_party_id) = if let Some((kind, id)) = inferred_party {
+        (Some(kind), Some(id))
+    } else {
+        (
+            payload.party_type.as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_ascii_uppercase),
+            payload.party_id,
+        )
+    };
     if dimensions.0.is_none() && dimensions.1.is_none() {
         dimensions = (
             None,
@@ -557,8 +570,8 @@ pub async fn create_payment(
     .bind(user.0.company_id)
     .bind(&payment_no)
     .bind(&direction)
-    .bind(payload.party_type.as_deref().map(|s| s.to_ascii_uppercase()))
-    .bind(payload.party_id)
+    .bind(&stored_party_type)
+    .bind(stored_party_id)
     .bind(payment_date)
     .bind(funding_account_id)
     .bind(payload.wallet_id)
@@ -654,10 +667,11 @@ pub async fn create_payment(
         if allocation.target_type.eq_ignore_ascii_case("CLAIM") {
             sqlx::query(
                 "UPDATE contractors.claim SET paid_minor = paid_minor + $1, \
-                 updated_at = now(), version = version + 1 WHERE id = $2",
+                 updated_at = now(), version = version + 1 WHERE company_id = $3 AND id = $2",
             )
             .bind(allocation.amount_minor)
             .bind(allocation.target_id)
+            .bind(user.0.company_id)
             .execute(&mut *tx)
             .await?;
         } else if allocation.target_type.eq_ignore_ascii_case("INVOICE") {
