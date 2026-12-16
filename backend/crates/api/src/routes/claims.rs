@@ -1436,11 +1436,36 @@ mod project_scoped_advance_recovery_tests {
             .execute(&pool)
             .await
             .expect("delete test advances");
+        let partner_id: Uuid = sqlx::query_scalar(
+            "SELECT business_partner_id FROM contractors.contractor WHERE id = $1",
+        )
+        .bind(contractor_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read test contractor business partner");
         sqlx::query("DELETE FROM contractors.contractor WHERE id = $1")
             .bind(contractor_id)
             .execute(&pool)
             .await
             .expect("delete test contractor");
+        sqlx::query("DELETE FROM core.business_partner_source_link WHERE company_id = $1 AND business_partner_id = $2")
+            .bind(company_id)
+            .bind(partner_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contractor source link");
+        sqlx::query("DELETE FROM core.business_partner_role WHERE company_id = $1 AND business_partner_id = $2")
+            .bind(company_id)
+            .bind(partner_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contractor role");
+        sqlx::query("DELETE FROM core.business_partner WHERE company_id = $1 AND id = $2")
+            .bind(company_id)
+            .bind(partner_id)
+            .execute(&pool)
+            .await
+            .expect("delete test business partner");
         sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
             .bind(company_id)
             .execute(&pool)
@@ -1635,11 +1660,36 @@ mod concurrent_advance_recovery_tests {
             .execute(&pool)
             .await
             .expect("delete test advances");
+        let partner_id: Uuid = sqlx::query_scalar(
+            "SELECT business_partner_id FROM contractors.contractor WHERE id = $1",
+        )
+        .bind(contractor_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read test contractor business partner");
         sqlx::query("DELETE FROM contractors.contractor WHERE id = $1")
             .bind(contractor_id)
             .execute(&pool)
             .await
             .expect("delete test contractor");
+        sqlx::query("DELETE FROM core.business_partner_source_link WHERE company_id = $1 AND business_partner_id = $2")
+            .bind(company_id)
+            .bind(partner_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contractor source link");
+        sqlx::query("DELETE FROM core.business_partner_role WHERE company_id = $1 AND business_partner_id = $2")
+            .bind(company_id)
+            .bind(partner_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contractor role");
+        sqlx::query("DELETE FROM core.business_partner WHERE company_id = $1 AND id = $2")
+            .bind(company_id)
+            .bind(partner_id)
+            .execute(&pool)
+            .await
+            .expect("delete test business partner");
         sqlx::query("DELETE FROM projects.project WHERE id = $1")
             .bind(project_id)
             .execute(&pool)
