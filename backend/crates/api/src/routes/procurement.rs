@@ -1418,7 +1418,28 @@ pub async fn create_supplier_invoice(
     .bind(&payload.notes)
     .bind(user.0.user_id)
     .fetch_one(&mut *tx)
-    .await?;
+    .await
+    .map_err(|error| {
+        // The preflight lookup is the fast path; this handles concurrent
+        // requests that both pass it before either insert commits.
+        const SUPPLIER_INVOICE_NUMBER_CONSTRAINT: &str =
+            "supplier_invoice_company_id_supplier_id_supplier_invoice_no_key";
+        let is_duplicate_supplier_number = match &error {
+            sqlx::Error::Database(database_error) => {
+                database_error.is_unique_violation()
+                    && database_error.constraint() == Some(SUPPLIER_INVOICE_NUMBER_CONSTRAINT)
+            }
+            _ => false,
+        };
+        if is_duplicate_supplier_number {
+            AppError::Conflict(format!(
+                "supplier invoice {} already exists for this supplier",
+                payload.supplier_invoice_no
+            ))
+        } else {
+            AppError::Sqlx(error)
+        }
+    })?;
 
     for (index, (line, amount)) in prepared.iter().enumerate() {
         sqlx::query(
