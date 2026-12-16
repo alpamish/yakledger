@@ -165,7 +165,12 @@ fn validate_supported_payment_shape(
     let mut allocation_family: Option<String> = None;
     for allocation in allocations {
         let target_type = allocation.target_type.trim().to_ascii_uppercase();
-        if !matches!(target_type.as_str(), "EXPENSE" | "CLAIM" | "PAYROLL" | "INVOICE") {
+        if target_type == "PAYROLL" {
+            return Err(AppError::Validation(
+                "PAYROLL allocations must use the dedicated payroll payment workflow so employee-line balances and reversals remain auditable".into(),
+            ));
+        }
+        if !matches!(target_type.as_str(), "EXPENSE" | "CLAIM" | "INVOICE") {
             return Err(AppError::Validation(format!(
                 "unsupported payment allocation target type {target_type}"
             )));
@@ -955,6 +960,16 @@ mod allocation_validation_tests {
         let error = parse_party(None, Some(Uuid::now_v7()))
             .expect_err("party_id without party_type must not be silently discarded");
         assert!(error.to_string().contains("party_type is required"));
+    }
+
+    #[test]
+    fn rejects_payroll_allocations_outside_dedicated_payroll_workflow() {
+        let allocations = vec![AllocationRequest {
+            target_type: "PAYROLL".into(), target_id: Uuid::now_v7(), amount_minor: 100,
+        }];
+        let error = validate_supported_payment_shape("PAY", &allocations)
+            .expect_err("payroll payments require line-level allocations and reversal state");
+        assert!(error.to_string().contains("dedicated payroll payment workflow"));
     }
 
     #[test]
