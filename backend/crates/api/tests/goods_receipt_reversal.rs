@@ -236,3 +236,156 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
 
     pool.close().await;
 }
+
+
+#[tokio::test]
+async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
+    let Some(pool) = test_pool().await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(format!("GRN-SUCCESS-{suffix}"))
+    .bind(format!("Successful reversal test {suffix}"))
+    .fetch_one(&pool).await.expect("insert company");
+    let user_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.app_user (company_id, email, password_hash, full_name) VALUES ($1, $2, 'test-hash', 'GRN Success Test') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("grn-success-{suffix}@test.invalid"))
+    .fetch_one(&pool).await.expect("insert actor");
+    let partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', 'Successful Reversal Supplier') RETURNING id",
+    )
+    .bind(company_id).fetch_one(&pool).await.expect("insert partner");
+    let supplier_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.supplier (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Successful Reversal Supplier', $3) RETURNING id",
+    )
+    .bind(company_id).bind(format!("SUP-SUCCESS-{suffix}")).bind(partner_id)
+    .fetch_one(&pool).await.expect("insert supplier");
+    let warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Successful Reversal Warehouse') RETURNING id",
+    )
+    .bind(company_id).bind(format!("WH-SUCCESS-{suffix}"))
+    .fetch_one(&pool).await.expect("insert warehouse");
+    let item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name) VALUES ($1, $2, 'Reversible item') RETURNING id",
+    )
+    .bind(company_id).bind(format!("ITEM-SUCCESS-{suffix}"))
+    .fetch_one(&pool).await.expect("insert item");
+    let cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Reversal Test Cost Center') RETURNING id",
+    )
+    .bind(company_id).bind(format!("CC-SUCCESS-{suffix}"))
+    .fetch_one(&pool).await.expect("insert cost center");
+    let project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency, default_cost_center_id) VALUES ($1, $2, 'Reversal Test Project', 'AFN', $3) RETURNING id",
+    )
+    .bind(company_id).bind(format!("PRJ-SUCCESS-{suffix}")).bind(cost_center_id)
+    .fetch_one(&pool).await.expect("insert project");
+    let fiscal_year_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31') RETURNING id",
+    )
+    .bind(company_id).bind(format!("FY-SUCCESS-{suffix}"))
+    .fetch_one(&pool).await.expect("insert fiscal year");
+    let period_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.accounting_period (company_id, fiscal_year_id, period_no, start_date, end_date) VALUES ($1, $2, 1, DATE '2026-01-01', DATE '2026-01-31') RETURNING id",
+    )
+    .bind(company_id).bind(fiscal_year_id)
+    .fetch_one(&pool).await.expect("insert accounting period");
+    let inventory_account_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, 'Inventory', 'ASSET', 'STOCK', 'DEBIT') RETURNING id",
+    )
+    .bind(company_id).bind(format!("INV-{suffix}"))
+    .fetch_one(&pool).await.expect("insert inventory account");
+    let grir_account_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, 'GRIR Clearing', 'LIABILITY', 'GR_IR_CLEARING', 'CREDIT') RETURNING id",
+    )
+    .bind(company_id).bind(format!("GRIR-{suffix}"))
+    .fetch_one(&pool).await.expect("insert GRIR account");
+
+    let grn_id = Uuid::now_v7();
+    let journal_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, source_type, source_id, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1, $2, 'STOCK', DATE '2026-01-15', $3, 'POSTED', 'GOODS_RECEIPT_TEST', $4, 'Posted receipt journal', 'AFN', 500, 500, now(), $5) RETURNING id",
+    )
+    .bind(company_id).bind(format!("JE-SUCCESS-{suffix}")).bind(period_id).bind(grn_id).bind(user_id)
+    .fetch_one(&pool).await.expect("insert posted receipt journal");
+    sqlx::query(
+        "INSERT INTO accounting.journal_line (journal_id, line_no, account_id, debit_minor, credit_minor, project_id, cost_center_id, description, currency) VALUES ($1, 1, $2, 500, 0, $4, $5, 'Inventory receipt', 'AFN'), ($1, 2, $3, 0, 500, $4, $5, 'GRIR receipt', 'AFN')",
+    )
+    .bind(journal_id).bind(inventory_account_id).bind(grir_account_id).bind(project_id).bind(cost_center_id)
+    .execute(&pool).await.expect("insert balanced receipt journal lines");
+
+    sqlx::query(
+        "INSERT INTO procurement.goods_receipt (id, company_id, grn_no, supplier_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-15', 'POSTED', 500, $6, $7)",
+    )
+    .bind(grn_id).bind(company_id).bind(format!("GRN-SUCCESS-{suffix}")).bind(supplier_id).bind(warehouse_id).bind(journal_id).bind(user_id)
+    .execute(&pool).await.expect("insert posted receipt");
+    sqlx::query(
+        "INSERT INTO procurement.goods_receipt_line (company_id, grn_id, item_id, quantity, unit_cost, value_minor, project_id, cost_center_id) VALUES ($1, $2, $3, 5, 1, 500, $4, $5)",
+    )
+    .bind(company_id).bind(grn_id).bind(item_id).bind(project_id).bind(cost_center_id)
+    .execute(&pool).await.expect("insert receipt line");
+    sqlx::query(
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'RECEIPT', 5, 1, 500, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Fixture receipt', $9)",
+    )
+    .bind(company_id).bind(format!("SM-SUCCESS-{suffix}")).bind(item_id).bind(warehouse_id)
+    .bind(project_id).bind(cost_center_id).bind(journal_id).bind(grn_id).bind(user_id)
+    .execute(&pool).await.expect("insert receipt stock movement");
+
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let actor = AuthUser {
+        user_id,
+        company_id,
+        email: format!("grn-success-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(
+            ["procurement:goodsReceipts:reverse"].into_iter().map(str::to_string).collect(),
+        ),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    };
+    let payload = || Json(ReverseJournal {
+        reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+        reason: Some("integration test successful reversal".to_string()),
+    });
+    let first = procurement::reverse_goods_receipt(
+        State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
+    ).await.expect("first reversal should succeed");
+    let response = first.0;
+    let reversal_id = response["goods_receipt"]["id"].as_str().expect("receipt id returned");
+    assert_eq!(reversal_id, grn_id.to_string());
+    assert_eq!(response["goods_receipt"]["status"], "REVERSED");
+    assert_eq!(response["goods_receipt"]["version"], 2);
+
+    let (original_status, reversal_journal_id): (String, Uuid) = sqlx::query_as(
+        "SELECT original.status, reversal.id FROM accounting.journal_entry original JOIN accounting.journal_entry reversal ON reversal.reversal_of_id = original.id WHERE original.company_id = $1 AND original.id = $2",
+    )
+    .bind(company_id).bind(journal_id).fetch_one(&pool).await.expect("load reversal journal");
+    assert_eq!(original_status, "REVERSED");
+    let (movement_count, linked_journal_id): (i64, Uuid) = sqlx::query_as(
+        "SELECT COUNT(*)::bigint, MIN(journal_id) FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT_REVERSAL' AND source_id = $2",
+    )
+    .bind(company_id).bind(grn_id).fetch_one(&pool).await.expect("load reversal stock moves");
+    assert_eq!(movement_count, 1);
+    assert_eq!(linked_journal_id, reversal_journal_id);
+
+    let (quantity, value): (rust_decimal::Decimal, i64) = sqlx::query_as(
+        "SELECT SUM(quantity), SUM(value_minor)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
+    )
+    .bind(company_id).bind(item_id).bind(warehouse_id).fetch_one(&pool).await.expect("read reversed stock");
+    assert_eq!(quantity, rust_decimal::Decimal::ZERO);
+    assert_eq!(value, 0);
+
+    let second = procurement::reverse_goods_receipt(
+        State(state), CurrentUser(actor), Path(grn_id), payload(),
+    ).await;
+    assert!(matches!(second, Err(AppError::Conflict(_))), "second reversal must conflict: {second:?}");
+    let (final_moves, final_reversals): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*)::bigint FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT_REVERSAL' AND source_id = $2), (SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id = $1 AND reversal_of_id = $3)",
+    )
+    .bind(company_id).bind(grn_id).bind(journal_id).fetch_one(&pool).await.expect("count after repeated reversal");
+    assert_eq!(final_moves, 1);
+    assert_eq!(final_reversals, 1);
+    pool.close().await;
+}
