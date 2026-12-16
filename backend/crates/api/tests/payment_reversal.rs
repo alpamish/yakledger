@@ -461,3 +461,66 @@ async fn wallet_transfer_rejects_insufficient_balance_without_posting() {
     f.pool.close().await;
 }
 
+
+
+fn wallet_mutation_actor(user: Uuid, company: Uuid) -> CurrentUser {
+    CurrentUser(AuthUser {
+        user_id: user, company_id: company, email: "wallet-mutation@test.invalid".into(),
+        session_id: Uuid::now_v7(), is_super_admin: false,
+        permissions: PermissionSet(["wallets:adjust".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    })
+}
+
+#[tokio::test]
+async fn wallet_adjustment_replay_is_exactly_once_and_requires_its_posted_journal() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Mutation Wallet','ASSET','CASH','DEBIT') RETURNING id"
+    ).bind(f.company).bind(format!("WALLET-MUT-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let wallet: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Mutation Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id"
+    ).bind(f.company).bind(format!("WLT-MUT-{suffix}")).bind(account).fetch_one(&f.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,'5002','Wallet Adjustment Expense','EXPENSE','GENERAL','DEBIT')"
+    ).bind(f.company).execute(&f.pool).await.unwrap();
+
+    let key = format!("wallet-adjustment-{}", Uuid::now_v7());
+    let request = || Json(wallets::AdjustWallet {
+        wallet_id: Some(wallet), date: Some(NaiveDate::from_ymd_opt(2026,1,22).unwrap()),
+        amount_minor: 300, description: Some("Adjustment replay test".into()),
+        cost_center_id: Some(f.cost_center), idempotency_key: Some(key.clone()),
+    });
+    let (a,b) = tokio::join!(
+        wallets::adjust_wallet(state(f.pool.clone()),wallet_mutation_actor(f.user,f.company),Path(wallet),request()),
+        wallets::adjust_wallet(state(f.pool.clone()),wallet_mutation_actor(f.user,f.company),Path(wallet),request())
+    );
+    assert!(a.is_ok() && b.is_ok(), "concurrent identical calls should succeed: {a:?}; {b:?}");
+    let statuses = [a.unwrap().0,b.unwrap().0];
+    assert!(statuses.contains(&axum::http::StatusCode::CREATED) && statuses.contains(&axum::http::StatusCode::OK),
+        "one request creates and the other replays: {statuses:?}");
+
+    let (count,journal):(i64,Uuid) = sqlx::query_as(
+        "SELECT COUNT(*)::bigint,MIN(journal_id) FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND idempotency_key=$3"
+    ).bind(f.company).bind(wallet).bind(&key).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(count,1,"only one ledger row may be created");
+    let journal_count:i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM accounting.journal_entry WHERE company_id=$1 AND id=$2 AND source_type='WALLET_ADJUSTMENT' AND source_id=$3 AND status='POSTED'"
+    ).bind(f.company).bind(journal).bind(wallet).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_count,1);
+
+    let changed = Json(wallets::AdjustWallet {
+        wallet_id: Some(wallet), date: Some(NaiveDate::from_ymd_opt(2026,1,22).unwrap()),
+        amount_minor: 300, description: Some("Changed description".into()),
+        cost_center_id: Some(f.cost_center), idempotency_key: Some(key.clone()),
+    });
+    let conflict = wallets::adjust_wallet(state(f.pool.clone()),wallet_mutation_actor(f.user,f.company),Path(wallet),changed).await;
+    assert!(matches!(conflict,Err(AppError::Conflict(_))),"changed request must conflict: {conflict:?}");
+
+    sqlx::query("UPDATE wallets.wallet_transaction SET journal_id=NULL WHERE company_id=$1 AND idempotency_key=$2")
+        .bind(f.company).bind(&key).execute(&f.pool).await.unwrap();
+    let missing = wallets::adjust_wallet(state(f.pool.clone()),wallet_mutation_actor(f.user,f.company),Path(wallet),request()).await;
+    assert!(matches!(missing,Err(AppError::Conflict(_))),"missing journal must fail closed: {missing:?}");
+    f.pool.close().await;
+}
