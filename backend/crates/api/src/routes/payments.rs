@@ -667,11 +667,11 @@ pub async fn create_payment(
         if allocation.target_type.eq_ignore_ascii_case("CLAIM") {
             sqlx::query(
                 "UPDATE contractors.claim SET paid_minor = paid_minor + $1, \
-                 updated_at = now(), version = version + 1 WHERE company_id = $3 AND id = $2",
+                 updated_at = now(), version = version + 1 WHERE company_id = $2 AND id = $3",
             )
             .bind(allocation.amount_minor)
-            .bind(allocation.target_id)
             .bind(user.0.company_id)
+            .bind(allocation.target_id)
             .execute(&mut *tx)
             .await?;
         } else if allocation.target_type.eq_ignore_ascii_case("INVOICE") {
