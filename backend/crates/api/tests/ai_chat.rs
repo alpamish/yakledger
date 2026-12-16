@@ -42,6 +42,49 @@ async fn user(pool: &PgPool, company_id: Uuid) -> Uuid {
     .fetch_one(pool).await.expect("user")
 }
 
+async fn contractor(pool: &PgPool, company_id: Uuid, code: &str, name: &str) -> Uuid {
+    let partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', $2) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .expect("insert test business partner");
+
+    let contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(code)
+    .bind(name)
+    .bind(partner_id)
+    .fetch_one(pool)
+    .await
+    .expect("insert test contractor");
+
+    sqlx::query(
+        "INSERT INTO core.business_partner_role (company_id, business_partner_id, role_code) VALUES ($1, $2, 'CONTRACTOR')",
+    )
+    .bind(company_id)
+    .bind(partner_id)
+    .execute(pool)
+    .await
+    .expect("insert contractor business-partner role");
+
+    sqlx::query(
+        "INSERT INTO core.business_partner_source_link (company_id, business_partner_id, source_system, source_type, source_id, link_status) VALUES ($1, $2, 'YAKLEDGER_RUST', 'CONTRACTOR', $3, 'LINKED')",
+    )
+    .bind(company_id)
+    .bind(partner_id)
+    .bind(contractor_id.to_string())
+    .execute(pool)
+    .await
+    .expect("insert contractor source link");
+
+    contractor_id
+}
+
 async fn cleanup_companies(pool: &PgPool, company_ids: &[Uuid]) {
     sqlx::query("DELETE FROM ai.message WHERE company_id = ANY($1)")
         .bind(company_ids).execute(pool).await.expect("cleanup AI messages");
@@ -225,11 +268,7 @@ async fn contractor_balance_tool_reports_posted_payable_retention_and_open_advan
     .bind(company_id)
     .fetch_one(&pool).await.expect("project");
 
-    let contractor_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, 'AI-CON-1', 'Balance Contractor') RETURNING id",
-    )
-    .bind(company_id)
-    .fetch_one(&pool).await.expect("contractor");
+    let contractor_id = contractor(&pool, company_id, "AI-CON-1", "Balance Contractor").await;
 
     let account_id: Uuid = sqlx::query_scalar(
         "INSERT INTO accounting.account (company_id, code, name, root_type, normal_balance) VALUES ($1, 'AI-CASH-1', 'AI Test Cash', 'ASSET', 'DEBIT') RETURNING id",
