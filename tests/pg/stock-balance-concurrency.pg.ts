@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers } from "../helpers";
 import { createUnit, createCategory, createItem, createWarehouse } from "@/services/inventory.service";
-import { postReceipt, recomputeBalances, requestAdjustment } from "@/services/stock-transaction.service";
+import { postReceipt, postIssue, recomputeBalances, requestAdjustment, reverseStockTransaction } from "@/services/stock-transaction.service";
 
 let adminId: string;
 let sequence = 0;
@@ -139,6 +139,62 @@ describe("PostgreSQL stock balance concurrency", () => {
 
     expect(balance.quantity).toBe(41);
     expect(balance.quantity).toBe(ledgerQuantity);
+  }, 30_000);
+
+
+  it("serializes a receipt reversal against a concurrent issue", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    const receipt = await postReceipt(
+      { itemId, warehouseId, quantity: 10, unitCostMinor: 1_500 },
+      adminId
+    );
+
+    const outcomes = await Promise.allSettled([
+      postIssue({ itemId, warehouseId, quantity: 10 }, adminId),
+      reverseStockTransaction(receipt.id, "concurrent reversal verification", adminId),
+    ]);
+
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((result) => result.status === "rejected")).toHaveLength(1);
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    const ledger = await db.stockTransaction.findMany({
+      where: { itemId, warehouseId, status: { in: ["POSTED", "REVERSED"] } },
+    });
+    const ledgerQuantity = ledger.reduce(
+      (total, movement) => total + movement.quantity * movement.direction,
+      0
+    );
+
+    expect(balance.quantity).toBe(0);
+    expect(balance.quantity).toBe(ledgerQuantity);
+    expect(await db.stockTransaction.count({ where: { reversalOfId: receipt.id } })).toBe(
+      outcomes[1].status === "fulfilled" ? 1 : 0
+    );
+  }, 30_000);
+
+  it("allows only one of two concurrent reversals of the same posting", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    const receipt = await postReceipt(
+      { itemId, warehouseId, quantity: 12, unitCostMinor: 2_000 },
+      adminId
+    );
+
+    const outcomes = await Promise.allSettled([
+      reverseStockTransaction(receipt.id, "first concurrent approval", adminId),
+      reverseStockTransaction(receipt.id, "second concurrent approval", adminId),
+    ]);
+
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(await db.stockTransaction.count({ where: { reversalOfId: receipt.id } })).toBe(1);
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(balance.quantity).toBe(0);
   }, 30_000);
 
   it("rejects an idempotency key reused for a different movement", async () => {
