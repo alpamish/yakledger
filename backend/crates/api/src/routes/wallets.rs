@@ -1101,6 +1101,17 @@ pub async fn transfer_wallet(
         ));
     }
 
+    // Both wallet types expose a positive normal-balance amount. Moving value
+    // out must never create a negative custodial asset or over-settle a
+    // personal-wallet liability. Wallet rows are already locked above.
+    let source_balance = wallet_balance(&mut tx, from_wallet.account_id).await?;
+    if source_balance < amount.0 {
+        return Err(AppError::Conflict(format!(
+            "wallet {} has insufficient available balance ({} < {})",
+            from_wallet.name, source_balance, amount.0
+        )));
+    }
+
     let tx_no =
         yl_accounting::posting::next_sequence(&mut tx, user.0.company_id, "wallet_xfer", "WX-", 6)
             .await?;
@@ -1187,7 +1198,7 @@ pub async fn transfer_wallet(
             .bind(cost_center)
             .bind(&desc)
             .bind("WALLET_TRANSFER")
-            .bind($wallet.id)
+            .bind(transfer_source_id)
             .bind($idem)
             .bind(user.0.user_id)
             .execute(&mut *tx)
