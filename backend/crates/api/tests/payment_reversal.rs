@@ -187,3 +187,28 @@ async fn insufficient_claim_paid_balance_rolls_back_payment_and_journal_reversal
     assert_eq!(paid,0);
     f.pool.close().await;
 }
+
+#[tokio::test]
+async fn wallet_payment_without_original_wallet_transaction_cannot_be_reversed() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let wallet_account: Uuid = sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Test Wallet','ASSET','CASH','DEBIT') RETURNING id")
+        .bind(f.company).bind(format!("WALLET-ACCT-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let wallet: Uuid = sqlx::query_scalar("INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Test Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id")
+        .bind(f.company).bind(format!("WALLET-{suffix}")).bind(wallet_account).fetch_one(&f.pool).await.unwrap();
+    sqlx::query("UPDATE payments.payment SET wallet_id=$1 WHERE company_id=$2 AND id=$3")
+        .bind(wallet).bind(f.company).bind(f.payment).execute(&f.pool).await.unwrap();
+
+    let result = payments::reverse_payment(state(f.pool.clone()),actor(f.user,f.company),Path(f.payment),payload()).await;
+    assert!(matches!(result,Err(AppError::Conflict(_))),"missing wallet source must block reversal: {result:?}");
+    let (status,version):(String,i32)=sqlx::query_as("SELECT status,version FROM payments.payment WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    assert_eq!((status.as_str(),version),("POSTED",1));
+    let journal_status:String=sqlx::query_scalar("SELECT status FROM accounting.journal_entry WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.journal).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_status,"POSTED");
+    let paid:i64=sqlx::query_scalar("SELECT paid_minor FROM procurement.supplier_invoice WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.invoice).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(paid,500);
+    f.pool.close().await;
+}
