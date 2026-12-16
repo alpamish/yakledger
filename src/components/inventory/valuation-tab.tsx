@@ -124,7 +124,7 @@ export function ValuationTab() {
         ) : (
           <>
             <StatTile
-              label="Stock value at cost (AFN)"
+              label={`Stock value as of ${asOf || "today"} (AFN)`}
               value={fmtMinor(totals?.stockValueMinor ?? 0)}
               hint={`${totals?.itemCount ?? 0} item rows at moving-average cost`}
               icon={Coins}
@@ -136,7 +136,7 @@ export function ValuationTab() {
               hint={`${fmtMinor(totals?.recoveredMinor ?? 0)} already charged`}
               icon={Wallet}
               tone="amber"
-              progress={totals?.stockValueMinor ? totals.recoverableMinor / totals.stockValueMinor : undefined}
+              progress={!asOf && totals?.stockValueMinor ? totals.recoverableMinor / totals.stockValueMinor : undefined}
             />
             <StatTile
               label={`Company-borne free issues${asOf ? " (current)" : ""} (AFN)`}

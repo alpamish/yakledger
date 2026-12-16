@@ -1,8 +1,8 @@
 /**
  * Inventory valuation (server-aggregated, minor units — no money math in UI).
  *
- * Stock value = Σ InventoryBalance.quantity × avgUnitCostMinor. It is a company
- * ASSET and is always stated at COST — never at the sale price.
+ * Stock value is always stated at COST — never at the sale price. Current
+ * reports use derived balances; dated snapshots replay posted ledger events.
  *
  * The recoverable side comes from machinery charge settlements (supplies only;
  * fuel is deliberately excluded — it has its own reports):

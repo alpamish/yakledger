@@ -1952,7 +1952,7 @@ model StockTransaction {
   id            String   @id @default(cuid())
   txnNumber     String   @unique // STK-#####
   type          String // RECEIPT | ISSUE | TRANSFER_OUT | TRANSFER_IN | RETURN | ADJUSTMENT | CONSUMPTION | REVERSAL
-  status        String   @default("POSTED") // DRAFT | APPROVED | POSTED | REVERSED
+  status        String   @default("POSTED") // DRAFT | APPROVED | REJECTED | POSTED | REVERSED
 
   itemId        String
   item          InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
