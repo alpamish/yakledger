@@ -64,5 +64,5 @@ export function fromMinorUnits(minor: number): number {
   return minor / MINOR_PER_UNIT;
 }
 
-export const STOCK_TXN_STATUSES = ["DRAFT", "POSTED", "REVERSED"] as const;
+export const STOCK_TXN_STATUSES = ["DRAFT", "APPROVED", "REJECTED", "POSTED", "REVERSED"] as const;
 export type StockTransactionStatus = (typeof STOCK_TXN_STATUSES)[number];

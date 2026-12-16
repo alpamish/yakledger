@@ -14,13 +14,14 @@
  */
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
+import { movingAverageUnitCost } from "@/lib/stock-math";
 
 export interface ValuationGroupBy {
   warehouseId?: string;
   categoryId?: string;
   useArea?: string;
-  from?: string;
-  to?: string;
+  /** YYYY-MM-DD; snapshot includes movements posted through the end of this day. */
+  asOf?: string;
 }
 
 export interface ValuationItemRow {
@@ -70,78 +71,104 @@ export interface ValuationResult {
   items: ValuationItemRow[];
 }
 
-/** Build the balance filter shared by every valuation query. */
+/** Build current-balance filters; historical snapshots replay the ledger separately. */
 function buildWhere(params: ValuationGroupBy): Prisma.InventoryBalanceWhereInput {
   const where: Prisma.InventoryBalanceWhereInput = {};
   if (params.warehouseId) where.warehouseId = params.warehouseId;
-
-  // Item-level filters must be merged, not overwritten.
   const itemWhere: Prisma.InventoryItemWhereInput = {};
   if (params.categoryId) itemWhere.categoryId = params.categoryId;
   if (params.useArea) itemWhere.useArea = params.useArea;
-  if (params.from || params.to) {
-    itemWhere.stockTransactions = {
-      some: {
-        postedAt: {
-          ...(params.from ? { gte: new Date(params.from) } : {}),
-          ...(params.to ? { lte: new Date(params.to) } : {}),
-        },
-      },
-    };
-  }
   if (Object.keys(itemWhere).length > 0) where.item = itemWhere;
-
   return where;
 }
 
-/** Item-level rows at moving-average cost, richest form (drill-down + totals). */
+/**
+ * Rebuild a point-in-time moving-average snapshot from immutable ledger events.
+ * Reversed originals remain in the replay; compensating REVERSAL rows are
+ * included only from their own posting time.
+ */
+async function loadHistoricalItemRows(params: ValuationGroupBy): Promise<ValuationItemRow[]> {
+  const asOf = params.asOf!;
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(asOf)) throw new Error("Invalid valuation as-of date");
+  const cutoff = new Date(`${asOf}T00:00:00.000Z`);
+  if (Number.isNaN(cutoff.getTime()) || cutoff.toISOString().slice(0, 10) !== asOf) throw new Error("Invalid valuation as-of date");
+  cutoff.setUTCHours(23, 59, 59, 999);
+  const itemWhere: Prisma.InventoryItemWhereInput = {};
+  if (params.categoryId) itemWhere.categoryId = params.categoryId;
+  if (params.useArea) itemWhere.useArea = params.useArea;
+  const movements = await db.stockTransaction.findMany({
+    where: {
+      postedAt: { lte: cutoff },
+      status: { in: ["POSTED", "REVERSED"] },
+      ...(params.warehouseId ? { warehouseId: params.warehouseId } : {}),
+      item: itemWhere,
+    },
+    select: {
+      itemId: true, warehouseId: true, quantity: true, direction: true,
+      unitCostMinor: true, txnNumber: true,
+      item: { select: {
+        id: true, itemCode: true, name: true, categoryId: true, useArea: true,
+        nature: true, purchasePriceMinor: true, salePriceMinor: true,
+        category: { select: { name: true } },
+      } },
+      warehouse: { select: { id: true, code: true, name: true } },
+    },
+    orderBy: [{ postedAt: "asc" }, { txnNumber: "asc" }],
+  });
+  type Bucket = { quantity: number; avgUnitCostMinor: number; item: typeof movements[number]["item"]; warehouse: typeof movements[number]["warehouse"] };
+  const buckets = new Map<string, Bucket>();
+  for (const movement of movements) {
+    const key = `${movement.itemId}::${movement.warehouseId}`;
+    const bucket = buckets.get(key) ?? { quantity: 0, avgUnitCostMinor: 0, item: movement.item, warehouse: movement.warehouse };
+    if (movement.direction === 1) {
+      if (movement.unitCostMinor != null) bucket.avgUnitCostMinor = movingAverageUnitCost(bucket.quantity, bucket.avgUnitCostMinor, movement.quantity, movement.unitCostMinor);
+      bucket.quantity += movement.quantity;
+    } else {
+      bucket.quantity -= movement.quantity;
+    }
+    if (bucket.quantity < -0.000001) throw new Error(`Historical stock became negative at ${movement.txnNumber}`);
+    buckets.set(key, bucket);
+  }
+  return Array.from(buckets.values())
+    .filter((bucket) => Math.abs(bucket.quantity) >= 0.000001)
+    .map((bucket) => ({
+      itemId: bucket.item.id, itemCode: bucket.item.itemCode, itemName: bucket.item.name,
+      categoryId: bucket.item.categoryId, categoryName: bucket.item.category.name,
+      useArea: bucket.item.useArea, nature: bucket.item.nature,
+      warehouseId: bucket.warehouse.id, warehouseCode: bucket.warehouse.code, warehouseName: bucket.warehouse.name,
+      quantity: bucket.quantity, avgUnitCostMinor: bucket.avgUnitCostMinor,
+      valueMinor: Math.round(bucket.quantity * bucket.avgUnitCostMinor),
+      purchasePriceMinor: bucket.item.purchasePriceMinor, salePriceMinor: bucket.item.salePriceMinor,
+    }))
+    .sort((left, right) => left.warehouseId.localeCompare(right.warehouseId) || left.itemId.localeCompare(right.itemId));
+}
+
+/** Item-level rows at moving-average cost, for current or historical valuation. */
 async function loadItemRows(params: ValuationGroupBy): Promise<ValuationItemRow[]> {
+  if (params.asOf) return loadHistoricalItemRows(params);
   const rows = await db.inventoryBalance.findMany({
     where: buildWhere(params),
     select: {
-      warehouseId: true,
-      quantity: true,
-      avgUnitCostMinor: true,
+      warehouseId: true, quantity: true, avgUnitCostMinor: true,
       warehouse: { select: { code: true, name: true } },
-      item: {
-        select: {
-          id: true,
-          itemCode: true,
-          name: true,
-          categoryId: true,
-          useArea: true,
-          nature: true,
-          purchasePriceMinor: true,
-          salePriceMinor: true,
-          category: { select: { name: true } },
-        },
-      },
+      item: { select: {
+        id: true, itemCode: true, name: true, categoryId: true, useArea: true,
+        nature: true, purchasePriceMinor: true, salePriceMinor: true,
+        category: { select: { name: true } },
+      } },
     },
     orderBy: [{ warehouseId: "asc" }, { itemId: "asc" }],
   });
-
-  return rows
-    .map((r) => ({
-      itemId: r.item.id,
-      itemCode: r.item.itemCode,
-      itemName: r.item.name,
-      categoryId: r.item.categoryId,
-      categoryName: r.item.category.name,
-      useArea: r.item.useArea,
-      nature: r.item.nature,
-      warehouseId: r.warehouseId,
-      warehouseCode: r.warehouse.code,
-      warehouseName: r.warehouse.name,
-      quantity: r.quantity,
-      avgUnitCostMinor: r.avgUnitCostMinor,
-      // Money in minor units: round once, here, and nowhere else.
-      valueMinor: Math.round(r.quantity * r.avgUnitCostMinor),
-      purchasePriceMinor: r.item.purchasePriceMinor,
-      salePriceMinor: r.item.salePriceMinor,
-    }))
-    .filter((r) => r.quantity !== 0);
+  return rows.map((r) => ({
+    itemId: r.item.id, itemCode: r.item.itemCode, itemName: r.item.name,
+    categoryId: r.item.categoryId, categoryName: r.item.category.name,
+    useArea: r.item.useArea, nature: r.item.nature,
+    warehouseId: r.warehouseId, warehouseCode: r.warehouse.code, warehouseName: r.warehouse.name,
+    quantity: r.quantity, avgUnitCostMinor: r.avgUnitCostMinor,
+    valueMinor: Math.round(r.quantity * r.avgUnitCostMinor),
+    purchasePriceMinor: r.item.purchasePriceMinor, salePriceMinor: r.item.salePriceMinor,
+  })).filter((r) => r.quantity !== 0);
 }
-
 /**
  * Aggregate valuation by warehouse and category. Everything is computed from
  * the same item rows so the parts always sum back to the total.

@@ -19,11 +19,10 @@ export async function GET(request: NextRequest) {
       warehouseId: searchParams.get("warehouseId") || undefined,
       categoryId: searchParams.get("categoryId") || undefined,
       useArea: searchParams.get("useArea") || undefined,
-      from: searchParams.get("from") || undefined,
-      to: searchParams.get("to") || undefined,
+      asOf: searchParams.get("asOf") || undefined,
     };
 
-    const data = await getValuation(params);
+    if (params.asOf && !/^\\d{4}-\\d{2}-\\d{2}$/.test(params.asOf)) {\n      return NextResponse.json({ success: false, error: "asOf must be a valid YYYY-MM-DD date" }, { status: 400 });\n    }\n    const data = await getValuation(params);
     return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error("Get inventory valuation error:", error);

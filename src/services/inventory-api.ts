@@ -732,8 +732,7 @@ export const inventoryValuationApi = {
     warehouseId?: string;
     categoryId?: string;
     useArea?: string;
-    from?: string;
-    to?: string;
+    asOf?: string;
   }) =>
     request<ApiResponse<InventoryValuation>>("/inventory/valuation", {
       params: params ?? {},

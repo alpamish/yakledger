@@ -72,8 +72,7 @@ export function ValuationTab() {
   const [warehouseId, setWarehouseId] = useState<string>(ALL);
   const [categoryId, setCategoryId] = useState<string>(ALL);
   const [useArea, setUseArea] = useState<string>(ALL);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [asOf, setAsOf] = useState('');
 
   const loadOptions = useCallback(async () => {
     try {
@@ -95,8 +94,7 @@ export function ValuationTab() {
         warehouseId: warehouseId === ALL ? undefined : warehouseId,
         categoryId: categoryId === ALL ? undefined : categoryId,
         useArea: useArea === ALL ? undefined : useArea,
-        from: from || undefined,
-        to: to || undefined,
+        asOf: asOf || undefined,
       });
       setData(res.data ?? null);
     } catch (e) {
@@ -104,7 +102,7 @@ export function ValuationTab() {
     } finally {
       setLoading(false);
     }
-  }, [warehouseId, categoryId, useArea, from, to]);
+  }, [warehouseId, categoryId, useArea, asOf]);
 
   useEffect(() => {
     loadOptions();
@@ -133,7 +131,7 @@ export function ValuationTab() {
               tone="emerald"
             />
             <StatTile
-              label="Recoverable from contractors (AFN)"
+              label={`Recoverable from contractors${asOf ? " (current)" : ""} (AFN)`}
               value={fmtMinor(totals?.recoverableMinor ?? 0)}
               hint={`${fmtMinor(totals?.recoveredMinor ?? 0)} already charged`}
               icon={Wallet}
@@ -141,14 +139,14 @@ export function ValuationTab() {
               progress={totals?.stockValueMinor ? totals.recoverableMinor / totals.stockValueMinor : undefined}
             />
             <StatTile
-              label="Company-borne free issues (AFN)"
+              label={`Company-borne free issues${asOf ? " (current)" : ""} (AFN)`}
               value={fmtMinor(totals?.companyBorneMinor ?? 0)}
               hint="Absorbed cost, not recoverable"
               icon={PiggyBank}
               tone="slate"
             />
             <StatTile
-              label="Billed vs cost (AFN)"
+              label={`Billed vs cost${asOf ? " (current)" : ""} (AFN)`}
               value={fmtMinor(totals?.billedMinor ?? 0)}
               hint={`Cost ${fmtMinor(totals?.billedCostMinor ?? 0)} · margin ${fmtMinor(totals?.marginMinor ?? 0)}`}
               icon={RefreshCw}
@@ -163,7 +161,7 @@ export function ValuationTab() {
       <Card>
         <CardContent className="pt-4">
           <div className="flex flex-wrap items-end gap-3">
-            <p className="w-full text-xs text-muted-foreground">Date filters select items with movements in this period; displayed quantities and values are current on-hand balances, not historical snapshots.</p>
+            <p className="w-full text-xs text-muted-foreground">Leave the date blank for current stock. Select a date to reconstruct quantities and moving-average cost from posted ledger events through the end of that day. Contractor settlement figures remain current.</p>
             <div className="w-52">
               <Label className="text-xs">Warehouse</Label>
               <Select value={warehouseId} onValueChange={setWarehouseId}>
@@ -201,12 +199,8 @@ export function ValuationTab() {
               </Select>
             </div>
             <div>
-              <Label className="text-xs">Movement from</Label>
-              <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
-            </div>
-            <div>
-              <Label className="text-xs">Movement to</Label>
-              <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
+              <Label className="text-xs">Valuation as of</Label>
+              <Input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="w-44" />
             </div>
             <Button variant="outline" onClick={load} disabled={loading}>
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Refresh'}
