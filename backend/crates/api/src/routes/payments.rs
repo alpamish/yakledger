@@ -137,6 +137,29 @@ fn ensure_unique_allocation_targets(allocations: &[AllocationRequest]) -> AppRes
     Ok(())
 }
 
+fn validate_supported_payment_shape(
+    direction: &str,
+    allocations: &[AllocationRequest],
+) -> AppResult<()> {
+    if direction != "PAY" {
+        return Err(AppError::Validation(format!(
+            "payment direction {direction} is not supported by this posting workflow; only PAY is currently supported"
+        )));
+    }
+
+    if allocations
+        .iter()
+        .any(|allocation| allocation.target_type.trim().eq_ignore_ascii_case("ADVANCE"))
+    {
+        return Err(AppError::Validation(
+            "direct ADVANCE allocations are not supported; contractor advance recovery is recorded through claim posting"
+                .into(),
+        ));
+    }
+
+    Ok(())
+}
+
 fn payment_debit_role(party_type: Option<&str>) -> AccountRole {
     match party_type.map(|p| p.to_ascii_uppercase()).as_deref() {
         Some("CONTRACTOR") => AccountRole::AccountsPayableContractor,
@@ -272,6 +295,7 @@ pub async fn create_payment(
     if !matches!(direction.as_str(), "PAY" | "RECEIVE" | "TRANSFER") {
         return Err(AppError::Validation(format!("unknown direction {direction}")));
     }
+    validate_supported_payment_shape(&direction, &payload.allocations)?;
 
     let mut party = parse_party(payload.party_type.as_deref(), payload.party_id)?;
     let mut debit_role = payment_debit_role(payload.party_type.as_deref());
@@ -830,6 +854,30 @@ mod allocation_validation_tests {
         let error = ensure_unique_allocation_targets(&allocations)
             .expect_err("duplicate invoice allocations must be rejected");
         assert!(error.to_string().contains("more than one allocation"));
+    }
+
+    #[test]
+    fn rejects_receive_and_transfer_until_their_posting_rules_exist() {
+        assert!(validate_supported_payment_shape("RECEIVE", &[])
+            .expect_err("RECEIVE must not use PAY accounting")
+            .to_string()
+            .contains("only PAY is currently supported"));
+        assert!(validate_supported_payment_shape("TRANSFER", &[])
+            .expect_err("TRANSFER must not use PAY accounting")
+            .to_string()
+            .contains("only PAY is currently supported"));
+    }
+
+    #[test]
+    fn rejects_direct_advance_allocations() {
+        let allocations = vec![AllocationRequest {
+            target_type: "ADVANCE".to_string(),
+            target_id: Uuid::now_v7(),
+            amount_minor: 100,
+        }];
+        let error = validate_supported_payment_shape("PAY", &allocations)
+            .expect_err("advance recovery must use claim posting");
+        assert!(error.to_string().contains("contractor advance recovery"));
     }
 
     #[test]
