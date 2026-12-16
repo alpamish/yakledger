@@ -349,10 +349,29 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
         reason: Some("integration test successful reversal".to_string()),
     });
-    let first = procurement::reverse_goods_receipt(
-        State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
-    ).await.expect("first reversal should succeed");
-    let response = first.0;
+    // Race two independent requests against the same posted receipt. The row
+    // lock must serialize them so exactly one reversal commits.
+    let (first, second) = tokio::join!(
+        procurement::reverse_goods_receipt(
+            State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
+        ),
+        procurement::reverse_goods_receipt(
+            State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
+        ),
+    );
+    let response = match (first, second) {
+        (Ok(response), Err(error)) | (Err(error), Ok(response)) => {
+            assert!(
+                matches!(error, AppError::Conflict(_)),
+                "the losing concurrent reversal must conflict: {error:?}"
+            );
+            response.0
+        }
+        (Ok(_), Ok(_)) => panic!("only one concurrent reversal may succeed"),
+        (Err(first_error), Err(second_error)) => panic!(
+            "one concurrent reversal must succeed; got {first_error:?} and {second_error:?}"
+        ),
+    };
     let reversal_id = response["goods_receipt"]["id"].as_str().expect("receipt id returned");
     assert_eq!(reversal_id, grn_id.to_string());
     assert_eq!(response["goods_receipt"]["status"], "REVERSED");
@@ -377,10 +396,8 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     assert_eq!(quantity, rust_decimal::Decimal::ZERO);
     assert_eq!(value, 0);
 
-    let second = procurement::reverse_goods_receipt(
-        State(state), CurrentUser(actor), Path(grn_id), payload(),
-    ).await;
-    assert!(matches!(second, Err(AppError::Conflict(_))), "second reversal must conflict: {second:?}");
+    // The concurrent losing request was rejected above; the persisted state
+    // below proves it did not create a second journal or stock movement.
     let (final_moves, final_reversals): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT COUNT(*)::bigint FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT_REVERSAL' AND source_id = $2), (SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id = $1 AND reversal_of_id = $3)",
     )
