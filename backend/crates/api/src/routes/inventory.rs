@@ -937,6 +937,7 @@ pub async fn adjust_stock(
             source_type: "STOCK_ADJUSTMENT",
             source_id,
             idempotency_key: None,
+            request_fingerprint: None,
             description: &description,
             created_by: user.0.user_id,
         },
