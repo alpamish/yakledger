@@ -1871,6 +1871,51 @@ async fn expense_budget_controls_stop_warn_and_ignore_are_transactional_and_repo
                     .expect("non-matching expense is not controlled by this line");
                     assert!(unmatched.budget_warnings.is_empty());
                 }
+
+                // A legacy/imported POSTED expense in another currency must
+                // not be silently added to AFN actuals or ignored by controls.
+                let legacy_foreign = insert_expense(
+                    &pool, company_id, actor_id, account_id, Some(project_id), None,
+                ).await;
+                sqlx::query("UPDATE expenses.expense SET expense_date = $2, currency = 'USD' WHERE id = $1")
+                    .bind(legacy_foreign)
+                    .bind(expense_date)
+                    .execute(&pool)
+                    .await
+                    .expect("seed legacy foreign-currency actual");
+
+                assert!(matches!(
+                    projects::project_budget_variance(
+                        State(state.clone()), CurrentUser(auth.clone()), Path(project_id),
+                    ).await,
+                    Err(AppError::Conflict(_))
+                ), "variance must fail visibly instead of mixing currencies");
+
+                assert!(matches!(
+                    expenses::create_expense(
+                        State(state.clone()),
+                        CurrentUser(auth.clone()),
+                        Json(expenses::CreateExpense {
+                            expense_date: Some(expense_date),
+                            account_code: None,
+                            account_id: Some(account_id),
+                            amount_minor: 1,
+                            currency: Some("AFN".to_string()),
+                            project_id: Some(project_id),
+                            cost_center_id: None,
+                            payee_type: None,
+                            payee_id: None,
+                            description: "posting with inconsistent historical actuals".to_string(),
+                        }),
+                    ).await,
+                    Err(AppError::Conflict(_))
+                ), "posting must stop until legacy mixed-currency actuals are reconciled");
+
+                sqlx::query("DELETE FROM expenses.expense WHERE id = $1")
+                    .bind(legacy_foreign)
+                    .execute(&pool)
+                    .await
+                    .expect("remove legacy currency fixture");
             }
             "IGNORE" => {
                 let (_, Json(expense)) = result.expect("IGNORE permits the expense");
