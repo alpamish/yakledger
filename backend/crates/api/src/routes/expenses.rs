@@ -108,6 +108,7 @@ struct BudgetControlRow {
     budget_amount_minor: i64,
     control_action: String,
     actual_before_minor: i64,
+    has_currency_mismatch: bool,
 }
 
 /// Apply the approved budget controls for the expense's exact project,
@@ -190,9 +191,22 @@ async fn check_project_budget_controls(
                      AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
                      AND e.expense_date BETWEEN b.period_start AND b.period_end
                      AND e.status = 'POSTED'
-               ), 0)::bigint AS actual_before_minor
+                     AND e.currency = p.currency
+               ), 0)::bigint AS actual_before_minor,
+               EXISTS (
+                   SELECT 1
+                   FROM expenses.expense e
+                   WHERE e.company_id = b.company_id
+                     AND e.project_id = b.project_id
+                     AND e.expense_account_id = bl.account_id
+                     AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
+                     AND e.expense_date BETWEEN b.period_start AND b.period_end
+                     AND e.status = 'POSTED'
+                     AND e.currency <> p.currency
+               ) AS has_currency_mismatch
         FROM projects.project_budget b
         JOIN projects.budget_line bl ON bl.budget_id = b.id
+        JOIN projects.project p ON p.company_id = b.company_id AND p.id = b.project_id
         WHERE b.company_id = $1
           AND b.project_id = $2
           AND b.status = 'APPROVED'
@@ -212,6 +226,11 @@ async fn check_project_budget_controls(
 
     let mut warnings = Vec::new();
     for control in controls {
+        if control.has_currency_mismatch {
+            return Err(AppError::Conflict(
+                "posted expenses for this budget dimension contain a currency inconsistent with the project; reconcile the existing records before posting".to_string(),
+            ));
+        }
         let projected = control.actual_before_minor
             .checked_add(expense_amount_minor)
             .ok_or_else(|| AppError::Validation("projected budget spend exceeds supported range".to_string()))?;
