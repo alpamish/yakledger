@@ -518,15 +518,6 @@ pub async fn fund_wallet(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("wallet {}", wallet_id)))?;
 
-    if wallet.wallet_type != "CUSTODIAL" {
-        return Err(AppError::Validation(
-            "funding is only allowed for CUSTODIAL wallets".into(),
-        ));
-    }
-    if wallet.status != "ACTIVE" {
-        return Err(AppError::Conflict("wallet is not active".into()));
-    }
-
     if let Some(key) = payload.idempotency_key.as_deref() {
         if lock_and_check_wallet_idempotency(
             &mut tx,
@@ -543,6 +534,15 @@ pub async fn fund_wallet(
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(wallet)));
         }
+    }
+
+    if wallet.wallet_type != "CUSTODIAL" {
+        return Err(AppError::Validation(
+            "funding is only allowed for CUSTODIAL wallets".into(),
+        ));
+    }
+    if wallet.status != "ACTIVE" {
+        return Err(AppError::Conflict("wallet is not active".into()));
     }
 
     let cost_center = Some(match payload.cost_center_id {
@@ -655,15 +655,6 @@ pub async fn reimburse_wallet(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("wallet {}", wallet_id)))?;
 
-    if wallet.wallet_type != "PERSONAL" {
-        return Err(AppError::Validation(
-            "reimbursement is only allowed for PERSONAL wallets".into(),
-        ));
-    }
-    if wallet.status != "ACTIVE" {
-        return Err(AppError::Conflict("wallet is not active".into()));
-    }
-
     if let Some(key) = payload.idempotency_key.as_deref() {
         if lock_and_check_wallet_idempotency(
             &mut tx,
@@ -689,6 +680,15 @@ pub async fn reimburse_wallet(
             "reimbursement {} exceeds outstanding wallet balance {}",
             amount.0, outstanding
         )));
+    }
+
+    if wallet.wallet_type != "PERSONAL" {
+        return Err(AppError::Validation(
+            "reimbursement is only allowed for PERSONAL wallets".into(),
+        ));
+    }
+    if wallet.status != "ACTIVE" {
+        return Err(AppError::Conflict("wallet is not active".into()));
     }
 
     let cost_center = Some(match payload.cost_center_id {
@@ -981,10 +981,6 @@ pub async fn adjust_wallet(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("wallet {wallet_id}")))?;
 
-    if wallet.status != "ACTIVE" {
-        return Err(AppError::Conflict("wallet is not active".into()));
-    }
-
     if let Some(key) = payload.idempotency_key.as_deref() {
         if lock_and_check_wallet_idempotency(
             &mut tx,
@@ -1001,6 +997,10 @@ pub async fn adjust_wallet(
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(wallet)));
         }
+    }
+
+    if wallet.status != "ACTIVE" {
+        return Err(AppError::Conflict("wallet is not active".into()));
     }
 
     let cost_center = Some(match payload.cost_center_id {
@@ -1328,6 +1328,7 @@ pub async fn transfer_wallet(
 #[cfg(test)]
 mod wallet_path_contract_tests {
     use super::{resolve_wallet_path_id, FundWallet, ReimburseWallet};
+    use chrono::NaiveDate;
     use uuid::Uuid;
 
     #[test]
@@ -1352,4 +1353,60 @@ mod wallet_path_contract_tests {
         let body_id = Uuid::from_u128(2);
         assert!(resolve_wallet_path_id(route_id, Some(body_id)).is_err());
     }
+    #[test]
+    fn wallet_request_fingerprint_normalizes_operation_and_cash_account() {
+        use super::wallet_request_fingerprint;
+        let wallet_id = Uuid::from_u128(7);
+        let first = wallet_request_fingerprint(
+            "funding", wallet_id, 500, None, Some(" 1001 "), Some(" note "), None,
+        );
+        let normalized = wallet_request_fingerprint(
+            "FUNDING", wallet_id, 500, None, Some("1001"), Some("note"), None,
+        );
+        assert_eq!(first, normalized);
+        assert_ne!(
+            first,
+            wallet_request_fingerprint("REIMBURSEMENT", wallet_id, 500, None, Some("1001"), Some("note"), None)
+        );
+    }
+
+    #[test]
+    fn wallet_request_fingerprint_keeps_explicit_date_and_dimensions() {
+        use super::wallet_request_fingerprint;
+        let wallet_id = Uuid::from_u128(7);
+        let base = wallet_request_fingerprint(
+            "ADJUSTMENT",
+            wallet_id,
+            500,
+            Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            None,
+            Some("count correction"),
+            Some(Uuid::from_u128(8)),
+        );
+        assert_ne!(
+            base,
+            wallet_request_fingerprint(
+                "ADJUSTMENT",
+                wallet_id,
+                500,
+                Some(NaiveDate::from_ymd_opt(2026, 1, 21).unwrap()),
+                None,
+                Some("count correction"),
+                Some(Uuid::from_u128(8)),
+            )
+        );
+        assert_ne!(
+            base,
+            wallet_request_fingerprint(
+                "ADJUSTMENT",
+                wallet_id,
+                500,
+                Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+                None,
+                Some("count correction"),
+                Some(Uuid::from_u128(9)),
+            )
+        );
+    }
+
 }
