@@ -109,6 +109,11 @@ pub struct PaymentQuery {
 
 fn parse_party(party_type: Option<&str>, party_id: Option<Uuid>) -> AppResult<Option<PartyRef>> {
     let Some(kind) = party_type.filter(|k| !k.trim().is_empty()) else {
+        if party_id.is_some() {
+            return Err(AppError::Validation(
+                "party_type is required when party_id is set".into(),
+            ));
+        }
         return Ok(None);
     };
     let id = party_id
@@ -155,6 +160,25 @@ fn validate_supported_payment_shape(
             "direct ADVANCE allocations are not supported; contractor advance recovery is recorded through claim posting"
                 .into(),
         ));
+    }
+
+    let mut allocation_family: Option<String> = None;
+    for allocation in allocations {
+        let target_type = allocation.target_type.trim().to_ascii_uppercase();
+        if !matches!(target_type.as_str(), "EXPENSE" | "CLAIM" | "PAYROLL" | "INVOICE") {
+            return Err(AppError::Validation(format!(
+                "unsupported payment allocation target type {target_type}"
+            )));
+        }
+        if let Some(existing) = allocation_family.as_deref() {
+            if existing != target_type {
+                return Err(AppError::Validation(
+                    "a payment cannot mix allocation target types because each type uses a different payable account".into(),
+                ));
+            }
+        } else {
+            allocation_family = Some(target_type);
+        }
     }
 
     Ok(())
@@ -343,6 +367,9 @@ pub async fn create_payment(
     }
 
     // Validate allocation targets and infer dimensions when not supplied.
+    // A single payment has one party dimension; all party-bearing allocations
+    // must therefore resolve to the same legal counterparty.
+    let mut inferred_party: Option<(String, Uuid)> = None;
     let mut dimensions = (payload.project_id, payload.cost_center_id);
     for allocation in &payload.allocations {
         let target = allocation.target_type.trim().to_ascii_uppercase();
@@ -406,7 +433,16 @@ pub async fn create_payment(
                 if dimensions.0.is_none() && dimensions.1.is_none() {
                     dimensions = (Some(project_id), cost_center_id);
                 }
-                // Claim payments settle contractor payable.
+                // Claim payments settle contractor payable. A single journal
+                // cannot safely represent claims belonging to different contractors.
+                if inferred_party.as_ref().is_some_and(|(kind, id)| {
+                    kind != "CONTRACTOR" || *id != contractor_id
+                }) {
+                    return Err(AppError::Validation(
+                        "all claim allocations in one payment must belong to the same contractor".into(),
+                    ));
+                }
+                inferred_party = Some(("CONTRACTOR".to_string(), contractor_id));
                 debit_role = AccountRole::AccountsPayableContractor;
                 if party.is_none() {
                     party = Some(PartyRef::Contractor(contractor_id));
@@ -460,12 +496,35 @@ pub async fn create_payment(
                         allocation.target_id, outstanding
                     )));
                 }
+                if inferred_party.as_ref().is_some_and(|(kind, id)| {
+                    kind != "SUPPLIER" || *id != supplier_id
+                }) {
+                    return Err(AppError::Validation(
+                        "all invoice allocations in one payment must belong to the same supplier".into(),
+                    ));
+                }
+                inferred_party = Some(("SUPPLIER".to_string(), supplier_id));
                 debit_role = AccountRole::AccountsPayableSupplier;
                 if party.is_none() {
                     party = Some(PartyRef::Supplier(supplier_id));
                 }
             }
-            _ => {}
+            _ => {
+                return Err(AppError::Validation(format!(
+                    "unsupported payment allocation target type {target}"
+                )));
+            }
+        }
+    }
+    if let Some((expected_type, expected_id)) = inferred_party.as_ref() {
+        let supplied_type = payload.party_type.as_deref()
+            .map(|value| value.trim().to_ascii_uppercase());
+        if supplied_type.as_deref().is_some_and(|kind| kind != expected_type)
+            || payload.party_id.is_some_and(|id| id != *expected_id)
+        {
+            return Err(AppError::Validation(format!(
+                "payment party must match the {expected_type} referenced by its allocations"
+            )));
         }
     }
     if dimensions.0.is_none() && dimensions.1.is_none() {
@@ -832,7 +891,7 @@ pub async fn reverse_payment(
 
 #[cfg(test)]
 mod allocation_validation_tests {
-    use super::{ensure_unique_allocation_targets, validate_supported_payment_shape, AllocationRequest};
+    use super::{ensure_unique_allocation_targets, parse_party, validate_supported_payment_shape, AllocationRequest};
     use uuid::Uuid;
 
     #[test]
@@ -878,6 +937,34 @@ mod allocation_validation_tests {
         let error = validate_supported_payment_shape("PAY", &allocations)
             .expect_err("advance recovery must use claim posting");
         assert!(error.to_string().contains("contractor advance recovery"));
+    }
+
+    #[test]
+    fn rejects_mixed_allocation_families() {
+        let allocations = vec![
+            AllocationRequest { target_type: "CLAIM".into(), target_id: Uuid::now_v7(), amount_minor: 50 },
+            AllocationRequest { target_type: "INVOICE".into(), target_id: Uuid::now_v7(), amount_minor: 50 },
+        ];
+        let error = validate_supported_payment_shape("PAY", &allocations)
+            .expect_err("one payment cannot post different payable account families");
+        assert!(error.to_string().contains("cannot mix allocation target types"));
+    }
+
+    #[test]
+    fn rejects_party_id_without_party_type() {
+        let error = parse_party(None, Some(Uuid::now_v7()))
+            .expect_err("party_id without party_type must not be silently discarded");
+        assert!(error.to_string().contains("party_type is required"));
+    }
+
+    #[test]
+    fn rejects_unknown_allocation_family() {
+        let allocations = vec![AllocationRequest {
+            target_type: "UNKNOWN".into(), target_id: Uuid::now_v7(), amount_minor: 100,
+        }];
+        let error = validate_supported_payment_shape("PAY", &allocations)
+            .expect_err("unknown allocation target must fail closed");
+        assert!(error.to_string().contains("unsupported payment allocation target type"));
     }
 
     #[test]
