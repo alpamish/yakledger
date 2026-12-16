@@ -99,6 +99,8 @@ pub struct BudgetVarianceLine {
     pub actual_minor: i64,
     pub remaining_minor: i64,
     pub variance_minor: i64,
+    #[serde(skip)]
+    pub currency_mismatch_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1010,39 +1012,25 @@ pub async fn project_budget_variance(
                bl.cost_center_id,
                bl.control_action,
                bl.amount_minor AS budget_amount_minor,
-               COALESCE((
-                   SELECT SUM(e.amount_minor)::bigint
-                   FROM expenses.expense e
-                   WHERE e.company_id = b.company_id
-                     AND e.project_id = b.project_id
-                     AND e.expense_account_id = bl.account_id
-                     AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
-                     AND e.expense_date BETWEEN b.period_start AND b.period_end
-                     AND e.status = 'POSTED'
-               ), 0)::bigint AS actual_minor,
-               (bl.amount_minor - COALESCE((
-                   SELECT SUM(e.amount_minor)::bigint
-                   FROM expenses.expense e
-                   WHERE e.company_id = b.company_id
-                     AND e.project_id = b.project_id
-                     AND e.expense_account_id = bl.account_id
-                     AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
-                     AND e.expense_date BETWEEN b.period_start AND b.period_end
-                     AND e.status = 'POSTED'
-               ), 0))::bigint AS remaining_minor,
-               (COALESCE((
-                   SELECT SUM(e.amount_minor)::bigint
-                   FROM expenses.expense e
-                   WHERE e.company_id = b.company_id
-                     AND e.project_id = b.project_id
-                     AND e.expense_account_id = bl.account_id
-                     AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
-                     AND e.expense_date BETWEEN b.period_start AND b.period_end
-                     AND e.status = 'POSTED'
-               ), 0) - bl.amount_minor)::bigint AS variance_minor
+               actuals.actual_minor,
+               (bl.amount_minor - actuals.actual_minor)::bigint AS remaining_minor,
+               (actuals.actual_minor - bl.amount_minor)::bigint AS variance_minor,
+               actuals.currency_mismatch_count
         FROM projects.project_budget b
         JOIN projects.budget_line bl ON bl.budget_id = b.id
         JOIN projects.project p ON p.company_id = b.company_id AND p.id = b.project_id
+        LEFT JOIN LATERAL (
+            SELECT
+                COALESCE(SUM(e.amount_minor) FILTER (WHERE e.currency = p.currency), 0)::bigint AS actual_minor,
+                COUNT(*) FILTER (WHERE e.currency <> p.currency)::bigint AS currency_mismatch_count
+            FROM expenses.expense e
+            WHERE e.company_id = b.company_id
+              AND e.project_id = b.project_id
+              AND e.expense_account_id = bl.account_id
+              AND e.cost_center_id IS NOT DISTINCT FROM bl.cost_center_id
+              AND e.expense_date BETWEEN b.period_start AND b.period_end
+              AND e.status = 'POSTED'
+        ) actuals ON TRUE
         WHERE b.company_id = $1
           AND b.project_id = $2
           AND b.status = 'APPROVED'
@@ -1053,6 +1041,11 @@ pub async fn project_budget_variance(
     .bind(project_id)
     .fetch_all(&mut *tx)
     .await?;
+    if rows.iter().any(|row| row.currency_mismatch_count > 0) {
+        return Err(AppError::Conflict(
+            "posted expenses for this budget contain currencies inconsistent with the project; reconcile the existing records before relying on variance".to_string(),
+        ));
+    }
     tx.commit().await?;
     Ok(Json(rows))
 }
