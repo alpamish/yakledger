@@ -738,27 +738,41 @@ pub async fn reverse_payment(
     .await?;
     for allocation in paid_allocations {
         if allocation.target_type == "CLAIM" {
-            sqlx::query(
+            let updated = sqlx::query_scalar::<_, Uuid>(
                 "UPDATE contractors.claim \
-                 SET paid_minor = GREATEST(0, paid_minor - $1), updated_at = now(), version = version + 1 \
-                 WHERE company_id = $2 AND id = $3",
+                 SET paid_minor = paid_minor - $1, updated_at = now(), version = version + 1 \
+                 WHERE company_id = $2 AND id = $3 AND paid_minor >= $1 \
+                 RETURNING id",
             )
             .bind(allocation.amount_minor)
             .bind(user.0.company_id)
             .bind(allocation.target_id)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
+            if updated.is_none() {
+                return Err(AppError::Conflict(format!(
+                    "claim {} is missing or its paid balance is below the payment allocation",
+                    allocation.target_id
+                )));
+            }
         } else if allocation.target_type == "INVOICE" {
-            sqlx::query(
+            let updated = sqlx::query_scalar::<_, Uuid>(
                 "UPDATE procurement.supplier_invoice \
-                 SET paid_minor = GREATEST(0, paid_minor - $1), version = version + 1 \
-                 WHERE company_id = $2 AND id = $3",
+                 SET paid_minor = paid_minor - $1, version = version + 1 \
+                 WHERE company_id = $2 AND id = $3 AND paid_minor >= $1 \
+                 RETURNING id",
             )
             .bind(allocation.amount_minor)
             .bind(user.0.company_id)
             .bind(allocation.target_id)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
+            if updated.is_none() {
+                return Err(AppError::Conflict(format!(
+                    "supplier invoice {} is missing or its paid balance is below the payment allocation",
+                    allocation.target_id
+                )));
+            }
         }
     }
 
