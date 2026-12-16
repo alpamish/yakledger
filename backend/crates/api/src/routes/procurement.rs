@@ -1170,8 +1170,7 @@ pub async fn reverse_goods_receipt(
     }
 
     let grn = sqlx::query_as::<_, GoodsReceipt>(&format!(
-        "SELECT {GRN_COLUMNS} FROM procurement.goods_receipt \\
-         WHERE company_id = $1 AND id = $2 FOR UPDATE"
+        "SELECT {GRN_COLUMNS} FROM procurement.goods_receipt WHERE company_id = $1 AND id = $2 FOR UPDATE"
     ))
     .bind(user.0.company_id)
     .bind(id)
