@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers } from "../helpers";
 import { createUnit, createCategory, createItem, createWarehouse } from "@/services/inventory.service";
-import { postReceipt, postIssue, recomputeBalances, requestAdjustment, approveAdjustment, reverseStockTransaction } from "@/services/stock-transaction.service";
+import { postReceipt, postIssue, recomputeBalances, requestAdjustment, approveAdjustment, rejectAdjustment, reverseStockTransaction } from "@/services/stock-transaction.service";
 
 let adminId: string;
 let sequence = 0;
@@ -138,6 +138,38 @@ describe("PostgreSQL stock balance concurrency", () => {
       where: { itemId_warehouseId: { itemId, warehouseId } },
     });
     expect(balance.quantity).toBe(7);
+  }, 30_000);
+
+  it("serializes a rejection against concurrent approval and retains the decision", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    await postReceipt({ itemId, warehouseId, quantity: 10, unitCostMinor: 1_000 }, adminId);
+    const draft = await requestAdjustment(
+      { itemId, warehouseId, quantity: 2, direction: -1, remarks: "Approval/rejection race" },
+      adminId
+    );
+    const outcomes = await Promise.allSettled([
+      approveAdjustment(draft.id, adminId),
+      rejectAdjustment(draft.id, "Rejected after stock recount", adminId),
+    ]);
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const decision = await db.stockTransaction.findUniqueOrThrow({ where: { id: draft.id } });
+    if (decision.status === "REJECTED") {
+      expect(decision.rejectedBy).toBe(adminId);
+      expect(decision.rejectionReason).toBe("Rejected after stock recount");
+      expect(decision.approvedPostingId).toBeNull();
+      const balance = await db.inventoryBalance.findUniqueOrThrow({
+        where: { itemId_warehouseId: { itemId, warehouseId } },
+      });
+      expect(balance.quantity).toBe(10);
+    } else {
+      expect(decision.status).toBe("APPROVED");
+      expect(decision.approvedPostingId).toBeTruthy();
+      const balance = await db.inventoryBalance.findUniqueOrThrow({
+        where: { itemId_warehouseId: { itemId, warehouseId } },
+      });
+      expect(balance.quantity).toBe(8);
+    }
   }, 30_000);
 
   it("serializes ledger reconciliation with concurrent stock receipts", async () => {

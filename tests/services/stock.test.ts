@@ -9,6 +9,7 @@ import {
   postReturn,
   requestAdjustment,
   approveAdjustment,
+  rejectAdjustment,
   reverseStockTransaction,
   recomputeBalances,
   getStockCard,
@@ -258,6 +259,27 @@ describe("stock ledger (Phase 2)", () => {
       where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
     });
     expect(bal.quantity).toBe(11);
+  });
+
+  it("rejection retains its reason and does not change stock", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
+    const request = await requestAdjustment(
+      { itemId, warehouseId: whMainId, quantity: 4, direction: -1, remarks: "Count mismatch" },
+      USER
+    );
+    const rejected = await rejectAdjustment(request.id, "Physical recount confirms no shortage", USER);
+    expect(rejected.status).toBe("REJECTED");
+    expect(rejected.rejectedBy).toBe(USER);
+    expect(rejected.rejectedAt).toBeInstanceOf(Date);
+    expect(rejected.rejectionReason).toBe("Physical recount confirms no shortage");
+    expect(rejected.approvedPostingId).toBeNull();
+    await expect(approveAdjustment(request.id, USER)).rejects.toMatchObject({ status: 409 });
+    await expect(rejectAdjustment(request.id, "Duplicate decision", USER)).rejects.toMatchObject({ status: 409 });
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    expect(balance.quantity).toBe(10);
+    await expect(rejectAdjustment(request.id, " ", USER)).rejects.toMatchObject({ status: 400 });
   });
 
   it("idempotencyKey replays return the original posting without double-applying", async () => {
