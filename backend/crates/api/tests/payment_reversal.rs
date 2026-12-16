@@ -460,3 +460,4 @@ async fn wallet_transfer_rejects_insufficient_balance_without_posting() {
     assert_eq!(journals, 0, "failed transfer must not leave a journal");
     f.pool.close().await;
 }
+
