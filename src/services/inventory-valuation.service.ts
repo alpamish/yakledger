@@ -89,7 +89,7 @@ function buildWhere(params: ValuationGroupBy): Prisma.InventoryBalanceWhereInput
  */
 async function loadHistoricalItemRows(params: ValuationGroupBy): Promise<ValuationItemRow[]> {
   const asOf = params.asOf!;
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(asOf)) throw new Error("Invalid valuation as-of date");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error("Invalid valuation as-of date");
   const cutoff = new Date(`${asOf}T00:00:00.000Z`);
   if (Number.isNaN(cutoff.getTime()) || cutoff.toISOString().slice(0, 10) !== asOf) throw new Error("Invalid valuation as-of date");
   cutoff.setUTCHours(23, 59, 59, 999);

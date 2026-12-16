@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
 
     if (params.asOf) {
       const date = new Date(`${params.asOf}T00:00:00.000Z`);
-      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(params.asOf) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== params.asOf) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(params.asOf) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== params.asOf) {
         return NextResponse.json({ success: false, error: "asOf must be a valid YYYY-MM-DD date" }, { status: 400 });
       }
     }
