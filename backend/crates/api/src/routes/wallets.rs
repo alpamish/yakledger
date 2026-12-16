@@ -84,6 +84,7 @@ async fn lock_and_check_wallet_idempotency(
     key: &str,
     wallet_id: Uuid,
     transaction_type: &str,
+    source_type: &str,
     amount_minor: i64,
     fingerprint: &str,
 ) -> AppResult<bool> {
@@ -92,9 +93,9 @@ async fn lock_and_check_wallet_idempotency(
         .execute(&mut **tx)
         .await?;
 
-    let existing = sqlx::query_as::<_, (Uuid, String, i64, Option<String>)>(
-        "SELECT wallet_id, transaction_type, amount_minor, request_fingerprint \\
-         FROM wallets.wallet_transaction \\
+    let existing = sqlx::query_as::<_, (Uuid, String, i64, Option<String>, Option<Uuid>, String, Uuid)>(
+        "SELECT wallet_id, transaction_type, amount_minor, request_fingerprint, journal_id, source_type, source_id
+         FROM wallets.wallet_transaction
          WHERE company_id = $1 AND idempotency_key = $2",
     )
     .bind(company_id)
@@ -102,7 +103,7 @@ async fn lock_and_check_wallet_idempotency(
     .fetch_optional(&mut **tx)
     .await?;
 
-    let Some((existing_wallet, existing_type, existing_amount, existing_fingerprint)) = existing
+    let Some((existing_wallet, existing_type, existing_amount, existing_fingerprint, journal_id, existing_source_type, existing_source_id)) = existing
     else {
         return Ok(false);
     };
@@ -111,10 +112,33 @@ async fn lock_and_check_wallet_idempotency(
         || existing_type != transaction_type
         || existing_amount != amount_minor
         || existing_fingerprint.as_deref() != Some(fingerprint)
+        || existing_source_type != source_type
+        || existing_source_id != wallet_id
     {
         return Err(AppError::Conflict(
             "wallet idempotency key was already used for a different or unverifiable request"
                 .into(),
+        ));
+    }
+
+    let journal_is_valid = if let Some(journal_id) = journal_id {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM accounting.journal_entry
+             WHERE company_id = $1 AND id = $2 AND source_type = $3
+               AND source_id = $4 AND status = 'POSTED')"
+        )
+        .bind(company_id)
+        .bind(journal_id)
+        .bind(source_type)
+        .bind(wallet_id)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        false
+    };
+    if !journal_is_valid {
+        return Err(AppError::Conflict(
+            "wallet operation journal is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
 
@@ -525,6 +549,7 @@ pub async fn fund_wallet(
             key,
             wallet_id,
             "FUNDING",
+            "WALLET_FUNDING",
             amount.0,
             &request_fingerprint,
         )
@@ -662,6 +687,7 @@ pub async fn reimburse_wallet(
             key,
             wallet_id,
             "REIMBURSEMENT",
+            "WALLET_REIMBURSEMENT",
             -amount.0,
             &request_fingerprint,
         )
@@ -988,6 +1014,7 @@ pub async fn adjust_wallet(
             key,
             wallet_id,
             "ADJUSTMENT",
+            "WALLET_ADJUSTMENT",
             amount.0,
             &request_fingerprint,
         )
