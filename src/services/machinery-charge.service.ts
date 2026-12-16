@@ -196,6 +196,10 @@ export async function voidFuelSettlement(
         where: { id: settlement.id },
         data: { status: "REVERSED", claimId: null, appliedAt: null },
       });
+      // Removing the deduction changes the draft claim's calculated payable;
+      // keep its stored totals in sync in the same transaction.
+      const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
+      await recomputeClaimTotals(settlement.claimId, tx);
     } else if (settlement.status === "APPLIED") {
       throw new InventoryError("Settlement has no claim to roll back", 409);
     } else {

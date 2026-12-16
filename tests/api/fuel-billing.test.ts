@@ -335,6 +335,7 @@ describe("fuel issue — billed charge", () => {
     ).toBeNull();
     const unchangedClaim = await db.contractorClaim.findUnique({ where: { id: claim.id } });
     expect(unchangedClaim!.status).toBe("DRAFT");
+    expect(unchangedClaim!.netAmount).toBe(5000);
   });
 
   it("blocks deleting an issue whose charge is locked on a claim", async () => {
