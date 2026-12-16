@@ -70,6 +70,8 @@ async fn claim_fixture(paid_minor: i64) -> Option<ClaimFixture> {
         .bind(company).bind(format!("pay-claim-{s}@test.invalid")).fetch_one(&pool).await.unwrap();
     let project: Uuid = sqlx::query_scalar("INSERT INTO projects.project (company_id,code,name,currency) VALUES ($1,$2,'Payment Claim Project','AFN') RETURNING id")
         .bind(company).bind(format!("PRJ-{s}")).fetch_one(&pool).await.unwrap();
+    let cost_center: Uuid = sqlx::query_scalar("INSERT INTO projects.cost_center (company_id,code,name) VALUES ($1,$2,'Payment Claim Cost Center') RETURNING id")
+        .bind(company).bind(format!("CC-CLM-{s}")).fetch_one(&pool).await.unwrap();
     let partner: Uuid = sqlx::query_scalar("INSERT INTO core.business_partner (company_id,party_type,display_name) VALUES ($1,'UNCLASSIFIED','Payment Test Contractor') RETURNING id")
         .bind(company).fetch_one(&pool).await.unwrap();
     let contractor: Uuid = sqlx::query_scalar("INSERT INTO contractors.contractor (company_id,code,name,business_partner_id) VALUES ($1,$2,'Payment Test Contractor',$3) RETURNING id")
@@ -95,10 +97,7 @@ async fn claim_fixture(paid_minor: i64) -> Option<ClaimFixture> {
     let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'POSTED','PAYMENT_TEST',$4,'Test claim payment','AFN',500,500,now(),$5) RETURNING id")
         .bind(company).bind(format!("JE-{s}")).bind(period).bind(payment).bind(user).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO accounting.journal_line (journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,1,$2,500,0,$4,'Contractor payable settlement','AFN'),($1,2,$3,0,500,$4,'Cash payment','AFN')")
-        .bind(journal).bind(payable).bind(cash).bind(
-            sqlx::query_scalar::<_, Uuid>("SELECT id FROM projects.cost_center WHERE company_id=$1 ORDER BY code DESC LIMIT 1")
-                .bind(company).fetch_one(&pool).await.unwrap()
-        ).execute(&pool).await.unwrap();
+        .bind(journal).bind(payable).bind(cash).bind(cost_center).execute(&pool).await.unwrap();
     sqlx::query("UPDATE payments.payment SET journal_id=$1 WHERE company_id=$2 AND id=$3")
         .bind(journal).bind(company).bind(payment).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO payments.payment_allocation (payment_id,target_type,target_id,amount_minor) VALUES ($1,'CLAIM',$2,500)")
