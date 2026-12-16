@@ -185,7 +185,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         if (!resourceId) continue;
         const resource = await tx.asset.findFirst({
           where: withScope({ id: resourceId }, assetScope),
-          select: { id: true, containerId: true, destinationContainerId: true },
+          select: { id: true },
         });
         if (!resource) throw new InventoryError("Fuel asset or container not found", 404);
       }
@@ -291,7 +291,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const { id } = await params;
     const existing = await db.fuelTransaction.findFirst({
       where: withScope({ id }, await buildAccessScope(user, "fuelTransaction")),
-      select: { id: true },
+      select: { id: true, containerId: true, destinationContainerId: true },
     });
     if (!existing) return NextResponse.json({ success: false, error: "Fuel transaction not found" }, { status: 404 });
 
