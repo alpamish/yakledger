@@ -335,7 +335,12 @@ async fn contractor_balance_tool_reports_posted_payable_retention_and_open_advan
     sqlx::query("DELETE FROM contractors.claim WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup claims");
     sqlx::query("DELETE FROM contractors.contractor_advance WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup advances");
     sqlx::query("DELETE FROM contractors.contract WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup contracts");
+    let partner_id: Uuid = sqlx::query_scalar("SELECT business_partner_id FROM contractors.contractor WHERE company_id = $1")
+        .bind(company_id).fetch_one(&pool).await.expect("read contractor business partner");
     sqlx::query("DELETE FROM contractors.contractor WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup contractors");
+    sqlx::query("DELETE FROM core.business_partner_source_link WHERE company_id = $1 AND business_partner_id = $2").bind(company_id).bind(partner_id).execute(&pool).await.expect("cleanup contractor source link");
+    sqlx::query("DELETE FROM core.business_partner_role WHERE company_id = $1 AND business_partner_id = $2").bind(company_id).bind(partner_id).execute(&pool).await.expect("cleanup contractor role");
+    sqlx::query("DELETE FROM core.business_partner WHERE company_id = $1 AND id = $2").bind(company_id).bind(partner_id).execute(&pool).await.expect("cleanup business partner");
     sqlx::query("DELETE FROM accounting.account WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup accounts");
     sqlx::query("DELETE FROM projects.project WHERE company_id = $1").bind(company_id).execute(&pool).await.expect("cleanup projects");
     cleanup_companies(&pool, &[company_id]).await;
