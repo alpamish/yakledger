@@ -268,6 +268,12 @@ describe("PostgreSQL stock balance concurrency", () => {
     expect(snapshot.items[0]).toMatchObject({
       itemId, quantity: 10, avgUnitCostMinor: 3_000, valueMinor: 30_000,
     });
+
+    await recomputeBalances({ itemId, warehouseId }, adminId);
+    const reconciled = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(reconciled).toMatchObject({ quantity: 10, avgUnitCostMinor: 3_000 });
   }, 30_000);
 
   it("serializes a receipt reversal against a concurrent issue", async () => {

@@ -831,6 +831,21 @@ export async function recomputeBalances(
         }
         bucket.quantity += row.quantity;
       } else {
+        if (row.type === "REVERSAL" && row.unitCostMinor != null) {
+          try {
+            bucket.avgUnitCostMinor = movingAverageUnitCostAfterRemoval(
+              bucket.quantity,
+              bucket.avgUnitCostMinor,
+              row.quantity,
+              row.unitCostMinor
+            );
+          } catch (error) {
+            throw new InventoryError(
+              `Reconcile failed at reversal ${row.txnNumber}: ${error instanceof Error ? error.message : "invalid reversal cost"}`,
+              500
+            );
+          }
+        }
         bucket.quantity -= row.quantity;
       }
       bucket.lastMovementAt = row.postedAt;
