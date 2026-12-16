@@ -501,8 +501,11 @@ async fn wallet_adjustment_replay_is_exactly_once_and_requires_its_posted_journa
     assert!(statuses.contains(&axum::http::StatusCode::CREATED) && statuses.contains(&axum::http::StatusCode::OK),
         "one request creates and the other replays: {statuses:?}");
 
-    let (count,journal):(i64,Uuid) = sqlx::query_as(
-        "SELECT COUNT(*)::bigint,MIN(journal_id) FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND idempotency_key=$3"
+    let count:i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND idempotency_key=$3"
+    ).bind(f.company).bind(wallet).bind(&key).fetch_one(&f.pool).await.unwrap();
+    let journal:Uuid = sqlx::query_scalar(
+        "SELECT journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND idempotency_key=$3"
     ).bind(f.company).bind(wallet).bind(&key).fetch_one(&f.pool).await.unwrap();
     assert_eq!(count,1,"only one ledger row may be created");
     let journal_count:i64 = sqlx::query_scalar(
