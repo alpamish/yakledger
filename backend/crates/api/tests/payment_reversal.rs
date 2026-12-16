@@ -1,0 +1,97 @@
+//! PostgreSQL route-level payment reversal regression tests. CI supplies an isolated YL_TEST_DATABASE_URL.
+use axum::{extract::{Path, State}, Json};
+use chrono::NaiveDate;
+use sqlx::{postgres::PgPoolOptions, PgPool};
+use uuid::Uuid;
+use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals::ReverseJournal, payments}};
+use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSet, ProjectScope}};
+
+struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid }
+
+async fn fixture(paid_minor: i64) -> Fixture {
+    let url = std::env::var("YL_TEST_DATABASE_URL").expect("YL_TEST_DATABASE_URL required in CI");
+    let pool = PgPoolOptions::new().max_connections(6).connect(&url).await.expect("isolated test DB");
+    let s = Uuid::now_v7().simple().to_string();
+    let company: Uuid = sqlx::query_scalar("INSERT INTO core.company (code,name) VALUES ($1,$2) RETURNING id")
+        .bind(format!("PAY-REV-{s}")).bind(format!("Payment reversal {s}")).fetch_one(&pool).await.unwrap();
+    let user: Uuid = sqlx::query_scalar("INSERT INTO core.app_user (company_id,email,password_hash,full_name) VALUES ($1,$2,'test-hash','Payment Test') RETURNING id")
+        .bind(company).bind(format!("pay-rev-{s}@test.invalid")).fetch_one(&pool).await.unwrap();
+    let partner: Uuid = sqlx::query_scalar("INSERT INTO core.business_partner (company_id,party_type,display_name) VALUES ($1,'SUPPLIER','Test Supplier') RETURNING id")
+        .bind(company).fetch_one(&pool).await.unwrap();
+    let supplier: Uuid = sqlx::query_scalar("INSERT INTO procurement.supplier (company_id,code,name,business_partner_id) VALUES ($1,$2,'Test Supplier',$3) RETURNING id")
+        .bind(company).bind(format!("SUP-{s}")).bind(partner).fetch_one(&pool).await.unwrap();
+    let cc: Uuid = sqlx::query_scalar("INSERT INTO projects.cost_center (company_id,code,name) VALUES ($1,$2,'Payment Test CC') RETURNING id")
+        .bind(company).bind(format!("CC-{s}")).fetch_one(&pool).await.unwrap();
+    let cash: Uuid = sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Test Cash','ASSET','CASH','DEBIT') RETURNING id")
+        .bind(company).bind(format!("CASH-{s}")).fetch_one(&pool).await.unwrap();
+    let payable: Uuid = sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Supplier Payable','LIABILITY','PAYABLE','CREDIT') RETURNING id")
+        .bind(company).bind(format!("AP-{s}")).fetch_one(&pool).await.unwrap();
+    let fy: Uuid = sqlx::query_scalar("INSERT INTO accounting.fiscal_year (company_id,code,start_date,end_date) VALUES ($1,$2,DATE '2026-01-01',DATE '2026-12-31') RETURNING id")
+        .bind(company).bind(format!("FY-{s}")).fetch_one(&pool).await.unwrap();
+    let period: Uuid = sqlx::query_scalar("INSERT INTO accounting.accounting_period (company_id,fiscal_year_id,period_no,start_date,end_date) VALUES ($1,$2,1,DATE '2026-01-01',DATE '2026-01-31') RETURNING id")
+        .bind(company).bind(fy).fetch_one(&pool).await.unwrap();
+    let invoice: Uuid = sqlx::query_scalar("INSERT INTO procurement.supplier_invoice (company_id,invoice_no,supplier_invoice_no,supplier_id,invoice_date,status,subtotal_minor,total_minor,paid_minor,created_by) VALUES ($1,$2,$3,$4,DATE '2026-01-15','POSTED',500,500,$5,$6) RETURNING id")
+        .bind(company).bind(format!("INV-{s}")).bind(format!("SUP-INV-{s}")).bind(supplier).bind(paid_minor).bind(user).fetch_one(&pool).await.unwrap();
+    let payment: Uuid = sqlx::query_scalar("INSERT INTO payments.payment (company_id,payment_no,direction,party_type,party_id,payment_date,cash_account_id,total_minor,unallocated_minor,currency,method,status,created_by,posted_at) VALUES ($1,$2,'PAY','SUPPLIER',$3,DATE '2026-01-16',$4,500,0,'AFN','CASH','POSTED',$5,now()) RETURNING id")
+        .bind(company).bind(format!("PAY-{s}")).bind(supplier).bind(cash).bind(user).fetch_one(&pool).await.unwrap();
+    let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'POSTED','PAYMENT_TEST',$4,'Test payment','AFN',500,500,now(),$5) RETURNING id")
+        .bind(company).bind(format!("JE-{s}")).bind(period).bind(payment).bind(user).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO accounting.journal_line (journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,1,$2,500,0,$4,'Payable settlement','AFN'),($1,2,$3,0,500,$4,'Cash payment','AFN')")
+        .bind(journal).bind(payable).bind(cash).bind(cc).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE payments.payment SET journal_id=$1 WHERE company_id=$2 AND id=$3")
+        .bind(journal).bind(company).bind(payment).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO payments.payment_allocation (payment_id,target_type,target_id,amount_minor) VALUES ($1,'INVOICE',$2,500)")
+        .bind(payment).bind(invoice).execute(&pool).await.unwrap();
+    Fixture { pool, company, user, payment, journal, invoice }
+}
+
+fn actor(user: Uuid, company: Uuid) -> CurrentUser {
+    CurrentUser(AuthUser {
+        user_id: user, company_id: company, email: "payment-test@test.invalid".into(),
+        session_id: Uuid::now_v7(), is_super_admin: false,
+        permissions: PermissionSet(["payments:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    })
+}
+fn state(pool: PgPool) -> State<AppState> { State(AppState { pool, config: Config::default() }) }
+fn payload() -> Json<ReverseJournal> {
+    Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026,1,20).unwrap()), reason: Some("payment reversal integration test".into()) })
+}
+
+#[tokio::test]
+async fn concurrent_reversal_is_exactly_once_and_releases_invoice_balance() {
+    let f = fixture(500).await;
+    let (a,b) = tokio::join!(
+        payments::reverse_payment(state(f.pool.clone()),actor(f.user,f.company),Path(f.payment),payload()),
+        payments::reverse_payment(state(f.pool.clone()),actor(f.user,f.company),Path(f.payment),payload())
+    );
+    assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()),1,"one reversal succeeds: {a:?}; {b:?}");
+    assert_eq!(usize::from(matches!(a,Err(AppError::Conflict(_)))) + usize::from(matches!(b,Err(AppError::Conflict(_)))),1,"second reversal conflicts");
+    let (status,version):(String,i32)=sqlx::query_as("SELECT status,version FROM payments.payment WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    assert_eq!((status.as_str(),version),("REVERSED",2));
+    let paid:i64=sqlx::query_scalar("SELECT paid_minor FROM procurement.supplier_invoice WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.invoice).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(paid,0);
+    let (journal_status,reversals):(String,i64)=sqlx::query_as("SELECT status,(SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.reversal_of_id=je.id) FROM accounting.journal_entry je WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.journal).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_status,"REVERSED"); assert_eq!(reversals,1);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn insufficient_invoice_paid_balance_rolls_back_payment_and_journal_reversal() {
+    let f = fixture(0).await;
+    let result = payments::reverse_payment(state(f.pool.clone()),actor(f.user,f.company),Path(f.payment),payload()).await;
+    assert!(matches!(result,Err(AppError::Conflict(_))),"must reject inconsistent invoice balance: {result:?}");
+    let (status,version):(String,i32)=sqlx::query_as("SELECT status,version FROM payments.payment WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    assert_eq!((status.as_str(),version),("POSTED",1));
+    let (journal_status,reversals):(String,i64)=sqlx::query_as("SELECT status,(SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.reversal_of_id=je.id) FROM accounting.journal_entry je WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.journal).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_status,"POSTED"); assert_eq!(reversals,0);
+    let paid:i64=sqlx::query_scalar("SELECT paid_minor FROM procurement.supplier_invoice WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.invoice).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(paid,0);
+    f.pool.close().await;
+}
