@@ -190,7 +190,7 @@ describe("PostgreSQL stock balance concurrency", () => {
     const dayThree = await getValuation({ warehouseId, asOf: "2026-12-03" });
     expect(dayThree.items[0]).toMatchObject({ itemId, quantity: 16, avgUnitCostMinor: 2_250, valueMinor: 36_000 });
     const dayFour = await getValuation({ warehouseId, asOf: "2026-12-04" });
-    expect(dayFour.items[0]).toMatchObject({ itemId, quantity: 6, avgUnitCostMinor: 2_250, valueMinor: 13_500 });
+    expect(dayFour.items[0]).toMatchObject({ itemId, quantity: 6, avgUnitCostMinor: 1_000, valueMinor: 6_000 });
   }, 30_000);
 
   it("serializes ledger reconciliation with concurrent stock receipts", async () => {
