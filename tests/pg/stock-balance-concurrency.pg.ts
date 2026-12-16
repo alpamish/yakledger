@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers } from "../helpers";
 import { createUnit, createCategory, createItem, createWarehouse } from "@/services/inventory.service";
-import { postReceipt, recomputeBalances } from "@/services/stock-transaction.service";
+import { postReceipt, recomputeBalances, requestAdjustment } from "@/services/stock-transaction.service";
 
 let adminId: string;
 let sequence = 0;
@@ -92,6 +92,22 @@ describe("PostgreSQL stock balance concurrency", () => {
       where: { itemId_warehouseId: { itemId, warehouseId } },
     });
     expect(balance.quantity).toBe(7);
+  }, 30_000);
+
+  it("excludes unapproved draft adjustments from reconciled stock", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    await postReceipt({ itemId, warehouseId, quantity: 5, unitCostMinor: 1_000 }, adminId);
+    await requestAdjustment(
+      { itemId, warehouseId, quantity: 99, direction: 1, remarks: "Pending count review" },
+      adminId
+    );
+
+    await recomputeBalances({ itemId });
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(balance.quantity).toBe(5);
   }, 30_000);
 
   it("serializes ledger reconciliation with concurrent stock receipts", async () => {

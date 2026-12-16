@@ -669,6 +669,7 @@ export async function recomputeBalances(
 
     const rows = await tx.stockTransaction.findMany({
       where: {
+        status: { in: ["POSTED", "REVERSED"] },
         ...(params.itemId ? { itemId: params.itemId } : {}),
         ...(params.warehouseId ? { warehouseId: params.warehouseId } : {}),
       },
