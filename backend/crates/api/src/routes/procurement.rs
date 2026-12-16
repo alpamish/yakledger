@@ -6,6 +6,8 @@
 //! expense directly for non-PO invoices. Supplier invoices are matched against
 //! received value with a configurable tolerance before they can be posted.
 
+use std::collections::BTreeMap;
+
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -1125,24 +1127,25 @@ pub async fn reverse_goods_receipt(
 
     let lines = grn_lines(&mut tx, user.0.company_id, grn.id).await?;
 
-    // Match the stock writer's item lock and acquire locks in stable order.
-    // This prevents a concurrent issue from consuming stock between the
-    // availability check and the compensating movement.
-    let mut item_ids: Vec<Uuid> = lines.iter().map(|line| line.item_id).collect();
-    item_ids.sort_unstable();
-    item_ids.dedup();
-    for item_id in item_ids {
-        lock_item(&mut tx, user.0.company_id, item_id).await?;
-    }
+    // Aggregate duplicate item lines before checking stock, then acquire
+    // item locks in stable order. This prevents both concurrent issues and
+    // duplicate GRN lines from making the compensating movement overdraw stock.
+    let mut required_by_item = BTreeMap::<Uuid, Decimal>::new();
     for line in &lines {
+        *required_by_item.entry(line.item_id).or_insert(Decimal::ZERO) += line.quantity;
+    }
+    for item_id in required_by_item.keys() {
+        lock_item(&mut tx, user.0.company_id, *item_id).await?;
+    }
+    for (item_id, required_quantity) in &required_by_item {
         let (on_hand, _) = stock_balance(
             &mut tx,
             user.0.company_id,
-            line.item_id,
+            *item_id,
             grn.warehouse_id,
         )
         .await?;
-        ensure_receipt_quantity_available(on_hand, line.quantity)?;
+        ensure_receipt_quantity_available(on_hand, *required_quantity)?;
     }
 
     let reversal = yl_accounting::posting::reverse(
@@ -1655,6 +1658,11 @@ mod goods_receipt_reversal_tests {
         assert!(ensure_receipt_quantity_available(
             Decimal::new(0, 0),
             Decimal::new(10, 0),
+        ).is_err());
+        // Duplicate receipt lines are aggregated before this guard is called.
+        assert!(ensure_receipt_quantity_available(
+            Decimal::new(10, 0),
+            Decimal::new(12, 0),
         ).is_err());
     }
 }
