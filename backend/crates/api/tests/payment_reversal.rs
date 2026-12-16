@@ -527,3 +527,92 @@ async fn wallet_adjustment_replay_is_exactly_once_and_requires_its_posted_journa
     assert!(matches!(missing,Err(AppError::Conflict(_))),"missing journal must fail closed: {missing:?}");
     f.pool.close().await;
 }
+
+
+fn wallet_permission_actor(user: Uuid, company: Uuid, permission: &str) -> CurrentUser {
+    CurrentUser(AuthUser {
+        user_id: user, company_id: company, email: "wallet-operation@test.invalid".into(),
+        session_id: Uuid::now_v7(), is_super_admin: false,
+        permissions: PermissionSet([permission.to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    })
+}
+
+#[tokio::test]
+async fn wallet_funding_concurrent_replay_posts_once() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix=Uuid::now_v7().simple().to_string();
+    let account:Uuid=sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Funding Wallet','ASSET','CASH','DEBIT') RETURNING id")
+        .bind(f.company).bind(format!("FUND-WLT-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let wallet:Uuid=sqlx::query_scalar("INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Funding Wallet','CUSTODIAL','OTHER','Funding Test',$3,'AFN') RETURNING id")
+        .bind(f.company).bind(format!("FUND-W-{suffix}")).bind(account).fetch_one(&f.pool).await.unwrap();
+    let cash_code:String=sqlx::query_scalar("SELECT a.code FROM payments.payment p JOIN accounting.account a ON a.id=p.cash_account_id WHERE p.company_id=$1 AND p.id=$2")
+        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    let key=format!("funding-replay-{suffix}");
+    let request=||Json(wallets::FundWallet {
+        wallet_id:Some(wallet),date:Some(NaiveDate::from_ymd_opt(2026,1,22).unwrap()),
+        cash_account_code:Some(cash_code.clone()),amount_minor:250,
+        description:Some("Funding exactly once".into()),cost_center_id:Some(f.cost_center),
+        idempotency_key:Some(key.clone()),
+    });
+    let (a,b)=tokio::join!(
+        wallets::fund_wallet(state(f.pool.clone()),wallet_permission_actor(f.user,f.company,"wallets:fund"),Path(wallet),request()),
+        wallets::fund_wallet(state(f.pool.clone()),wallet_permission_actor(f.user,f.company,"wallets:fund"),Path(wallet),request())
+    );
+    assert!(a.is_ok()&&b.is_ok(),"concurrent funding retries should both resolve: {a:?}; {b:?}");
+    let statuses=[a.unwrap().0,b.unwrap().0];
+    assert!(statuses.contains(&axum::http::StatusCode::CREATED)&&statuses.contains(&axum::http::StatusCode::OK));
+    let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND idempotency_key=$3")
+        .bind(f.company).bind(wallet).bind(&key).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(count,1);
+    let journal_count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM accounting.journal_entry WHERE company_id=$1 AND source_type='WALLET_FUNDING' AND source_id=$2 AND status='POSTED'")
+        .bind(f.company).bind(wallet).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_count,1);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn wallet_reimbursement_replay_survives_outstanding_balance_change() {
+    let Some(f)=fixture(500).await else{return};
+    let suffix=Uuid::now_v7().simple().to_string();
+    let wallet_account:Uuid=sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Personal Wallet','LIABILITY','PAYABLE','CREDIT') RETURNING id")
+        .bind(f.company).bind(format!("REIM-WLT-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let wallet:Uuid=sqlx::query_scalar("INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Personal Wallet','PERSONAL','OTHER','Reimbursement Test',$3,'AFN') RETURNING id")
+        .bind(f.company).bind(format!("REIM-W-{suffix}")).bind(wallet_account).fetch_one(&f.pool).await.unwrap();
+    let offset:Uuid=sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Opening Offset','ASSET','CASH','DEBIT') RETURNING id")
+        .bind(f.company).bind(format!("REIM-OFF-{suffix}")).fetch_one(&f.pool).await.unwrap();
+    let source=Uuid::now_v7();
+    let opening:Uuid=sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'POSTED','WALLET_OPENING',$4,'Personal wallet opening','AFN',800,800,now(),$5) RETURNING id")
+        .bind(f.company).bind(format!("REIM-OPEN-{suffix}")).bind(f.journal).bind(source).bind(f.user).fetch_one(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO accounting.journal_line (journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,1,$2,800,0,$4,'Opening offset','AFN'),($1,2,$3,0,800,$4,'Personal wallet opening','AFN')")
+        .bind(opening).bind(offset).bind(wallet_account).bind(f.cost_center).execute(&f.pool).await.unwrap();
+    let cash_code:String=sqlx::query_scalar("SELECT a.code FROM payments.payment p JOIN accounting.account a ON a.id=p.cash_account_id WHERE p.company_id=$1 AND p.id=$2")
+        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    let key=format!("reimburse-replay-{suffix}");
+    let request=||Json(wallets::ReimburseWallet {
+        wallet_id:Some(wallet),date:Some(NaiveDate::from_ymd_opt(2026,1,22).unwrap()),
+        cash_account_code:Some(cash_code.clone()),amount_minor:300,
+        description:Some("Reimbursement exactly once".into()),cost_center_id:Some(f.cost_center),
+        idempotency_key:Some(key.clone()),
+    });
+    let (a,b)=tokio::join!(
+        wallets::reimburse_wallet(state(f.pool.clone()),wallet_permission_actor(f.user,f.company,"wallets:reimburse"),Path(wallet),request()),
+        wallets::reimburse_wallet(state(f.pool.clone()),wallet_permission_actor(f.user,f.company,"wallets:reimburse"),Path(wallet),request())
+    );
+    assert!(a.is_ok()&&b.is_ok(),"concurrent reimbursement retries should both resolve: {a:?}; {b:?}");
+    let statuses=[a.unwrap().0,b.unwrap().0];
+    assert!(statuses.contains(&axum::http::StatusCode::CREATED)&&statuses.contains(&axum::http::StatusCode::OK));
+    let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND idempotency_key=$3")
+        .bind(f.company).bind(wallet).bind(&key).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(count,1);
+    let (amount,journal):(i64,Uuid)=sqlx::query_as("SELECT amount_minor,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND idempotency_key=$3")
+        .bind(f.company).bind(wallet).bind(&key).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(amount,-300);
+    let journal_count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM accounting.journal_entry WHERE company_id=$1 AND id=$2 AND source_type='WALLET_REIMBURSEMENT' AND source_id=$3 AND status='POSTED'")
+        .bind(f.company).bind(journal).bind(wallet).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_count,1);
+    let balance:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.credit_minor-jl.debit_minor),0)::bigint FROM accounting.journal_line jl JOIN accounting.journal_entry je ON je.id=jl.journal_id WHERE jl.account_id=$1 AND je.status IN ('POSTED','REVERSED')")
+        .bind(wallet_account).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(balance,500,"replay must not reimburse the liability a second time");
+    f.pool.close().await;
+}
