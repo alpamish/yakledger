@@ -371,7 +371,7 @@ async fn wallet_transfer_replay_uses_shared_source_identity_and_preserves_curren
             from_wallet_id: from_wallet, to_wallet_id: to_wallet,
             date: Some(NaiveDate::from_ymd_opt(2026, 1, 22).unwrap()),
             amount_minor: 700, description: None, cost_center_id: Some(f.cost_center),
-            idempotency_key: Some(key),
+            idempotency_key: Some(key.clone()),
         })
     ).await;
     assert!(matches!(conflicting, Err(AppError::Conflict(_))), "reusing a key with a different amount must conflict: {conflicting:?}");
