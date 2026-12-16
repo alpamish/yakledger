@@ -245,6 +245,31 @@ describe("PostgreSQL stock balance concurrency", () => {
     });
   }, 30_000);
 
+  it("reverses a receipt at its original value and keeps current and replayed valuation aligned", async () => {
+    const { itemId, warehouseId } = await createFixture();
+    const original = await postReceipt(
+      { itemId, warehouseId, quantity: 10, unitCostMinor: 1_000 },
+      adminId
+    );
+    await postReceipt({ itemId, warehouseId, quantity: 10, unitCostMinor: 3_000 }, adminId);
+
+    const { reversal } = await reverseStockTransaction(original!.id, "reverse original supplier receipt", adminId);
+    expect(reversal).toMatchObject({ unitCostMinor: 1_000, totalCostMinor: 10_000 });
+
+    const balance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(balance).toMatchObject({ quantity: 10, avgUnitCostMinor: 3_000 });
+
+    const snapshot = await getValuation({
+      warehouseId,
+      asOf: new Date().toISOString().slice(0, 10),
+    });
+    expect(snapshot.items[0]).toMatchObject({
+      itemId, quantity: 10, avgUnitCostMinor: 3_000, valueMinor: 30_000,
+    });
+  }, 30_000);
+
   it("serializes a receipt reversal against a concurrent issue", async () => {
     const { itemId, warehouseId } = await createFixture();
     const receipt = await postReceipt(
