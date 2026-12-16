@@ -364,7 +364,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .bind(company_id).bind(journal_id).fetch_one(&pool).await.expect("load reversal journal");
     assert_eq!(original_status, "REVERSED");
     let (movement_count, linked_journal_id): (i64, Uuid) = sqlx::query_as(
-        "SELECT COUNT(*)::bigint, MIN(journal_id) FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT_REVERSAL' AND source_id = $2",
+        "SELECT COUNT(*)::bigint, (array_agg(journal_id))[1] FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT_REVERSAL' AND source_id = $2",
     )
     .bind(company_id).bind(grn_id).fetch_one(&pool).await.expect("load reversal stock moves");
     assert_eq!(movement_count, 1);
