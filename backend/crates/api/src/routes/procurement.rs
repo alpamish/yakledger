@@ -1775,6 +1775,12 @@ mod goods_receipt_reversal_tests {
             remaining,
         )
         .is_err());
+        assert!(cumulative_receipt_quantity(
+            Decimal::MAX,
+            Decimal::ONE,
+            Decimal::MAX,
+        )
+        .is_err());
     }
 
     #[test]
