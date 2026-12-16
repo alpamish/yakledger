@@ -402,7 +402,7 @@ async fn refresh_po_status(
     Ok(())
 }
 
-/// Value received on a PO that has not yet been invoiced (posted invoices).
+/// Value received on a PO that has not yet been reserved by matched or posted invoices.
 fn validate_po_invoice_tax(po_id: Option<Uuid>, tax_minor: i64) -> AppResult<()> {
     if po_id.is_some() && tax_minor != 0 {
         return Err(AppError::Validation(
