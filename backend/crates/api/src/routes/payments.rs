@@ -123,6 +123,20 @@ fn parse_party(party_type: Option<&str>, party_id: Option<Uuid>) -> AppResult<Op
     }))
 }
 
+fn ensure_unique_allocation_targets(allocations: &[AllocationRequest]) -> AppResult<()> {
+    let mut seen = std::collections::HashSet::with_capacity(allocations.len());
+    for allocation in allocations {
+        let target_type = allocation.target_type.trim().to_ascii_uppercase();
+        if !seen.insert((target_type.clone(), allocation.target_id)) {
+            return Err(AppError::Validation(format!(
+                "payment contains more than one allocation for {target_type} {}",
+                allocation.target_id
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn payment_debit_role(party_type: Option<&str>) -> AccountRole {
     match party_type.map(|p| p.to_ascii_uppercase()).as_deref() {
         Some("CONTRACTOR") => AccountRole::AccountsPayableContractor,
@@ -248,6 +262,7 @@ pub async fn create_payment(
             ));
         }
     }
+    ensure_unique_allocation_targets(&payload.allocations)?;
 
     let direction = payload
         .direction
@@ -788,4 +803,58 @@ pub async fn reverse_payment(
     let result = payment_with_allocations(&mut tx, user.0.company_id, payment_id).await?;
     tx.commit().await?;
     Ok(Json(result))
+}
+
+
+#[cfg(test)]
+mod allocation_validation_tests {
+    use super::{ensure_unique_allocation_targets, AllocationRequest};
+    use uuid::Uuid;
+
+    #[test]
+    fn rejects_duplicate_targets_case_insensitively() {
+        let target_id = Uuid::now_v7();
+        let allocations = vec![
+            AllocationRequest {
+                target_type: "invoice".to_string(),
+                target_id,
+                amount_minor: 60,
+            },
+            AllocationRequest {
+                target_type: " INVOICE ".to_string(),
+                target_id,
+                amount_minor: 60,
+            },
+        ];
+
+        let error = ensure_unique_allocation_targets(&allocations)
+            .expect_err("duplicate invoice allocations must be rejected");
+        assert!(error.to_string().contains("more than one allocation"));
+    }
+
+    #[test]
+    fn permits_distinct_targets_and_target_types() {
+        let first = Uuid::now_v7();
+        let second = Uuid::now_v7();
+        let allocations = vec![
+            AllocationRequest {
+                target_type: "INVOICE".to_string(),
+                target_id: first,
+                amount_minor: 60,
+            },
+            AllocationRequest {
+                target_type: "INVOICE".to_string(),
+                target_id: second,
+                amount_minor: 40,
+            },
+            AllocationRequest {
+                target_type: "CLAIM".to_string(),
+                target_id: first,
+                amount_minor: 20,
+            },
+        ];
+
+        ensure_unique_allocation_targets(&allocations)
+            .expect("distinct allocation targets must remain valid");
+    }
 }
