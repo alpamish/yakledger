@@ -2318,6 +2318,7 @@ enum StockTransactionType {
 enum StockTransactionStatus {
   DRAFT
   APPROVED
+  REJECTED
   POSTED
   REVERSED
 }
