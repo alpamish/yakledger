@@ -1390,6 +1390,15 @@ pub async fn create_supplier_invoice(
     if tax < 0 {
         return Err(AppError::Validation("tax_minor cannot be negative".to_string()));
     }
+    // PO receipts currently debit inventory and credit GR/IR at line value.
+    // Posting a separate invoice tax amount to GR/IR would over-clear that
+    // balance because there is no configured recoverable-input-tax account.
+    if payload.po_id.is_some() && tax != 0 {
+        return Err(AppError::Validation(
+            "separate tax on purchase-order invoices is not supported until an input-tax account is configured"
+                .to_string(),
+        ));
+    }
     if payload.po_id.is_none() && tax != 0 {
         return Err(AppError::Validation(
             "direct invoices must include tax in the expense lines (tax_minor = 0)".to_string(),
