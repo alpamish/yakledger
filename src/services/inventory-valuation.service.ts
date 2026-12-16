@@ -104,7 +104,7 @@ async function loadHistoricalItemRows(params: ValuationGroupBy): Promise<Valuati
       item: itemWhere,
     },
     select: {
-      itemId: true, warehouseId: true, quantity: true, direction: true,
+      itemId: true, warehouseId: true, quantity: true, direction: true, type: true,
       unitCostMinor: true, txnNumber: true,
       item: { select: {
         id: true, itemCode: true, name: true, categoryId: true, useArea: true,
