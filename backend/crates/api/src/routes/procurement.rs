@@ -341,6 +341,16 @@ async fn refresh_po_status(
 }
 
 /// Value received on a PO that has not yet been invoiced (posted invoices).
+fn validate_po_invoice_tax(po_id: Option<Uuid>, tax_minor: i64) -> AppResult<()> {
+    if po_id.is_some() && tax_minor != 0 {
+        return Err(AppError::Validation(
+            "separate tax on purchase-order invoices is not supported until an input-tax account is configured"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 async fn uninvoiced_received_value(
     conn: &mut PgConnection,
     company_id: Uuid,
@@ -1390,15 +1400,7 @@ pub async fn create_supplier_invoice(
     if tax < 0 {
         return Err(AppError::Validation("tax_minor cannot be negative".to_string()));
     }
-    // PO receipts currently debit inventory and credit GR/IR at line value.
-    // Posting a separate invoice tax amount to GR/IR would over-clear that
-    // balance because there is no configured recoverable-input-tax account.
-    if payload.po_id.is_some() && tax != 0 {
-        return Err(AppError::Validation(
-            "separate tax on purchase-order invoices is not supported until an input-tax account is configured"
-                .to_string(),
-        ));
-    }
+    validate_po_invoice_tax(payload.po_id, tax)?;
     if payload.po_id.is_none() && tax != 0 {
         return Err(AppError::Validation(
             "direct invoices must include tax in the expense lines (tax_minor = 0)".to_string(),
@@ -1715,8 +1717,15 @@ pub async fn reverse_supplier_invoice(
 
 #[cfg(test)]
 mod goods_receipt_reversal_tests {
-    use super::ensure_receipt_quantity_available;
+    use super::{ensure_receipt_quantity_available, validate_po_invoice_tax};
     use rust_decimal::Decimal;
+
+    #[test]
+    fn purchase_order_invoice_tax_requires_configured_input_tax_account() {
+        assert!(validate_po_invoice_tax(Some(uuid::Uuid::nil()), 0).is_ok());
+        assert!(validate_po_invoice_tax(Some(uuid::Uuid::nil()), 100).is_err());
+        assert!(validate_po_invoice_tax(None, 0).is_ok());
+    }
 
     #[test]
     fn goods_receipt_reversal_requires_full_quantity_on_hand() {
