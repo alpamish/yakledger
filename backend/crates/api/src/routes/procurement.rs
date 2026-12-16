@@ -1111,7 +1111,7 @@ pub async fn reverse_goods_receipt(
     let journal_id = grn
         .journal_id
         .ok_or_else(|| AppError::Conflict("goods receipt has no journal".to_string()))?;
-    yl_accounting::posting::reverse(
+    let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
         user.0.user_id,
@@ -1120,6 +1120,7 @@ pub async fn reverse_goods_receipt(
         &reason,
     )
     .await?;
+    let reversal_journal_id = reversal.entry.id;
 
     let lines = grn_lines(&mut tx, user.0.company_id, grn.id).await?;
     for line in &lines {
@@ -1146,7 +1147,7 @@ pub async fn reverse_goods_receipt(
                 value_minor: -line.value_minor,
                 project_id: line.project_id,
                 cost_center_id: line.cost_center_id,
-                journal_id,
+                journal_id: reversal_journal_id,
                 source_type: "GOODS_RECEIPT_REVERSAL",
                 source_id: grn.id,
                 idempotency_key: None,
