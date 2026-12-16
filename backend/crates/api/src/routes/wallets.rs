@@ -47,7 +47,6 @@ pub struct Wallet {
     pub balance_minor: i64,
 }
 
-#[derive(Debug, Clone, Serialize, FromRow)]
 /// Deterministic identity for a wallet mutation. Optional dates and dimensions
 /// remain optional in the fingerprint, so retries without an explicit date do
 /// not change identity when the calendar day changes.
@@ -122,6 +121,7 @@ async fn lock_and_check_wallet_idempotency(
     Ok(true)
 }
 
+#[derive(Debug, Clone, Serialize, FromRow)]
 pub struct WalletTransaction {
     pub id: Uuid,
     pub wallet_id: Uuid,
@@ -664,15 +664,6 @@ pub async fn reimburse_wallet(
         return Err(AppError::Conflict("wallet is not active".into()));
     }
 
-    // A personal wallet is a liability: only reimburse the outstanding amount.
-    let outstanding = wallet_balance(&mut tx, wallet.account_id).await?;
-    if amount.0 > outstanding {
-        return Err(AppError::Conflict(format!(
-            "reimbursement {} exceeds outstanding wallet balance {}",
-            amount.0, outstanding
-        )));
-    }
-
     if let Some(key) = payload.idempotency_key.as_deref() {
         if lock_and_check_wallet_idempotency(
             &mut tx,
@@ -689,6 +680,15 @@ pub async fn reimburse_wallet(
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(wallet)));
         }
+    }
+
+    // A personal wallet is a liability: only reimburse the outstanding amount.
+    let outstanding = wallet_balance(&mut tx, wallet.account_id).await?;
+    if amount.0 > outstanding {
+        return Err(AppError::Conflict(format!(
+            "reimbursement {} exceeds outstanding wallet balance {}",
+            amount.0, outstanding
+        )));
     }
 
     let cost_center = Some(match payload.cost_center_id {
