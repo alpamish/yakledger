@@ -154,7 +154,9 @@ export async function applyMovement(tx: Tx, opts: ApplyOptions) {
       where: { itemId_warehouseId: { itemId: opts.itemId, warehouseId: opts.warehouseId } },
       select: { quantity: true, avgUnitCostMinor: true },
     });
-    effectiveUnitCostMinor = balanceBefore?.avgUnitCostMinor ?? opts.unitCostMinor ?? null;
+    // Explicit cost is used by reversals to mirror the source movement;
+    // ordinary issues have no supplied cost and use the locked moving average.
+    effectiveUnitCostMinor = opts.unitCostMinor ?? balanceBefore?.avgUnitCostMinor ?? null;
 
     // Conditional decrement remains the final guard against negative stock.
     const applied = await tx.inventoryBalance.updateMany({

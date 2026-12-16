@@ -204,6 +204,32 @@ describe("stock ledger (Phase 2)", () => {
     expect(kitchen.quantity).toBe(3);
   });
 
+  it("reverses a transfer at its original cost after destination revaluation", async () => {
+    await postReceipt({ itemId, warehouseId: whMainId, quantity: 10, unitCostMinor: 1_000 }, USER);
+    const transfer = await postTransfer(
+      { itemId, fromWarehouseId: whMainId, toWarehouseId: whKitchenId, quantity: 5 },
+      USER
+    ) as { out: { id: string; unitCostMinor: number | null }; back: { id: string; unitCostMinor: number | null } };
+    expect(transfer.out.unitCostMinor).toBe(1_000);
+    expect(transfer.back.unitCostMinor).toBe(1_000);
+
+    await postReceipt({ itemId, warehouseId: whKitchenId, quantity: 5, unitCostMinor: 3_000 }, USER);
+    const reversed = await reverseStockTransaction(transfer.out.id, "undo transfer valuation", USER);
+    const reversals = [reversed, ...(reversed.paired ?? [])].map((entry) => entry.reversal);
+    expect(reversals).toHaveLength(2);
+    expect(reversals.every((entry) => entry.unitCostMinor === 1_000)).toBe(true);
+    expect(reversals.every((entry) => entry.totalCostMinor === 5_000)).toBe(true);
+
+    const source = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whMainId } },
+    });
+    const destination = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId: whKitchenId } },
+    });
+    expect(source).toMatchObject({ quantity: 10, avgUnitCostMinor: 1_000 });
+    expect(destination).toMatchObject({ quantity: 5, avgUnitCostMinor: 3_000 });
+  });
+
   it("reverses both halves of a transfer atomically", async () => {
     await postReceipt({ itemId, warehouseId: whMainId, quantity: 10 }, USER);
     const transfer = await postTransfer(
