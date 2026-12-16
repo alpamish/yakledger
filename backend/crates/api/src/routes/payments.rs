@@ -197,6 +197,23 @@ fn payment_debit_role(party_type: Option<&str>) -> AccountRole {
     }
 }
 
+fn persisted_party_fields(
+    party_type: Option<&str>,
+    party_id: Option<Uuid>,
+    inferred_party: Option<(String, Uuid)>,
+) -> (Option<String>, Option<Uuid>) {
+    if let Some((kind, id)) = inferred_party {
+        return (Some(kind), Some(id));
+    }
+    (
+        party_type
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_uppercase),
+        party_id,
+    )
+}
+
 async fn allocations_for(
     conn: &mut PgConnection,
     payment_id: Uuid,
@@ -534,17 +551,11 @@ pub async fn create_payment(
     }
     // Persist the same inferred counterparty used by the journal. Otherwise
     // the ledger line has a party while the payment header appears unassigned.
-    let (stored_party_type, stored_party_id) = if let Some((kind, id)) = inferred_party {
-        (Some(kind), Some(id))
-    } else {
-        (
-            payload.party_type.as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_ascii_uppercase),
-            payload.party_id,
-        )
-    };
+    let (stored_party_type, stored_party_id) = persisted_party_fields(
+        payload.party_type.as_deref(),
+        payload.party_id,
+        inferred_party,
+    );
     if dimensions.0.is_none() && dimensions.1.is_none() {
         dimensions = (
             None,
@@ -967,6 +978,29 @@ mod allocation_validation_tests {
         let error = validate_supported_payment_shape("PAY", &allocations)
             .expect_err("one payment cannot post different payable account families");
         assert!(error.to_string().contains("cannot mix allocation target types"));
+    }
+
+    #[test]
+    fn persists_inferred_supplier_and_contractor_parties() {
+        let supplier_id = Uuid::now_v7();
+        assert_eq!(
+            super::persisted_party_fields(None, None, Some(("SUPPLIER".into(), supplier_id))),
+            (Some("SUPPLIER".into()), Some(supplier_id)),
+        );
+        let contractor_id = Uuid::now_v7();
+        assert_eq!(
+            super::persisted_party_fields(None, None, Some(("CONTRACTOR".into(), contractor_id))),
+            (Some("CONTRACTOR".into()), Some(contractor_id)),
+        );
+    }
+
+    #[test]
+    fn normalizes_explicit_party_fields() {
+        let party_id = Uuid::now_v7();
+        assert_eq!(
+            super::persisted_party_fields(Some(" supplier "), Some(party_id), None),
+            (Some("SUPPLIER".into()), Some(party_id)),
+        );
     }
 
     #[test]
