@@ -693,7 +693,7 @@ pub async fn reverse_wallet_transaction(
         .journal_id
         .ok_or_else(|| AppError::Conflict("wallet transaction has no journal".into()))?;
 
-    yl_accounting::posting::reverse(
+    let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
         user.0.user_id,
@@ -704,6 +704,8 @@ pub async fn reverse_wallet_transaction(
     .await?;
 
     // Mirroring reversal row in the wallet ledger (opposite sign of the original).
+    // The subledger must reference the newly-created reversal journal, not the
+    // original journal that has just been marked REVERSED.
     let reversal_amount = trx.amount_minor.checked_neg()
         .ok_or_else(|| AppError::Validation("wallet reversal amount exceeds supported money range".into()))?;
     sqlx::query(
@@ -718,7 +720,7 @@ pub async fn reverse_wallet_transaction(
     .bind(user.0.company_id)
     .bind(wallet_id)
     .bind(reversal_amount)
-    .bind(journal_id)
+    .bind(reversal_journal.entry.id)
     .bind(trx.project_id)
     .bind(trx.cost_center_id)
     .bind(&format!("Reversal of {} — {}", trx.transaction_type, reason))
