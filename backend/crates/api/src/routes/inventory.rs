@@ -75,6 +75,7 @@ pub struct StockMove {
     pub source_type: String,
     pub source_id: Uuid,
     pub idempotency_key: Option<String>,
+    pub request_fingerprint: Option<String>,
     pub description: String,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -108,7 +109,7 @@ const ITEM_COLUMNS: &str = "id, company_id, code, name, category, unit, inventor
     reorder_level, is_active, notes, created_at, updated_at, version";
 const MOVE_COLUMNS: &str = "id, company_id, move_no, move_date, item_id, warehouse_id, \
     movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, \
-    source_type, source_id, idempotency_key, description, created_by, created_at";
+    source_type, source_id, idempotency_key, request_fingerprint, description, created_by, created_at";
 
 /// Round a Decimal amount to whole minor units (half away from zero).
 pub(crate) fn round_minor(value: Decimal) -> AppResult<i64> {
@@ -218,6 +219,7 @@ pub(crate) struct NewStockMove<'a> {
     pub source_type: &'a str,
     pub source_id: Uuid,
     pub idempotency_key: Option<&'a str>,
+    pub request_fingerprint: Option<&'a str>,
     pub description: &'a str,
     pub created_by: Uuid,
 }
@@ -236,8 +238,8 @@ pub(crate) async fn insert_move(
         "INSERT INTO inventory.stock_move \
             (company_id, move_no, move_date, item_id, warehouse_id, movement_type, \
              quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, \
-             source_type, source_id, idempotency_key, description, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+             source_type, source_id, idempotency_key, request_fingerprint, description, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) \
          RETURNING {MOVE_COLUMNS}"
     ))
     .bind(company_id)
@@ -255,6 +257,7 @@ pub(crate) async fn insert_move(
     .bind(new.source_type)
     .bind(new.source_id)
     .bind(new.idempotency_key)
+    .bind(new.request_fingerprint)
     .bind(new.description)
     .bind(new.created_by)
     .fetch_one(&mut *conn)
@@ -584,7 +587,7 @@ pub async fn on_hand(
     Ok(Json(rows))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct IssueStock {
     pub issue_date: Option<NaiveDate>,
     pub item_id: Uuid,
@@ -610,6 +613,7 @@ pub async fn issue_stock(
         return Err(AppError::Validation("quantity must be positive".to_string()));
     }
     let issue_date = payload.issue_date.unwrap_or_else(|| Utc::now().date_naive());
+    let request_fingerprint = stock_issue_request_fingerprint(&payload)?;
 
     let mut tx = state.pool.begin().await?;
 
@@ -632,6 +636,9 @@ pub async fn issue_stock(
         .fetch_optional(&mut *tx)
         .await?
         {
+            if existing.request_fingerprint.as_deref() != Some(request_fingerprint.as_str()) {
+                return Err(AppError::IdempotencyMismatch);
+            }
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(existing)));
         }
@@ -738,6 +745,7 @@ pub async fn issue_stock(
             source_type: "STOCK_ISSUE",
             source_id,
             idempotency_key: payload.idempotency_key.as_deref(),
+            request_fingerprint: payload.idempotency_key.as_ref().map(|_| request_fingerprint.as_str()),
             description: &description,
             created_by: user.0.user_id,
         },
@@ -746,6 +754,49 @@ pub async fn issue_stock(
 
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(movement)))
+}
+
+
+fn stock_issue_request_fingerprint(payload: &IssueStock) -> AppResult<String> {
+    let canonical = serde_json::to_vec(payload)?;
+    Ok(blake3::hash(&canonical).to_hex().to_string())
+}
+
+#[cfg(test)]
+mod stock_issue_idempotency_tests {
+    use super::*;
+
+    fn payload(quantity: Decimal, item_id: Uuid) -> IssueStock {
+        IssueStock {
+            issue_date: Some(NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()),
+            item_id,
+            warehouse_id: Uuid::nil(),
+            quantity,
+            project_id: None,
+            cost_center_id: None,
+            expense_account_code: None,
+            description: None,
+            idempotency_key: Some("request-1".to_string()),
+        }
+    }
+
+    #[test]
+    fn identical_requests_have_identical_fingerprints() {
+        let item_id = Uuid::now_v7();
+        let first = payload(Decimal::new(125, 2), item_id);
+        let retry = payload(Decimal::new(125, 2), item_id);
+        assert_eq!(stock_issue_request_fingerprint(&first).unwrap(), stock_issue_request_fingerprint(&retry).unwrap());
+    }
+
+    #[test]
+    fn changed_quantity_or_item_changes_fingerprint() {
+        let item_id = Uuid::now_v7();
+        let first = payload(Decimal::new(125, 2), item_id);
+        let changed_quantity = payload(Decimal::new(150, 2), item_id);
+        let changed_item = payload(Decimal::new(125, 2), Uuid::now_v7());
+        assert_ne!(stock_issue_request_fingerprint(&first).unwrap(), stock_issue_request_fingerprint(&changed_quantity).unwrap());
+        assert_ne!(stock_issue_request_fingerprint(&first).unwrap(), stock_issue_request_fingerprint(&changed_item).unwrap());
+    }
 }
 
 #[derive(Debug, Deserialize)]
