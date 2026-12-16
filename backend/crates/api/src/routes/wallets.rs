@@ -1136,8 +1136,9 @@ pub async fn transfer_wallet(
             .execute(&mut *tx)
             .await?;
 
-        let existing_legs = sqlx::query_as::<_, (Uuid, String, Uuid, i64, String, Option<String>)>(
-            "SELECT wallet_id, source_type, source_id, amount_minor, idempotency_key, request_fingerprint \
+        let existing_legs = sqlx::query_as::<_, (Uuid, String, Uuid, i64, String, Option<String>, String, Option<Uuid>)>(
+            "SELECT wallet_id, source_type, source_id, amount_minor, idempotency_key, \
+                    request_fingerprint, transaction_type, journal_id \
              FROM wallets.wallet_transaction \
              WHERE company_id = $1 AND idempotency_key IN ($2, $3)"
         )
@@ -1150,19 +1151,43 @@ pub async fn transfer_wallet(
             2 => {
                 let out_leg = existing_legs.iter().find(|row| row.4.as_str() == out);
                 let in_leg = existing_legs.iter().find(|row| row.4.as_str() == input);
+                let same_journal = out_leg.and_then(|row| row.7)
+                    .zip(in_leg.and_then(|row| row.7))
+                    .filter(|(out_journal, in_journal)| out_journal == in_journal);
                 let same_transfer = out_leg.is_some_and(|row|
                         row.0 == payload.from_wallet_id
                             && row.1 == "WALLET_TRANSFER"
-                            && row.3 == -payload.amount_minor)
+                            && row.3 == -payload.amount_minor
+                            && row.6 == "TRANSFER_OUT")
                     && in_leg.is_some_and(|row|
                         row.0 == payload.to_wallet_id
                             && row.1 == "WALLET_TRANSFER"
-                            && row.3 == payload.amount_minor)
+                            && row.3 == payload.amount_minor
+                            && row.6 == "TRANSFER_IN")
                     && existing_legs[0].2 == existing_legs[1].2
-                    && existing_legs.iter().all(|row| row.5.as_deref() == Some(&transfer_fingerprint));
+                    && existing_legs.iter().all(|row| row.5.as_deref() == Some(&transfer_fingerprint))
+                    && same_journal.is_some();
                 if !same_transfer {
                     return Err(AppError::Conflict(
                         "wallet transfer idempotency key belongs to a different operation".into()
+                    ));
+                }
+                let journal_id = same_journal.expect("same_transfer requires a shared journal");
+                let journal_identity = sqlx::query_as::<_, (String, Uuid, String)>(
+                    "SELECT source_type, source_id, status FROM accounting.journal_entry \
+                     WHERE company_id = $1 AND id = $2"
+                )
+                .bind(user.0.company_id)
+                .bind(journal_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if !journal_identity.is_some_and(|(source_type, source_id, status)|
+                    source_type == "WALLET_TRANSFER"
+                        && source_id == existing_legs[0].2
+                        && status == "POSTED")
+                {
+                    return Err(AppError::Conflict(
+                        "wallet transfer journal identity is missing or inconsistent; manual reconciliation required".into()
                     ));
                 }
                 let from = fetch_wallet(&mut tx, user.0.company_id, payload.from_wallet_id).await?;
