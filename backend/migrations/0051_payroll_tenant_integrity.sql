@@ -175,5 +175,3 @@ CREATE INDEX IF NOT EXISTS idx_payroll_payment_company_run ON payroll.payroll_pa
 CREATE INDEX IF NOT EXISTS idx_employee_advance_allocation_company_line ON payroll.employee_advance_allocation(company_id, payroll_line_id);
 CREATE INDEX IF NOT EXISTS idx_employee_loan_allocation_company_line ON payroll.employee_loan_allocation(company_id, payroll_line_id);
 CREATE INDEX IF NOT EXISTS idx_payroll_payment_allocation_company_line ON payroll.payroll_payment_allocation(company_id, payroll_line_id);
-
-COMMIT;
