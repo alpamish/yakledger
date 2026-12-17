@@ -2423,3 +2423,87 @@ async fn claims_and_claim_children_cannot_cross_company_boundaries() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn payroll_employee_and_run_children_cannot_cross_company_boundaries() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, 'Foreign Payroll Tenant', 'AFN') RETURNING id",
+    )
+    .bind(format!("FPT-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign company");
+    let foreign_project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Foreign Payroll Project', 'AFN') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FPP-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign project");
+    let foreign_employee_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO payroll.employee (company_id, code, full_name, salary_minor, currency, project_id) VALUES ($1, $2, 'Foreign Payroll Employee', 10000, 'AFN', $3) RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FPE-{}", Uuid::now_v7().simple()))
+    .bind(foreign_project_id)
+    .fetch_one(&mut *tx).await.expect("foreign employee");
+
+    let local_employee_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO payroll.employee (company_id, code, full_name, salary_minor, currency, project_id) VALUES ($1, $2, 'Local Payroll Employee', 10000, 'AFN', $3) RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("LPE-{}", Uuid::now_v7().simple()))
+    .bind(fx.project_id)
+    .fetch_one(&mut *tx).await.expect("local employee");
+
+    let run_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO payroll.payroll_run (company_id, run_no, period_start, period_end, gross_minor, net_minor) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-01-31', 10000, 10000) RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("PR-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("local payroll run");
+
+    // A valid same-company payroll line is accepted; its tenant is derived
+    // from the parent run when omitted by a legacy/internal caller.
+    let valid_line_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO payroll.payroll_line (run_id, employee_id, project_id, gross_minor, net_minor) VALUES ($1, $2, $3, 10000, 10000) RETURNING id",
+    )
+    .bind(run_id).bind(local_employee_id).bind(fx.project_id)
+    .fetch_one(&mut *tx).await.expect("valid local payroll line");
+
+    let derived_company: Uuid = sqlx::query_scalar(
+        "SELECT company_id FROM payroll.payroll_line WHERE id = $1",
+    ).bind(valid_line_id).fetch_one(&mut *tx).await.expect("derived line tenant");
+    assert_eq!(derived_company, fx.company_id);
+
+    sqlx::query("SAVEPOINT payroll_line_foreign_employee").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO payroll.payroll_line (run_id, employee_id, project_id, gross_minor, net_minor) VALUES ($1, $2, $3, 10000, 10000)",
+    )
+    .bind(run_id).bind(foreign_employee_id).bind(fx.project_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "payroll line must reject a foreign-company employee");
+    sqlx::query("ROLLBACK TO SAVEPOINT payroll_line_foreign_employee").execute(&mut *tx).await.expect("rollback");
+
+    sqlx::query("SAVEPOINT payroll_line_foreign_project").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO payroll.payroll_line (run_id, employee_id, project_id, gross_minor, net_minor) VALUES ($1, $2, $3, 10000, 10000)",
+    )
+    .bind(run_id).bind(local_employee_id).bind(foreign_project_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "payroll line must reject a foreign-company project");
+    sqlx::query("ROLLBACK TO SAVEPOINT payroll_line_foreign_project").execute(&mut *tx).await.expect("rollback");
+
+    sqlx::query("SAVEPOINT payroll_employee_foreign_project").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO payroll.employee (company_id, code, full_name, salary_minor, currency, project_id) VALUES ($1, $2, 'Invalid Employee', 10000, 'AFN', $3)",
+    )
+    .bind(fx.company_id).bind(format!("BAD-EMP-{}", Uuid::now_v7().simple())).bind(foreign_project_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "employee must reject a foreign-company default project");
+    sqlx::query("ROLLBACK TO SAVEPOINT payroll_employee_foreign_project").execute(&mut *tx).await.expect("rollback");
+
+    tx.rollback().await.expect("rollback");
+}
