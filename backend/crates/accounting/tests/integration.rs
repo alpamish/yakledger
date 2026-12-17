@@ -2865,6 +2865,19 @@ async fn equipment_issues_require_same_company_asset_and_stock_issue() {
     .bind(local.company_id).bind(local_move).bind(local_asset)
     .execute(&mut *tx).await.expect("insert valid equipment issue");
 
+    sqlx::query("SAVEPOINT equipment_issue_duplicate_move")
+        .execute(&mut *tx).await.expect("savepoint");
+    let duplicate_move = sqlx::query(
+        r#"INSERT INTO inventory.equipment_issue
+           (company_id, stock_move_id, fixed_asset_id, issue_date)
+           VALUES ($1, $2, $3, DATE '2026-02-01')"#,
+    )
+    .bind(local.company_id).bind(local_move).bind(local_asset)
+    .execute(&mut *tx).await;
+    assert!(duplicate_move.is_err(), "a stock movement can only be assigned to one equipment issue");
+    sqlx::query("ROLLBACK TO SAVEPOINT equipment_issue_duplicate_move")
+        .execute(&mut *tx).await.expect("rollback savepoint");
+
     sqlx::query("SAVEPOINT equipment_issue_foreign_asset")
         .execute(&mut *tx).await.expect("savepoint");
     let bad_asset = sqlx::query(
