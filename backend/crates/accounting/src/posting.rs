@@ -193,7 +193,7 @@ pub async fn post(
     )
     .await?;
 
-    insert_lines(&mut *conn, entry.id, cmd.currency.code(), &resolved).await?;
+    insert_lines(&mut *conn, cmd.company_id, entry.id, cmd.currency.code(), &resolved).await?;
 
     let after = serde_json::to_value(&entry).ok();
     let audit = yl_core::audit::AuditEvent::new("journal.posted", "journal_entry")
@@ -381,6 +381,7 @@ async fn insert_entry(conn: &mut PgConnection, e: InsertEntry<'_>) -> AppResult<
 
 async fn insert_lines(
     conn: &mut PgConnection,
+    company_id: Uuid,
     journal_id: Uuid,
     currency: &str,
     lines: &[ResolvedLine],
@@ -389,12 +390,13 @@ async fn insert_lines(
         sqlx::query(
             r#"
             INSERT INTO accounting.journal_line
-                (journal_id, line_no, account_id, debit_minor, credit_minor,
+                (company_id, journal_id, line_no, account_id, debit_minor, credit_minor,
                  project_id, cost_center_id, party_type, party_id, description,
                  currency, fx_rate)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             "#,
         )
+        .bind(company_id)
         .bind(journal_id)
         .bind((idx + 1) as i32)
         .bind(line.account_id)
