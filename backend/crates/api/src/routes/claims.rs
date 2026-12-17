@@ -350,10 +350,11 @@ pub async fn create_claim(
         sqlx::query(
             r#"
             INSERT INTO contractors.claim_line
-                (claim_id, line_no, account_id, description, amount_minor, cost_center_id)
-            VALUES ($1, $2, $3, $4, $5, $6)
+                (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             "#,
         )
+        .bind(user.0.company_id)
         .bind(claim.id)
         .bind(line.line_no)
         .bind(line.account_id)
@@ -369,10 +370,11 @@ pub async fn create_claim(
         sqlx::query(
             r#"
             INSERT INTO contractors.claim_deduction
-                (claim_id, line_no, account_id, description, amount_minor, cost_center_id)
-            VALUES ($1, $2, $3, $4, $5, $6)
+                (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             "#,
         )
+        .bind(user.0.company_id)
         .bind(claim.id)
         .bind(deduction.line_no)
         .bind(deduction.account_id)
