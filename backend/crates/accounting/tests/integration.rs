@@ -2628,3 +2628,130 @@ async fn inventory_and_procurement_references_cannot_cross_company_boundaries() 
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn fixed_assets_and_depreciation_reject_cross_company_references() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let local = seed(&mut *tx).await;
+    let foreign = seed(&mut *tx).await;
+
+    let local_category: Uuid = sqlx::query_scalar(
+        "INSERT INTO assets.asset_category (company_id, code, name, useful_life_months) VALUES ($1, $2, 'Local machinery', 60) RETURNING id",
+    )
+    .bind(local.company_id)
+    .bind(format!("CAT-L-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local asset category");
+    let foreign_category: Uuid = sqlx::query_scalar(
+        "INSERT INTO assets.asset_category (company_id, code, name, useful_life_months) VALUES ($1, $2, 'Foreign machinery', 60) RETURNING id",
+    )
+    .bind(foreign.company_id)
+    .bind(format!("CAT-F-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign asset category");
+
+    let local_cash = accounts::resolve_role(&mut *tx, local.company_id, AccountRole::Cash)
+        .await.expect("local cash account");
+    let foreign_cash = accounts::resolve_role(&mut *tx, foreign.company_id, AccountRole::Cash)
+        .await.expect("foreign cash account");
+
+    let local_asset: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO assets.fixed_asset
+           (company_id, asset_no, name, category_id, acquisition_date, cost_minor,
+            useful_life_months, cash_account_id, created_by)
+           VALUES ($1, $2, 'Local excavator', $3, DATE '2026-01-01', 600000,
+                   60, $4, $5) RETURNING id"#,
+    )
+    .bind(local.company_id)
+    .bind(format!("FA-L-{}", Uuid::now_v7().simple()))
+    .bind(local_category)
+    .bind(local_cash.id)
+    .bind(local.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local fixed asset");
+    let foreign_asset: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO assets.fixed_asset
+           (company_id, asset_no, name, category_id, acquisition_date, cost_minor,
+            useful_life_months, cash_account_id, created_by)
+           VALUES ($1, $2, 'Foreign excavator', $3, DATE '2026-01-01', 600000,
+                   60, $4, $5) RETURNING id"#,
+    )
+    .bind(foreign.company_id)
+    .bind(format!("FA-F-{}", Uuid::now_v7().simple()))
+    .bind(foreign_category)
+    .bind(foreign_cash.id)
+    .bind(foreign.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign fixed asset");
+
+    sqlx::query("SAVEPOINT fixed_asset_foreign_category")
+        .execute(&mut *tx).await.expect("savepoint");
+    let invalid_asset = sqlx::query(
+        r#"INSERT INTO assets.fixed_asset
+           (company_id, asset_no, name, category_id, acquisition_date, cost_minor,
+            useful_life_months, cash_account_id)
+           VALUES ($1, $2, 'Invalid cross-company asset', $3, DATE '2026-01-01',
+                   100000, 60, $4)"#,
+    )
+    .bind(local.company_id)
+    .bind(format!("FA-BAD-{}", Uuid::now_v7().simple()))
+    .bind(foreign_category)
+    .bind(local_cash.id)
+    .execute(&mut *tx).await;
+    assert!(invalid_asset.is_err(), "fixed asset must reject a foreign-company category");
+    sqlx::query("ROLLBACK TO SAVEPOINT fixed_asset_foreign_category")
+        .execute(&mut *tx).await.expect("rollback to savepoint");
+
+    let local_run: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO assets.depreciation_run
+           (company_id, run_no, period_start, period_end, total_minor)
+           VALUES ($1, $2, DATE '2026-01-01', DATE '2026-01-31', 10000) RETURNING id"#,
+    )
+    .bind(local.company_id)
+    .bind(format!("DEP-L-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("insert local depreciation run");
+    let foreign_run: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO assets.depreciation_run
+           (company_id, run_no, period_start, period_end, total_minor)
+           VALUES ($1, $2, DATE '2026-01-01', DATE '2026-01-31', 10000) RETURNING id"#,
+    )
+    .bind(foreign.company_id)
+    .bind(format!("DEP-F-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("insert foreign depreciation run");
+
+    sqlx::query("SAVEPOINT depreciation_line_foreign_asset")
+        .execute(&mut *tx).await.expect("savepoint");
+    let invalid_line = sqlx::query(
+        "INSERT INTO assets.depreciation_line (company_id, run_id, asset_id, amount_minor, accumulated_after_minor) VALUES ($1, $2, $3, 1000, 1000)",
+    )
+    .bind(local.company_id).bind(local_run).bind(foreign_asset)
+    .execute(&mut *tx).await;
+    assert!(invalid_line.is_err(), "depreciation line must reject a foreign-company asset");
+    sqlx::query("ROLLBACK TO SAVEPOINT depreciation_line_foreign_asset")
+        .execute(&mut *tx).await.expect("rollback to savepoint");
+
+    sqlx::query("SAVEPOINT depreciation_line_foreign_run")
+        .execute(&mut *tx).await.expect("savepoint");
+    let invalid_run = sqlx::query(
+        "INSERT INTO assets.depreciation_line (company_id, run_id, asset_id, amount_minor, accumulated_after_minor) VALUES ($1, $2, $3, 1000, 1000)",
+    )
+    .bind(local.company_id).bind(foreign_run).bind(local_asset)
+    .execute(&mut *tx).await;
+    assert!(invalid_run.is_err(), "depreciation line must reject a foreign-company run");
+    sqlx::query("ROLLBACK TO SAVEPOINT depreciation_line_foreign_run")
+        .execute(&mut *tx).await.expect("rollback to savepoint");
+
+    sqlx::query(
+        "INSERT INTO assets.depreciation_line (company_id, run_id, asset_id, amount_minor, accumulated_after_minor) VALUES ($1, $2, $3, 1000, 1000)",
+    )
+    .bind(local.company_id).bind(local_run).bind(local_asset)
+    .execute(&mut *tx).await.expect("valid same-company depreciation line");
+
+    tx.rollback().await.expect("rollback");
+}
