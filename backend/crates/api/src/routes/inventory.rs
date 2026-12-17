@@ -1067,14 +1067,15 @@ pub async fn create_equipment_issue(
     let mut tx = state.pool.begin().await?;
     // Lock the asset so concurrent readings for the same meter cannot both
     // calculate usage_delta from the same previous reading.
-    let asset_status = sqlx::query_scalar::<_, String>(
-        "SELECT status FROM assets.fixed_asset WHERE company_id = $1 AND id = $2 FOR UPDATE"
-    )
-    .bind(user.0.company_id)
-    .bind(payload.fixed_asset_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("fixed asset {}", payload.fixed_asset_id)))?;
+    let (asset_status, asset_project_id, asset_cost_center_id) =
+        sqlx::query_as::<_, (String, Option<Uuid>, Option<Uuid>)>(
+            "SELECT status, project_id, cost_center_id FROM assets.fixed_asset WHERE company_id = $1 AND id = $2 FOR UPDATE"
+        )
+        .bind(user.0.company_id)
+        .bind(payload.fixed_asset_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("fixed asset {}", payload.fixed_asset_id)))?;
     if asset_status != "ACTIVE" {
         return Err(AppError::Conflict("equipment issues can only be assigned to active fixed assets".to_string()));
     }
@@ -1093,6 +1094,12 @@ pub async fn create_equipment_issue(
     }
 
     validate_project_dimensions_in_company(&mut tx, user.0.company_id, movement.project_id, movement.cost_center_id).await?;
+    validate_equipment_issue_asset_dimensions(
+        asset_project_id,
+        asset_cost_center_id,
+        movement.project_id,
+        movement.cost_center_id,
+    )?;
 
     if let Some(contractor_id) = payload.contractor_id {
         let exists = sqlx::query_scalar::<_, i32>(
@@ -1157,4 +1164,52 @@ pub async fn create_equipment_issue(
 
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(issue)))
+}
+
+/// Enforce the accounting dimensions of an explicitly project-assigned asset.
+/// Unassigned assets may be used by movements carrying their own dimensions.
+fn validate_equipment_issue_asset_dimensions(
+    asset_project_id: Option<Uuid>,
+    asset_cost_center_id: Option<Uuid>,
+    movement_project_id: Option<Uuid>,
+    movement_cost_center_id: Option<Uuid>,
+) -> AppResult<()> {
+    if asset_project_id.is_some() && asset_project_id != movement_project_id {
+        return Err(AppError::Validation(
+            "stock movement project must match the fixed asset's assigned project".to_string(),
+        ));
+    }
+    if asset_cost_center_id.is_some() && asset_cost_center_id != movement_cost_center_id {
+        return Err(AppError::Validation(
+            "stock movement cost center must match the fixed asset's assigned cost center".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod equipment_issue_dimension_tests {
+    use super::validate_equipment_issue_asset_dimensions;
+    use yl_core::errors::AppError;
+    use uuid::Uuid;
+
+    #[test]
+    fn unassigned_asset_accepts_movement_dimensions() {
+        assert!(validate_equipment_issue_asset_dimensions(None, None, Some(Uuid::now_v7()), Some(Uuid::now_v7())).is_ok());
+    }
+
+    #[test]
+    fn assigned_asset_requires_matching_project_and_cost_center() {
+        let project = Uuid::now_v7();
+        let cost_center = Uuid::now_v7();
+        assert!(validate_equipment_issue_asset_dimensions(Some(project), Some(cost_center), Some(project), Some(cost_center)).is_ok());
+        assert!(matches!(
+            validate_equipment_issue_asset_dimensions(Some(project), None, None, None),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            validate_equipment_issue_asset_dimensions(None, Some(cost_center), None, None),
+            Err(AppError::Validation(_))
+        ));
+    }
 }
