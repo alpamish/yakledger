@@ -321,9 +321,9 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .bind(company_id).bind(format!("JE-SUCCESS-{suffix}")).bind(period_id).bind(grn_id).bind(user_id)
     .fetch_one(&pool).await.expect("insert posted receipt journal");
     sqlx::query(
-        "INSERT INTO accounting.journal_line (journal_id, line_no, account_id, debit_minor, credit_minor, project_id, cost_center_id, description, currency) VALUES ($1, 1, $2, 500, 0, $4, $5, 'Inventory receipt', 'AFN'), ($1, 2, $3, 0, 500, $4, $5, 'GRIR receipt', 'AFN')",
+        "INSERT INTO accounting.journal_line (company_id, journal_id, line_no, account_id, debit_minor, credit_minor, project_id, cost_center_id, description, currency) VALUES ($1, $2, 1, $3, 500, 0, $5, $6, 'Inventory receipt', 'AFN'), ($1, $2, 2, $4, 0, 500, $5, $6, 'GRIR receipt', 'AFN')",
     )
-    .bind(journal_id).bind(inventory_account_id).bind(grir_account_id).bind(project_id).bind(cost_center_id)
+    .bind(company_id).bind(journal_id).bind(inventory_account_id).bind(grir_account_id).bind(project_id).bind(cost_center_id)
     .execute(&pool).await.expect("insert balanced receipt journal lines");
 
     sqlx::query(
