@@ -3048,3 +3048,197 @@ async fn equipment_issue_blocks_stock_journal_reversal_in_service_and_database()
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn equipment_issue_deduction_can_be_released_and_resettled_with_history() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+    let suffix = Uuid::now_v7().simple().to_string();
+
+    let partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', 'Equipment Lifecycle Contractor') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .fetch_one(&mut *tx).await.expect("insert contractor business partner");
+    let contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Equipment Lifecycle Contractor', $3) RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("EQ-LIFE-C-{suffix}"))
+    .bind(partner_id)
+    .fetch_one(&mut *tx).await.expect("insert contractor");
+    sqlx::query(
+        "INSERT INTO core.business_partner_role (company_id, business_partner_id, role_code) VALUES ($1, $2, 'CONTRACTOR')",
+    )
+    .bind(fx.company_id).bind(partner_id)
+    .execute(&mut *tx).await.expect("insert contractor role");
+    sqlx::query(
+        "INSERT INTO core.business_partner_source_link (company_id, business_partner_id, source_system, source_type, source_id, link_status) VALUES ($1, $2, 'YAKLEDGER_RUST', 'CONTRACTOR', $3, 'LINKED')",
+    )
+    .bind(fx.company_id).bind(partner_id).bind(contractor_id.to_string())
+    .execute(&mut *tx).await.expect("insert contractor source link");
+
+    let contract_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO contractors.contract
+           (company_id, contractor_id, project_id, contract_no, title, start_date)
+           VALUES ($1, $2, $3, $4, 'Equipment Lifecycle Contract', DATE '2026-01-01')
+           RETURNING id"#,
+    )
+    .bind(fx.company_id).bind(contractor_id).bind(fx.project_id)
+    .bind(format!("EQ-LIFE-CON-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert contract");
+
+    let create_claim = |claim_no: String| async move {
+        claim_no
+    };
+    let _ = create_claim; // Keep claim identifiers explicit below for readable fixture assertions.
+    let first_claim_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO contractors.claim
+           (company_id, claim_no, contract_id, contractor_id, project_id,
+            cost_center_id, period_start, period_end, gross_minor, net_minor)
+           VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-02-01', DATE '2026-02-28', 5000, 5000)
+           RETURNING id"#,
+    )
+    .bind(fx.company_id).bind(format!("EQ-LIFE-CLM1-{suffix}"))
+    .bind(contract_id).bind(contractor_id).bind(fx.project_id).bind(fx.cost_center_id)
+    .fetch_one(&mut *tx).await.expect("insert first claim");
+    let second_claim_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO contractors.claim
+           (company_id, claim_no, contract_id, contractor_id, project_id,
+            cost_center_id, period_start, period_end, gross_minor, net_minor)
+           VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-03-01', DATE '2026-03-31', 5000, 5000)
+           RETURNING id"#,
+    )
+    .bind(fx.company_id).bind(format!("EQ-LIFE-CLM2-{suffix}"))
+    .bind(contract_id).bind(contractor_id).bind(fx.project_id).bind(fx.cost_center_id)
+    .fetch_one(&mut *tx).await.expect("insert second claim");
+
+    let category_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO assets.asset_category (company_id, code, name, useful_life_months) VALUES ($1, $2, 'Equipment', 60) RETURNING id",
+    )
+    .bind(fx.company_id).bind(format!("EQ-LIFE-CAT-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert equipment category");
+    let cash = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await.expect("cash account");
+    let asset_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO assets.fixed_asset
+           (company_id, asset_no, name, category_id, acquisition_date, cost_minor,
+            useful_life_months, cash_account_id, project_id, cost_center_id, created_by)
+           VALUES ($1, $2, 'Lifecycle excavator', $3, DATE '2026-01-01', 500000,
+                   60, $4, $5, $6, $7) RETURNING id"#,
+    )
+    .bind(fx.company_id).bind(format!("EQ-LIFE-ASSET-{suffix}"))
+    .bind(category_id).bind(cash.id).bind(fx.project_id).bind(fx.cost_center_id).bind(fx.user_id)
+    .fetch_one(&mut *tx).await.expect("insert fixed asset");
+
+    let item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name, category, unit, inventory_role) VALUES ($1, $2, 'Diesel', 'FUEL', 'L', 'FUEL') RETURNING id",
+    )
+    .bind(fx.company_id).bind(format!("EQ-LIFE-ITEM-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert fuel item");
+    let warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Lifecycle fuel store') RETURNING id",
+    )
+    .bind(fx.company_id).bind(format!("EQ-LIFE-WH-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert warehouse");
+    let source_id = Uuid::now_v7();
+    let journal = posting::post(
+        &mut *tx,
+        fx.user_id,
+        &JournalCommand {
+            company_id: fx.company_id,
+            journal_type: JournalType::Stock,
+            posting_date: NaiveDate::from_ymd_opt(2026, 2, 5).expect("valid date"),
+            source_type: "EQUIPMENT_LIFECYCLE_TEST".to_string(),
+            source_id,
+            reversal_of_id: None,
+            description: "Diesel consumption for excavator".to_string(),
+            currency: Currency::AFN,
+            lines: expense_lines(&fx, 1200, AccountRole::ConstructionCostFuel, AccountRole::InventoryFuel),
+        },
+    )
+    .await.expect("post stock issue journal");
+    let stock_move_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO inventory.stock_move
+           (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+            quantity, value_minor, project_id, cost_center_id, journal_id,
+            source_type, source_id, description)
+           VALUES ($1, $2, DATE '2026-02-05', $3, $4, 'ISSUE', -2, -1200,
+                   $5, $6, $7, 'EQUIPMENT_LIFECYCLE_TEST', $8, 'Diesel for excavator')
+           RETURNING id"#,
+    )
+    .bind(fx.company_id).bind(format!("EQ-LIFE-SM-{suffix}"))
+    .bind(item_id).bind(warehouse_id).bind(fx.project_id).bind(fx.cost_center_id)
+    .bind(journal.entry.id).bind(source_id)
+    .fetch_one(&mut *tx).await.expect("insert stock movement");
+
+    let issue_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO inventory.equipment_issue
+           (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id,
+            settlement_mode, recoverable_minor, usage_kind)
+           VALUES ($1, $2, $3, DATE '2026-02-05', $4,
+                   'CONTRACTOR_DEDUCTION', 1200, 'NONE')
+           RETURNING id"#,
+    )
+    .bind(fx.company_id).bind(stock_move_id).bind(asset_id).bind(contractor_id)
+    .fetch_one(&mut *tx).await.expect("insert contractor-deduction equipment issue");
+
+    let expense_account = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::ConstructionCostFuel)
+        .await.expect("resolve fuel expense account");
+    sqlx::query("UPDATE inventory.equipment_issue SET settled_claim_id = $1, version = version + 1 WHERE company_id = $2 AND id = $3")
+        .bind(first_claim_id).bind(fx.company_id).bind(issue_id)
+        .execute(&mut *tx).await.expect("settle issue against first claim");
+    sqlx::query(
+        r#"INSERT INTO contractors.claim_deduction
+           (company_id, claim_id, line_no, account_id, description, amount_minor,
+            cost_center_id, equipment_issue_id)
+           VALUES ($1, $2, 1, $3, 'Equipment diesel recovery', 1200, $4, $5)"#,
+    )
+    .bind(fx.company_id).bind(first_claim_id).bind(expense_account.id).bind(fx.cost_center_id).bind(issue_id)
+    .execute(&mut *tx).await.expect("insert first linked claim deduction");
+
+    // Model the atomic release/archive operation performed by reverse_claim.
+    sqlx::query("UPDATE inventory.equipment_issue SET settled_claim_id = NULL, version = version + 1 WHERE company_id = $1 AND id = $2 AND settled_claim_id = $3")
+        .bind(fx.company_id).bind(issue_id).bind(first_claim_id)
+        .execute(&mut *tx).await.expect("release equipment issue");
+    sqlx::query("UPDATE contractors.claim_deduction SET reversed_at = now() WHERE company_id = $1 AND claim_id = $2 AND equipment_issue_id = $3 AND reversed_at IS NULL")
+        .bind(fx.company_id).bind(first_claim_id).bind(issue_id)
+        .execute(&mut *tx).await.expect("archive first deduction");
+
+    // A second claim may settle the same equipment issue; historical provenance remains.
+    sqlx::query("UPDATE inventory.equipment_issue SET settled_claim_id = $1, version = version + 1 WHERE company_id = $2 AND id = $3 AND settled_claim_id IS NULL")
+        .bind(second_claim_id).bind(fx.company_id).bind(issue_id)
+        .execute(&mut *tx).await.expect("re-settle equipment issue");
+    sqlx::query(
+        r#"INSERT INTO contractors.claim_deduction
+           (company_id, claim_id, line_no, account_id, description, amount_minor,
+            cost_center_id, equipment_issue_id)
+           VALUES ($1, $2, 1, $3, 'Equipment diesel recovery after reversal', 1200, $4, $5)"#,
+    )
+    .bind(fx.company_id).bind(second_claim_id).bind(expense_account.id).bind(fx.cost_center_id).bind(issue_id)
+    .execute(&mut *tx).await.expect("insert second linked claim deduction");
+
+    let (history_count, active_count, reversed_count): (i64, i64, i64) = sqlx::query_as(
+        r#"SELECT COUNT(*)::bigint,
+                  COUNT(*) FILTER (WHERE reversed_at IS NULL)::bigint,
+                  COUNT(*) FILTER (WHERE reversed_at IS NOT NULL)::bigint
+           FROM contractors.claim_deduction
+           WHERE company_id = $1 AND equipment_issue_id = $2"#,
+    )
+    .bind(fx.company_id).bind(issue_id)
+    .fetch_one(&mut *tx).await.expect("read equipment deduction history");
+    assert_eq!(history_count, 2);
+    assert_eq!(active_count, 1);
+    assert_eq!(reversed_count, 1);
+
+    let settled_claim: Uuid = sqlx::query_scalar(
+        "SELECT settled_claim_id FROM inventory.equipment_issue WHERE company_id = $1 AND id = $2",
+    )
+    .bind(fx.company_id).bind(issue_id)
+    .fetch_one(&mut *tx).await.expect("read current settlement");
+    assert_eq!(settled_claim, second_claim_id);
+
+    tx.rollback().await.expect("rollback");
+}
