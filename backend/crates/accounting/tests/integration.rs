@@ -467,9 +467,9 @@ async fn budget_warn_and_ignore_allow_over_budget_expenses() {
     let mut tx = conn.begin().await.expect("begin");
     let fx = seed(&mut *tx).await;
 
-    for (action, role) in [
-        ("WARN", AccountRole::ConstructionCostMaterials),
-        ("IGNORE", AccountRole::ConstructionCostLabour),
+    for (version_no, (action, role)) in [
+        (1, ("WARN", AccountRole::ConstructionCostMaterials)),
+        (2, ("IGNORE", AccountRole::ConstructionCostLabour)),
     ] {
         let account_id = accounts::resolve_role(&mut *tx, fx.company_id, role)
             .await
@@ -479,7 +479,7 @@ async fn budget_warn_and_ignore_allow_over_budget_expenses() {
             r#"
             INSERT INTO projects.project_budget
                 (company_id, project_id, version_no, status, period_start, period_end)
-            VALUES ($1, $2, 1, 'DRAFT', $3, $4)
+            VALUES ($1, $2, $5, 'DRAFT', $3, $4)
             RETURNING id
             "#,
         )
@@ -487,6 +487,7 @@ async fn budget_warn_and_ignore_allow_over_budget_expenses() {
         .bind(fx.project_id)
         .bind(from_dmy(PERIOD_FROM))
         .bind(from_dmy(PERIOD_TO))
+        .bind(version_no)
         .fetch_one(&mut *tx)
         .await
         .expect("insert draft budget");
@@ -584,7 +585,7 @@ async fn budget_actuals_exclude_reversed_expense_journals() {
         r#"
         INSERT INTO projects.budget_line
             (company_id, budget_id, account_id, cost_center_id, amount_minor, control_action)
-        VALUES ($1, $2, $3, $4, 10000, 'STOP')
+        VALUES ($1, $2, $3, $4, 50000, 'STOP')
         "#,
     )
     .bind(fx.company_id)
