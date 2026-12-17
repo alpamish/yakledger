@@ -228,7 +228,8 @@ pub async fn post(
 /// that period, and enforce the line's `control_action`:
 ///   - STOP: reject when actuals + this debit would exceed the budget amount
 ///   - WARN: log only, do not block
-///   - IGNasync fn check_budget(
+///   - IGNORE: skip
+async fn check_budget(
     conn: &mut PgConnection,
     company_id: Uuid,
     posting_date: &NaiveDate,
