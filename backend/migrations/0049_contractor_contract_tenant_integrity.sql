@@ -59,9 +59,6 @@ BEGIN
 END;
 $$;
 
-ALTER TABLE contractors.contractor
-    ADD CONSTRAINT contractor_company_id_id_key UNIQUE (company_id, id);
-
 ALTER TABLE contractors.contract
     ADD CONSTRAINT contract_company_id_id_key UNIQUE (company_id, id),
     ADD CONSTRAINT contract_company_contractor_fkey
