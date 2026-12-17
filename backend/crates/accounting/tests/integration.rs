@@ -1842,7 +1842,7 @@ async fn payment_and_expense_references_cannot_cross_company_boundaries() {
 
     let foreign_journal = command(
         &foreign,
-        JournalType::General,
+        JournalType::Manual,
         "tenant_integrity_test",
         "Foreign tenant journal",
         expense_lines(
