@@ -1156,3 +1156,139 @@ async fn wallet_transaction_cannot_cross_company_boundary() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn wallet_account_and_journal_cannot_cross_company_boundary() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("FOREIGN-WALLET-{}", Uuid::now_v7().simple()))
+    .bind("Foreign Wallet Account Tenant")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign company");
+
+    let foreign_account_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, code, name, root_type, account_type, normal_balance, currency)
+        VALUES ($1, $2, 'Foreign cash account', 'ASSET', 'CASH', 'DEBIT', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FOREIGN-CASH-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign account");
+
+    sqlx::query("SAVEPOINT wallet_foreign_account")
+        .execute(&mut *tx)
+        .await
+        .expect("create account savepoint");
+    let invalid_wallet = sqlx::query(
+        r#"
+        INSERT INTO wallets.wallet
+            (company_id, code, name, wallet_type, holder_type, holder_name,
+             account_id, currency, status)
+        VALUES ($1, $2, 'Cross-company account wallet', 'CUSTODIAL', 'OTHER',
+                'Test', $3, 'AFN', 'ACTIVE')
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("W-FOREIGN-ACCOUNT-{}", Uuid::now_v7().simple()))
+    .bind(foreign_account_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(
+        invalid_wallet.is_err(),
+        "wallet must not use a GL account owned by another company"
+    );
+    sqlx::query("ROLLBACK TO SAVEPOINT wallet_foreign_account")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected wallet insert");
+
+    periods::ensure_year(&mut *tx, foreign_company_id, 2026)
+        .await
+        .expect("ensure foreign fiscal year");
+    let foreign_period_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM accounting.accounting_period WHERE company_id = $1 AND period_no = 1",
+    )
+    .bind(foreign_company_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("select foreign period");
+    let foreign_journal_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id, journal_no, journal_type, posting_date, period_id,
+             description, currency)
+        VALUES ($1, $2, 'MANUAL', DATE '2026-01-15', $3,
+                'Foreign draft journal', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FOREIGN-JE-{}", Uuid::now_v7().simple()))
+    .bind(foreign_period_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign journal");
+
+    let cash = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await
+        .expect("resolve local cash account");
+    let wallet_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO wallets.wallet
+            (company_id, code, name, wallet_type, holder_type, holder_name,
+             account_id, currency, status)
+        VALUES ($1, $2, 'Local wallet', 'CUSTODIAL', 'OTHER', 'Test',
+                $3, 'AFN', 'ACTIVE')
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("W-LOCAL-{}", Uuid::now_v7().simple()))
+    .bind(cash.id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local wallet");
+
+    sqlx::query("SAVEPOINT wallet_foreign_journal")
+        .execute(&mut *tx)
+        .await
+        .expect("create journal savepoint");
+    let invalid_transaction = sqlx::query(
+        r#"
+        INSERT INTO wallets.wallet_transaction
+            (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+             project_id, cost_center_id, description, source_type, source_id)
+        VALUES ($1, $2, 'ADJUSTMENT', 100, $3, $4, $5,
+                'Cross-company journal attempt', 'TEST', $6)
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(wallet_id)
+    .bind(foreign_journal_id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .bind(Uuid::now_v7())
+    .execute(&mut *tx)
+    .await;
+    assert!(
+        invalid_transaction.is_err(),
+        "wallet transaction must not reference another company's journal"
+    );
+    sqlx::query("ROLLBACK TO SAVEPOINT wallet_foreign_journal")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected transaction");
+
+    tx.rollback().await.expect("rollback");
+}
