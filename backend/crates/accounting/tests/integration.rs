@@ -2810,19 +2810,43 @@ async fn equipment_issues_require_same_company_asset_and_stock_issue() {
         .bind(fx.company_id)
         .bind(format!("EQ-WH-{label}-{}", Uuid::now_v7().simple()))
         .fetch_one(&mut **tx).await.expect("insert warehouse");
+        let source_id = Uuid::now_v7();
+        let journal = posting::post(
+            &mut **tx,
+            fx.user_id,
+            &JournalCommand {
+                company_id: fx.company_id,
+                journal_type: JournalType::Stock,
+                posting_date: NaiveDate::from_ymd_opt(2026, 2, 1).expect("valid posting date"),
+                source_type: "EQUIPMENT_TEST".to_string(),
+                source_id,
+                reversal_of_id: None,
+                description: "Diesel issued to equipment".to_string(),
+                currency: Currency::AFN,
+                lines: expense_lines(
+                    fx,
+                    5000,
+                    AccountRole::ConstructionCostFuel,
+                    AccountRole::InventoryFuel,
+                ),
+            },
+        )
+        .await
+        .expect("post stock issue journal");
         sqlx::query_scalar(
             r#"INSERT INTO inventory.stock_move
                (company_id, move_no, move_date, item_id, warehouse_id,
-                movement_type, quantity, value_minor, source_type, source_id, description)
-               VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ISSUE', -10, -5000,
-                       'EQUIPMENT_TEST', $5, 'Diesel issued to equipment')
+                movement_type, quantity, value_minor, journal_id, source_type, source_id, description)
+               VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ISSUE', -10, -5000, $5,
+                       'EQUIPMENT_TEST', $6, 'Diesel issued to equipment')
                RETURNING id"#,
         )
         .bind(fx.company_id)
         .bind(format!("EQ-SM-{label}-{}", Uuid::now_v7().simple()))
         .bind(item_id)
         .bind(warehouse_id)
-        .bind(Uuid::now_v7())
+        .bind(journal.entry.id)
+        .bind(source_id)
         .fetch_one(&mut **tx).await.expect("insert stock issue")
     }
 
