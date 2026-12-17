@@ -1089,8 +1089,33 @@ pub async fn create_equipment_issue(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("stock movement {}", payload.stock_move_id)))?;
-    if movement.movement_type != "ISSUE" || movement.quantity >= Decimal::ZERO || movement.value_minor >= 0 || movement.journal_id.is_none() {
-        return Err(AppError::Validation("equipment issue must reference a posted stock ISSUE movement".to_string()));
+    if movement.movement_type != "ISSUE"
+        || movement.quantity >= Decimal::ZERO
+        || movement.value_minor >= 0
+        || movement.journal_id.is_none()
+    {
+        return Err(AppError::Validation(
+            "equipment issue must reference a posted stock ISSUE movement".to_string(),
+        ));
+    }
+
+    // A journal reference alone is insufficient: direct or historical writes
+    // can leave a movement linked to a draft/reversed journal. Lock the journal
+    // while checking its posted state so it cannot be reversed concurrently.
+    let journal_id = movement.journal_id.expect("validated journal reference");
+    let journal = sqlx::query_as::<_, (String, Option<DateTime<Utc>>)>(
+        "SELECT status, posted_at FROM accounting.journal_entry \\
+         WHERE company_id = $1 AND id = $2 FOR SHARE",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("journal {journal_id}")))?;
+    if journal.0 != "POSTED" || journal.1.is_none() {
+        return Err(AppError::Validation(
+            "equipment issue must reference a stock ISSUE with a posted journal".to_string(),
+        ));
     }
 
     validate_project_dimensions_in_company(&mut tx, user.0.company_id, movement.project_id, movement.cost_center_id).await?;
