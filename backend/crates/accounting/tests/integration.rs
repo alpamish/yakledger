@@ -2220,3 +2220,206 @@ async fn contractor_contract_and_advance_references_cannot_cross_company() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn claims_and_claim_children_cannot_cross_company_boundaries() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("FOREIGN-CLAIM-{}", Uuid::now_v7().simple()))
+    .bind("Foreign Claim Tenant")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign company");
+
+    let local_partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'COMPANY', 'Claim Local Contractor') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .fetch_one(&mut *tx).await.expect("local partner");
+    let foreign_partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'COMPANY', 'Claim Foreign Contractor') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .fetch_one(&mut *tx).await.expect("foreign partner");
+
+    let local_contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Claim Local Contractor', $3) RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("CLC-{}", Uuid::now_v7().simple()))
+    .bind(local_partner_id)
+    .fetch_one(&mut *tx).await.expect("local contractor");
+    let foreign_contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Claim Foreign Contractor', $3) RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("CFC-{}", Uuid::now_v7().simple()))
+    .bind(foreign_partner_id)
+    .fetch_one(&mut *tx).await.expect("foreign contractor");
+
+    let foreign_project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Foreign Claim Project', 'AFN') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FCP-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign project");
+    let foreign_cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Foreign Claim Cost Center') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FCCC-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign cost center");
+    let foreign_account_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, code, name, root_type, account_type, normal_balance, currency)
+        VALUES ($1, $2, 'Foreign claim account', 'EXPENSE', 'GENERAL', 'DEBIT', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FCLA-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign account");
+
+    let local_contract_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO contractors.contract
+            (company_id, contractor_id, project_id, contract_no, title, start_date)
+        VALUES ($1, $2, $3, $4, 'Local claim contract', DATE '2026-01-01')
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id).bind(local_contractor_id).bind(fx.project_id)
+    .bind(format!("LCC-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("local contract");
+    let foreign_contract_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO contractors.contract
+            (company_id, contractor_id, project_id, contract_no, title, start_date)
+        VALUES ($1, $2, $3, $4, 'Foreign claim contract', DATE '2026-01-01')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id).bind(foreign_contractor_id).bind(foreign_project_id)
+    .bind(format!("FCC-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign contract");
+
+    let claim_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO contractors.claim
+            (company_id, claim_no, contract_id, contractor_id, project_id,
+             cost_center_id, period_start, period_end, gross_minor)
+        VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-01-01', DATE '2026-01-31', 1000)
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("CLM-{}", Uuid::now_v7().simple()))
+    .bind(local_contract_id)
+    .bind(local_contractor_id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .fetch_one(&mut *tx).await.expect("valid local claim");
+
+    // A claim cannot combine a local company_id with a foreign contract.
+    sqlx::query("SAVEPOINT claim_foreign_contract").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        r#"
+        INSERT INTO contractors.claim
+            (company_id, claim_no, contract_id, contractor_id, project_id, period_start, period_end)
+        VALUES ($1, $2, $3, $4, $5, DATE '2026-01-01', DATE '2026-01-31')
+        "#,
+    )
+    .bind(fx.company_id).bind(format!("BAD-CLM-C-{}", Uuid::now_v7().simple()))
+    .bind(foreign_contract_id).bind(local_contractor_id).bind(fx.project_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "claim must reject a foreign contract");
+    sqlx::query("ROLLBACK TO SAVEPOINT claim_foreign_contract").execute(&mut *tx).await.expect("rollback");
+
+    sqlx::query("SAVEPOINT claim_foreign_contractor").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        r#"
+        INSERT INTO contractors.claim
+            (company_id, claim_no, contract_id, contractor_id, project_id, period_start, period_end)
+        VALUES ($1, $2, $3, $4, $5, DATE '2026-01-01', DATE '2026-01-31')
+        "#,
+    )
+    .bind(fx.company_id).bind(format!("BAD-CLM-CO-{}", Uuid::now_v7().simple()))
+    .bind(local_contract_id).bind(foreign_contractor_id).bind(fx.project_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "claim must reject a foreign contractor");
+    sqlx::query("ROLLBACK TO SAVEPOINT claim_foreign_contractor").execute(&mut *tx).await.expect("rollback");
+
+    sqlx::query("SAVEPOINT claim_foreign_project").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        r#"
+        INSERT INTO contractors.claim
+            (company_id, claim_no, contract_id, contractor_id, project_id, period_start, period_end)
+        VALUES ($1, $2, $3, $4, $5, DATE '2026-01-01', DATE '2026-01-31')
+        "#,
+    )
+    .bind(fx.company_id).bind(format!("BAD-CLM-P-{}", Uuid::now_v7().simple()))
+    .bind(local_contract_id).bind(local_contractor_id).bind(foreign_project_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "claim must reject a foreign project");
+    sqlx::query("ROLLBACK TO SAVEPOINT claim_foreign_project").execute(&mut *tx).await.expect("rollback");
+
+    // Both child tables carry parent-derived company ownership and independently
+    // reject foreign account and cost-center dimensions.
+    let local_account_id = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::ConstructionCostMaterials)
+        .await.expect("local expense account").id;
+
+    sqlx::query(
+        r#"
+        INSERT INTO contractors.claim_line
+            (company_id, claim_id, line_no, account_id, amount_minor, cost_center_id)
+        VALUES ($1, $2, 1, $3, 1000, $4)
+        "#,
+    )
+    .bind(fx.company_id).bind(claim_id).bind(local_account_id).bind(fx.cost_center_id)
+    .execute(&mut *tx).await.expect("valid same-company claim line");
+
+    sqlx::query("SAVEPOINT claim_line_foreign_account").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO contractors.claim_line (company_id, claim_id, line_no, account_id, amount_minor) VALUES ($1, $2, 2, $3, 100)",
+    )
+    .bind(fx.company_id).bind(claim_id).bind(foreign_account_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "claim line must reject a foreign account");
+    sqlx::query("ROLLBACK TO SAVEPOINT claim_line_foreign_account").execute(&mut *tx).await.expect("rollback");
+
+    sqlx::query("SAVEPOINT claim_line_foreign_cost_center").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO contractors.claim_line (company_id, claim_id, line_no, account_id, amount_minor, cost_center_id) VALUES ($1, $2, 2, $3, 100, $4)",
+    )
+    .bind(fx.company_id).bind(claim_id).bind(local_account_id).bind(foreign_cost_center_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "claim line must reject a foreign cost center");
+    sqlx::query("ROLLBACK TO SAVEPOINT claim_line_foreign_cost_center").execute(&mut *tx).await.expect("rollback");
+
+    sqlx::query("SAVEPOINT claim_deduction_foreign_account").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO contractors.claim_deduction (company_id, claim_id, line_no, account_id, amount_minor) VALUES ($1, $2, 1, $3, 100)",
+    )
+    .bind(fx.company_id).bind(claim_id).bind(foreign_account_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "claim deduction must reject a foreign account");
+    sqlx::query("ROLLBACK TO SAVEPOINT claim_deduction_foreign_account").execute(&mut *tx).await.expect("rollback");
+
+    sqlx::query("SAVEPOINT claim_deduction_foreign_cost_center").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO contractors.claim_deduction (company_id, claim_id, line_no, account_id, amount_minor, cost_center_id) VALUES ($1, $2, 1, $3, 100, $4)",
+    )
+    .bind(fx.company_id).bind(claim_id).bind(local_account_id).bind(foreign_cost_center_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "claim deduction must reject a foreign cost center");
+    sqlx::query("ROLLBACK TO SAVEPOINT claim_deduction_foreign_cost_center").execute(&mut *tx).await.expect("rollback");
+
+    tx.rollback().await.expect("rollback");
+}
