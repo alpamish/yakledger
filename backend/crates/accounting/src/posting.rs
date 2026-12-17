@@ -583,11 +583,12 @@ pub async fn reverse(
     )
     .await?;
 
-    insert_lines(&mut *conn, reversal.id, &original.currency, &reverse_lines).await?;
+    insert_lines(&mut *conn, company_id, reversal.id, &original.currency, &reverse_lines).await?;
 
     sqlx::query(
-        "UPDATE accounting.journal_entry SET status = 'REVERSED', version = version + 1 WHERE id = $1",
+        "UPDATE accounting.journal_entry SET status = 'REVERSED', version = version + 1 WHERE company_id = $1 AND id = $2",
     )
+    .bind(company_id)
     .bind(original.id)
     .execute(&mut *conn)
     .await?;
