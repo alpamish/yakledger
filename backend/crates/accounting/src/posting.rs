@@ -160,11 +160,14 @@ pub async fn post(
         });
     }
 
-    // Budget consumption enforcement: block (STOP) or warn (WARN) when an
-    // expense line would consume more than the approved budget for its
-    // project + cost center + account within the posting period.
-    check_budget(&mut *conn, cmd.company_id, period.id, &cmd.posting_date, &resolved)
-        .await?;
+    // Budget controls apply to expense documents, not reversals or unrelated
+    // journal types. The expense route performs the same check to return
+    // structured WARN details; this posting-layer guard keeps direct Expense
+    // journal callers from bypassing STOP/WARN/IGNORE policy.
+    if cmd.journal_type == JournalType::Expense {
+        check_budget(&mut *conn, cmd.company_id, &cmd.posting_date, &cmd.currency.code(), &resolved)
+            .await?;
+    }
 
     let journal_no = next_sequence(&mut *conn, cmd.company_id, "journal", "JE-", 6).await?;
     let description = if cmd.description.trim().is_empty() {
@@ -225,108 +228,119 @@ pub async fn post(
 /// that period, and enforce the line's `control_action`:
 ///   - STOP: reject when actuals + this debit would exceed the budget amount
 ///   - WARN: log only, do not block
-///   - IGNORE: skip
-///
-/// With no budgets configured (the common case until Phase 6 budgeting is
-/// enabled) this is a no-op, so existing behaviour is unchanged.
-async fn check_budget(
+///   - IGNasync fn check_budget(
     conn: &mut PgConnection,
     company_id: Uuid,
-    period_id: Uuid,
     posting_date: &NaiveDate,
+    currency: &str,
     lines: &[ResolvedLine],
 ) -> AppResult<()> {
     for line in lines {
-        if line.debit.0 <= 0 {
-            continue;
-        }
-        if line.root_type != "EXPENSE" {
+        if line.debit.0 <= 0 || line.root_type != "EXPENSE" {
             continue;
         }
         let Some(project_id) = line.project_id else { continue };
-        let Some(cost_center_id) = line.cost_center_id else { continue };
 
-        // Approved budget for the project covering the posting date (latest
-        // version wins).
-        let budget: Option<(Uuid, i64, String)> =
-            sqlx::query_as::<_, (Uuid, i64, String)>(
-                r#"
-                SELECT b.id, bl.amount_minor, bl.control_action
-                FROM projects.project_budget b
-                JOIN projects.budget_line bl ON bl.budget_id = b.id
-                WHERE b.company_id = $1
-                  AND b.project_id = $2
-                  AND b.status = 'APPROVED'
-                  AND b.period_start <= $3
-                  AND b.period_end >= $3
-                  AND bl.account_id = $4
-                  AND (bl.cost_center_id = $5 OR bl.cost_center_id IS NULL)
-                ORDER BY b.version_no DESC
-                LIMIT 1
-                "#,
-            )
-            .bind(company_id)
-            .bind(project_id)
-            .bind(posting_date)
-            .bind(line.account_id)
-            .bind(cost_center_id)
-            .fetch_optional(&mut *conn)
-            .await?;
+        // Match the expense endpoint's project-before-budget lock order. This
+        // prevents approval/version changes racing with a journal post.
+        let project_currency = sqlx::query_scalar::<_, String>(
+            "SELECT currency FROM projects.project WHERE company_id = $1 AND id = $2 FOR SHARE",
+        )
+        .bind(company_id)
+        .bind(project_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(project_currency) = project_currency else { continue };
+        if project_currency != currency {
+            return Err(AppError::Validation(
+                "expense currency must match the project currency when a project budget controls the expense".to_string(),
+            ));
+        }
 
-        let Some((_budget_id, amount, control_action)) = budget else {
-            continue;
-        };
-
-        // Actuals already posted to this account for the project + cost center
-        // within the period (debit side of expense accounts).
-        let actuals: i64 = sqlx::query_scalar::<_, i64>(
+        // Exact nullable cost-center matching; NULL is a dimension, not a
+        // wildcard. Evaluate every approved matching budget, not just the
+        // newest version, so overlapping periods and STOP precedence work.
+        let budgets = sqlx::query_as::<_, (Uuid, i32, i64, String, NaiveDate, NaiveDate)>(
             r#"
-            SELECT COALESCE(SUM(jl.debit_minor), 0)::bigint
-            FROM accounting.journal_line jl
-            JOIN accounting.journal_entry je ON je.id = jl.journal_id
-            WHERE je.company_id = $1
-              AND je.status IN ('POSTED','REVERSED')
-              AND je.period_id = $2
-              AND jl.project_id = $3
-              AND jl.cost_center_id = $4
-              AND jl.account_id = $5
+            SELECT b.id, b.version_no, bl.amount_minor, bl.control_action,
+                   b.period_start, b.period_end
+            FROM projects.project_budget b
+            JOIN projects.budget_line bl ON bl.budget_id = b.id
+            WHERE b.company_id = $1
+              AND b.project_id = $2
+              AND b.status = 'APPROVED'
+              AND b.period_start <= $3
+              AND b.period_end >= $3
+              AND bl.account_id = $4
+              AND bl.cost_center_id IS NOT DISTINCT FROM $5
+            ORDER BY b.id, bl.id
+            FOR UPDATE OF b
             "#,
         )
         .bind(company_id)
-        .bind(period_id)
         .bind(project_id)
-        .bind(cost_center_id)
+        .bind(posting_date)
         .bind(line.account_id)
-        .fetch_one(&mut *conn)
+        .bind(line.cost_center_id)
+        .fetch_all(&mut *conn)
         .await?;
 
-        let projected = actuals.checked_add(line.debit.0).ok_or_else(|| {
-            AppError::BudgetExceeded("budget amount overflow".to_string())
-        })?;
+        for (budget_id, version_no, amount, control_action, period_start, period_end) in budgets {
+            let actuals = sqlx::query_scalar::<_, i64>(
+                r#"
+                SELECT COALESCE(SUM(jl.debit_minor), 0)::bigint
+                FROM accounting.journal_line jl
+                JOIN accounting.journal_entry je ON je.id = jl.journal_id
+                WHERE je.company_id = $1
+                  AND je.status = 'POSTED'
+                  AND je.posting_date BETWEEN $2 AND $3
+                  AND jl.project_id = $4
+                  AND jl.cost_center_id IS NOT DISTINCT FROM $5
+                  AND jl.account_id = $6
+                "#,
+            )
+            .bind(company_id)
+            .bind(period_start)
+            .bind(period_end)
+            .bind(project_id)
+            .bind(line.cost_center_id)
+            .bind(line.account_id)
+            .fetch_one(&mut *conn)
+            .await?;
 
-        match control_action.as_str() {
-            "STOP" if projected > amount => {
-                return Err(AppError::BudgetExceeded(format!(
-                    "budget exceeded for account {} project {} cost center {}: projected {} > budget {}",
-                    line.account_id, project_id, cost_center_id, projected, amount
-                )));
+            let projected = actuals.checked_add(line.debit.0).ok_or_else(|| {
+                AppError::BudgetExceeded("budget amount overflow".to_string())
+            })?;
+            if projected <= amount {
+                continue;
             }
-            "WARN" if projected > amount => {
-                tracing::warn!(
+            let over = projected - amount;
+            match control_action.as_str() {
+                "STOP" => {
+                    return Err(AppError::BudgetExceeded(format!(
+                        "budget STOP: project {project_id}, budget version {version_no}, account {} exceeds its limit by {over} minor units",
+                        line.account_id
+                    )));
+                }
+                "WARN" => tracing::warn!(
                     company_id = %company_id,
                     project_id = %project_id,
-                    cost_center_id = %cost_center_id,
+                    budget_id = %budget_id,
+                    budget_version = version_no,
                     account_id = %line.account_id,
                     actuals = actuals,
                     debit = line.debit.0,
                     budget = amount,
-                    "budget would be exceeded (WARN only, posting allowed)"
-                );
+                    over_budget = over,
+                    "project expense exceeds budget (WARN; posting allowed)"
+                ),
+                "IGNORE" => {}
+                other => return Err(AppError::Validation(format!(
+                    "unsupported persisted budget control action {other}"
+                ))),
             }
-            _ => {}
         }
     }
-
     Ok(())
 }
 
