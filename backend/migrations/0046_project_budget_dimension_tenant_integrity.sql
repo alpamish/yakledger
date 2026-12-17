@@ -45,9 +45,6 @@ END;
 $$;
 
 ALTER TABLE projects.cost_center
-    ADD CONSTRAINT cost_center_company_id_id_key UNIQUE (company_id, id);
-
-ALTER TABLE projects.cost_center
     ADD CONSTRAINT cost_center_company_parent_fkey
     FOREIGN KEY (company_id, parent_id)
     REFERENCES projects.cost_center (company_id, id);
@@ -96,8 +93,6 @@ ALTER TABLE projects.budget_line
         FOREIGN KEY (company_id, cost_center_id)
         REFERENCES projects.cost_center (company_id, id);
 
-CREATE INDEX idx_cost_center_company_parent_id
-    ON projects.cost_center (company_id, parent_id);
 CREATE INDEX idx_project_company_default_cost_center
     ON projects.project (company_id, default_cost_center_id);
 CREATE INDEX idx_project_budget_company_project
