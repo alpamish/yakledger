@@ -4770,9 +4770,9 @@ mod attendance_payroll_policy_tests {
             .bind(journal).bind(company).bind(format!("J-{suffix}")).bind(start).bind(period).bind(actor)
             .execute(&mut *tx).await.expect("balanced posted journal");
         sqlx::query(
-            "INSERT INTO accounting.journal_line (journal_id, line_no, account_id, debit_minor, credit_minor, project_id, currency) VALUES ($1,1,$2,10000,0,$3,'AFN'),($1,2,$4,0,10000,$3,'AFN')",
+            "INSERT INTO accounting.journal_line (company_id, journal_id, line_no, account_id, debit_minor, credit_minor, project_id, currency) VALUES ($1,$2,1,$3,10000,0,$4,'AFN'),($1,$2,2,$5,0,10000,$4,'AFN')",
         )
-            .bind(journal).bind(loan_receivable_account).bind(project).bind(cash)
+            .bind(company).bind(journal).bind(loan_receivable_account).bind(project).bind(cash)
             .execute(&mut *tx).await.expect("balanced loan journal lines");
 
         for (index, run) in runs.iter().enumerate() {
