@@ -2507,3 +2507,115 @@ async fn payroll_employee_and_run_children_cannot_cross_company_boundaries() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn inventory_and_procurement_references_cannot_cross_company_boundaries() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, 'Foreign Inventory Tenant', 'AFN') RETURNING id",
+    )
+    .bind(format!("FIT-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign company");
+
+    let local_supplier_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.supplier (company_id, code, name) VALUES ($1, $2, 'Local Supplier') RETURNING id",
+    )
+    .bind(fx.company_id).bind(format!("LS-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("local supplier");
+    let foreign_supplier_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.supplier (company_id, code, name) VALUES ($1, $2, 'Foreign Supplier') RETURNING id",
+    )
+    .bind(foreign_company_id).bind(format!("FS-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign supplier");
+
+    let local_item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name) VALUES ($1, $2, 'Local Item') RETURNING id",
+    )
+    .bind(fx.company_id).bind(format!("LI-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("local item");
+    let foreign_item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name) VALUES ($1, $2, 'Foreign Item') RETURNING id",
+    )
+    .bind(foreign_company_id).bind(format!("FI-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign item");
+
+    let local_warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name, project_id, cost_center_id) VALUES ($1, $2, 'Local Warehouse', $3, $4) RETURNING id",
+    )
+    .bind(fx.company_id).bind(format!("LW-{}", Uuid::now_v7().simple()))
+    .bind(fx.project_id).bind(fx.cost_center_id)
+    .fetch_one(&mut *tx).await.expect("local warehouse");
+    let foreign_warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Foreign Warehouse') RETURNING id",
+    )
+    .bind(foreign_company_id).bind(format!("FW-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("foreign warehouse");
+
+    let local_po_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.purchase_order (company_id, po_no, supplier_id, project_id, cost_center_id, order_date) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-01') RETURNING id",
+    )
+    .bind(fx.company_id).bind(format!("LPO-{}", Uuid::now_v7().simple()))
+    .bind(local_supplier_id).bind(fx.project_id).bind(fx.cost_center_id)
+    .fetch_one(&mut *tx).await.expect("local purchase order");
+
+    // A tenant cannot place a purchase order with another company's supplier.
+    sqlx::query("SAVEPOINT po_foreign_supplier").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO procurement.purchase_order (company_id, po_no, supplier_id, order_date) VALUES ($1, $2, $3, DATE '2026-01-01')",
+    )
+    .bind(fx.company_id).bind(format!("BAD-PO-{}", Uuid::now_v7().simple()))
+    .bind(foreign_supplier_id).execute(&mut *tx).await;
+    assert!(invalid.is_err(), "purchase order must reject a foreign-company supplier");
+    sqlx::query("ROLLBACK TO SAVEPOINT po_foreign_supplier").execute(&mut *tx).await.expect("rollback");
+
+    // Purchase-order lines cannot pull inventory items across tenants.
+    sqlx::query("SAVEPOINT po_line_foreign_item").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO procurement.purchase_order_line (company_id, po_id, line_no, item_id, description, quantity, unit_price, line_total_minor) VALUES ($1, $2, 1, $3, 'Foreign item', 1, 100, 100)",
+    )
+    .bind(fx.company_id).bind(local_po_id).bind(foreign_item_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "purchase-order line must reject a foreign-company item");
+    sqlx::query("ROLLBACK TO SAVEPOINT po_line_foreign_item").execute(&mut *tx).await.expect("rollback");
+
+    // The stock ledger must not attach a foreign item to a local warehouse.
+    sqlx::query("SAVEPOINT stock_move_foreign_item").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        r#"
+        INSERT INTO inventory.stock_move
+            (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+             quantity, unit_cost, value_minor, source_type, source_id, description)
+        VALUES ($1, $2, DATE '2026-01-01', $3, $4, 'RECEIPT',
+                1, 100, 100, 'TENANT_TEST', $5, 'Foreign item test')
+        "#,
+    )
+    .bind(fx.company_id).bind(format!("BAD-MOVE-{}", Uuid::now_v7().simple()))
+    .bind(foreign_item_id).bind(local_warehouse_id).bind(Uuid::now_v7())
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "stock move must reject a foreign-company item");
+    sqlx::query("ROLLBACK TO SAVEPOINT stock_move_foreign_item").execute(&mut *tx).await.expect("rollback");
+
+    // Goods receipts cannot use a warehouse owned by another company.
+    sqlx::query("SAVEPOINT grn_foreign_warehouse").execute(&mut *tx).await.expect("savepoint");
+    let invalid = sqlx::query(
+        "INSERT INTO procurement.goods_receipt (company_id, grn_no, supplier_id, warehouse_id, receipt_date, total_value_minor) VALUES ($1, $2, $3, $4, DATE '2026-01-01', 100)",
+    )
+    .bind(fx.company_id).bind(format!("BAD-GRN-{}", Uuid::now_v7().simple()))
+    .bind(local_supplier_id).bind(foreign_warehouse_id)
+    .execute(&mut *tx).await;
+    assert!(invalid.is_err(), "goods receipt must reject a foreign-company warehouse");
+    sqlx::query("ROLLBACK TO SAVEPOINT grn_foreign_warehouse").execute(&mut *tx).await.expect("rollback");
+
+    // Same-company records remain valid after the tenant constraints are added.
+    sqlx::query(
+        "INSERT INTO procurement.purchase_order_line (company_id, po_id, line_no, item_id, description, quantity, unit_price, line_total_minor) VALUES ($1, $2, 1, $3, 'Local item', 1, 100, 100)",
+    )
+    .bind(fx.company_id).bind(local_po_id).bind(local_item_id)
+    .execute(&mut *tx).await.expect("valid local purchase-order line");
+
+    tx.rollback().await.expect("rollback");
+}
