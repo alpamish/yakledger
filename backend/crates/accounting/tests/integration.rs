@@ -1292,3 +1292,120 @@ async fn wallet_account_and_journal_cannot_cross_company_boundary() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn journal_lines_cannot_reference_another_companys_dimensions() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("FOREIGN-JL-{}", Uuid::now_v7().simple()))
+    .bind("Foreign Journal Line Tenant")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign company");
+
+    let foreign_account_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, code, name, root_type, account_type, normal_balance, currency)
+        VALUES ($1, $2, 'Foreign journal account', 'ASSET', 'CASH', 'DEBIT', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FJL-ACC-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign account");
+
+    let foreign_cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Foreign CC') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FJL-CC-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign cost center");
+
+    let foreign_project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Foreign Project', 'AFN') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FJL-P-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign project");
+
+    let local_period_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM accounting.accounting_period WHERE company_id = $1 AND period_no = 1",
+    )
+    .bind(fx.company_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("select local period");
+    let journal_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id, journal_no, journal_type, posting_date, period_id,
+             description, currency)
+        VALUES ($1, $2, 'MANUAL', DATE '2026-01-15', $3, 'Draft tenant test', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("JL-TENANT-{}", Uuid::now_v7().simple()))
+    .bind(local_period_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local draft journal");
+
+    let local_account_id = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await
+        .expect("resolve local account")
+        .id;
+
+    let attempts = [
+        ("foreign_account", foreign_account_id, Some(fx.project_id), Some(fx.cost_center_id)),
+        ("foreign_project", local_account_id, Some(foreign_project_id), Some(fx.cost_center_id)),
+        ("foreign_cost_center", local_account_id, Some(fx.project_id), Some(foreign_cost_center_id)),
+    ];
+
+    for (savepoint, account_id, project_id, cost_center_id) in attempts {
+        let savepoint_sql = format!("SAVEPOINT {savepoint}");
+        sqlx::query(&savepoint_sql)
+            .execute(&mut *tx)
+            .await
+            .expect("create savepoint");
+        let invalid = sqlx::query(
+            r#"
+            INSERT INTO accounting.journal_line
+                (company_id, journal_id, line_no, account_id, debit_minor, credit_minor,
+                 project_id, cost_center_id, currency)
+            VALUES ($1, $2, 1, $3, 100, 0, $4, $5, 'AFN')
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(journal_id)
+        .bind(account_id)
+        .bind(project_id)
+        .bind(cost_center_id)
+        .execute(&mut *tx)
+        .await;
+        assert!(
+            invalid.is_err(),
+            "journal line must reject foreign {savepoint} reference"
+        );
+        let rollback_sql = format!("ROLLBACK TO SAVEPOINT {savepoint}");
+        sqlx::query(&rollback_sql)
+            .execute(&mut *tx)
+            .await
+            .expect("rollback rejected insert");
+    }
+
+    tx.rollback().await.expect("rollback");
+}
