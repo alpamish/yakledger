@@ -1289,6 +1289,64 @@ pub async fn reverse_claim(
     .execute(&mut *tx)
     .await?;
 
+    // Release contractor-deduction equipment issues only after the claim's
+    // journals have been reversed. Keep the original deduction rows as
+    // immutable audit history; 0056 excludes reversed rows from active
+    // settlement uniqueness.
+    let equipment_deduction_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT count(*)
+        FROM contractors.claim_deduction
+        WHERE company_id = $1 AND claim_id = $2
+          AND equipment_issue_id IS NOT NULL AND reversed_at IS NULL
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if equipment_deduction_count > 0 {
+        let released = sqlx::query(
+            r#"
+            UPDATE inventory.equipment_issue ei
+            SET settled_claim_id = NULL, version = version + 1
+            FROM contractors.claim_deduction cd
+            WHERE cd.company_id = $1 AND cd.claim_id = $2
+              AND cd.equipment_issue_id = ei.id
+              AND ei.company_id = cd.company_id
+              AND ei.settled_claim_id = cd.claim_id
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(claim.id)
+        .execute(&mut *tx)
+        .await?;
+        if released.rows_affected() as i64 != equipment_deduction_count {
+            return Err(AppError::Conflict(
+                "equipment issue settlements cannot be reconciled during claim reversal".into(),
+            ));
+        }
+
+        let archived = sqlx::query(
+            r#"
+            UPDATE contractors.claim_deduction
+            SET reversed_at = now()
+            WHERE company_id = $1 AND claim_id = $2
+              AND equipment_issue_id IS NOT NULL AND reversed_at IS NULL
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(claim.id)
+        .execute(&mut *tx)
+        .await?;
+        if archived.rows_affected() as i64 != equipment_deduction_count {
+            return Err(AppError::Conflict(
+                "equipment issue deduction history changed during claim reversal".into(),
+            ));
+        }
+    }
+
     let reversed_claim = sqlx::query_as::<_, Claim>(
         r#"
         UPDATE contractors.claim
