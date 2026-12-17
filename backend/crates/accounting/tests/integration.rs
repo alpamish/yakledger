@@ -1409,3 +1409,177 @@ async fn journal_lines_cannot_reference_another_companys_dimensions() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn accounting_periods_journals_and_account_hierarchy_cannot_cross_company() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("FOREIGN-ACC-{}", Uuid::now_v7().simple()))
+    .bind("Foreign Accounting Tenant")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign company");
+
+    let foreign_fiscal_year_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.fiscal_year
+            (company_id, code, start_date, end_date)
+        VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FY-FOREIGN-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign fiscal year");
+
+    let foreign_period_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.accounting_period
+            (company_id, fiscal_year_id, period_no, start_date, end_date)
+        VALUES ($1, $2, 1, DATE '2026-01-01', DATE '2026-01-31')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(foreign_fiscal_year_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign period");
+
+    let local_period_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM accounting.accounting_period WHERE company_id = $1 AND period_no = 1",
+    )
+    .bind(fx.company_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("select local period");
+
+    sqlx::query("SAVEPOINT foreign_fiscal_year")
+        .execute(&mut *tx)
+        .await
+        .expect("create fiscal-year savepoint");
+    let invalid_period = sqlx::query(
+        r#"
+        INSERT INTO accounting.accounting_period
+            (company_id, fiscal_year_id, period_no, start_date, end_date)
+        VALUES ($1, $2, 2, DATE '2026-02-01', DATE '2026-02-28')
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(foreign_fiscal_year_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_period.is_err(), "period must not reference another company's fiscal year");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_fiscal_year")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected period");
+
+    let foreign_account_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, code, name, root_type, account_type, normal_balance, currency)
+        VALUES ($1, $2, 'Foreign parent', 'ASSET', 'GENERAL', 'DEBIT', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FOREIGN-PARENT-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign parent account");
+
+    sqlx::query("SAVEPOINT foreign_account_parent")
+        .execute(&mut *tx)
+        .await
+        .expect("create account savepoint");
+    let invalid_account = sqlx::query(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, parent_id, code, name, root_type, account_type, normal_balance, currency)
+        VALUES ($1, $2, $3, 'Invalid child', 'ASSET', 'GENERAL', 'DEBIT', 'AFN')
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(foreign_account_id)
+    .bind(format!("INVALID-CHILD-{}", Uuid::now_v7().simple()))
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_account.is_err(), "account hierarchy must reject a foreign parent");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_account_parent")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected account");
+
+    let foreign_journal_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id, journal_no, journal_type, posting_date, period_id, description, currency)
+        VALUES ($1, $2, 'MANUAL', DATE '2026-01-15', $3, 'Foreign draft', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("FOREIGN-JE-{}", Uuid::now_v7().simple()))
+    .bind(foreign_period_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign journal");
+
+    sqlx::query("SAVEPOINT foreign_journal_period")
+        .execute(&mut *tx)
+        .await
+        .expect("create journal-period savepoint");
+    let invalid_journal_period = sqlx::query(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id, journal_no, journal_type, posting_date, period_id, description, currency)
+        VALUES ($1, $2, 'MANUAL', DATE '2026-01-15', $3, 'Invalid period journal', 'AFN')
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("INVALID-PERIOD-JE-{}", Uuid::now_v7().simple()))
+    .bind(foreign_period_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_journal_period.is_err(), "journal must not reference another company's period");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_journal_period")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected journal period");
+
+    sqlx::query("SAVEPOINT foreign_journal_reversal")
+        .execute(&mut *tx)
+        .await
+        .expect("create journal-reversal savepoint");
+    let invalid_reversal = sqlx::query(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id, journal_no, journal_type, posting_date, period_id,
+             reversal_of_id, description, currency)
+        VALUES ($1, $2, 'REVERSAL', DATE '2026-01-15', $3, $4,
+                'Invalid cross-company reversal', 'AFN')
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("INVALID-REV-{}", Uuid::now_v7().simple()))
+    .bind(local_period_id)
+    .bind(foreign_journal_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_reversal.is_err(), "journal reversal must not reference another company's journal");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_journal_reversal")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected journal reversal");
+
+    tx.rollback().await.expect("rollback");
+}
