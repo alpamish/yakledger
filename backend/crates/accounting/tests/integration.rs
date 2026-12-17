@@ -1648,12 +1648,6 @@ async fn project_cost_center_and_budget_dimensions_cannot_cross_company() {
     .await
     .expect("insert local draft budget");
 
-    let attempts = [
-        ("foreign_cost_center_parent", r#"
-            INSERT INTO projects.cost_center (company_id, parent_id, code, name)
-            VALUES ($1, $2, $3, 'Invalid child')
-        "#, vec![]),
-    ];
     // Use explicit savepoints so every expected FK rejection leaves the transaction usable.
     sqlx::query("SAVEPOINT foreign_parent").execute(&mut *tx).await.expect("savepoint");
     let invalid_parent = sqlx::query(
