@@ -2893,3 +2893,145 @@ async fn equipment_issues_require_same_company_asset_and_stock_issue() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn equipment_issue_blocks_stock_journal_reversal_in_service_and_database() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let category: Uuid = sqlx::query_scalar(
+        "INSERT INTO assets.asset_category (company_id, code, name, useful_life_months) VALUES ($1, $2, 'Equipment', 60) RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("REV-EQ-CAT-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("insert equipment category");
+    let cash = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await.expect("cash account");
+    let asset_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO assets.fixed_asset
+           (company_id, asset_no, name, category_id, acquisition_date,
+            cost_minor, useful_life_months, cash_account_id, created_by)
+           VALUES ($1, $2, 'Reversal guard excavator', $3, DATE '2026-01-01',
+                   500000, 60, $4, $5)
+           RETURNING id"#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("REV-EQ-{}", Uuid::now_v7().simple()))
+    .bind(category)
+    .bind(cash.id)
+    .bind(fx.user_id)
+    .fetch_one(&mut *tx).await.expect("insert equipment asset");
+
+    let item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name, category, unit, inventory_role) VALUES ($1, $2, 'Diesel', 'FUEL', 'L', 'FUEL') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("REV-EQ-FUEL-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("insert fuel item");
+    let warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Reversal guard store') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("REV-EQ-WH-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx).await.expect("insert warehouse");
+
+    let source_id = Uuid::now_v7();
+    let journal = posting::post(
+        &mut *tx,
+        fx.user_id,
+        &JournalCommand {
+            company_id: fx.company_id,
+            journal_type: JournalType::Stock,
+            posting_date: NaiveDate::from_ymd_opt(2026, 2, 1).expect("valid posting date"),
+            source_type: "EQUIPMENT_REVERSAL_GUARD_TEST".to_string(),
+            source_id,
+            reversal_of_id: None,
+            description: "Diesel issued to equipment".to_string(),
+            currency: Currency::AFN,
+            lines: expense_lines(
+                &fx,
+                5000,
+                AccountRole::ConstructionCostFuel,
+                AccountRole::InventoryFuel,
+            ),
+        },
+    )
+    .await
+    .expect("post stock issue journal");
+
+    let stock_move_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO inventory.stock_move
+           (company_id, move_no, move_date, item_id, warehouse_id,
+            movement_type, quantity, value_minor, journal_id, source_type, source_id, description)
+           VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ISSUE', -10, -5000, $5,
+                   'EQUIPMENT_REVERSAL_GUARD_TEST', $6, 'Diesel issued to equipment')
+           RETURNING id"#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("REV-EQ-SM-{}", Uuid::now_v7().simple()))
+    .bind(item_id)
+    .bind(warehouse_id)
+    .bind(journal.entry.id)
+    .bind(source_id)
+    .fetch_one(&mut *tx).await.expect("insert stock issue movement");
+
+    sqlx::query(
+        r#"INSERT INTO inventory.equipment_issue
+           (company_id, stock_move_id, fixed_asset_id, issue_date, settlement_mode)
+           VALUES ($1, $2, $3, DATE '2026-02-01', 'PROJECT_COST')"#,
+    )
+    .bind(fx.company_id)
+    .bind(stock_move_id)
+    .bind(asset_id)
+    .execute(&mut *tx).await.expect("assign equipment issue");
+
+    let service_reversal = posting::reverse(
+        &mut *tx,
+        fx.company_id,
+        fx.user_id,
+        journal.entry.id,
+        NaiveDate::from_ymd_opt(2026, 2, 2).expect("valid reversal date"),
+        "must remain linked to equipment issue",
+    )
+    .await;
+    assert!(
+        matches!(service_reversal, Err(AppError::Conflict(_))),
+        "accounting service must reject reversal of an equipment issue journal: {service_reversal:?}"
+    );
+
+    sqlx::query("SAVEPOINT direct_journal_reversal")
+        .execute(&mut *tx).await.expect("create direct reversal savepoint");
+    let direct_reversal = sqlx::query(
+        "UPDATE accounting.journal_entry SET status = 'REVERSED' WHERE company_id = $1 AND id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(journal.entry.id)
+    .execute(&mut *tx)
+    .await;
+    assert!(
+        direct_reversal.is_err(),
+        "database trigger must reject direct reversal while an equipment issue references the journal"
+    );
+    sqlx::query("ROLLBACK TO SAVEPOINT direct_journal_reversal")
+        .execute(&mut *tx).await.expect("recover from expected trigger rejection");
+
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(journal.entry.id)
+    .fetch_one(&mut *tx).await.expect("read original journal status");
+    assert_eq!(status, "POSTED");
+
+    let reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id = $1 AND reversal_of_id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(journal.entry.id)
+    .fetch_one(&mut *tx).await.expect("count reversal journals");
+    assert_eq!(reversal_count, 0);
+
+    tx.rollback().await.expect("rollback");
+}
