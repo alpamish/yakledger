@@ -1,8 +1,6 @@
 -- Enforce tenant ownership across payroll, employee advances/loans, attendance,
 -- payment allocations, and payroll-run lines. Existing financial values and
--- posting/reversal timestamps are not modified.
-BEGIN;
-
+-- posting/reversal timestamps are not modified. 
 -- Parent keys used by tenant-scoped composite foreign keys.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_employee_company_id ON payroll.employee(company_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_run_company_id ON payroll.payroll_run(company_id, id);
