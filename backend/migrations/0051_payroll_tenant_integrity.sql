@@ -7,7 +7,6 @@ BEGIN;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_employee_company_id ON payroll.employee(company_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_run_company_id ON payroll.payroll_run(company_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_advance_company_id ON payroll.employee_advance(company_id, id);
-CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_line_company_id ON payroll.payroll_line(company_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_payment_company_id ON payroll.payroll_payment(company_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_loan_company_id ON payroll.employee_loan(company_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_loan_repayment_company_id ON payroll.employee_loan_repayment(company_id, id);
@@ -27,6 +26,7 @@ BEGIN
 END $$;
 
 ALTER TABLE payroll.payroll_line ALTER COLUMN company_id SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_line_company_id ON payroll.payroll_line(company_id, id);
 
 -- Keep legacy/internal inserts safe: derive the line tenant from its parent run.
 CREATE OR REPLACE FUNCTION payroll.set_payroll_line_company_id()
