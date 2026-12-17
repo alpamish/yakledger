@@ -1093,3 +1093,66 @@ async fn inactive_custodial_wallet_reconciles_asset_sign_and_reversal() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn wallet_transaction_cannot_cross_company_boundary() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("FOREIGN-{}", Uuid::now_v7().simple()))
+    .bind("Foreign Wallet Tenant")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign company");
+
+    let cash = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
+        .await
+        .expect("resolve cash account");
+    let wallet_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO wallets.wallet
+            (company_id, code, name, wallet_type, holder_type, holder_name,
+             account_id, currency, status)
+        VALUES ($1, $2, 'Tenant-bound wallet', 'CUSTODIAL', 'OTHER', 'Test', $3, 'AFN', 'ACTIVE')
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("W-TENANT-{}", Uuid::now_v7().simple()))
+    .bind(cash.id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert wallet");
+
+    sqlx::query("SAVEPOINT wallet_tenant_integrity")
+        .execute(&mut *tx)
+        .await
+        .expect("create savepoint");
+    let invalid = sqlx::query(
+        r#"
+        INSERT INTO wallets.wallet_transaction
+            (company_id, wallet_id, transaction_type, amount_minor,
+             project_id, cost_center_id, description, source_type, source_id)
+        VALUES ($1, $2, 'ADJUSTMENT', 100, $3, $4,
+                'Cross-company transaction attempt', 'TEST', $5)
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(wallet_id)
+    .bind(fx.project_id)
+    .bind(fx.cost_center_id)
+    .bind(Uuid::now_v7())
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid.is_err(), "wallet transaction must not reference another company's wallet");
+    sqlx::query("ROLLBACK TO SAVEPOINT wallet_tenant_integrity")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected insert");
+
+    tx.rollback().await.expect("rollback");
+}
