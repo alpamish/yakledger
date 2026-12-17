@@ -530,6 +530,30 @@ pub async fn reverse(
         return Err(AppError::AlreadyReversed(original.journal_no));
     }
 
+    // Equipment issues depend on the stock-issue journal remaining posted.
+    // The journal row is already locked FOR UPDATE above, which serializes this
+    // check against equipment-issue creation (that path locks the journal FOR SHARE).
+    let protects_equipment_issue = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM inventory.stock_move sm
+            JOIN inventory.equipment_issue ei
+              ON ei.company_id = sm.company_id AND ei.stock_move_id = sm.id
+            WHERE sm.company_id = $1 AND sm.journal_id = $2
+        )
+        "#,
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if protects_equipment_issue {
+        return Err(AppError::Conflict(
+            "journal cannot be reversed while an equipment issue references its stock movement".into(),
+        ));
+    }
+
     let period = periods::resolve(&mut *conn, company_id, reversal_date).await?;
     let lines = load_lines(&mut *conn, journal_id).await?;
     if lines.is_empty() {
