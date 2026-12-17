@@ -216,12 +216,13 @@ async fn insert_journal(
         sqlx::query(
             r#"
             INSERT INTO accounting.journal_line
-                (journal_id, line_no, account_id, debit_minor, credit_minor,
+                (journal_id, company_id, line_no, account_id, debit_minor, credit_minor,
                  project_id, cost_center_id, currency)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, 'AFN')
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'AFN')
             "#,
         )
         .bind(journal_id)
+        .bind(company_id)
         .bind(index as i32 + 1)
         .bind(account_id)
         .bind(if *debit { 100_i64 } else { 0_i64 })
