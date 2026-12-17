@@ -3014,6 +3014,22 @@ async fn equipment_issue_blocks_stock_journal_reversal_in_service_and_database()
         "accounting service must reject reversal of an equipment issue journal: {service_reversal:?}"
     );
 
+    sqlx::query("SAVEPOINT detach_equipment_stock_journal")
+        .execute(&mut *tx).await.expect("create detach savepoint");
+    let detach_journal = sqlx::query(
+        "UPDATE inventory.stock_move SET journal_id = NULL WHERE company_id = $1 AND id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(stock_move_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(
+        detach_journal.is_err(),
+        "database must prevent detaching the posted journal from an assigned equipment stock movement"
+    );
+    sqlx::query("ROLLBACK TO SAVEPOINT detach_equipment_stock_journal")
+        .execute(&mut *tx).await.expect("recover from expected detach rejection");
+
     sqlx::query("SAVEPOINT direct_journal_reversal")
         .execute(&mut *tx).await.expect("create direct reversal savepoint");
     let direct_reversal = sqlx::query(
