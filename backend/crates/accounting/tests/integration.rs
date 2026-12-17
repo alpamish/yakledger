@@ -2026,18 +2026,32 @@ async fn contractor_contract_and_advance_references_cannot_cross_company() {
     .await
     .expect("insert foreign company");
 
+    let local_partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'COMPANY', 'Local Contractor') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .fetch_one(&mut *tx).await.expect("insert local business partner");
+
+    let foreign_partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'COMPANY', 'Foreign Contractor') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .fetch_one(&mut *tx).await.expect("insert foreign business partner");
+
     let local_contractor_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Local Contractor') RETURNING id",
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Local Contractor', $3) RETURNING id",
     )
     .bind(fx.company_id)
     .bind(format!("LC-{}", Uuid::now_v7().simple()))
+    .bind(local_partner_id)
     .fetch_one(&mut *tx).await.expect("insert local contractor");
 
     let foreign_contractor_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.contractor (company_id, code, name) VALUES ($1, $2, 'Foreign Contractor') RETURNING id",
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Foreign Contractor', $3) RETURNING id",
     )
     .bind(foreign_company_id)
     .bind(format!("FC-{}", Uuid::now_v7().simple()))
+    .bind(foreign_partner_id)
     .fetch_one(&mut *tx).await.expect("insert foreign contractor");
 
     let foreign_project_id: Uuid = sqlx::query_scalar(
