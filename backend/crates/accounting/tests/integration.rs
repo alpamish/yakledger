@@ -1711,3 +1711,107 @@ async fn project_cost_center_and_budget_dimensions_cannot_cross_company() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn company_account_defaults_cannot_reference_another_company_account() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("FOREIGN-DEFAULT-{}", Uuid::now_v7().simple()))
+    .bind("Foreign Account Defaults Tenant")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign company");
+
+    let foreign_account_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, code, name, root_type, account_type, normal_balance, currency)
+        VALUES ($1, $2, 'Foreign mapped account', 'EXPENSE', 'GENERAL', 'DEBIT', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("F-DEFAULT-ACC-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign account");
+
+    let has_defaults: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM accounting.company_account_default WHERE company_id = $1)",
+    )
+    .bind(fx.company_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("check seeded account defaults");
+    assert!(has_defaults, "chart seeding must create company account defaults");
+
+    // Exercise every configured role, including nullable mappings. Each failed
+    // update is isolated by a savepoint so all 35 composite FKs are verified.
+    let columns = [
+        "cash_account_id",
+        "bank_account_id",
+        "ar_account_id",
+        "ap_account_id",
+        "ap_supplier_account_id",
+        "expense_payable_account_id",
+        "contractor_receivable_account_id",
+        "retention_account_id",
+        "contractor_advance_account_id",
+        "employee_advance_account_id",
+        "supplier_advance_account_id",
+        "salary_expense_account_id",
+        "salary_payable_account_id",
+        "employee_loan_account_id",
+        "inventory_account_id",
+        "fuel_inventory_account_id",
+        "gr_ir_account_id",
+        "fixed_asset_account_id",
+        "accumulated_depreciation_account_id",
+        "depreciation_expense_account_id",
+        "gain_on_disposal_account_id",
+        "loss_on_disposal_account_id",
+        "cost_labour_account_id",
+        "cost_materials_account_id",
+        "cost_subcontract_account_id",
+        "cost_machinery_account_id",
+        "cost_fuel_account_id",
+        "fuel_variance_account_id",
+        "inventory_adjustment_account_id",
+        "contract_revenue_account_id",
+        "billable_fuel_income_account_id",
+        "fx_gain_account_id",
+        "fx_loss_account_id",
+        "opening_balance_equity_account_id",
+        "retained_earnings_account_id",
+    ];
+    for column in columns {
+        sqlx::query("SAVEPOINT foreign_default_account")
+            .execute(&mut *tx)
+            .await
+            .expect("create savepoint");
+        let statement = format!(
+            "UPDATE accounting.company_account_default SET {column} = $1 WHERE company_id = $2"
+        );
+        let invalid_mapping = sqlx::query(&statement)
+            .bind(foreign_account_id)
+            .bind(fx.company_id)
+            .execute(&mut *tx)
+            .await;
+        assert!(
+            invalid_mapping.is_err(),
+            "company account default column {column} must reject a foreign-company account"
+        );
+        sqlx::query("ROLLBACK TO SAVEPOINT foreign_default_account")
+            .execute(&mut *tx)
+            .await
+            .expect("rollback rejected mapping update");
+    }
+
+    tx.rollback().await.expect("rollback");
+}
