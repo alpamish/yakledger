@@ -127,7 +127,7 @@ async fn cost_center_hierarchy_and_reference_lifecycle_is_enforced_by_routes() {
     ), "a group with children must not be archived");
 
     sqlx::query(
-        "INSERT INTO projects.project (company_id, code, name, currency, default_cost_center_id) VALUES ($1, $2, 'Cost center reference project', 'AFN', $3)",
+        "INSERT INTO projects.project (company_id, code, name, currency, status, default_cost_center_id) VALUES ($1, $2, 'Cost center reference project', 'AFN', 'ACTIVE', $3)",
     )
     .bind(company_id)
     .bind(format!("CC-PROJ-{suffix}"))
