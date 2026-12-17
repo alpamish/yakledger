@@ -1815,3 +1815,197 @@ async fn company_account_defaults_cannot_reference_another_company_account() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn payment_and_expense_references_cannot_cross_company_boundaries() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let local = seed(&mut *tx).await;
+    let foreign = seed(&mut *tx).await;
+
+    let local_account_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM accounting.account WHERE company_id = $1 ORDER BY code LIMIT 1",
+    )
+    .bind(local.company_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("local account");
+
+    let foreign_account_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM accounting.account WHERE company_id = $1 ORDER BY code LIMIT 1",
+    )
+    .bind(foreign.company_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("foreign account");
+
+    let foreign_journal = command(
+        &foreign,
+        JournalType::General,
+        "tenant_integrity_test",
+        "Foreign tenant journal",
+        expense_lines(
+            &foreign,
+            100,
+            AccountRole::ConstructionCostMaterials,
+            AccountRole::ExpensePayable,
+        ),
+    );
+    let foreign_journal = posting::post(&mut *tx, foreign.user_id, &foreign_journal)
+        .await
+        .expect("post foreign journal")
+        .entry
+        .id;
+
+    // A bank account must use a GL account owned by the same company.
+    sqlx::query("SAVEPOINT cross_company_bank_account")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint");
+    let invalid_bank = sqlx::query(
+        r#"
+        INSERT INTO payments.bank_account
+            (company_id, code, name, account_id, currency)
+        VALUES ($1, $2, 'Foreign account bank', $3, 'AFN')
+        "#,
+    )
+    .bind(local.company_id)
+    .bind(format!("BA-{}", Uuid::now_v7().simple()))
+    .bind(foreign_account_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_bank.is_err(), "bank account must reject a foreign GL account");
+    sqlx::query("ROLLBACK TO SAVEPOINT cross_company_bank_account")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback bank account attempt");
+
+    // Payment cash-account ownership is checked independently of its journal.
+    sqlx::query("SAVEPOINT cross_company_payment_account")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint");
+    let invalid_payment_account = sqlx::query(
+        r#"
+        INSERT INTO payments.payment
+            (company_id, payment_no, direction, payment_date, cash_account_id,
+             total_minor, currency, method)
+        VALUES ($1, $2, 'PAY', $3, $4, 100, 'AFN', 'CASH')
+        "#,
+    )
+    .bind(local.company_id)
+    .bind(format!("PAY-{}", Uuid::now_v7().simple()))
+    .bind(from_dmy(POSTING_DATE))
+    .bind(foreign_account_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_payment_account.is_err(), "payment must reject a foreign cash account");
+    sqlx::query("ROLLBACK TO SAVEPOINT cross_company_payment_account")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback payment account attempt");
+
+    sqlx::query("SAVEPOINT cross_company_payment_journal")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint");
+    let invalid_payment_journal = sqlx::query(
+        r#"
+        INSERT INTO payments.payment
+            (company_id, payment_no, direction, payment_date, cash_account_id,
+             total_minor, currency, method, journal_id)
+        VALUES ($1, $2, 'PAY', $3, $4, 100, 'AFN', 'CASH', $5)
+        "#,
+    )
+    .bind(local.company_id)
+    .bind(format!("PAY-{}", Uuid::now_v7().simple()))
+    .bind(from_dmy(POSTING_DATE))
+    .bind(local_account_id)
+    .bind(foreign_journal)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_payment_journal.is_err(), "payment must reject a foreign journal");
+    sqlx::query("ROLLBACK TO SAVEPOINT cross_company_payment_journal")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback payment journal attempt");
+
+    // Expense account, project, and cost center are all tenant-scoped.
+    sqlx::query("SAVEPOINT cross_company_expense_account")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint");
+    let invalid_expense_account = sqlx::query(
+        r#"
+        INSERT INTO expenses.expense
+            (company_id, expense_no, expense_date, expense_account_id,
+             amount_minor, currency, project_id, description)
+        VALUES ($1, $2, $3, $4, 100, 'AFN', $5, 'Invalid foreign account')
+        "#,
+    )
+    .bind(local.company_id)
+    .bind(format!("EXP-{}", Uuid::now_v7().simple()))
+    .bind(from_dmy(POSTING_DATE))
+    .bind(foreign_account_id)
+    .bind(local.project_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_expense_account.is_err(), "expense must reject a foreign GL account");
+    sqlx::query("ROLLBACK TO SAVEPOINT cross_company_expense_account")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback expense account attempt");
+
+    sqlx::query("SAVEPOINT cross_company_expense_project")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint");
+    let invalid_expense_project = sqlx::query(
+        r#"
+        INSERT INTO expenses.expense
+            (company_id, expense_no, expense_date, expense_account_id,
+             amount_minor, currency, project_id, description)
+        VALUES ($1, $2, $3, $4, 100, 'AFN', $5, 'Invalid foreign project')
+        "#,
+    )
+    .bind(local.company_id)
+    .bind(format!("EXP-{}", Uuid::now_v7().simple()))
+    .bind(from_dmy(POSTING_DATE))
+    .bind(local_account_id)
+    .bind(foreign.project_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_expense_project.is_err(), "expense must reject a foreign project");
+    sqlx::query("ROLLBACK TO SAVEPOINT cross_company_expense_project")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback expense project attempt");
+
+    sqlx::query("SAVEPOINT cross_company_expense_cost_center")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint");
+    let invalid_expense_cost_center = sqlx::query(
+        r#"
+        INSERT INTO expenses.expense
+            (company_id, expense_no, expense_date, expense_account_id,
+             amount_minor, currency, cost_center_id, description)
+        VALUES ($1, $2, $3, $4, 100, 'AFN', $5, 'Invalid foreign cost center')
+        "#,
+    )
+    .bind(local.company_id)
+    .bind(format!("EXP-{}", Uuid::now_v7().simple()))
+    .bind(from_dmy(POSTING_DATE))
+    .bind(local_account_id)
+    .bind(foreign.cost_center_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(invalid_expense_cost_center.is_err(), "expense must reject a foreign cost center");
+    sqlx::query("ROLLBACK TO SAVEPOINT cross_company_expense_cost_center")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback expense cost-center attempt");
+
+    tx.rollback().await.expect("rollback");
+}
