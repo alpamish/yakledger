@@ -1847,14 +1847,15 @@ pub async fn create_payroll_run(
         sqlx::query(
             r#"
             INSERT INTO payroll.payroll_line
-                (run_id, employee_id, project_id, cost_center_id,
+                (company_id, run_id, employee_id, project_id, cost_center_id,
                  base_salary_minor, salary_snapshot_minor, work_days,
                  allowances_minor, bonuses_minor, deductions_minor,
                  gross_minor, advance_offset_minor, loan_offset_minor,
                  net_payable_minor, net_minor, payment_status)
-            VALUES ($1, $2, $3, $4, $5, 0, 0, $6, $7, $8, $9, 0, 0, $9, $9, 'UNPAID')
+            VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7, $8, $9, $10, 0, 0, $10, $10, 'UNPAID')
             "#,
         )
+        .bind(user.0.company_id)
         .bind(run.id)
         .bind(line.employee_id)
         .bind(line.project_id)
@@ -2076,19 +2077,20 @@ pub async fn generate_payroll_run(
         let inserted = sqlx::query_as::<_, PayrollLine>(
             r#"
             INSERT INTO payroll.payroll_line
-                (run_id, employee_id, project_id, cost_center_id,
+                (company_id, run_id, employee_id, project_id, cost_center_id,
                  base_salary_minor, salary_snapshot_minor, work_days, attendance_half_days,
                  allowances_minor, bonuses_minor, deductions_minor,
                  gross_minor, advance_offset_minor, loan_offset_minor,
                  net_payable_minor, net_minor, payment_status)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0, 0, $12, $12, 'UNPAID')
-            RETURNING id, run_id, employee_id, $13::text AS full_name, project_id,
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, 0, $13, $13, 'UNPAID')
+            RETURNING id, run_id, employee_id, $14::text AS full_name, project_id,
                       cost_center_id, base_salary_minor, salary_snapshot_minor,
                       work_days, attendance_half_days, allowances_minor, bonuses_minor, deductions_minor,
                       gross_minor, advance_offset_minor, loan_offset_minor,
                       net_payable_minor, net_minor, paid_minor, payment_status
             "#,
         )
+        .bind(user.0.company_id)
         .bind(run.id)
         .bind(emp.id)
         .bind(emp.project_id)
