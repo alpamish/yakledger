@@ -1127,10 +1127,11 @@ pub async fn create_budget(
         sqlx::query(
             r#"
             INSERT INTO projects.budget_line
-                (budget_id, account_id, cost_center_id, amount_minor, control_action)
-            VALUES ($1, $2, $3, $4, COALESCE($5, 'WARN'))
+                (company_id, budget_id, account_id, cost_center_id, amount_minor, control_action)
+            VALUES ($1, $2, $3, $4, $5, COALESCE($6, 'WARN'))
             "#,
         )
+        .bind(user.0.company_id)
         .bind(budget.id)
         .bind(line.account_id)
         .bind(line.cost_center_id)
