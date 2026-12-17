@@ -411,10 +411,12 @@ async fn budget_stop_blocks_over_budget_expense() {
 
     sqlx::query(
         r#"
-        INSERT INTO projects.budget_line (budget_id, account_id, cost_center_id, amount_minor, control_action)
-        VALUES ($1, $2, $3, $4, 'STOP')
+        INSERT INTO projects.budget_line
+            (company_id, budget_id, account_id, cost_center_id, amount_minor, control_action)
+        VALUES ($1, $2, $3, $4, $5, 'STOP')
         "#,
     )
+    .bind(fx.company_id)
     .bind(budget_id)
     .bind(expense_account)
     .bind(fx.cost_center_id)
@@ -1580,6 +1582,138 @@ async fn accounting_periods_journals_and_account_hierarchy_cannot_cross_company(
         .execute(&mut *tx)
         .await
         .expect("rollback rejected journal reversal");
+
+    tx.rollback().await.expect("rollback");
+}
+
+
+#[tokio::test]
+async fn project_cost_center_and_budget_dimensions_cannot_cross_company() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("FOREIGN-PROJECT-{}", Uuid::now_v7().simple()))
+    .bind("Foreign Project Tenant")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign company");
+
+    let foreign_cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Foreign CC') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("F-CC-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign cost center");
+
+    let foreign_project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, 'Foreign Project', 'AFN') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("F-P-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign project");
+
+    let foreign_account_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, code, name, root_type, account_type, normal_balance, currency)
+        VALUES ($1, $2, 'Foreign expense', 'EXPENSE', 'GENERAL', 'DEBIT', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(foreign_company_id)
+    .bind(format!("F-ACC-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign account");
+
+    let local_budget_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO projects.project_budget
+            (company_id, project_id, version_no, status, period_start, period_end)
+        VALUES ($1, $2, 91, 'DRAFT', DATE '2026-01-01', DATE '2026-12-31')
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(fx.project_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local draft budget");
+
+    let attempts = [
+        ("foreign_cost_center_parent", r#"
+            INSERT INTO projects.cost_center (company_id, parent_id, code, name)
+            VALUES ($1, $2, $3, 'Invalid child')
+        "#, vec![]),
+    ];
+    // Use explicit savepoints so every expected FK rejection leaves the transaction usable.
+    sqlx::query("SAVEPOINT foreign_parent").execute(&mut *tx).await.expect("savepoint");
+    let invalid_parent = sqlx::query(
+        "INSERT INTO projects.cost_center (company_id, parent_id, code, name) VALUES ($1, $2, $3, 'Invalid child')",
+    )
+    .bind(fx.company_id)
+    .bind(foreign_cost_center_id)
+    .bind(format!("BAD-CC-{}", Uuid::now_v7().simple()))
+    .execute(&mut *tx).await;
+    assert!(invalid_parent.is_err(), "cost-center parent must belong to same company");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_parent").execute(&mut *tx).await.expect("rollback savepoint");
+
+    sqlx::query("SAVEPOINT foreign_default_cc").execute(&mut *tx).await.expect("savepoint");
+    let invalid_project = sqlx::query(
+        "INSERT INTO projects.project (company_id, code, name, currency, default_cost_center_id) VALUES ($1, $2, 'Invalid project', 'AFN', $3)",
+    )
+    .bind(fx.company_id)
+    .bind(format!("BAD-P-{}", Uuid::now_v7().simple()))
+    .bind(foreign_cost_center_id)
+    .execute(&mut *tx).await;
+    assert!(invalid_project.is_err(), "project default cost center must belong to same company");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_default_cc").execute(&mut *tx).await.expect("rollback savepoint");
+
+    sqlx::query("SAVEPOINT foreign_budget_project").execute(&mut *tx).await.expect("savepoint");
+    let invalid_budget = sqlx::query(
+        "INSERT INTO projects.project_budget (company_id, project_id, version_no, period_start, period_end) VALUES ($1, $2, 92, DATE '2026-01-01', DATE '2026-12-31')",
+    )
+    .bind(fx.company_id)
+    .bind(foreign_project_id)
+    .execute(&mut *tx).await;
+    assert!(invalid_budget.is_err(), "budget project must belong to same company");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_budget_project").execute(&mut *tx).await.expect("rollback savepoint");
+
+    sqlx::query("SAVEPOINT foreign_budget_account").execute(&mut *tx).await.expect("savepoint");
+    let invalid_account_line = sqlx::query(
+        "INSERT INTO projects.budget_line (company_id, budget_id, account_id, amount_minor) VALUES ($1, $2, $3, 100)",
+    )
+    .bind(fx.company_id).bind(local_budget_id).bind(foreign_account_id)
+    .execute(&mut *tx).await;
+    assert!(invalid_account_line.is_err(), "budget line account must belong to same company");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_budget_account").execute(&mut *tx).await.expect("rollback savepoint");
+
+    sqlx::query("SAVEPOINT foreign_budget_cost_center").execute(&mut *tx).await.expect("savepoint");
+    let invalid_cc_line = sqlx::query(
+        "INSERT INTO projects.budget_line (company_id, budget_id, account_id, cost_center_id, amount_minor) VALUES ($1, $2, $3, $4, 100)",
+    )
+    .bind(fx.company_id).bind(local_budget_id)
+    .bind(accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::ConstructionCostMaterials).await.expect("local expense account").id)
+    .bind(foreign_cost_center_id)
+    .execute(&mut *tx).await;
+    assert!(invalid_cc_line.is_err(), "budget line cost center must belong to same company");
+    sqlx::query("ROLLBACK TO SAVEPOINT foreign_budget_cost_center").execute(&mut *tx).await.expect("rollback savepoint");
+
+    // A nullable cost center remains valid under the composite foreign key.
+    sqlx::query(
+        "INSERT INTO projects.budget_line (company_id, budget_id, account_id, cost_center_id, amount_minor) VALUES ($1, $2, $3, NULL, 100)",
+    )
+    .bind(fx.company_id).bind(local_budget_id)
+    .bind(accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::ConstructionCostMaterials).await.expect("local expense account").id)
+    .execute(&mut *tx).await.expect("nullable cost center is allowed");
 
     tx.rollback().await.expect("rollback");
 }
