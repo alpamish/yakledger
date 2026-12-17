@@ -2755,3 +2755,117 @@ async fn fixed_assets_and_depreciation_reject_cross_company_references() {
 
     tx.rollback().await.expect("rollback");
 }
+
+
+#[tokio::test]
+async fn equipment_issues_require_same_company_asset_and_stock_issue() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let local = seed(&mut *tx).await;
+    let foreign = seed(&mut *tx).await;
+
+    async fn create_asset(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        fx: &Fixture,
+        label: &str,
+    ) -> Uuid {
+        let category: Uuid = sqlx::query_scalar(
+            "INSERT INTO assets.asset_category (company_id, code, name, useful_life_months) VALUES ($1, $2, 'Equipment', 60) RETURNING id",
+        )
+        .bind(fx.company_id)
+        .bind(format!("EQ-CAT-{label}-{}", Uuid::now_v7().simple()))
+        .fetch_one(&mut **tx).await.expect("insert equipment category");
+        let cash = accounts::resolve_role(&mut **tx, fx.company_id, AccountRole::Cash)
+            .await.expect("cash account");
+        sqlx::query_scalar(
+            r#"INSERT INTO assets.fixed_asset
+               (company_id, asset_no, name, category_id, acquisition_date,
+                cost_minor, useful_life_months, cash_account_id, created_by)
+               VALUES ($1, $2, $3, $4, DATE '2026-01-01', 500000, 60, $5, $6)
+               RETURNING id"#,
+        )
+        .bind(fx.company_id)
+        .bind(format!("EQ-{label}-{}", Uuid::now_v7().simple()))
+        .bind(format!("{label} excavator"))
+        .bind(category)
+        .bind(cash.id)
+        .bind(fx.user_id)
+        .fetch_one(&mut **tx).await.expect("insert equipment asset")
+    }
+
+    async fn create_stock_issue(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        fx: &Fixture,
+        label: &str,
+    ) -> Uuid {
+        let item_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO inventory.item (company_id, code, name, category, unit, inventory_role) VALUES ($1, $2, 'Diesel', 'FUEL', 'L', 'FUEL') RETURNING id",
+        )
+        .bind(fx.company_id)
+        .bind(format!("EQ-FUEL-{label}-{}", Uuid::now_v7().simple()))
+        .fetch_one(&mut **tx).await.expect("insert fuel item");
+        let warehouse_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Fuel store') RETURNING id",
+        )
+        .bind(fx.company_id)
+        .bind(format!("EQ-WH-{label}-{}", Uuid::now_v7().simple()))
+        .fetch_one(&mut **tx).await.expect("insert warehouse");
+        sqlx::query_scalar(
+            r#"INSERT INTO inventory.stock_move
+               (company_id, move_no, move_date, item_id, warehouse_id,
+                movement_type, quantity, value_minor, source_type, source_id, description)
+               VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ISSUE', -10, -5000,
+                       'EQUIPMENT_TEST', $5, 'Diesel issued to equipment')
+               RETURNING id"#,
+        )
+        .bind(fx.company_id)
+        .bind(format!("EQ-SM-{label}-{}", Uuid::now_v7().simple()))
+        .bind(item_id)
+        .bind(warehouse_id)
+        .bind(Uuid::now_v7())
+        .fetch_one(&mut **tx).await.expect("insert stock issue")
+    }
+
+    let local_asset = create_asset(&mut tx, &local, "LOCAL").await;
+    let foreign_asset = create_asset(&mut tx, &foreign, "FOREIGN").await;
+    let local_move = create_stock_issue(&mut tx, &local, "LOCAL").await;
+    let foreign_move = create_stock_issue(&mut tx, &foreign, "FOREIGN").await;
+
+    sqlx::query(
+        r#"INSERT INTO inventory.equipment_issue
+           (company_id, stock_move_id, fixed_asset_id, issue_date,
+            usage_kind, usage_reading, usage_delta, settlement_mode, notes)
+           VALUES ($1, $2, $3, DATE '2026-02-01', 'HOURS', 1250.5, 4.0,
+                   'PROJECT_COST', 'Valid same-company fuel issue')"#,
+    )
+    .bind(local.company_id).bind(local_move).bind(local_asset)
+    .execute(&mut *tx).await.expect("insert valid equipment issue");
+
+    sqlx::query("SAVEPOINT equipment_issue_foreign_asset")
+        .execute(&mut *tx).await.expect("savepoint");
+    let bad_asset = sqlx::query(
+        r#"INSERT INTO inventory.equipment_issue
+           (company_id, stock_move_id, fixed_asset_id, issue_date)
+           VALUES ($1, $2, $3, DATE '2026-02-01')"#,
+    )
+    .bind(local.company_id).bind(local_move).bind(foreign_asset)
+    .execute(&mut *tx).await;
+    assert!(bad_asset.is_err(), "equipment issue must reject a foreign-company asset");
+    sqlx::query("ROLLBACK TO SAVEPOINT equipment_issue_foreign_asset")
+        .execute(&mut *tx).await.expect("rollback savepoint");
+
+    sqlx::query("SAVEPOINT equipment_issue_foreign_move")
+        .execute(&mut *tx).await.expect("savepoint");
+    let bad_move = sqlx::query(
+        r#"INSERT INTO inventory.equipment_issue
+           (company_id, stock_move_id, fixed_asset_id, issue_date)
+           VALUES ($1, $2, $3, DATE '2026-02-01')"#,
+    )
+    .bind(local.company_id).bind(foreign_move).bind(local_asset)
+    .execute(&mut *tx).await;
+    assert!(bad_move.is_err(), "equipment issue must reject a foreign-company stock movement");
+    sqlx::query("ROLLBACK TO SAVEPOINT equipment_issue_foreign_move")
+        .execute(&mut *tx).await.expect("rollback savepoint");
+
+    tx.rollback().await.expect("rollback");
+}
