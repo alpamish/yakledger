@@ -68,6 +68,7 @@ pub struct ClaimDeduction {
     pub description: Option<String>,
     pub amount_minor: i64,
     pub cost_center_id: Option<Uuid>,
+    pub equipment_issue_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -101,6 +102,8 @@ pub struct CreateClaim {
     pub advance_recovery_percent: Option<rust_decimal::Decimal>,
     pub lines: Vec<ClaimLineRequest>,
     pub deductions: Vec<ClaimDeductionRequest>,
+    #[serde(default)]
+    pub equipment_issue_ids: Vec<Uuid>,
     pub description: Option<String>,
 }
 
@@ -231,7 +234,8 @@ async fn claim_deductions(
         r#"
         SELECT jd.id, jd.claim_id, jd.line_no, jd.account_id,
                a.code AS account_code, a.name AS account_name,
-               jd.description, jd.amount_minor, jd.cost_center_id
+               jd.description, jd.amount_minor, jd.cost_center_id,
+               jd.equipment_issue_id
         FROM contractors.claim_deduction jd
         JOIN accounting.account a ON a.id = jd.account_id
         WHERE jd.claim_id = $1
@@ -350,8 +354,8 @@ pub async fn create_claim(
         sqlx::query(
             r#"
             INSERT INTO contractors.claim_line
-                (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+                (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id, equipment_issue_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, NULL)
             "#,
         )
         .bind(user.0.company_id)
@@ -383,6 +387,106 @@ pub async fn create_claim(
         .bind(deduction.cost_center_id)
         .execute(&mut *tx)
         .await?;
+    }
+
+    // Attach equipment issues as auditable contractor deductions. The stock
+    // issue already posted its inventory credit and expense debit; this claim
+    // entry offsets that original expense account and reduces contractor AP.
+    let mut next_deduction_line: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(line_no), 0)::int + 1 FROM contractors.claim_deduction WHERE company_id = $1 AND claim_id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    #[derive(sqlx::FromRow)]
+    struct EquipmentIssueForClaim {
+        id: Uuid,
+        contractor_id: Option<Uuid>,
+        issue_date: NaiveDate,
+        recoverable_minor: i64,
+        project_id: Option<Uuid>,
+        cost_center_id: Option<Uuid>,
+        account_id: Uuid,
+    }
+
+    for issue_id in payload.equipment_issue_ids {
+        let issue = sqlx::query_as::<_, EquipmentIssueForClaim>(
+            r#"
+            SELECT ei.id, ei.contractor_id, ei.issue_date, ei.recoverable_minor,
+                   sm.project_id, sm.cost_center_id, jl.account_id
+            FROM inventory.equipment_issue ei
+            JOIN inventory.stock_move sm
+              ON sm.company_id = ei.company_id AND sm.id = ei.stock_move_id
+            JOIN accounting.journal_line jl
+              ON jl.company_id = sm.company_id AND jl.journal_id = sm.journal_id
+             AND jl.debit_minor > 0
+            WHERE ei.company_id = $1 AND ei.id = $2
+              AND ei.settlement_mode = 'CONTRACTOR_DEDUCTION'
+              AND ei.settled_claim_id IS NULL
+            FOR UPDATE OF ei
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(issue_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Conflict(format!("equipment issue {issue_id} is unavailable or already settled")))?;
+
+        if issue.contractor_id != Some(contractor_id)
+            || issue.project_id != Some(payload.project_id)
+            || issue.issue_date < payload.period_start
+            || issue.issue_date > payload.period_end
+            || issue.recoverable_minor <= 0
+        {
+            return Err(AppError::Validation(format!(
+                "equipment issue {issue_id} does not match this claim's contractor, project, or period"
+            )));
+        }
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            issue.project_id,
+            issue.cost_center_id,
+        )
+        .await?;
+
+        let updated = sqlx::query(
+            r#"
+            UPDATE inventory.equipment_issue
+            SET settled_claim_id = $1, version = version + 1
+            WHERE company_id = $2 AND id = $3 AND settled_claim_id IS NULL
+            "#,
+        )
+        .bind(claim.id)
+        .bind(user.0.company_id)
+        .bind(issue.id)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AppError::Conflict("equipment issue was settled concurrently".into()));
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO contractors.claim_deduction
+                (company_id, claim_id, line_no, account_id, description,
+                 amount_minor, cost_center_id, equipment_issue_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(claim.id)
+        .bind(next_deduction_line)
+        .bind(issue.account_id)
+        .bind(format!("Equipment consumption recovery — issue {}", issue.id))
+        .bind(issue.recoverable_minor)
+        .bind(issue.cost_center_id)
+        .bind(issue.id)
+        .execute(&mut *tx)
+        .await?;
+        next_deduction_line += 1;
     }
 
     let _ = claim_lines(&mut tx, claim.id).await?;
