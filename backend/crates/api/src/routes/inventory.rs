@@ -1112,11 +1112,7 @@ pub async fn create_equipment_issue(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("journal {journal_id}")))?;
-    if journal.0 != "POSTED" || journal.1.is_none() {
-        return Err(AppError::Validation(
-            "equipment issue must reference a stock ISSUE with a posted journal".to_string(),
-        ));
-    }
+    validate_equipment_issue_journal(&journal.0, journal.1)?;
 
     validate_project_dimensions_in_company(&mut tx, user.0.company_id, movement.project_id, movement.cost_center_id).await?;
     validate_equipment_issue_asset_dimensions(
@@ -1191,6 +1187,19 @@ pub async fn create_equipment_issue(
     Ok((StatusCode::CREATED, Json(issue)))
 }
 
+/// Require the journal backing an equipment issue to be posted and timestamped.
+fn validate_equipment_issue_journal(
+    status: &str,
+    posted_at: Option<DateTime<Utc>>,
+) -> AppResult<()> {
+    if status != "POSTED" || posted_at.is_none() {
+        return Err(AppError::Validation(
+            "equipment issue must reference a stock ISSUE with a posted journal".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Enforce the accounting dimensions of an explicitly project-assigned asset.
 /// Unassigned assets may be used by movements carrying their own dimensions.
 fn validate_equipment_issue_asset_dimensions(
@@ -1217,6 +1226,25 @@ mod equipment_issue_dimension_tests {
     use super::validate_equipment_issue_asset_dimensions;
     use yl_core::errors::AppError;
     use uuid::Uuid;
+
+    #[test]
+    fn equipment_issue_requires_posted_journal() {
+        use chrono::Utc;
+        let now = Utc::now();
+        assert!(super::validate_equipment_issue_journal("POSTED", Some(now)).is_ok());
+        assert!(matches!(
+            super::validate_equipment_issue_journal("DRAFT", None),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            super::validate_equipment_issue_journal("REVERSED", Some(now)),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            super::validate_equipment_issue_journal("POSTED", None),
+            Err(AppError::Validation(_))
+        ));
+    }
 
     #[test]
     fn unassigned_asset_accepts_movement_dimensions() {
