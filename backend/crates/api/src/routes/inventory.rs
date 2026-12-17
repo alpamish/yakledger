@@ -947,3 +947,214 @@ pub async fn adjust_stock(
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(movement)))
 }
+
+
+// ── Equipment-linked consumption ────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct EquipmentIssue {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub stock_move_id: Uuid,
+    pub fixed_asset_id: Uuid,
+    pub issue_date: NaiveDate,
+    pub usage_kind: String,
+    pub usage_reading: Option<Decimal>,
+    pub usage_delta: Option<Decimal>,
+    pub contractor_id: Option<Uuid>,
+    pub settlement_mode: String,
+    pub recoverable_minor: i64,
+    pub settled_claim_id: Option<Uuid>,
+    pub notes: Option<String>,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub version: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EquipmentIssueQuery {
+    pub fixed_asset_id: Option<Uuid>,
+    pub contractor_id: Option<Uuid>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateEquipmentIssue {
+    pub stock_move_id: Uuid,
+    pub fixed_asset_id: Uuid,
+    pub usage_kind: Option<String>,
+    pub usage_reading: Option<Decimal>,
+    pub contractor_id: Option<Uuid>,
+    pub settlement_mode: Option<String>,
+    pub recoverable_minor: Option<i64>,
+    pub notes: Option<String>,
+}
+
+const EQUIPMENT_ISSUE_COLUMNS: &str = "id, company_id, stock_move_id, fixed_asset_id, \
+    issue_date, usage_kind, usage_reading, usage_delta, contractor_id, settlement_mode, \
+    recoverable_minor, settled_claim_id, notes, created_by, created_at, version";
+
+pub async fn list_equipment_issues(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<EquipmentIssueQuery>,
+) -> AppResult<Json<Vec<EquipmentIssue>>> {
+    require(&user.0, "inventory:view")?;
+    require_company_wide_project_scope(&user.0)?;
+    if let (Some(from), Some(to)) = (query.from, query.to) {
+        if to < from {
+            return Err(AppError::Validation("to must not be before from".to_string()));
+        }
+    }
+    let limit = query.limit.unwrap_or(200).clamp(1, 500);
+    let rows = sqlx::query_as::<_, EquipmentIssue>(&format!(
+        "SELECT {EQUIPMENT_ISSUE_COLUMNS} FROM inventory.equipment_issue \
+         WHERE company_id = $1 \
+           AND ($2::uuid IS NULL OR fixed_asset_id = $2) \
+           AND ($3::uuid IS NULL OR contractor_id = $3) \
+           AND ($4::date IS NULL OR issue_date >= $4) \
+           AND ($5::date IS NULL OR issue_date <= $5) \
+         ORDER BY issue_date DESC, created_at DESC LIMIT $6"
+    ))
+    .bind(user.0.company_id)
+    .bind(query.fixed_asset_id)
+    .bind(query.contractor_id)
+    .bind(query.from)
+    .bind(query.to)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_equipment_issue(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateEquipmentIssue>,
+) -> AppResult<(StatusCode, Json<EquipmentIssue>)> {
+    require(&user.0, "inventory:issue")?;
+    require_company_wide_project_scope(&user.0)?;
+
+    let usage_kind = payload.usage_kind.unwrap_or_else(|| "NONE".to_string()).to_ascii_uppercase();
+    if !matches!(usage_kind.as_str(), "NONE" | "HOURS" | "ODOMETER" | "CYCLES") {
+        return Err(AppError::Validation("usage_kind must be NONE, HOURS, ODOMETER, or CYCLES".to_string()));
+    }
+    let settlement_mode = payload.settlement_mode.unwrap_or_else(|| "PROJECT_COST".to_string()).to_ascii_uppercase();
+    if !matches!(settlement_mode.as_str(), "PROJECT_COST" | "CONTRACTOR_DEDUCTION" | "FREE_ISSUE") {
+        return Err(AppError::Validation("settlement_mode must be PROJECT_COST, CONTRACTOR_DEDUCTION, or FREE_ISSUE".to_string()));
+    }
+    let recoverable_minor = payload.recoverable_minor.unwrap_or(0);
+    if recoverable_minor < 0 {
+        return Err(AppError::Validation("recoverable_minor cannot be negative".to_string()));
+    }
+    if usage_kind == "NONE" {
+        if payload.usage_reading.is_some() {
+            return Err(AppError::Validation("usage_reading must be omitted when usage_kind is NONE".to_string()));
+        }
+    } else if payload.usage_reading.is_none_or(|reading| reading < Decimal::ZERO) {
+        return Err(AppError::Validation("a non-negative usage_reading is required for the selected usage_kind".to_string()));
+    }
+    if settlement_mode == "CONTRACTOR_DEDUCTION" {
+        if payload.contractor_id.is_none() || recoverable_minor <= 0 {
+            return Err(AppError::Validation("contractor_id and positive recoverable_minor are required for contractor deductions".to_string()));
+        }
+    } else if recoverable_minor != 0 {
+        return Err(AppError::Validation("recoverable_minor must be zero unless settlement_mode is CONTRACTOR_DEDUCTION".to_string()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    // Lock the asset so concurrent readings for the same meter cannot both
+    // calculate usage_delta from the same previous reading.
+    let asset_status = sqlx::query_scalar::<_, String>(
+        "SELECT status FROM assets.fixed_asset WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    )
+    .bind(user.0.company_id)
+    .bind(payload.fixed_asset_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("fixed asset {}", payload.fixed_asset_id)))?;
+    if asset_status != "ACTIVE" {
+        return Err(AppError::Conflict("equipment issues can only be assigned to active fixed assets".to_string()));
+    }
+
+    let movement = sqlx::query_as::<_, StockMove>(&format!(
+        "SELECT {MOVE_COLUMNS} FROM inventory.stock_move \
+         WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(payload.stock_move_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("stock movement {}", payload.stock_move_id)))?;
+    if movement.movement_type != "ISSUE" || movement.quantity >= Decimal::ZERO || movement.value_minor >= 0 || movement.journal_id.is_none() {
+        return Err(AppError::Validation("equipment issue must reference a posted stock ISSUE movement".to_string()));
+    }
+
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, movement.project_id, movement.cost_center_id).await?;
+
+    if let Some(contractor_id) = payload.contractor_id {
+        let exists = sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM contractors.contractor WHERE company_id = $1 AND id = $2"
+        )
+        .bind(user.0.company_id)
+        .bind(contractor_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if exists.is_none() {
+            return Err(AppError::NotFound(format!("contractor {contractor_id}")));
+        }
+    }
+
+    let usage_delta = if usage_kind == "NONE" {
+        None
+    } else {
+        let reading = payload.usage_reading.expect("validated usage reading");
+        let previous = sqlx::query_scalar::<_, Decimal>(
+            "SELECT usage_reading FROM inventory.equipment_issue \
+             WHERE company_id = $1 AND fixed_asset_id = $2 AND usage_kind = $3 \
+               AND usage_reading IS NOT NULL \
+             ORDER BY issue_date DESC, created_at DESC LIMIT 1"
+        )
+        .bind(user.0.company_id)
+        .bind(payload.fixed_asset_id)
+        .bind(&usage_kind)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(previous) = previous {
+            if reading < previous {
+                return Err(AppError::Validation("usage_reading cannot be lower than the previous reading for this asset and meter".to_string()));
+            }
+            Some(reading - previous)
+        } else {
+            Some(Decimal::ZERO)
+        }
+    };
+
+    let issue = sqlx::query_as::<_, EquipmentIssue>(&format!(
+        "INSERT INTO inventory.equipment_issue \
+            (company_id, stock_move_id, fixed_asset_id, issue_date, usage_kind, \
+             usage_reading, usage_delta, contractor_id, settlement_mode, \
+             recoverable_minor, notes, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+         RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(movement.id)
+    .bind(payload.fixed_asset_id)
+    .bind(movement.move_date)
+    .bind(&usage_kind)
+    .bind(payload.usage_reading)
+    .bind(usage_delta)
+    .bind(payload.contractor_id)
+    .bind(&settlement_mode)
+    .bind(recoverable_minor)
+    .bind(payload.notes)
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(issue)))
+}
