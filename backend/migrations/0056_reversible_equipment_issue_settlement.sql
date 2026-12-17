@@ -3,7 +3,7 @@
 ALTER TABLE contractors.claim_deduction
     ADD COLUMN reversed_at TIMESTAMPTZ;
 
-DROP INDEX uq_claim_deduction_equipment_issue;
+DROP INDEX contractors.uq_claim_deduction_equipment_issue;
 
 CREATE UNIQUE INDEX uq_claim_deduction_equipment_issue
     ON contractors.claim_deduction(company_id, equipment_issue_id)
