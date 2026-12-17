@@ -462,6 +462,229 @@ async fn budget_stop_blocks_over_budget_expense() {
 }
 
 #[tokio::test]
+async fn budget_warn_and_ignore_allow_over_budget_expenses() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    for (action, role) in [
+        ("WARN", AccountRole::ConstructionCostMaterials),
+        ("IGNORE", AccountRole::ConstructionCostLabour),
+    ] {
+        let account_id = accounts::resolve_role(&mut *tx, fx.company_id, role)
+            .await
+            .expect("resolve expense account")
+            .id;
+        let budget_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO projects.project_budget
+                (company_id, project_id, version_no, status, period_start, period_end)
+            VALUES ($1, $2, 1, 'DRAFT', $3, $4)
+            RETURNING id
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(fx.project_id)
+        .bind(from_dmy(PERIOD_FROM))
+        .bind(from_dmy(PERIOD_TO))
+        .fetch_one(&mut *tx)
+        .await
+        .expect("insert draft budget");
+
+        sqlx::query(
+            r#"
+            INSERT INTO projects.budget_line
+                (company_id, budget_id, account_id, cost_center_id, amount_minor, control_action)
+            VALUES ($1, $2, $3, $4, 10000, $5)
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(budget_id)
+        .bind(account_id)
+        .bind(fx.cost_center_id)
+        .bind(action)
+        .execute(&mut *tx)
+        .await
+        .expect("insert budget line");
+
+        sqlx::query(
+            "UPDATE projects.project_budget SET status = 'APPROVED', approved_by = $2, approved_at = now() WHERE id = $1",
+        )
+        .bind(budget_id)
+        .bind(fx.user_id)
+        .execute(&mut *tx)
+        .await
+        .expect("approve budget");
+
+        let expense = command(
+            &fx,
+            JournalType::Expense,
+            "expense",
+            &format!("{action} over-budget expense"),
+            expense_lines(&fx, 20_000, role, AccountRole::ExpensePayable),
+        );
+        posting::post(&mut *tx, fx.user_id, &expense)
+            .await
+            .unwrap_or_else(|err| panic!("{action} must allow over-budget posting: {err:?}"));
+    }
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
+async fn budget_actuals_exclude_reversed_expense_journals() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let original = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Expense later reversed",
+        expense_lines(&fx, 40_000, AccountRole::ConstructionCostMaterials, AccountRole::ExpensePayable),
+    );
+    let posted = posting::post(&mut *tx, fx.user_id, &original).await.expect("post original");
+    posting::reverse(
+        &mut *tx,
+        fx.company_id,
+        fx.user_id,
+        posted.entry.id,
+        from_dmy(POSTING_DATE),
+        "exclude from budget actuals",
+    )
+    .await
+    .expect("reverse original");
+
+    let account_id = accounts::resolve_role(
+        &mut *tx,
+        fx.company_id,
+        AccountRole::ConstructionCostMaterials,
+    )
+    .await
+    .expect("resolve expense account")
+    .id;
+    let budget_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO projects.project_budget
+            (company_id, project_id, version_no, status, period_start, period_end)
+        VALUES ($1, $2, 1, 'DRAFT', $3, $4)
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(fx.project_id)
+    .bind(from_dmy(PERIOD_FROM))
+    .bind(from_dmy(PERIOD_TO))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert draft budget");
+
+    sqlx::query(
+        r#"
+        INSERT INTO projects.budget_line
+            (company_id, budget_id, account_id, cost_center_id, amount_minor, control_action)
+        VALUES ($1, $2, $3, $4, 10000, 'STOP')
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(budget_id)
+    .bind(account_id)
+    .bind(fx.cost_center_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert budget line");
+    sqlx::query(
+        "UPDATE projects.project_budget SET status = 'APPROVED', approved_by = $2, approved_at = now() WHERE id = $1",
+    )
+    .bind(budget_id)
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("approve budget");
+
+    let after_reversal = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "New expense after reversal",
+        expense_lines(&fx, 20_000, AccountRole::ConstructionCostMaterials, AccountRole::ExpensePayable),
+    );
+    posting::post(&mut *tx, fx.user_id, &after_reversal)
+        .await
+        .expect("reversed journal must not consume budget actuals");
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
+async fn budget_null_cost_center_is_not_a_wildcard() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+    let account_id = accounts::resolve_role(
+        &mut *tx,
+        fx.company_id,
+        AccountRole::ConstructionCostMaterials,
+    )
+    .await
+    .expect("resolve expense account")
+    .id;
+
+    let budget_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO projects.project_budget
+            (company_id, project_id, version_no, status, period_start, period_end)
+        VALUES ($1, $2, 1, 'DRAFT', $3, $4)
+        RETURNING id
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(fx.project_id)
+    .bind(from_dmy(PERIOD_FROM))
+    .bind(from_dmy(PERIOD_TO))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert draft budget");
+    sqlx::query(
+        r#"
+        INSERT INTO projects.budget_line
+            (company_id, budget_id, account_id, cost_center_id, amount_minor, control_action)
+        VALUES ($1, $2, $3, NULL, 10000, 'STOP')
+        "#,
+    )
+    .bind(fx.company_id)
+    .bind(budget_id)
+    .bind(account_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert NULL-cost-center budget line");
+    sqlx::query(
+        "UPDATE projects.project_budget SET status = 'APPROVED', approved_by = $2, approved_at = now() WHERE id = $1",
+    )
+    .bind(budget_id)
+    .bind(fx.user_id)
+    .execute(&mut *tx)
+    .await
+    .expect("approve budget");
+
+    // A budget line with NULL cost center must not control an expense assigned
+    // to a concrete cost center.
+    let nonmatching = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Expense in a different cost-center dimension",
+        expense_lines(&fx, 20_000, AccountRole::ConstructionCostMaterials, AccountRole::ExpensePayable),
+    );
+    posting::post(&mut *tx, fx.user_id, &nonmatching)
+        .await
+        .expect("NULL cost center must not act as a wildcard");
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
 async fn reconciliation_is_consistent_and_exports_csv() {
     let Some(mut conn) = maybe_connect().await else { return };
     let mut tx = conn.begin().await.expect("begin");
