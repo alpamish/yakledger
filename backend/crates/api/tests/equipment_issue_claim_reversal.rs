@@ -1,0 +1,284 @@
+//! Route-level regression for reversing a posted claim that settles equipment consumption.
+//! The test calls the actual claims::reverse_claim handler, then proves the issue
+//! can be settled against a later claim without losing the original deduction history.
+
+use axum::{extract::{Path, State}, Json};
+use chrono::NaiveDate;
+use sqlx::{postgres::PgPoolOptions, PgPool};
+use uuid::Uuid;
+use yl_accounting::{accounts, posting};
+use yl_api::{
+    app::AppState,
+    auth_ext::CurrentUser,
+    routes::{claims, journals::ReverseJournal},
+};
+use yl_core::{
+    account_role::AccountRole,
+    config::Config,
+    errors::AppError,
+    session::{AuthUser, PermissionSet, ProjectScope},
+    Currency, MoneyMinor,
+};
+use yl_domain::{JournalCommand, JournalLineCommand, JournalType};
+
+async fn test_pool() -> Option<PgPool> {
+    let Some(url) = std::env::var("YL_TEST_DATABASE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+        {
+            panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
+        }
+        eprintln!("SKIP: no PostgreSQL test database configured");
+        return None;
+    };
+    Some(
+        PgPoolOptions::new()
+            .max_connections(4)
+            .connect(&url)
+            .await
+            .expect("connect isolated PostgreSQL test database"),
+    )
+}
+
+fn journal_command(
+    company_id: Uuid,
+    project_id: Uuid,
+    cost_center_id: Uuid,
+    source_type: &str,
+    source_id: Uuid,
+    journal_type: JournalType,
+    debit: AccountRole,
+    credit: AccountRole,
+) -> JournalCommand {
+    let amount = MoneyMinor::new(1_200);
+    JournalCommand {
+        company_id,
+        journal_type,
+        posting_date: NaiveDate::from_ymd_opt(2026, 2, 5).unwrap(),
+        source_type: source_type.to_string(),
+        source_id,
+        reversal_of_id: None,
+        description: "Equipment issue claim reversal integration fixture".to_string(),
+        currency: Currency::AFN,
+        lines: vec![
+            JournalLineCommand::debit(debit, amount)
+                .with_dimensions(Some(project_id), Some(cost_center_id)),
+            JournalLineCommand::credit(credit, amount)
+                .with_dimensions(Some(project_id), Some(cost_center_id)),
+        ],
+    }
+}
+
+#[tokio::test]
+async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_for_resettlement() {
+    let Some(pool) = test_pool().await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let mut tx = pool.begin().await.expect("begin fixture transaction");
+
+    let company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(format!("EQ-API-{suffix}"))
+    .bind(format!("Equipment API reversal {suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert company");
+    let user_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.app_user (company_id, email, password_hash, full_name) VALUES ($1, $2, 'test-hash', 'Equipment API Test') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("equipment-api-{suffix}@test.invalid"))
+    .fetch_one(&mut *tx).await.expect("insert actor");
+    let cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Equipment API Cost Center') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("EQ-API-CC-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert cost center");
+    let project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency, default_cost_center_id) VALUES ($1, $2, 'Equipment API Project', 'AFN', $3) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("EQ-API-P-{suffix}"))
+    .bind(cost_center_id)
+    .fetch_one(&mut *tx).await.expect("insert project");
+
+    let partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', 'Equipment API Contractor') RETURNING id",
+    )
+    .bind(company_id)
+    .fetch_one(&mut *tx).await.expect("insert contractor partner");
+    let contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Equipment API Contractor', $3) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("EQ-API-C-{suffix}"))
+    .bind(partner_id)
+    .fetch_one(&mut *tx).await.expect("insert contractor");
+    sqlx::query("INSERT INTO core.business_partner_role (company_id, business_partner_id, role_code) VALUES ($1, $2, 'CONTRACTOR')")
+        .bind(company_id).bind(partner_id).execute(&mut *tx).await.expect("insert contractor role");
+    sqlx::query("INSERT INTO core.business_partner_source_link (company_id, business_partner_id, source_system, source_type, source_id, link_status) VALUES ($1, $2, 'YAKLEDGER_RUST', 'CONTRACTOR', $3, 'LINKED')")
+        .bind(company_id).bind(partner_id).bind(contractor_id.to_string())
+        .execute(&mut *tx).await.expect("insert contractor source link");
+    let contract_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date) VALUES ($1, $2, $3, $4, 'Equipment API Contract', DATE '2026-01-01') RETURNING id",
+    )
+    .bind(company_id).bind(contractor_id).bind(project_id).bind(format!("EQ-API-CON-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert contract");
+
+    let fiscal_year_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31') RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-FY-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert fiscal year");
+    sqlx::query(
+        "INSERT INTO accounting.accounting_period (company_id, fiscal_year_id, period_no, start_date, end_date) VALUES ($1, $2, 2, DATE '2026-02-01', DATE '2026-02-28')",
+    )
+    .bind(company_id).bind(fiscal_year_id).execute(&mut *tx).await.expect("insert open accounting period");
+    accounts::seed_chart(&mut tx, company_id).await.expect("seed chart of accounts");
+
+    let category_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO assets.asset_category (company_id, code, name, useful_life_months) VALUES ($1, $2, 'Equipment API Category', 60) RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-CAT-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert asset category");
+    let cash = accounts::resolve_role(&mut tx, company_id, AccountRole::Cash).await.expect("resolve cash");
+    let asset_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO assets.fixed_asset (company_id, asset_no, name, category_id, acquisition_date, cost_minor, useful_life_months, cash_account_id, project_id, cost_center_id, created_by) VALUES ($1, $2, 'API lifecycle excavator', $3, DATE '2026-01-01', 500000, 60, $4, $5, $6, $7) RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-ASSET-{suffix}")).bind(category_id)
+    .bind(cash.id).bind(project_id).bind(cost_center_id).bind(user_id)
+    .fetch_one(&mut *tx).await.expect("insert fixed asset");
+
+    let item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name, category, unit, inventory_role) VALUES ($1, $2, 'Diesel API', 'FUEL', 'L', 'FUEL') RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-ITEM-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert fuel item");
+    let warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Equipment API Warehouse') RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-WH-{suffix}"))
+    .fetch_one(&mut *tx).await.expect("insert warehouse");
+
+    let stock_source_id = Uuid::now_v7();
+    let stock_journal = posting::post(
+        &mut tx,
+        user_id,
+        &journal_command(
+            company_id, project_id, cost_center_id, "EQUIPMENT_API_STOCK", stock_source_id,
+            JournalType::Stock, AccountRole::ConstructionCostFuel, AccountRole::InventoryFuel,
+        ),
+    ).await.expect("post stock issue journal");
+    let stock_move_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description) VALUES ($1, $2, DATE '2026-02-05', $3, $4, 'ISSUE', -2, -1200, $5, $6, $7, 'EQUIPMENT_API_STOCK', $8, 'Diesel issued to excavator') RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-SM-{suffix}")).bind(item_id).bind(warehouse_id)
+    .bind(project_id).bind(cost_center_id).bind(stock_journal.entry.id).bind(stock_source_id)
+    .fetch_one(&mut *tx).await.expect("insert stock movement");
+
+    let first_claim_journal = posting::post(
+        &mut tx,
+        user_id,
+        &journal_command(
+            company_id, project_id, cost_center_id, "EQUIPMENT_API_CLAIM", Uuid::now_v7(),
+            JournalType::Claim, AccountRole::ConstructionCostFuel, AccountRole::AccountsPayableContractor,
+        ),
+    ).await.expect("post first claim journal");
+    let first_claim_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.claim (company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, deductions_minor, net_minor, journal_id) VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-02-01', DATE '2026-02-28', 'POSTED', 5000, 1200, 3800, $7) RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-CLM1-{suffix}")).bind(contract_id)
+    .bind(contractor_id).bind(project_id).bind(cost_center_id).bind(first_claim_journal.entry.id)
+    .fetch_one(&mut *tx).await.expect("insert posted first claim");
+
+    let issue_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, settled_claim_id, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', $4, 'CONTRACTOR_DEDUCTION', 1200, 'NONE', $5, $6) RETURNING id",
+    )
+    .bind(company_id).bind(stock_move_id).bind(asset_id).bind(contractor_id).bind(first_claim_id).bind(user_id)
+    .fetch_one(&mut *tx).await.expect("insert settled equipment issue");
+    let fuel_expense = accounts::resolve_role(&mut tx, company_id, AccountRole::ConstructionCostFuel).await.expect("resolve fuel expense");
+    sqlx::query(
+        "INSERT INTO contractors.claim_deduction (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id, equipment_issue_id) VALUES ($1, $2, 1, $3, 'Equipment diesel recovery', 1200, $4, $5)",
+    )
+    .bind(company_id).bind(first_claim_id).bind(fuel_expense.id).bind(cost_center_id).bind(issue_id)
+    .execute(&mut *tx).await.expect("insert equipment deduction");
+
+    let second_claim_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.claim (company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, net_minor) VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-03-01', DATE '2026-03-31', 'DRAFT', 5000, 5000) RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-CLM2-{suffix}")).bind(contract_id)
+    .bind(contractor_id).bind(project_id).bind(cost_center_id)
+    .fetch_one(&mut *tx).await.expect("insert second claim");
+
+    tx.commit().await.expect("commit fixture");
+
+    let state = AppState { pool: pool.clone(), config: Config::default() };
+    let actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-api-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec!["contractors:claims:reverse".to_string()]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let response = claims::reverse_claim(
+        State(state),
+        actor,
+        Path(first_claim_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()),
+            reason: Some("reverse equipment deduction claim".to_string()),
+        }),
+    ).await.expect("reverse posted claim through actual route handler");
+    assert_eq!(response.0.status, "REVERSED");
+    assert_eq!(response.0.retention_released_minor, 0);
+
+    let (settled_claim, issue_version): (Option<Uuid>, i32) = sqlx::query_as(
+        "SELECT settled_claim_id, version FROM inventory.equipment_issue WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id).bind(issue_id).fetch_one(&pool).await.expect("read released issue");
+    assert_eq!(settled_claim, None);
+    assert_eq!(issue_version, 2);
+
+    let (old_history, old_reversed): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*)::bigint, COUNT(*) FILTER (WHERE reversed_at IS NOT NULL)::bigint FROM contractors.claim_deduction WHERE company_id = $1 AND equipment_issue_id = $2",
+    )
+    .bind(company_id).bind(issue_id).fetch_one(&pool).await.expect("read archived deduction history");
+    assert_eq!(old_history, 1);
+    assert_eq!(old_reversed, 1);
+
+    sqlx::query("UPDATE inventory.equipment_issue SET settled_claim_id = $1, version = version + 1 WHERE company_id = $2 AND id = $3 AND settled_claim_id IS NULL")
+        .bind(second_claim_id).bind(company_id).bind(issue_id)
+        .execute(&pool).await.expect("re-settle issue against second claim");
+    sqlx::query(
+        "INSERT INTO contractors.claim_deduction (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id, equipment_issue_id) VALUES ($1, $2, 1, $3, 'Equipment diesel recovery after claim reversal', 1200, $4, $5)",
+    )
+    .bind(company_id).bind(second_claim_id).bind(fuel_expense.id).bind(cost_center_id).bind(issue_id)
+    .execute(&pool).await.expect("insert second claim equipment deduction");
+
+    let (history_count, active_count, reversed_count, current_claim): (i64, i64, i64, Option<Uuid>) = sqlx::query_as(
+        "SELECT COUNT(cd.*)::bigint, COUNT(*) FILTER (WHERE cd.reversed_at IS NULL)::bigint, COUNT(*) FILTER (WHERE cd.reversed_at IS NOT NULL)::bigint, (SELECT settled_claim_id FROM inventory.equipment_issue WHERE company_id = $1 AND id = $2) FROM contractors.claim_deduction cd WHERE cd.company_id = $1 AND cd.equipment_issue_id = $2",
+    )
+    .bind(company_id).bind(issue_id).fetch_one(&pool).await.expect("read re-settled equipment history");
+    assert_eq!(history_count, 2);
+    assert_eq!(active_count, 1);
+    assert_eq!(reversed_count, 1);
+    assert_eq!(current_claim, Some(second_claim_id));
+
+    // Ensure the claim journal was reversed exactly once; the stock-issue
+    // journal remains posted because the equipment issue still references it.
+    let (original_status, reversal_count, stock_status): (String, i64, String) = sqlx::query_as(
+        "SELECT cj.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id = $1 AND reversal_of_id = cj.id), sj.status FROM accounting.journal_entry cj CROSS JOIN accounting.journal_entry sj WHERE cj.company_id = $1 AND cj.id = $2 AND sj.id = $3",
+    )
+    .bind(company_id).bind(first_claim_journal.entry.id).bind(stock_journal.entry.id)
+    .fetch_one(&pool).await.expect("verify journal states");
+    assert_eq!(original_status, "REVERSED");
+    assert_eq!(reversal_count, 1);
+    assert_eq!(stock_status, "POSTED");
+
+    pool.close().await;
+}
