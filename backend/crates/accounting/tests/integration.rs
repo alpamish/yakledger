@@ -3090,10 +3090,6 @@ async fn equipment_issue_deduction_can_be_released_and_resettled_with_history() 
     .bind(format!("EQ-LIFE-CON-{suffix}"))
     .fetch_one(&mut *tx).await.expect("insert contract");
 
-    let create_claim = |claim_no: String| async move {
-        claim_no
-    };
-    let _ = create_claim; // Keep claim identifiers explicit below for readable fixture assertions.
     let first_claim_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO contractors.claim
            (company_id, claim_no, contract_id, contractor_id, project_id,
