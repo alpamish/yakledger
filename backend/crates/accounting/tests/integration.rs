@@ -2521,15 +2521,24 @@ async fn inventory_and_procurement_references_cannot_cross_company_boundaries() 
     .bind(format!("FIT-{}", Uuid::now_v7().simple()))
     .fetch_one(&mut *tx).await.expect("foreign company");
 
-    let local_supplier_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO procurement.supplier (company_id, code, name) VALUES ($1, $2, 'Local Supplier') RETURNING id",
+    let local_partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, display_name) VALUES ($1, 'Local Supplier') RETURNING id",
     )
-    .bind(fx.company_id).bind(format!("LS-{}", Uuid::now_v7().simple()))
+    .bind(fx.company_id).fetch_one(&mut *tx).await.expect("local business partner");
+    let foreign_partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, display_name) VALUES ($1, 'Foreign Supplier') RETURNING id",
+    )
+    .bind(foreign_company_id).fetch_one(&mut *tx).await.expect("foreign business partner");
+
+    let local_supplier_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.supplier (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Local Supplier', $3) RETURNING id",
+    )
+    .bind(fx.company_id).bind(format!("LS-{}", Uuid::now_v7().simple())).bind(local_partner_id)
     .fetch_one(&mut *tx).await.expect("local supplier");
     let foreign_supplier_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO procurement.supplier (company_id, code, name) VALUES ($1, $2, 'Foreign Supplier') RETURNING id",
+        "INSERT INTO procurement.supplier (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Foreign Supplier', $3) RETURNING id",
     )
-    .bind(foreign_company_id).bind(format!("FS-{}", Uuid::now_v7().simple()))
+    .bind(foreign_company_id).bind(format!("FS-{}", Uuid::now_v7().simple())).bind(foreign_partner_id)
     .fetch_one(&mut *tx).await.expect("foreign supplier");
 
     let local_item_id: Uuid = sqlx::query_scalar(
