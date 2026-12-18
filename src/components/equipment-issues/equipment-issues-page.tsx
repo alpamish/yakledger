@@ -72,6 +72,22 @@ export function EquipmentIssuesPage() {
   React.useEffect(() => { if (hasPermission('inventory:view')) void load(); else setLoading(false); }, [hasPermission, load]);
   React.useEffect(() => { if (hasPermission('inventory:view')) void loadOptions(); }, [hasPermission, loadOptions]);
 
+  const report = React.useMemo(() => {
+    const moveById = new Map(moves.map((move) => [move.id, move]));
+    const joined = items.map((issue) => ({ issue, move: moveById.get(issue.stock_move_id) }));
+    const totalCost = joined.reduce((sum, row) => sum + (row.move?.value_minor ?? 0), 0);
+    const projectCost = joined.filter((row) => row.move?.project_id != null).reduce((sum, row) => sum + (row.move?.value_minor ?? 0), 0);
+    const contractorRecoverable = joined.reduce((sum, row) => sum + row.issue.recoverable_minor, 0);
+    const settledRecoverable = joined.filter((row) => row.issue.settled_claim_id).reduce((sum, row) => sum + row.issue.recoverable_minor, 0);
+    const grouped = new Map<string, { count: number; cost: number; recoverable: number; usageDelta: number }>();
+    for (const { issue, move } of joined) {
+      const key = assets.find((asset) => asset.id === issue.fixed_asset_id)?.asset_no ?? issue.fixed_asset_id;
+      const current = grouped.get(key) ?? { count: 0, cost: 0, recoverable: 0, usageDelta: 0 };
+      current.count += 1; current.cost += move?.value_minor ?? 0; current.recoverable += issue.recoverable_minor; current.usageDelta += issue.usage_delta ?? 0;
+      grouped.set(key, current);
+    }
+    return { totalCost, projectCost, contractorRecoverable, settledRecoverable, grouped: [...grouped.entries()] };
+  }, [items, moves, assets]);
   if (!hasPermission('inventory:view')) return null;
   const canCreate = hasPermission('inventory:issue') && hasPermission('assets:view');
   const usageLabel = (item: EquipmentIssue) => {
@@ -141,6 +157,14 @@ export function EquipmentIssuesPage() {
         <label className="grid gap-1 text-sm sm:col-span-2"><span className="text-muted-foreground">{t('assetId')}</span><input value={assetId} onChange={(event) => setAssetId(event.target.value)} placeholder={t('assetPlaceholder')} className="h-9 rounded-md border bg-background px-3" /></label>
         <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button type="submit" disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"><Search className="size-4" />{t('refresh')}</button><button type="button" onClick={() => { setFrom(''); setTo(''); setAssetId(''); }} className="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm hover:bg-accent"><X className="size-4" />{t('clear')}</button></div>
       </form>
+      <section aria-label={t('reportTitle')} className="space-y-3">
+        <h2 className="text-lg font-semibold">{t('reportTitle')}</h2>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[[t('issuedValue'), formatMoney(report.totalCost)], [t('projectCost'), formatMoney(report.projectCost)], [t('recoverableTotal'), formatMoney(report.contractorRecoverable)], [t('recovered'), formatMoney(report.settledRecoverable)]].map(([label, value]) => <div key={label} className="rounded-lg border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{value}</p></div>)}
+        </div>
+        <div className="overflow-x-auto rounded-lg border bg-card"><table className="w-full min-w-[650px] text-start text-sm"><thead className="bg-muted/60 text-muted-foreground"><tr>{[t('asset'), t('issueCount'), t('issuedValue'), t('recoverableTotal'), t('usageDelta')].map((label) => <th key={label} className="px-4 py-3 text-start font-medium">{label}</th>)}</tr></thead><tbody className="divide-y">{report.grouped.map(([asset, row]) => <tr key={asset}><td className="px-4 py-3 font-mono text-xs">{asset}</td><td className="px-4 py-3 tabular-nums">{row.count}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.cost)}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.recoverable)}</td><td className="px-4 py-3 tabular-nums">{row.usageDelta.toLocaleString()}</td></tr>)}</tbody></table></div>
+        <p className="text-xs text-muted-foreground">{t('reportBasis')}</p>
+      </section>
       <div className="overflow-hidden rounded-lg border bg-card">
         {loading ? <div className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('loading')}</div>
         : error ? <div role="alert" className="p-8 text-center text-sm text-destructive">{t('loadFailed')}</div>
