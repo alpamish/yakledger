@@ -1029,6 +1029,111 @@ pub async fn list_equipment_issues(
     Ok(Json(rows))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct EquipmentIssueReportQuery {
+    pub fixed_asset_id: Option<Uuid>,
+    pub contractor_id: Option<Uuid>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct EquipmentIssueReportRow {
+    pub fixed_asset_id: Uuid,
+    pub asset_no: String,
+    pub issue_count: i64,
+    pub issued_cost_minor: i64,
+    pub project_cost_minor: i64,
+    pub recoverable_minor: i64,
+    pub recovered_minor: i64,
+    pub usage_delta: Decimal,
+}
+
+/// Company-scoped equipment costs reconciled to posted inventory journals.
+/// Contractor recovery is sourced from active claim deductions, not merely
+/// the issue's settlement flag, so reversed claim history is excluded.
+pub async fn equipment_issue_report(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<EquipmentIssueReportQuery>,
+) -> AppResult<Json<Vec<EquipmentIssueReportRow>>> {
+    require(&user.0, "inventory:view")?;
+    require_company_wide_project_scope(&user.0)?;
+    if let (Some(from), Some(to)) = (query.from, query.to) {
+        if to < from {
+            return Err(AppError::Validation("to must not be before from".to_string()));
+        }
+    }
+
+    let rows = sqlx::query_as::<_, EquipmentIssueReportRow>(
+        r#"
+        WITH issue_costs AS (
+            SELECT
+                ei.company_id,
+                ei.id AS equipment_issue_id,
+                ei.fixed_asset_id,
+                fa.asset_no,
+                ei.recoverable_minor,
+                COALESCE(ei.usage_delta, 0)::numeric AS usage_delta,
+                COALESCE(journal_totals.issued_cost_minor, 0)::bigint AS issued_cost_minor,
+                COALESCE(journal_totals.project_cost_minor, 0)::bigint AS project_cost_minor,
+                COALESCE(active_deductions.recovered_minor, 0)::bigint AS recovered_minor
+            FROM inventory.equipment_issue ei
+            JOIN assets.fixed_asset fa
+              ON fa.company_id = ei.company_id AND fa.id = ei.fixed_asset_id
+            JOIN inventory.stock_move sm
+              ON sm.company_id = ei.company_id AND sm.id = ei.stock_move_id
+            LEFT JOIN LATERAL (
+                SELECT
+                    SUM(jl.debit_minor)::bigint AS issued_cost_minor,
+                    SUM(jl.debit_minor) FILTER (WHERE jl.project_id IS NOT NULL)::bigint
+                        AS project_cost_minor
+                FROM accounting.journal_entry je
+                JOIN accounting.journal_line jl
+                  ON jl.company_id = je.company_id AND jl.journal_id = je.id
+                WHERE je.company_id = ei.company_id
+                  AND je.id = sm.journal_id
+                  AND je.status = 'POSTED'
+                  AND je.posted_at IS NOT NULL
+            ) journal_totals ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT SUM(cd.amount_minor)::bigint AS recovered_minor
+                FROM contractors.claim_deduction cd
+                WHERE cd.company_id = ei.company_id
+                  AND cd.equipment_issue_id = ei.id
+                  AND cd.reversed_at IS NULL
+            ) active_deductions ON TRUE
+            WHERE ei.company_id = $1
+              AND ($2::uuid IS NULL OR ei.fixed_asset_id = $2)
+              AND ($3::uuid IS NULL OR ei.contractor_id = $3)
+              AND ($4::date IS NULL OR ei.issue_date >= $4)
+              AND ($5::date IS NULL OR ei.issue_date <= $5)
+        )
+        SELECT
+            fixed_asset_id,
+            asset_no,
+            COUNT(*)::bigint AS issue_count,
+            SUM(issued_cost_minor)::bigint AS issued_cost_minor,
+            SUM(project_cost_minor)::bigint AS project_cost_minor,
+            SUM(recoverable_minor)::bigint AS recoverable_minor,
+            SUM(recovered_minor)::bigint AS recovered_minor,
+            COALESCE(SUM(usage_delta), 0)::numeric AS usage_delta
+        FROM issue_costs
+        GROUP BY fixed_asset_id, asset_no
+        ORDER BY asset_no, fixed_asset_id
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(query.fixed_asset_id)
+    .bind(query.contractor_id)
+    .bind(query.from)
+    .bind(query.to)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(rows))
+}
+
 pub async fn create_equipment_issue(
     State(state): State<AppState>,
     user: CurrentUser,
