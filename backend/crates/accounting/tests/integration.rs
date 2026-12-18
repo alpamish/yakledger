@@ -707,6 +707,102 @@ async fn budget_null_cost_center_is_not_a_wildcard() {
 }
 
 #[tokio::test]
+async fn overlapping_approved_budget_periods_all_enforce_their_controls() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+    let account_id = accounts::resolve_role(
+        &mut *tx,
+        fx.company_id,
+        AccountRole::ConstructionCostMaterials,
+    )
+    .await
+    .expect("resolve expense account")
+    .id;
+
+    // A broad monthly WARN budget and a narrower overlapping STOP budget both
+    // cover the posting date. The STOP rule must still apply even though the
+    // other matching budget would permit the same over-budget posting.
+    let budgets = [
+        (1_i32, from_dmy(PERIOD_FROM), from_dmy(PERIOD_TO), 100_000_i64, "WARN"),
+        (
+            2_i32,
+            from_dmy((2026, 1, 10)),
+            from_dmy((2026, 1, 20)),
+            10_000_i64,
+            "STOP",
+        ),
+    ];
+
+    for (version_no, period_start, period_end, amount, action) in budgets {
+        let budget_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO projects.project_budget
+                (company_id, project_id, version_no, status, period_start, period_end)
+            VALUES ($1, $2, $3, 'DRAFT', $4, $5)
+            RETURNING id
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(fx.project_id)
+        .bind(version_no)
+        .bind(period_start)
+        .bind(period_end)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("insert overlapping draft budget");
+
+        sqlx::query(
+            r#"
+            INSERT INTO projects.budget_line
+                (company_id, budget_id, account_id, cost_center_id, amount_minor, control_action)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(budget_id)
+        .bind(account_id)
+        .bind(fx.cost_center_id)
+        .bind(amount)
+        .bind(action)
+        .execute(&mut *tx)
+        .await
+        .expect("insert overlapping budget line");
+
+        sqlx::query(
+            "UPDATE projects.project_budget SET status = 'APPROVED', approved_by = $2, approved_at = now() WHERE id = $1",
+        )
+        .bind(budget_id)
+        .bind(fx.user_id)
+        .execute(&mut *tx)
+        .await
+        .expect("approve overlapping budget");
+    }
+
+    let over_narrow_limit = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Expense exceeds narrower overlapping STOP budget",
+        expense_lines(
+            &fx,
+            20_000,
+            AccountRole::ConstructionCostMaterials,
+            AccountRole::ExpensePayable,
+        ),
+    );
+    let err = posting::post(&mut *tx, fx.user_id, &over_narrow_limit)
+        .await
+        .expect_err("every matching overlapping budget must be enforced");
+    assert!(
+        matches!(err, AppError::BudgetExceeded(_)),
+        "overlapping STOP budget must reject posting even when WARN also matches, got {err:?}"
+    );
+
+    tx.rollback().await.expect("rollback");
+}
+
+#[tokio::test]
 async fn reconciliation_is_consistent_and_exports_csv() {
     let Some(mut conn) = maybe_connect().await else { return };
     let mut tx = conn.begin().await.expect("begin");
