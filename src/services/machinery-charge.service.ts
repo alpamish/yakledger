@@ -175,6 +175,16 @@ export async function voidFuelSettlement(
       throw new InventoryError("Settlement contractor changed concurrently; reload and retry", 409);
     }
 
+    // A posted deduction is part of the finalized claim's financial history.
+    // Do not fall through to the generic delete branch: the FK from the
+    // contractor deduction intentionally preserves this settlement record.
+    if (settlement.status === "POSTED") {
+      throw new InventoryError(
+        "Cannot delete: the fuel charge is posted on a contractor claim. Reverse the claim before removing the fuel issue.",
+        409
+      );
+    }
+
     if (settlement.status === "APPLIED" && settlement.claimId) {
       const claim = await tx.contractorClaim.findUnique({
         where: { id: settlement.claimId },
