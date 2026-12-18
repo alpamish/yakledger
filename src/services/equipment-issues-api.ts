@@ -85,6 +85,9 @@ export const equipmentIssuesApi = {
   list: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssue[]> =>
     request<EquipmentIssue[]>(`/bff/inventory/equipment-issues${toQuery(filters)}`),
 
+  report: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssueReportRow[]> =>
+    request<EquipmentIssueReportRow[]>(`/bff/inventory/equipment-issues/report${toQuery(filters)}`),
+
   create: (payload: CreateEquipmentIssuePayload): Promise<EquipmentIssue> =>
     request<EquipmentIssue>("/bff/inventory/equipment-issues", {
       method: "POST",
