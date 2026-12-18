@@ -99,4 +99,18 @@ describe("isRustRoute", () => {
     expect(isRustRoute("/contractor-claims")).toBe(false);
     expect(isRustRoute("/contractor-payments")).toBe(false);
   });
+  it("registers the equipment-issues list/create endpoint used by the typed adapter", () => {
+    const routerSource = readFileSync(
+      resolve(process.cwd(), "backend/crates/api/src/routes/mod.rs"),
+      "utf8"
+    );
+    expect(routerSource).toContain('"/inventory/equipment-issues"');
+    expect(routerSource).toMatch(
+      /"\/inventory\/equipment-issues"[\s\S]{0,180}get\(inventory::list_equipment_issues\)\.post\(inventory::create_equipment_issue\)/
+    );
+    expect(isRustRoute("/inventory/equipment-issues")).toBe(true);
+    expect(isRustRoute("/inventory/equipment-issues?fixed_asset_id=asset-1")).toBe(true);
+    expect(isRustRoute("/inventory/equipment-issues-archive")).toBe(true);
+  });
+
 });
