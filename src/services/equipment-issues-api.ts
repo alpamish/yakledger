@@ -9,7 +9,7 @@ import { request } from "./api";
 
 
 export interface EquipmentAssetOption { id: string; asset_no: string; name: string; status: string; }
-export interface EquipmentStockMoveOption { id: string; move_no: string; move_date: string; item_id: string; warehouse_id: string; movement_type: string; quantity: number | string; journal_id: string | null; }
+export interface EquipmentStockMoveOption { id: string; move_no: string; move_date: string; item_id: string; warehouse_id: string; movement_type: string; quantity: number | string; value_minor: number; project_id: string | null; journal_id: string | null; }
 export interface EquipmentContractorOption { id: string; code: string; name: string; status: string; }
 
 export type EquipmentUsageKind = "NONE" | "HOURS" | "ODOMETER" | "CYCLES";
