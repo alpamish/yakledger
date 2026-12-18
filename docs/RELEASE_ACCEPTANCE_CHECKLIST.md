@@ -1,0 +1,122 @@
+# YakLedger + NextErp — Release Acceptance Checklist
+
+**Working branch:** `phase-b/payroll-lock-followups`  
+**Release state:** Not release-ready; this document is a gate checklist, not a release approval.  
+**Database/runtime constraint:** Native services; no Docker dependency.  
+**Project boundary:** This document covers YakLedger only. YakAssist remains a separate project.
+
+## 1. Completed foundations
+
+The following work has implementation and prior CI evidence:
+
+- Equipment issue lifecycle: asset-linked stock consumption, usage readings, contractor-deduction settlement, claim reversal, issue release and preserved settlement history.
+- Journal integrity: equipment-linked stock movements cannot be detached from their posted journal, and the linked posted journal cannot be reversed while an active equipment issue depends on it.
+- Cost-center hierarchy and lifecycle validation.
+- Budget enforcement at accounting posting: overlapping approved budgets, STOP/WARN/IGNORE, reversed-journal exclusion and exact nullable cost-center matching.
+- Equipment issue API client, screen, validated selector controls and date/asset filtering.
+- Existing project, finance, payroll, inventory, contractor, permissions and concurrency test suites remain in the repository.
+
+Relevant previously green evidence:
+- Equipment lifecycle and reversal: workflow run #50122882674.
+- Cost-center lifecycle: workflow run #50134634974.
+- Budget controls: workflow run #50240851356.
+- Overlapping approved budget controls: workflow run #50242403705.
+- Equipment API adapter and client tests: workflow run #50251507039.
+- Equipment selector screen baseline: workflow run #50272031620.
+
+These historical runs do not validate the newest equipment reporting and browser-acceptance changes.
+
+## 2. Equipment issue and reporting acceptance
+
+- [x] Asset and stock-movement selector controls use the canonical Rust APIs.
+- [x] Client restricts stock movement choices to negative ISSUE movements with a journal reference.
+- [x] Backend remains authoritative for posted-journal, asset, contractor, company and project validation.
+- [x] Equipment history includes usage readings, settlement mode, recoverable amount and claim status.
+- [x] Report summaries include issued stock value, project-linked stock value, contractor recoverable amount, settled recovery and per-asset usage/cost.
+- [x] Report costs normalize the negative inventory-ledger value into a positive expense display.
+- [x] Report movement lookups respect the selected date range.
+- [ ] Verify all report totals against the underlying posted journal lines and contractor claim deductions on representative PostgreSQL fixtures.
+- [ ] Add report export (CSV/XLSX/PDF) after totals are reconciled; do not export unreconciled figures.
+- [ ] Decide whether reports need pagination beyond the current 500-record screen/API cap.
+
+The equipment report is a summary over the linked stock movement and equipment issue records. It is not a replacement accounting ledger. The posted journal remains the accounting source of truth; contractor claims remain the recovery source of truth.
+
+## 3. Cross-module integration and financial acceptance
+
+Existing test areas include:
+- Accounting posting, reversal, budget controls and journal invariants.
+- Inventory stock-balance concurrency and inventory billing.
+- Fuel usage, purchase expense, billing and replay/idempotency.
+- Payroll recalculation, concurrency, adjustments, approvals, payments, wallet scope and reconciliation.
+- Contractor concurrency, financials, claims/payments, compliance and reporting.
+
+Remaining acceptance gates:
+- [ ] Run the complete native Bun/Vitest suite and PostgreSQL test suite on the final candidate commit.
+- [ ] Reconcile inventory issue value to posted stock journal debit/credit and inventory valuation.
+- [ ] Reconcile equipment contractor deductions to claims, contractor balances and claim reversals.
+- [ ] Verify project/cost-center dimensions and budget actuals agree across expenses, journals and project reports.
+- [ ] Verify payroll attendance, repricing, wallet settlement and no-double-deduction across a full representative payroll cycle.
+- [ ] Verify contractor advances, claims, deductions, payments, reversals and outstanding balances end-to-end.
+- [ ] Verify fuel replay protection, stock availability and fuel expense accounting end-to-end.
+- [ ] Confirm no negative stock or duplicate posting under concurrent retries.
+
+## 4. Permissions, tenant isolation and browser acceptance
+
+- [x] Browser acceptance workflow now includes `phase-b/**` pushes.
+- [x] Added browser coverage for inventory permission denial and authorized equipment issue history access.
+- [x] Added the required inventory-view permission to isolated browser administrator fixtures.
+- [ ] Complete the browser workflow on the latest candidate commit.
+- [ ] Verify equipment creation controls are hidden without both inventory-issue and asset-view permissions.
+- [ ] Verify users cannot list or create equipment issues across company boundaries.
+- [ ] Verify asset, stock movement and contractor selectors are company-scoped.
+- [ ] Verify project-scoped users cannot access company-wide equipment operations without the required scope.
+- [ ] Complete browser checks for login, HttpOnly cookies, refresh, logout, role permissions and tenant isolation.
+
+The browser workflow uses a disposable `yakledger_e2e` PostgreSQL database and seeded test-only identities. It must not be pointed at a live database.
+
+## 5. Reports, exports and localization
+
+- [ ] Validate finance, inventory, payroll, contractor and project reports against canonical posted data.
+- [ ] Verify all required PDF outputs, totals, page breaks, date/currency formatting and print behavior.
+- [ ] Verify exports respect company, project and permission scopes.
+- [ ] Check RTL layout readiness where existing Farsi strings are present.
+
+### Dedicated future Dari localization phase
+
+**Complete Dari support is intentionally deferred to a dedicated later phase.** Existing Farsi strings and partial RTL support are not completion of this requirement.
+
+That phase must cover the entire application, including:
+- Navigation, dashboards, all modules, dialogs, tables and settings.
+- Consistent Dari terminology, number/date/currency formatting and validation messages.
+- Error messages, notifications, empty/loading states and permission-denied states.
+- All operational, finance, payroll, contractor, inventory and equipment reports.
+- Every PDF/export template and print layout.
+- RTL behavior, mixed Latin/Dari identifiers, form controls, charts and responsive layouts.
+- Translation completeness checks and native-speaker review of domain terminology.
+
+Do not mark localization complete until the entire supported workflow set has been reviewed.
+
+## 6. Deployment and release operations
+
+Existing operational documentation and tooling:
+- `backend/deploy/README.md` — native deployment and recovery runbook.
+- `backend/scripts/db-backup.sh`, `db-restore.sh`, `db-restore-drill.sh` — PostgreSQL backup and isolated restore drill.
+- `scripts/backup.ts` and SQLite backup/restore services — legacy SQLite path.
+- systemd service and backup timer templates under `backend/deploy/systemd/`.
+
+Remaining operational gates:
+- [ ] Confirm exact candidate commit and green CI evidence.
+- [ ] Review pending SQLx and Prisma migrations and document compatibility/rollback implications.
+- [ ] Run PostgreSQL backup and isolated restore drill on the release candidate.
+- [ ] Verify SQLite backup/restore if the legacy Prisma path remains in production use.
+- [ ] Define business RPO/RTO.
+- [ ] Configure encrypted offsite backup replication and retention; current documented backup examples are local-only.
+- [ ] Validate production secrets, HTTPS reverse proxy, secure cookies, CORS allowlist, database permissions and service account.
+- [ ] Prepare release notes, migration sequence, rollback procedure, smoke tests and operator handover.
+- [ ] Obtain explicit deployment approval. No deployment or live restore is implied by this checklist.
+
+## 7. Release decision
+
+A release may be considered only after all mandatory test, reconciliation, security, recovery and deployment gates above are closed and reviewed. The current working branch must remain unmerged until the owner explicitly approves the release/merge process.
+
+No claim of full Dari support, full Rust/Prisma parity, offsite disaster recovery, or production readiness should be made before the corresponding gates are completed.
