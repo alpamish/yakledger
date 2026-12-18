@@ -191,6 +191,13 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
         bail!("canonical permission projects:view is missing; apply all migrations first");
     }
 
+    sqlx::query(
+        "INSERT INTO core.role_permission (role_id, permission_code) VALUES ($1, 'inventory:view') ON CONFLICT DO NOTHING",
+    )
+    .bind(role_id)
+    .execute(&mut *tx)
+    .await?;
+
     let equipment_viewer_role_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_EQUIPMENT_VIEWER'",
     )
