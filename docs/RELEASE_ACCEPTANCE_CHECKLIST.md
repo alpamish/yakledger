@@ -35,6 +35,7 @@ These historical runs do not validate the newest equipment reporting and browser
 - [x] Report summaries include issued stock value, project-linked stock value, contractor recoverable amount, settled recovery and per-asset usage/cost.
 - [x] Report costs normalize the negative inventory-ledger value into a positive expense display.
 - [x] Report movement lookups respect the selected date range.
+- [x] Equipment report recovery totals include only active deductions on POSTED claims; draft and reversed claim deductions are excluded. A PostgreSQL regression fixture verifies this boundary.
 - [ ] Verify all report totals against the underlying posted journal lines and contractor claim deductions on representative PostgreSQL fixtures.
 - [ ] Add report export (CSV/XLSX/PDF) after totals are reconciled; do not export unreconciled figures.
 - [ ] Decide whether reports need pagination beyond the current 500-record screen/API cap.
