@@ -69,7 +69,7 @@ function toQuery(filters: EquipmentIssueFilters = {}): string {
 
 export const equipmentIssuesApi = {
   listAssets: (): Promise<EquipmentAssetOption[]> => request<EquipmentAssetOption[]>("/bff/assets?limit=500"),
-  listStockMoves: (): Promise<EquipmentStockMoveOption[]> => request<EquipmentStockMoveOption[]>("/bff/inventory/moves?limit=500"),
+  listStockMoves: (filters: Pick<EquipmentIssueFilters, "from" | "to" | "limit"> = {}): Promise<EquipmentStockMoveOption[]> => request<EquipmentStockMoveOption[]>(`/bff/inventory/moves${toQuery({ ...filters, limit: filters.limit ?? 500 })}`),
   listContractors: (): Promise<EquipmentContractorOption[]> => request<EquipmentContractorOption[]>("/bff/contractors?status=ACTIVE&limit=500"),
   list: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssue[]> =>
     request<EquipmentIssue[]>(`/bff/inventory/equipment-issues${toQuery(filters)}`),
