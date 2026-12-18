@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildEquipmentIssueReport } from "@/lib/equipment-issues-report";
+import { buildEquipmentIssueReport, buildEquipmentIssueReportCsv } from "@/lib/equipment-issues-report";
 
 describe("buildEquipmentIssueReport", () => {
   it("reports positive issued and project costs from signed negative stock issues", () => {
@@ -44,4 +44,35 @@ describe("buildEquipmentIssueReport", () => {
       ["asset-x", { count: 1, cost: 0, recoverable: 0, usageDelta: 0 }],
     ]);
   });
+  it("exports quoted UTF-8 CSV and neutralizes spreadsheet formulas in text fields", () => {
+    const csv = buildEquipmentIssueReportCsv([{
+      fixed_asset_id: "asset-1",
+      asset_no: '=HYPERLINK("https://bad.invalid")',
+      project_id: "project-1",
+      project_code: "P,01",
+      project_name: 'Road "A"',
+      contractor_id: "contractor-1",
+      contractor_code: "+CMD",
+      contractor_name: "Builder",
+      issue_count: 2,
+      issued_cost_minor: 125000,
+      project_cost_minor: 100000,
+      recoverable_minor: 25000,
+      recovered_minor: 10000,
+      usage_delta: "12.5",
+    }], {
+      asset: "Asset", project: "Project", contractor: "Contractor",
+      issueCount: "Issues", issuedCostMinor: "Issued cost (AFN minor)",
+      projectCostMinor: "Project cost (AFN minor)",
+      recoverableMinor: "Recoverable (AFN minor)",
+      recoveredMinor: "Recovered (AFN minor)", usageDelta: "Usage",
+    });
+
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    expect(csv).toContain('"\'=HYPERLINK(""https://bad.invalid"")"');
+    expect(csv).toContain('"P,01 — Road ""A"""');
+    expect(csv).toContain('"\'+CMD"');
+    expect(csv).toContain('"125000","100000","25000","10000","12.5"');
+  });
+
 });
