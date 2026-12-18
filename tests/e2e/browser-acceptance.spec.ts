@@ -708,4 +708,6 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   expect(Array.isArray(await reportResponse.json())).toBe(true);
   await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Project", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Contractor", exact: true })).toBeVisible();
 });
