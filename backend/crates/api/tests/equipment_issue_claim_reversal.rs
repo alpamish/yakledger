@@ -280,5 +280,27 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert_eq!(reversal_count, 1);
     assert_eq!(stock_status, "POSTED");
 
+    // Reconcile the equipment issue's signed inventory movement to the
+    // posted stock journal and the expense account carrying its project cost.
+    let (movement_value, journal_debit, journal_credit, fuel_expense_debit, journal_project, journal_cost_center): (i64, i64, i64, i64, Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "SELECT sm.value_minor, COALESCE(SUM(jl.debit_minor), 0)::bigint, COALESCE(SUM(jl.credit_minor), 0)::bigint, COALESCE(SUM(jl.debit_minor) FILTER (WHERE jl.account_id = $4), 0)::bigint, MAX(jl.project_id), MAX(jl.cost_center_id) FROM inventory.stock_move sm JOIN accounting.journal_line jl ON jl.company_id = sm.company_id AND jl.journal_id = sm.journal_id WHERE sm.company_id = $1 AND sm.id = $2 AND sm.journal_id = $3 GROUP BY sm.value_minor",
+    )
+    .bind(company_id).bind(stock_move_id).bind(stock_journal.entry.id).bind(fuel_expense.id)
+    .fetch_one(&pool).await.expect("reconcile equipment movement to posted journal");
+    assert_eq!(movement_value, -1_200);
+    assert_eq!(journal_debit, 1_200);
+    assert_eq!(journal_credit, 1_200);
+    assert_eq!(fuel_expense_debit, 1_200);
+    assert_eq!(journal_project, Some(project_id));
+    assert_eq!(journal_cost_center, Some(cost_center_id));
+    
+    // The active contractor recovery must equal the equipment issue's
+    // recoverable amount after re-settlement, with the reversed history intact.
+    let active_recovery: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM contractors.claim_deduction WHERE company_id = $1 AND equipment_issue_id = $2 AND reversed_at IS NULL",
+    )
+    .bind(company_id).bind(issue_id).fetch_one(&pool).await.expect("sum active equipment recovery");
+    assert_eq!(active_recovery, 1_200);
+
     pool.close().await;
 }
