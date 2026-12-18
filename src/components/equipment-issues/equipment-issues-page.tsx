@@ -13,7 +13,8 @@ function formatMoney(minor: number): string {
 export function EquipmentIssuesPage() {
   const t = useTranslations('equipmentIssues');
   const { hasPermission } = usePermissions();
-  const [items, setItems] = React.useState<EquipmentIssue[]>([]);\n  const [reportRows, setReportRows] = React.useState<EquipmentIssueReportRow[]>([]);
+  const [items, setItems] = React.useState<EquipmentIssue[]>([]);
+  const [reportRows, setReportRows] = React.useState<EquipmentIssueReportRow[]>([]);
   const [assets, setAssets] = React.useState<EquipmentAssetOption[]>([]);
   const [moves, setMoves] = React.useState<EquipmentStockMoveOption[]>([]);
   const [contractors, setContractors] = React.useState<EquipmentContractorOption[]>([]);
