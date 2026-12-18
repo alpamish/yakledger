@@ -600,7 +600,7 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
     updatedAt: "2026-07-15T22:09:13.155Z",
     lastSyncTimestamp: "2026-07-07T09:15:02.833Z",
   };
-  const sourceKey = "prisma-appsettings:default:1784153353155";
+  const sourceKey = `prisma-appsettings:e2e:${Date.now()}`;
   const companyResponse = await page.request.get("/api/bff/company");
   expect(companyResponse.status()).toBe(200);
   const company = await companyResponse.json() as { version: number; name: string };
@@ -661,9 +661,10 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
   expect(applied.company_version).toBe(company.version + 1);
 
   const importedCompanyResponse = await page.request.get("/api/bff/company");
-  const importedCompany = await importedCompanyResponse.json() as { name: string; tax_id: string | null };
-  expect(importedCompany.name).toBe(source.companyName);
-  expect(importedCompany.tax_id).toBeNull();
+  expect(importedCompanyResponse.status(), "company profile should remain readable after legacy import").toBe(200);
+  const importedCompanyBody = await importedCompanyResponse.json() as Record<string, unknown>;
+  expect(importedCompanyBody).toHaveProperty("name", source.companyName);
+  expect(importedCompanyBody).toHaveProperty("tax_id", null);
 
   const importedSettingsResponse = await page.request.get("/api/bff/company/settings");
   const importedSettings = await importedSettingsResponse.json() as {
