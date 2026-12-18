@@ -151,6 +151,13 @@
     "recoverableOnlyForContractor": "A recoverable amount is only valid for contractor deductions.",
     "usageRequired": "Enter a valid non-negative usage reading.",
     "postedMoveHint": "Only negative stock ISSUE movements with a journal link are selectable. The server verifies that the linked journal is posted before saving.",
-    "movementLinkedJournal": "journal-linked"
+    "movementLinkedJournal": "journal-linked",
+    "reportTitle": "Equipment cost and recovery summary",
+    "issuedValue": "Issued stock value",
+    "recoverableTotal": "Contractor recoverable",
+    "recovered": "Recovered through claims",
+    "issueCount": "Issues",
+    "usageDelta": "Usage consumed",
+    "reportBasis": "Values use the linked stock movement's posted value and the equipment issue's recoverable amount. The report is limited to the currently loaded 500 records."
   }
 }
