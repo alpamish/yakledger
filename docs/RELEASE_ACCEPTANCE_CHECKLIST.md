@@ -14,6 +14,7 @@ The following work has implementation and prior CI evidence:
 - Cost-center hierarchy and lifecycle validation.
 - Budget enforcement at accounting posting: overlapping approved budgets, STOP/WARN/IGNORE, reversed-journal exclusion and exact nullable cost-center matching.
 - Equipment issue API client, screen, validated selector controls and date/asset filtering.
+- Equipment issue CSV export with UTF-8 BOM, safe cell quoting and spreadsheet-formula injection mitigation.
 - Existing project, finance, payroll, inventory, contractor, permissions and concurrency test suites remain in the repository.
 
 Relevant previously green evidence:
@@ -23,8 +24,10 @@ Relevant previously green evidence:
 - Overlapping approved budget controls: workflow run #50242403705.
 - Equipment API adapter and client tests: workflow run #50251507039.
 - Equipment selector screen baseline: workflow run #50272031620.
+- Equipment CSV feature browser acceptance: workflow run #50359260369 on feature commit `05db7a015e80db32dd372fda3760754b231763b8`.
+- Full frontend validation, application/test TypeScript checks, native Bun/Vitest suite and PostgreSQL 16/Vitest suite: workflow run #50360330024 on current checklist candidate `8bef56430635ec2ab1b725d4c62bfd32adc3c9d4`.
 
-These historical runs do not validate the newest equipment reporting and browser-acceptance changes.
+The browser acceptance run exercised the same browser-facing feature commit; the subsequent current-candidate commit only corrected a CSV test expectation. A fresh browser run on the exact current candidate is still desirable before release.
 
 ## 2. Equipment issue and reporting acceptance
 
@@ -37,7 +40,7 @@ These historical runs do not validate the newest equipment reporting and browser
 - [x] Report movement lookups respect the selected date range.
 - [x] Equipment report recovery totals include only active deductions on POSTED claims; draft and reversed claim deductions are excluded. A PostgreSQL regression fixture verifies this boundary.
 - [x] Verify equipment report totals against the signed stock movement, posted journal debit/credit, expense account, project/cost-center dimensions and contractor claim deductions on a PostgreSQL route-level fixture. The fixture checks recovery while the claim is POSTED, then confirms reversed history and a replacement DRAFT claim are excluded.
-- [ ] Add report export (CSV/XLSX/PDF) after totals are reconciled; do not export unreconciled figures.
+- [x] CSV export is implemented and covered by unit tests; browser acceptance passed on the feature commit. XLSX/PDF export remains open.
 - [ ] Decide whether reports need pagination beyond the current 500-record screen/API cap.
 
 The equipment report is a summary over the linked stock movement and equipment issue records. It is not a replacement accounting ledger. The posted journal remains the accounting source of truth; contractor claims remain the recovery source of truth.
@@ -52,7 +55,6 @@ Existing test areas include:
 - Contractor concurrency, financials, claims/payments, compliance and reporting.
 
 Remaining acceptance gates:
-- [ ] Run the complete native Bun/Vitest suite and PostgreSQL test suite on the final candidate commit.
 - [ ] Reconcile inventory issue value to posted stock journal debit/credit and inventory valuation.
 - [ ] Reconcile equipment contractor deductions to claims, contractor balances and claim reversals.
 - [ ] Verify project/cost-center dimensions and budget actuals agree across expenses, journals and project reports.
@@ -61,12 +63,14 @@ Remaining acceptance gates:
 - [ ] Verify fuel replay protection, stock availability and fuel expense accounting end-to-end.
 - [ ] Confirm no negative stock or duplicate posting under concurrent retries.
 
+The complete native Bun/Vitest suite and PostgreSQL test suite passed on candidate commit `8bef56430635ec2ab1b725d4c62bfd32adc3c9d4` (workflow #50360330024). This is test-suite evidence, not a substitute for the cross-module business reconciliation gates above.
+
 ## 4. Permissions, tenant isolation and browser acceptance
 
 - [x] Browser acceptance workflow now includes `phase-b/**` pushes.
 - [x] Added browser coverage for inventory permission denial and authorized equipment issue history access.
 - [x] Added the required inventory-view permission to isolated browser administrator fixtures.
-- [ ] Complete the browser workflow on the latest candidate commit.
+- [ ] Run browser acceptance on the exact current candidate commit; the feature commit's browser run passed, and the current candidate differs only by a test-expectation correction.
 - [ ] Verify equipment creation controls are hidden without both inventory-issue and asset-view permissions.
 - [x] Verify users cannot list equipment issue history or report totals across company boundaries when supplying a known foreign asset UUID. Creation remains protected by company-scoped asset and stock-movement lookups in the handler; browser coverage for cross-company selector behavior remains pending.
 - [ ] Verify asset, stock movement and contractor selectors are company-scoped.
@@ -78,7 +82,7 @@ The browser workflow uses a disposable `yakledger_e2e` PostgreSQL database and s
 ## 5. Reports, exports and localization
 
 - [ ] Validate finance, inventory, payroll, contractor and project reports against canonical posted data.
-- [ ] Verify all required PDF outputs, totals, page breaks, date/currency formatting and print behavior.
+- [ ] Complete XLSX/PDF exports and verify totals, page breaks, date/currency formatting and print behavior.
 - [ ] Verify exports respect company, project and permission scopes.
 - [ ] Check RTL layout readiness where existing Farsi strings are present.
 
