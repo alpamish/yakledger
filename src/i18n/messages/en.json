@@ -131,6 +131,26 @@
     "freeIssue": "Free issue",
     "yes": "Yes",
     "no": "No",
-    "clear": "Clear filters"
+    "clear": "Clear filters",
+    "createTitle": "Record equipment issue",
+    "loadingOptions": "Loading assets and stock movements…",
+    "selectAsset": "Fixed asset",
+    "chooseAsset": "Select an active fixed asset",
+    "selectStockMove": "Posted stock issue movement",
+    "chooseStockMove": "Select a stock issue movement",
+    "usageKind": "Usage meter",
+    "usageReading": "Current meter reading",
+    "contractor": "Contractor",
+    "chooseContractor": "Select an active contractor",
+    "recoverableAfn": "Recoverable amount (AFN)",
+    "createIssue": "Record issue",
+    "created": "Equipment issue recorded.",
+    "createFailed": "Could not record equipment issue.",
+    "selectRequired": "Select both an asset and a stock movement.",
+    "contractorAmountRequired": "Select a contractor and enter a positive recoverable amount.",
+    "recoverableOnlyForContractor": "A recoverable amount is only valid for contractor deductions.",
+    "usageRequired": "Enter a valid non-negative usage reading.",
+    "postedMoveHint": "Only negative stock ISSUE movements with a journal link are selectable. The server verifies that the linked journal is posted before saving.",
+    "movementLinkedJournal": "journal-linked"
   }
 }
