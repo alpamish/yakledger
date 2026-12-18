@@ -461,7 +461,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     });
     let scoped_history = inventory::list_equipment_issues(
         State(AppState { pool: pool.clone(), config: Config::default() }),
-        project_scoped_actor.clone(),
+        CurrentUser(project_scoped_actor.0.clone()),
         Query(inventory::EquipmentIssueQuery {
             fixed_asset_id: Some(asset_id),
             contractor_id: None,
@@ -476,7 +476,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
 
     let scoped_report = inventory::equipment_issue_report(
         State(AppState { pool: pool.clone(), config: Config::default() }),
-        project_scoped_actor.clone(),
+        CurrentUser(project_scoped_actor.0.clone()),
         Query(inventory::EquipmentIssueReportQuery {
             fixed_asset_id: Some(asset_id),
             contractor_id: None,
