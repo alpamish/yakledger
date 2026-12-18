@@ -183,7 +183,7 @@ export class ApiError extends Error {
 }
 
 // Base request helper
-async function request<T>(
+export async function request<T>(
   endpoint: string,
   options: RequestInit = {},
   authOptions: { skipRefresh?: boolean } = {},
