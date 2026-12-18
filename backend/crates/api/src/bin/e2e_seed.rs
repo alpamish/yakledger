@@ -159,7 +159,8 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
                 'projects:costCenters:create',
                 'projects:costCenters:edit',
                 'projects:costCenters:archive',
-                'users:view'
+                'users:view',
+                'inventory:view'
               )
            ON CONFLICT (role_id, permission_code) DO NOTHING"#,
     )
