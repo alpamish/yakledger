@@ -83,15 +83,19 @@ export function EquipmentIssuesPage() {
     projectCost: totals.projectCost + row.project_cost_minor,
     contractorRecoverable: totals.contractorRecoverable + row.recoverable_minor,
     settledRecoverable: totals.settledRecoverable + row.recovered_minor,
-    grouped: [...totals.grouped, [row.asset_no, {
+    grouped: [...totals.grouped, {
+      key: [row.fixed_asset_id, row.project_id ?? 'no-project', row.contractor_id ?? 'no-contractor'].join(':'),
+      asset: row.asset_no,
+      project: row.project_code ? `${row.project_code} — ${row.project_name ?? ''}` : '—',
+      contractor: row.contractor_code ? `${row.contractor_code} — ${row.contractor_name ?? ''}` : '—',
       count: row.issue_count,
       cost: row.issued_cost_minor,
       recoverable: row.recoverable_minor,
       usageDelta: Number(row.usage_delta),
-    }] as [string, { count: number; cost: number; recoverable: number; usageDelta: number }]],
+    }],
   }), {
     totalCost: 0, projectCost: 0, contractorRecoverable: 0, settledRecoverable: 0,
-    grouped: [] as Array<[string, { count: number; cost: number; recoverable: number; usageDelta: number }]>,
+    grouped: [] as Array<{ key: string; asset: string; project: string; contractor: string; count: number; cost: number; recoverable: number; usageDelta: number }>,
   }), [reportRows]);
   if (!hasPermission('inventory:view')) return null;
   const canCreate = hasPermission('inventory:issue') && hasPermission('assets:view');
@@ -167,7 +171,7 @@ export function EquipmentIssuesPage() {
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[[t('issuedValue'), formatMoney(report.totalCost)], [t('projectCost'), formatMoney(report.projectCost)], [t('recoverableTotal'), formatMoney(report.contractorRecoverable)], [t('recovered'), formatMoney(report.settledRecoverable)]].map(([label, value]) => <div key={label} className="rounded-lg border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{value}</p></div>)}
         </div>
-        <div className="overflow-x-auto rounded-lg border bg-card"><table className="w-full min-w-[650px] text-start text-sm"><thead className="bg-muted/60 text-muted-foreground"><tr>{[t('asset'), t('issueCount'), t('issuedValue'), t('recoverableTotal'), t('usageDelta')].map((label) => <th key={label} className="px-4 py-3 text-start font-medium">{label}</th>)}</tr></thead><tbody className="divide-y">{report.grouped.map(([asset, row]) => <tr key={asset}><td className="px-4 py-3 font-mono text-xs">{asset}</td><td className="px-4 py-3 tabular-nums">{row.count}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.cost)}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.recoverable)}</td><td className="px-4 py-3 tabular-nums">{row.usageDelta.toLocaleString()}</td></tr>)}</tbody></table></div>
+        <div className="overflow-x-auto rounded-lg border bg-card"><table className="w-full min-w-[650px] text-start text-sm"><thead className="bg-muted/60 text-muted-foreground"><tr>{[t('asset'), t('project'), t('contractor'), t('issueCount'), t('issuedValue'), t('recoverableTotal'), t('usageDelta')].map((label) => <th key={label} className="px-4 py-3 text-start font-medium">{label}</th>)}</tr></thead><tbody className="divide-y">{report.grouped.map((row) => <tr key={row.key}><td className="px-4 py-3 font-mono text-xs">{row.asset}</td><td className="px-4 py-3">{row.project}</td><td className="px-4 py-3">{row.contractor}</td><td className="px-4 py-3 tabular-nums">{row.count}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.cost)}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.recoverable)}</td><td className="px-4 py-3 tabular-nums">{row.usageDelta.toLocaleString()}</td></tr>)}</tbody></table></div>
         <p className="text-xs text-muted-foreground">{t('reportBasis')}</p>
       </section>
       <div className="overflow-hidden rounded-lg border bg-card">
