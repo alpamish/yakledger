@@ -339,5 +339,53 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert_eq!(row.recovered_minor, 0);
     assert_eq!(row.usage_delta, rust_decimal::Decimal::ZERO);
 
+    // A different company must not discover this tenant's equipment issue by
+    // supplying a known asset UUID to either the history or report endpoint.
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(format!("EQ-FOREIGN-{suffix}"))
+    .bind(format!("Equipment foreign tenant {suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert foreign tenant");
+    let foreign_actor = CurrentUser(AuthUser {
+        user_id: Uuid::now_v7(),
+        company_id: foreign_company_id,
+        email: format!("equipment-foreign-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec!["inventory:view".to_string()]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let foreign_state = State(AppState { pool: pool.clone(), config: Config::default() });
+    let foreign_history = inventory::list_equipment_issues(
+        foreign_state.clone(),
+        foreign_actor.clone(),
+        Query(inventory::EquipmentIssueQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: None,
+            from: None,
+            to: None,
+            limit: Some(500),
+        }),
+    )
+    .await
+    .expect("foreign tenant equipment history query");
+    assert!(foreign_history.0.is_empty(), "foreign tenant must not see equipment issue history");
+    let foreign_report = inventory::equipment_issue_report(
+        foreign_state,
+        foreign_actor,
+        Query(inventory::EquipmentIssueReportQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: None,
+            from: None,
+            to: None,
+        }),
+    )
+    .await
+    .expect("foreign tenant equipment report query");
+    assert!(foreign_report.0.is_empty(), "foreign tenant must not see equipment report totals");
+
     pool.close().await;
 }
