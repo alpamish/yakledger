@@ -216,6 +216,33 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     tx.commit().await.expect("commit fixture");
 
     let state = AppState { pool: pool.clone(), config: Config::default() };
+
+    // A deduction on a posted claim is recognized as recovered before the
+    // claim reversal below archives that deduction.
+    let posted_report_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-api-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec!["inventory:view".to_string()]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let posted_report = inventory::equipment_issue_report(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        posted_report_actor,
+        Query(inventory::EquipmentIssueReportQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: Some(contractor_id),
+            from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
+            to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+        }),
+    )
+    .await
+    .expect("load posted-claim equipment recovery report");
+    assert_eq!(posted_report.0.len(), 1);
+    assert_eq!(posted_report.0[0].recovered_minor, 1_200);
+
     let actor = CurrentUser(AuthUser {
         user_id,
         company_id,
