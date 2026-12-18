@@ -114,7 +114,7 @@
     "assetId": "شناسه دارایی ثابت",
     "assetPlaceholder": "فیلتر با شناسه دارایی",
     "date": "تاریخ مصرف",
-    "asset": "دارایی ثابت",
+    "project":"پروژه","contractor":"پیمانکار","asset": "دارایی ثابت",
     "usage": "میزان استفاده",
     "settlement": "نوع تسویه",
     "recoverable": "مبلغ قابل وصول",
