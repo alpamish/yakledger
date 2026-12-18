@@ -1,8 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { ClipboardList, Loader2, RefreshCw, Search, X } from 'lucide-react';
-import { equipmentIssuesApi, type EquipmentIssue } from '@/services/equipment-issues-api';
+import { ClipboardList, Loader2, RefreshCw, Search, X, Plus, CheckCircle2 } from 'lucide-react';
+import { equipmentIssuesApi, type EquipmentIssue, type EquipmentAssetOption, type EquipmentStockMoveOption, type EquipmentContractorOption, type EquipmentUsageKind, type EquipmentSettlementMode } from '@/services/equipment-issues-api';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useTranslations } from 'next-intl';
 
@@ -14,91 +14,138 @@ export function EquipmentIssuesPage() {
   const t = useTranslations('equipmentIssues');
   const { hasPermission } = usePermissions();
   const [items, setItems] = React.useState<EquipmentIssue[]>([]);
+  const [assets, setAssets] = React.useState<EquipmentAssetOption[]>([]);
+  const [moves, setMoves] = React.useState<EquipmentStockMoveOption[]>([]);
+  const [contractors, setContractors] = React.useState<EquipmentContractorOption[]>([]);
   const [from, setFrom] = React.useState('');
   const [to, setTo] = React.useState('');
   const [assetId, setAssetId] = React.useState('');
   const [loading, setLoading] = React.useState(true);
+  const [optionsLoading, setOptionsLoading] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState(false);
+  const [formError, setFormError] = React.useState('');
+  const [success, setSuccess] = React.useState(false);
+  const [stockMoveId, setStockMoveId] = React.useState('');
+  const [fixedAssetId, setFixedAssetId] = React.useState('');
+  const [usageKind, setUsageKind] = React.useState<EquipmentUsageKind>('NONE');
+  const [usageReading, setUsageReading] = React.useState('');
+  const [settlementMode, setSettlementMode] = React.useState<EquipmentSettlementMode>('PROJECT_COST');
+  const [contractorId, setContractorId] = React.useState('');
+  const [recoverableAfn, setRecoverableAfn] = React.useState('');
+  const [notes, setNotes] = React.useState('');
 
   const load = React.useCallback(async () => {
-    setLoading(true);
-    setError(false);
+    setLoading(true); setError(false);
     try {
       const rows = await equipmentIssuesApi.list({
-        ...(from ? { from } : {}),
-        ...(to ? { to } : {}),
-        ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}),
-        limit: 500,
+        ...(from ? { from } : {}), ...(to ? { to } : {}),
+        ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}), limit: 500,
       });
       setItems(rows);
-    } catch {
-      setError(true);
-      setItems([]);
-    } finally {
-      setLoading(false);
-    }
+    } catch { setError(true); setItems([]); }
+    finally { setLoading(false); }
   }, [from, to, assetId]);
 
-  React.useEffect(() => {
-    if (hasPermission('inventory:view')) void load();
-    else setLoading(false);
-  }, [hasPermission, load]);
+  const loadOptions = React.useCallback(async () => {
+    setOptionsLoading(true);
+    const results = await Promise.allSettled([
+      hasPermission('assets:view') ? equipmentIssuesApi.listAssets() : Promise.resolve([]),
+      equipmentIssuesApi.listStockMoves(),
+      hasPermission('contractors:view') ? equipmentIssuesApi.listContractors() : Promise.resolve([]),
+    ]);
+    if (results[0].status === 'fulfilled') {
+      const rows = (results[0].value as EquipmentAssetOption[]).filter((a) => a.status === 'ACTIVE' || a.status === 'IN_USE');
+      setAssets(rows);
+      if (!fixedAssetId && rows[0]) setFixedAssetId(rows[0].id);
+    }
+    if (results[1].status === 'fulfilled') {
+      const rows = (results[1].value as EquipmentStockMoveOption[]).filter((m) =>
+        m.movement_type === 'ISSUE' && Number(m.quantity) < 0 && Boolean(m.journal_id));
+      setMoves(rows);
+      if (!stockMoveId && rows[0]) setStockMoveId(rows[0].id);
+    }
+    if (results[2].status === 'fulfilled') setContractors(results[2].value as EquipmentContractorOption[]);
+    setOptionsLoading(false);
+  }, [hasPermission, fixedAssetId, stockMoveId]);
+
+  React.useEffect(() => { if (hasPermission('inventory:view')) void load(); else setLoading(false); }, [hasPermission, load]);
+  React.useEffect(() => { if (hasPermission('inventory:issue')) void loadOptions(); }, [hasPermission, loadOptions]);
 
   if (!hasPermission('inventory:view')) return null;
-
+  const canCreate = hasPermission('inventory:issue') && hasPermission('assets:view');
   const usageLabel = (item: EquipmentIssue) => {
     if (item.usage_reading === null) return t('none');
     const unit = item.usage_kind === 'HOURS' ? t('hours') : item.usage_kind === 'ODOMETER' ? t('odometer') : item.usage_kind === 'CYCLES' ? t('cycles') : '';
-    return unit ? `${item.usage_reading} ${unit}` : String(item.usage_reading);
+    return unit ? String(item.usage_reading) + ' ' + unit : String(item.usage_reading);
   };
   const settlementLabel = (mode: EquipmentIssue['settlement_mode']) => ({
-    PROJECT_COST: t('projectCost'),
-    CONTRACTOR_DEDUCTION: t('contractorDeduction'),
-    FREE_ISSUE: t('freeIssue'),
+    PROJECT_COST: t('projectCost'), CONTRACTOR_DEDUCTION: t('contractorDeduction'), FREE_ISSUE: t('freeIssue'),
   })[mode];
+
+  async function submitIssue(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setFormError(''); setSuccess(false);
+    const amount = Number(recoverableAfn);
+    const minor = Number.isFinite(amount) ? Math.round(amount * 100) : 0;
+    if (!stockMoveId || !fixedAssetId) { setFormError(t('selectRequired')); return; }
+    if (settlementMode === 'CONTRACTOR_DEDUCTION' && (!contractorId || minor <= 0)) { setFormError(t('contractorAmountRequired')); return; }
+    if (settlementMode !== 'CONTRACTOR_DEDUCTION' && minor !== 0) { setFormError(t('recoverableOnlyForContractor')); return; }
+    if (usageKind !== 'NONE' && (!usageReading.trim() || !Number.isFinite(Number(usageReading)) || Number(usageReading) < 0)) { setFormError(t('usageRequired')); return; }
+    setSaving(true);
+    try {
+      await equipmentIssuesApi.create({
+        stock_move_id: stockMoveId, fixed_asset_id: fixedAssetId, usage_kind: usageKind,
+        ...(usageKind !== 'NONE' ? { usage_reading: Number(usageReading) } : {}),
+        settlement_mode: settlementMode,
+        ...(settlementMode === 'CONTRACTOR_DEDUCTION' ? { contractor_id: contractorId, recoverable_minor: minor } : {}),
+        ...(notes.trim() ? { notes: notes.trim() } : {}),
+      });
+      setSuccess(true); setUsageReading(''); setRecoverableAfn(''); setNotes('');
+      await load(); await loadOptions();
+    } catch (e) { setFormError(e instanceof Error ? e.message : t('createFailed')); }
+    finally { setSaving(false); }
+  }
 
   return (
     <section className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-            <ClipboardList className="size-6 text-emerald-600" />{t('title')}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t('subtitle')}</p>
-        </div>
-        <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50">
-          <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />{t('refresh')}
-        </button>
+        <div><h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><ClipboardList className="size-6 text-emerald-600" />{t('title')}</h1><p className="mt-1 text-sm text-muted-foreground">{t('subtitle')}</p></div>
+        <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />{t('refresh')}</button>
       </div>
+
+      {canCreate && <form onSubmit={submitIssue} className="space-y-4 rounded-lg border bg-card p-4">
+        <div className="flex items-center gap-2 font-semibold"><Plus className="size-4" />{t('createTitle')}</div>
+        {optionsLoading ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('loadingOptions')}</div> : <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm"><span>{t('selectAsset')}</span><select required value={fixedAssetId} onChange={(e) => setFixedAssetId(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="">{t('chooseAsset')}</option>{assets.map((a) => <option key={a.id} value={a.id}>{a.asset_no} — {a.name}</option>)}</select></label>
+            <label className="grid gap-1 text-sm"><span>{t('selectStockMove')}</span><select required value={stockMoveId} onChange={(e) => setStockMoveId(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="">{t('chooseStockMove')}</option>{moves.map((m) => <option key={m.id} value={m.id}>{m.move_no} — {m.move_date} — {m.item_id.slice(0, 8)}</option>)}</select></label>
+            <label className="grid gap-1 text-sm"><span>{t('usageKind')}</span><select value={usageKind} onChange={(e) => setUsageKind(e.target.value as EquipmentUsageKind)} className="h-10 rounded-md border bg-background px-3"><option value="NONE">{t('none')}</option><option value="HOURS">{t('hours')}</option><option value="ODOMETER">{t('odometer')}</option><option value="CYCLES">{t('cycles')}</option></select></label>
+            {usageKind !== 'NONE' && <label className="grid gap-1 text-sm"><span>{t('usageReading')}</span><input type="number" min="0" step="0.01" required value={usageReading} onChange={(e) => setUsageReading(e.target.value)} className="h-10 rounded-md border bg-background px-3" /></label>}
+            <label className="grid gap-1 text-sm"><span>{t('settlement')}</span><select value={settlementMode} onChange={(e) => setSettlementMode(e.target.value as EquipmentSettlementMode)} className="h-10 rounded-md border bg-background px-3"><option value="PROJECT_COST">{t('projectCost')}</option><option value="CONTRACTOR_DEDUCTION">{t('contractorDeduction')}</option><option value="FREE_ISSUE">{t('freeIssue')}</option></select></label>
+            {settlementMode === 'CONTRACTOR_DEDUCTION' && <>
+              <label className="grid gap-1 text-sm"><span>{t('contractor')}</span><select required value={contractorId} onChange={(e) => setContractorId(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="">{t('chooseContractor')}</option>{contractors.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}</select></label>
+              <label className="grid gap-1 text-sm"><span>{t('recoverableAfn')}</span><input type="number" min="0.01" step="0.01" required value={recoverableAfn} onChange={(e) => setRecoverableAfn(e.target.value)} className="h-10 rounded-md border bg-background px-3" /></label>
+            </>}
+            <label className="grid gap-1 text-sm sm:col-span-2"><span>{t('notes')}</span><input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={1000} className="h-10 rounded-md border bg-background px-3" /></label>
+          </div>
+          <p className="text-xs text-muted-foreground">{t('postedMoveHint')}</p>
+          {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
+          {success && <p role="status" className="flex items-center gap-2 text-sm text-emerald-700"><CheckCircle2 className="size-4" />{t('created')}</p>}
+          <button type="submit" disabled={saving || !assets.length || !moves.length || (settlementMode === 'CONTRACTOR_DEDUCTION' && !contractors.length)} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">{saving && <Loader2 className="size-4 animate-spin" />}{t('createIssue')}</button>
+        </>}
+      </form>}
 
       <form onSubmit={(event) => { event.preventDefault(); void load(); }} className="grid gap-3 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className="grid gap-1 text-sm"><span className="text-muted-foreground">{t('from')}</span><input type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)} className="h-9 rounded-md border bg-background px-3" /></label>
         <label className="grid gap-1 text-sm"><span className="text-muted-foreground">{t('to')}</span><input type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} className="h-9 rounded-md border bg-background px-3" /></label>
         <label className="grid gap-1 text-sm sm:col-span-2"><span className="text-muted-foreground">{t('assetId')}</span><input value={assetId} onChange={(event) => setAssetId(event.target.value)} placeholder={t('assetPlaceholder')} className="h-9 rounded-md border bg-background px-3" /></label>
-        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
-          <button type="submit" disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"><Search className="size-4" />{t('refresh')}</button>
-          <button type="button" onClick={() => { setFrom(''); setTo(''); setAssetId(''); }} className="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm hover:bg-accent"><X className="size-4" />{t('clear')}</button>
-        </div>
+        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button type="submit" disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"><Search className="size-4" />{t('refresh')}</button><button type="button" onClick={() => { setFrom(''); setTo(''); setAssetId(''); }} className="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm hover:bg-accent"><X className="size-4" />{t('clear')}</button></div>
       </form>
-
       <div className="overflow-hidden rounded-lg border bg-card">
         {loading ? <div className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('loading')}</div>
         : error ? <div role="alert" className="p-8 text-center text-sm text-destructive">{t('loadFailed')}</div>
         : items.length === 0 ? <div className="p-12 text-center text-sm text-muted-foreground">{t('empty')}</div>
-        : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-start text-sm">
-          <thead className="bg-muted/60 text-muted-foreground"><tr>
-            {[t('date'),t('asset'),t('usage'),t('settlement'),t('recoverable'),t('claim'),t('notes')].map((label) => <th key={label} className="px-4 py-3 text-start font-medium">{label}</th>)}
-          </tr></thead>
-          <tbody className="divide-y">{items.map((item) => <tr key={item.id} className="align-top hover:bg-muted/30">
-            <td className="whitespace-nowrap px-4 py-3 tabular-nums">{item.issue_date}</td>
-            <td className="px-4 py-3"><span className="font-mono text-xs">{item.fixed_asset_id}</span></td>
-            <td className="px-4 py-3">{usageLabel(item)}{item.usage_delta !== null && <span className="block text-xs text-muted-foreground">Δ {item.usage_delta}</span>}</td>
-            <td className="px-4 py-3">{settlementLabel(item.settlement_mode)}</td>
-            <td className="whitespace-nowrap px-4 py-3 tabular-nums">{formatMoney(item.recoverable_minor)}</td>
-            <td className="px-4 py-3">{item.settled_claim_id ? <span className="text-emerald-700 dark:text-emerald-400">{t('settled')}</span> : t('unsettled')}</td>
-            <td className="max-w-xs px-4 py-3 text-muted-foreground">{item.notes || '—'}</td>
-          </tr>)}</tbody>
-        </table></div>}
+        : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-start text-sm"><thead className="bg-muted/60 text-muted-foreground"><tr>{[t('date'),t('asset'),t('usage'),t('settlement'),t('recoverable'),t('claim'),t('notes')].map((label) => <th key={label} className="px-4 py-3 text-start font-medium">{label}</th>)}</tr></thead><tbody className="divide-y">{items.map((item) => <tr key={item.id} className="align-top hover:bg-muted/30"><td className="whitespace-nowrap px-4 py-3 tabular-nums">{item.issue_date}</td><td className="px-4 py-3"><span className="font-mono text-xs">{assets.find((a) => a.id === item.fixed_asset_id)?.asset_no ?? item.fixed_asset_id}</span></td><td className="px-4 py-3">{usageLabel(item)}{item.usage_delta !== null && <span className="block text-xs text-muted-foreground">Δ {item.usage_delta}</span>}</td><td className="px-4 py-3">{settlementLabel(item.settlement_mode)}</td><td className="whitespace-nowrap px-4 py-3 tabular-nums">{formatMoney(item.recoverable_minor)}</td><td className="px-4 py-3">{item.settled_claim_id ? <span className="text-emerald-700 dark:text-emerald-400">{t('settled')}</span> : t('unsettled')}</td><td className="max-w-xs px-4 py-3 text-muted-foreground">{item.notes || '—'}</td></tr>)}</tbody></table></div>}
       </div>
       <p className="text-xs text-muted-foreground">{items.length} / 500</p>
     </section>
