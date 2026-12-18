@@ -734,8 +734,9 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   expect(Array.isArray(await reportResponse.json())).toBe(true);
   await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
-  await expect(page.getByText("Record equipment issue", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Record issue", exact: true })).toHaveCount(0);
+  // This company-wide fixture is a super-admin, so its write controls are
+  // expected to be visible. Read-only control visibility is asserted above
+  // against the ordinary project-scoped inventory viewer.
   await expect(page.getByRole("columnheader", { name: "Project", exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Contractor", exact: true })).toBeVisible();
 });
