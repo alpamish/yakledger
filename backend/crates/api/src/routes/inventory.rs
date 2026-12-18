@@ -1041,6 +1041,12 @@ pub struct EquipmentIssueReportQuery {
 pub struct EquipmentIssueReportRow {
     pub fixed_asset_id: Uuid,
     pub asset_no: String,
+    pub project_id: Option<Uuid>,
+    pub project_code: Option<String>,
+    pub project_name: Option<String>,
+    pub contractor_id: Option<Uuid>,
+    pub contractor_code: Option<String>,
+    pub contractor_name: Option<String>,
     pub issue_count: i64,
     pub issued_cost_minor: i64,
     pub project_cost_minor: i64,
@@ -1073,6 +1079,12 @@ pub async fn equipment_issue_report(
                 ei.id AS equipment_issue_id,
                 ei.fixed_asset_id,
                 fa.asset_no,
+                sm.project_id,
+                p.code AS project_code,
+                p.name AS project_name,
+                ei.contractor_id,
+                c.code AS contractor_code,
+                c.name AS contractor_name,
                 ei.recoverable_minor,
                 COALESCE(ei.usage_delta, 0)::numeric AS usage_delta,
                 COALESCE(journal_totals.issued_cost_minor, 0)::bigint AS issued_cost_minor,
@@ -1086,7 +1098,7 @@ pub async fn equipment_issue_report(
             LEFT JOIN LATERAL (
                 SELECT
                     SUM(jl.debit_minor)::bigint AS issued_cost_minor,
-                    SUM(jl.debit_minor) FILTER (WHERE jl.project_id IS NOT NULL)::bigint
+                    SUM(jl.debit_minor) FILTER (WHERE sm.project_id IS NOT NULL AND jl.project_id = sm.project_id)::bigint
                         AS project_cost_minor
                 FROM accounting.journal_entry je
                 JOIN accounting.journal_line jl
@@ -1096,6 +1108,10 @@ pub async fn equipment_issue_report(
                   AND je.status = 'POSTED'
                   AND je.posted_at IS NOT NULL
             ) journal_totals ON TRUE
+            LEFT JOIN projects.project p
+              ON p.company_id = ei.company_id AND p.id = sm.project_id
+            LEFT JOIN contractors.contractor c
+              ON c.company_id = ei.company_id AND c.id = ei.contractor_id
             LEFT JOIN LATERAL (
                 SELECT SUM(cd.amount_minor)::bigint AS recovered_minor
                 FROM contractors.claim_deduction cd
@@ -1112,6 +1128,12 @@ pub async fn equipment_issue_report(
         SELECT
             fixed_asset_id,
             asset_no,
+            project_id,
+            project_code,
+            project_name,
+            contractor_id,
+            contractor_code,
+            contractor_name,
             COUNT(*)::bigint AS issue_count,
             SUM(issued_cost_minor)::bigint AS issued_cost_minor,
             SUM(project_cost_minor)::bigint AS project_cost_minor,
@@ -1119,8 +1141,10 @@ pub async fn equipment_issue_report(
             SUM(recovered_minor)::bigint AS recovered_minor,
             COALESCE(SUM(usage_delta), 0)::numeric AS usage_delta
         FROM issue_costs
-        GROUP BY fixed_asset_id, asset_no
-        ORDER BY asset_no, fixed_asset_id
+        GROUP BY fixed_asset_id, asset_no, project_id, project_code, project_name,
+                 contractor_id, contractor_code, contractor_name
+        ORDER BY asset_no, project_code NULLS LAST, contractor_code NULLS LAST,
+                 fixed_asset_id
         "#,
     )
     .bind(user.0.company_id)
