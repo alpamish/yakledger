@@ -38,7 +38,18 @@ export interface EquipmentIssue {
   version: number;
 }
 
-export interface EquipmentIssueReportRow {\n  fixed_asset_id: string;\n  asset_no: string;\n  issue_count: number;\n  issued_cost_minor: number;\n  project_cost_minor: number;\n  recoverable_minor: number;\n  recovered_minor: number;\n  usage_delta: number | string;\n}\n\nexport interface EquipmentIssueFilters {
+export interface EquipmentIssueReportRow {
+  fixed_asset_id: string;
+  asset_no: string;
+  issue_count: number;
+  issued_cost_minor: number;
+  project_cost_minor: number;
+  recoverable_minor: number;
+  recovered_minor: number;
+  usage_delta: number | string;
+}
+
+export interface EquipmentIssueFilters {
   fixed_asset_id?: string;
   contractor_id?: string;
   from?: string;
