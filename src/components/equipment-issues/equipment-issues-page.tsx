@@ -5,6 +5,7 @@ import { ClipboardList, Loader2, RefreshCw, Search, X, Plus, CheckCircle2 } from
 import { equipmentIssuesApi, type EquipmentIssue, type EquipmentAssetOption, type EquipmentStockMoveOption, type EquipmentContractorOption, type EquipmentUsageKind, type EquipmentSettlementMode } from '@/services/equipment-issues-api';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useTranslations } from 'next-intl';
+import { buildEquipmentIssueReport } from '@/lib/equipment-issues-report';
 
 function formatMoney(minor: number): string {
   return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'AFN', maximumFractionDigits: 2 }).format(minor / 100);
@@ -72,22 +73,7 @@ export function EquipmentIssuesPage() {
   React.useEffect(() => { if (hasPermission('inventory:view')) void load(); else setLoading(false); }, [hasPermission, load]);
   React.useEffect(() => { if (hasPermission('inventory:view')) void loadOptions(); }, [hasPermission, loadOptions]);
 
-  const report = React.useMemo(() => {
-    const moveById = new Map(moves.map((move) => [move.id, move]));
-    const joined = items.map((issue) => ({ issue, move: moveById.get(issue.stock_move_id) }));
-    const totalCost = joined.reduce((sum, row) => sum + Math.abs(Number(row.move?.value_minor ?? 0)), 0);
-    const projectCost = joined.filter((row) => row.move?.project_id != null).reduce((sum, row) => sum + (row.move?.value_minor ?? 0), 0);
-    const contractorRecoverable = joined.reduce((sum, row) => sum + row.issue.recoverable_minor, 0);
-    const settledRecoverable = joined.filter((row) => row.issue.settled_claim_id).reduce((sum, row) => sum + row.issue.recoverable_minor, 0);
-    const grouped = new Map<string, { count: number; cost: number; recoverable: number; usageDelta: number }>();
-    for (const { issue, move } of joined) {
-      const key = assets.find((asset) => asset.id === issue.fixed_asset_id)?.asset_no ?? issue.fixed_asset_id;
-      const current = grouped.get(key) ?? { count: 0, cost: 0, recoverable: 0, usageDelta: 0 };
-      current.count += 1; current.cost += Math.abs(Number(move?.value_minor ?? 0)); current.recoverable += issue.recoverable_minor; current.usageDelta += Number(issue.usage_delta ?? 0);
-      grouped.set(key, current);
-    }
-    return { totalCost, projectCost, contractorRecoverable, settledRecoverable, grouped: [...grouped.entries()] };
-  }, [items, moves, assets]);
+  const report = React.useMemo(() => buildEquipmentIssueReport(items, moves, assets), [items, moves, assets]);
   if (!hasPermission('inventory:view')) return null;
   const canCreate = hasPermission('inventory:issue') && hasPermission('assets:view');
   const usageLabel = (item: EquipmentIssue) => {
