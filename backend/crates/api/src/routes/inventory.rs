@@ -1115,6 +1115,10 @@ pub async fn equipment_issue_report(
             LEFT JOIN LATERAL (
                 SELECT SUM(cd.amount_minor)::bigint AS recovered_minor
                 FROM contractors.claim_deduction cd
+                JOIN contractors.claim claim
+                  ON claim.company_id = cd.company_id
+                 AND claim.id = cd.claim_id
+                 AND claim.status = 'POSTED'
                 WHERE cd.company_id = ei.company_id
                   AND cd.equipment_issue_id = ei.id
                   AND cd.reversed_at IS NULL
