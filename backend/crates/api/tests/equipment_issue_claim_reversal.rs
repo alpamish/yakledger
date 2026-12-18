@@ -349,7 +349,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .fetch_one(&pool)
     .await
     .expect("insert foreign tenant");
-    let foreign_actor = CurrentUser(AuthUser {
+    let foreign_auth_user = AuthUser {
         user_id: Uuid::now_v7(),
         company_id: foreign_company_id,
         email: format!("equipment-foreign-{suffix}@test.invalid"),
@@ -357,11 +357,10 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         is_super_admin: false,
         permissions: PermissionSet(vec!["inventory:view".to_string()]),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
-    });
-    let foreign_state = State(AppState { pool: pool.clone(), config: Config::default() });
+    };
     let foreign_history = inventory::list_equipment_issues(
-        foreign_state.clone(),
-        foreign_actor.clone(),
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(foreign_auth_user.clone()),
         Query(inventory::EquipmentIssueQuery {
             fixed_asset_id: Some(asset_id),
             contractor_id: None,
@@ -374,8 +373,8 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .expect("foreign tenant equipment history query");
     assert!(foreign_history.0.is_empty(), "foreign tenant must not see equipment issue history");
     let foreign_report = inventory::equipment_issue_report(
-        foreign_state,
-        foreign_actor,
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(foreign_auth_user),
         Query(inventory::EquipmentIssueReportQuery {
             fixed_asset_id: Some(asset_id),
             contractor_id: None,
