@@ -289,9 +289,10 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
         .await?;
         sqlx::query(
             r#"INSERT INTO projects.budget_line
-                 (budget_id, account_id, cost_center_id, amount_minor, control_action)
-               VALUES ($1, $2, $3, 10000, $4)"#,
+                 (company_id, budget_id, account_id, cost_center_id, amount_minor, control_action)
+               VALUES ($1, $2, $3, $4, 10000, $5)"#,
         )
+        .bind(company_a)
         .bind(budget_id)
         .bind(expense_account_id)
         .bind(cost_center_id)
