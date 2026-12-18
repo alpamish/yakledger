@@ -413,5 +413,36 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .expect("foreign tenant equipment report query");
     assert!(foreign_report.0.is_empty(), "foreign tenant must not see equipment report totals");
 
+    // A foreign tenant cannot create an issue by supplying known identifiers
+    // from another company. Asset ownership is checked before stock movement
+    // lookup or any write, so the handler returns NotFound without disclosing
+    // the foreign asset's details.
+    let foreign_create_actor = CurrentUser(AuthUser {
+        user_id: Uuid::now_v7(),
+        company_id: foreign_company_id,
+        email: format!("equipment-foreign-create-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec!["inventory:issue".to_string()]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let foreign_create = inventory::create_equipment_issue(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        foreign_create_actor,
+        Json(inventory::CreateEquipmentIssue {
+            stock_move_id,
+            fixed_asset_id: asset_id,
+            usage_kind: None,
+            usage_reading: None,
+            contractor_id: Some(contractor_id),
+            settlement_mode: Some("CONTRACTOR_DEDUCTION".to_string()),
+            recoverable_minor: Some(1_200),
+            notes: Some("cross-company access regression".to_string()),
+        }),
+    )
+    .await;
+    assert!(matches!(foreign_create, Err(AppError::NotFound(_))),
+        "foreign tenant must not create an equipment issue using another company's asset");
+
     pool.close().await;
 }
