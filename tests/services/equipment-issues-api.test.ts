@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const requestMock = vi.fn();
+const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
 vi.mock("@/services/api", () => ({ request: requestMock }));
 
 import { equipmentIssuesApi } from "@/services/equipment-issues-api";
