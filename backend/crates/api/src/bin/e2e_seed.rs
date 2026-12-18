@@ -16,6 +16,7 @@ const COMPANY_B: &str = "E2E-BRAVO";
 const ADMIN_A_EMAIL: &str = "e2e.admin.alpha@example.invalid";
 const VIEWER_EMAIL: &str = "e2e.viewer.alpha@example.invalid";
 const FINANCE_EMAIL: &str = "e2e.finance.alpha@example.invalid";
+const EQUIPMENT_VIEWER_EMAIL: &str = "e2e.equipment.viewer.alpha@example.invalid";
 const ADMIN_B_EMAIL: &str = "e2e.admin.bravo@example.invalid";
 
 #[tokio::main]
@@ -90,6 +91,10 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     let admin_a = upsert_user(&mut tx, company_a, ADMIN_A_EMAIL, "E2E Alpha Admin", password, true).await?;
     let viewer = upsert_user(&mut tx, company_a, VIEWER_EMAIL, "E2E Alpha Project Viewer", password, false).await?;
     let finance = upsert_user(&mut tx, company_a, FINANCE_EMAIL, "E2E Alpha Finance User", password, false).await?;
+    // Synthetic super-admin identity with a deliberately non-ADMIN UI role:
+    // backend company-wide history scope is available, while the browser's
+    // role permission map can exercise read-only equipment controls.
+    let equipment_viewer = upsert_user(&mut tx, company_a, EQUIPMENT_VIEWER_EMAIL, "E2E Alpha Equipment Viewer", password, true).await?;
     let admin_b = upsert_user(&mut tx, company_b, ADMIN_B_EMAIL, "E2E Bravo Admin", password, true).await?;
 
     // The browser admins must receive the same canonical ADMIN role grants
@@ -99,6 +104,7 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     ensure_role(&mut tx, company_b, "ADMIN", "Administrator").await?;
     ensure_role(&mut tx, company_a, "E2E_VIEWER", "E2E Project Viewer").await?;
     ensure_role(&mut tx, company_a, "E2E_FINANCE", "E2E Project Finance").await?;
+    ensure_role(&mut tx, company_a, "E2E_EQUIPMENT_VIEWER", "E2E Equipment Viewer").await?;
 
     let admin_role_a: Uuid = sqlx::query_scalar(
         "SELECT id FROM core.role WHERE company_id = $1 AND code = 'ADMIN'",
@@ -184,6 +190,24 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     if !permission_exists {
         bail!("canonical permission projects:view is missing; apply all migrations first");
     }
+
+    let equipment_viewer_role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_EQUIPMENT_VIEWER'",
+    )
+    .bind(company_a)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO core.role_permission (role_id, permission_code) VALUES ($1, 'inventory:view') ON CONFLICT DO NOTHING",
+    )
+    .bind(equipment_viewer_role_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(equipment_viewer)
+        .bind(equipment_viewer_role_id)
+        .execute(&mut *tx)
+        .await?;
 
     let finance_role_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_FINANCE'",
