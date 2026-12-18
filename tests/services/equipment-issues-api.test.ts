@@ -44,6 +44,19 @@ describe("equipmentIssuesApi", () => {
     expect(requestMock).toHaveBeenCalledWith("/bff/contractors?status=ACTIVE&limit=500");
   });
 
+  it("loads journal-reconciled equipment report totals with the selected filters", async () => {
+    requestMock.mockResolvedValue([]);
+    await equipmentIssuesApi.report({
+      fixed_asset_id: "asset-1",
+      contractor_id: "contractor-1",
+      from: "2026-02-01",
+      to: "2026-02-28",
+    });
+    expect(requestMock).toHaveBeenCalledWith(
+      "/bff/inventory/equipment-issues/report?fixed_asset_id=asset-1&contractor_id=contractor-1&from=2026-02-01&to=2026-02-28"
+    );
+  });
+
   it("creates an equipment issue using the Rust snake_case contract", async () => {
     const payload = {
       stock_move_id: "move-1",
