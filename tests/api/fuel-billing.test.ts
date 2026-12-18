@@ -14,6 +14,7 @@ import {
   DELETE as DELETE_USAGE,
 } from "@/app/api/fuel-usage/[id]/route";
 import { applySettlementToClaim } from "@/services/machinery-supply.service";
+import { approveAndPostClaim } from "@/services/contractor-claim.service";
 
 /**
  * Fuel charge billing:
@@ -338,6 +339,40 @@ describe("fuel issue — billed charge", () => {
     const unchangedClaim = await db.contractorClaim.findUnique({ where: { id: claim.id } });
     expect(unchangedClaim!.status).toBe("DRAFT");
     expect(unchangedClaim!.netAmount).toBe(5000);
+  });
+
+  it("returns a clear conflict when deleting an issue whose settlement is POSTED", async () => {
+    const c = await stockedContainer("Posted delete tank");
+    const created = await txn(issueBody(c.id, { billingUnitPrice: 80 }));
+    const { data } = await created.json();
+
+    const settlement = await db.supplySettlement.findUnique({
+      where: { fuelTransactionId: data.id },
+    });
+    const claim = await makeDraftClaim(5000);
+    await applySettlementToClaim(settlement!.id, claim.id, { id: adminId, role: "ADMIN" } as never);
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { status: "SUBMITTED" },
+    });
+    await approveAndPostClaim(claim.id, adminId, "Approved");
+
+    const res = await DELETE_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${data.id}`, {
+        token: adminToken,
+        method: "DELETE",
+      }),
+      withId(data.id)
+    );
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/posted on a contractor claim/i);
+    expect(await db.fuelTransaction.findUnique({ where: { id: data.id } })).not.toBeNull();
+    const unchanged = await db.supplySettlement.findUniqueOrThrow({
+      where: { id: settlement!.id },
+    });
+    expect(unchanged.status).toBe("POSTED");
+    expect(unchanged.claimId).toBe(claim.id);
   });
 
   it("blocks deleting an issue whose charge is locked on a claim", async () => {
