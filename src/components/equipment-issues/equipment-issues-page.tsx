@@ -51,7 +51,7 @@ export function EquipmentIssuesPage() {
     setOptionsLoading(true);
     const results = await Promise.allSettled([
       hasPermission('assets:view') ? equipmentIssuesApi.listAssets() : Promise.resolve([]),
-      hasPermission('inventory:view') ? equipmentIssuesApi.listStockMoves() : Promise.resolve([]),
+      hasPermission('inventory:view') ? equipmentIssuesApi.listStockMoves({ ...(from ? { from } : {}), ...(to ? { to } : {}), limit: 500 }) : Promise.resolve([]),
       hasPermission('contractors:view') ? equipmentIssuesApi.listContractors() : Promise.resolve([]),
     ]);
     if (results[0].status === 'fulfilled') {
@@ -67,7 +67,7 @@ export function EquipmentIssuesPage() {
     }
     if (results[2].status === 'fulfilled') setContractors(results[2].value as EquipmentContractorOption[]);
     setOptionsLoading(false);
-  }, [hasPermission, fixedAssetId, stockMoveId]);
+  }, [hasPermission, fixedAssetId, stockMoveId, from, to]);
 
   React.useEffect(() => { if (hasPermission('inventory:view')) void load(); else setLoading(false); }, [hasPermission, load]);
   React.useEffect(() => { if (hasPermission('inventory:view')) void loadOptions(); }, [hasPermission, loadOptions]);
@@ -75,7 +75,7 @@ export function EquipmentIssuesPage() {
   const report = React.useMemo(() => {
     const moveById = new Map(moves.map((move) => [move.id, move]));
     const joined = items.map((issue) => ({ issue, move: moveById.get(issue.stock_move_id) }));
-    const totalCost = joined.reduce((sum, row) => sum + (row.move?.value_minor ?? 0), 0);
+    const totalCost = joined.reduce((sum, row) => sum + Math.abs(Number(row.move?.value_minor ?? 0)), 0);
     const projectCost = joined.filter((row) => row.move?.project_id != null).reduce((sum, row) => sum + (row.move?.value_minor ?? 0), 0);
     const contractorRecoverable = joined.reduce((sum, row) => sum + row.issue.recoverable_minor, 0);
     const settledRecoverable = joined.filter((row) => row.issue.settled_claim_id).reduce((sum, row) => sum + row.issue.recoverable_minor, 0);
@@ -83,7 +83,7 @@ export function EquipmentIssuesPage() {
     for (const { issue, move } of joined) {
       const key = assets.find((asset) => asset.id === issue.fixed_asset_id)?.asset_no ?? issue.fixed_asset_id;
       const current = grouped.get(key) ?? { count: 0, cost: 0, recoverable: 0, usageDelta: 0 };
-      current.count += 1; current.cost += move?.value_minor ?? 0; current.recoverable += issue.recoverable_minor; current.usageDelta += Number(issue.usage_delta ?? 0);
+      current.count += 1; current.cost += Math.abs(Number(move?.value_minor ?? 0)); current.recoverable += issue.recoverable_minor; current.usageDelta += Number(issue.usage_delta ?? 0);
       grouped.set(key, current);
     }
     return { totalCost, projectCost, contractorRecoverable, settledRecoverable, grouped: [...grouped.entries()] };
