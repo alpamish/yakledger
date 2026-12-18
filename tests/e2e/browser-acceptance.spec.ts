@@ -597,6 +597,9 @@ test("project administration UI creates projects and revokes removed member scop
 
 test("legacy AppSettings screenshot source imports safely into the isolated Rust tenant", async ({ page }) => {
   await signIn(page, users.alphaAdmin);
+  // This test uses only direct API requests. Stop dashboard polling so its
+  // legacy 401 recovery cannot rotate the session while the import sequence runs.
+  await page.goto("about:blank");
 
   const source = {
     companyName: "آریا خان افغان شرکت",
