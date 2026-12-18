@@ -7,6 +7,11 @@
  */
 import { request } from "./api";
 
+
+export interface EquipmentAssetOption { id: string; asset_no: string; name: string; status: string; }
+export interface EquipmentStockMoveOption { id: string; move_no: string; move_date: string; item_id: string; warehouse_id: string; movement_type: string; quantity: number | string; journal_id: string | null; }
+export interface EquipmentContractorOption { id: string; code: string; name: string; status: string; }
+
 export type EquipmentUsageKind = "NONE" | "HOURS" | "ODOMETER" | "CYCLES";
 export type EquipmentSettlementMode =
   | "PROJECT_COST"
@@ -63,6 +68,9 @@ function toQuery(filters: EquipmentIssueFilters = {}): string {
 }
 
 export const equipmentIssuesApi = {
+  listAssets: (): Promise<EquipmentAssetOption[]> => request<EquipmentAssetOption[]>("/bff/assets?limit=500"),
+  listStockMoves: (): Promise<EquipmentStockMoveOption[]> => request<EquipmentStockMoveOption[]>("/bff/inventory/moves?limit=500"),
+  listContractors: (): Promise<EquipmentContractorOption[]> => request<EquipmentContractorOption[]>("/bff/contractors?status=ACTIVE&limit=500"),
   list: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssue[]> =>
     request<EquipmentIssue[]>(`/bff/inventory/equipment-issues${toQuery(filters)}`),
 
