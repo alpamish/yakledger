@@ -41,6 +41,12 @@ export interface EquipmentIssue {
 export interface EquipmentIssueReportRow {
   fixed_asset_id: string;
   asset_no: string;
+  project_id: string | null;
+  project_code: string | null;
+  project_name: string | null;
+  contractor_id: string | null;
+  contractor_code: string | null;
+  contractor_name: string | null;
   issue_count: number;
   issued_cost_minor: number;
   project_cost_minor: number;
