@@ -114,7 +114,7 @@
     "assetId": "Fixed asset ID",
     "assetPlaceholder": "Filter by asset UUID",
     "date": "Issue date",
-    "asset": "Fixed asset",
+    "project":"Project","contractor":"Contractor","asset": "Fixed asset",
     "usage": "Usage",
     "settlement": "Settlement",
     "recoverable": "Recoverable",
