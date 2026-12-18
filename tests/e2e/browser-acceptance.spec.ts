@@ -688,3 +688,19 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
   });
   expect(changedSourceResponse.status()).toBe(409);
 });
+
+
+test("equipment issue history is available only to inventory viewers", async ({ page }) => {
+  await signIn(page, users.alphaViewer);
+  expect((await page.request.get("/api/bff/inventory/equipment-issues")).status()).toBe(403);
+  expect((await page.request.post("/api/bff/inventory/equipment-issues", { data: {} })).status()).toBe(403);
+
+  await page.context().clearCookies();
+  await signIn(page, users.bravoAdmin);
+  const response = await page.request.get("/api/bff/inventory/equipment-issues?limit=25");
+  expect(response.status(), await response.text()).toBe(200);
+  const rows = await response.json() as Array<{ company_id: string; id: string }>;
+  expect(Array.isArray(rows)).toBe(true);
+  await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
+});
