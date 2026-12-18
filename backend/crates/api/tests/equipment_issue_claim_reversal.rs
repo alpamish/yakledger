@@ -2,7 +2,7 @@
 //! The test calls the actual claims::reverse_claim handler, then proves the issue
 //! can be settled against a later claim without losing the original deduction history.
 
-use axum::{extract::{Path, State}, Json};
+use axum::{extract::{Path, Query, State}, Json};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
@@ -10,7 +10,7 @@ use yl_accounting::{accounts, posting};
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::{claims, journals::ReverseJournal},
+    routes::{claims, inventory, journals::ReverseJournal},
 };
 use yl_core::{
     account_role::AccountRole,
@@ -301,6 +301,37 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     )
     .bind(company_id).bind(issue_id).fetch_one(&pool).await.expect("sum active equipment recovery");
     assert_eq!(active_recovery, 1_200);
+
+    // The operational report must reconcile to the posted stock journal and
+    // active (non-reversed) contractor deduction, not the capped UI lists.
+    let report_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-api-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec!["inventory:view".to_string()]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let report = inventory::equipment_issue_report(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        report_actor,
+        Query(inventory::EquipmentIssueReportQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: Some(contractor_id),
+            from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
+            to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+        }),
+    ).await.expect("load journal-reconciled equipment report");
+    assert_eq!(report.0.len(), 1);
+    let row = &report.0[0];
+    assert_eq!(row.fixed_asset_id, asset_id);
+    assert_eq!(row.issue_count, 1);
+    assert_eq!(row.issued_cost_minor, 1_200);
+    assert_eq!(row.project_cost_minor, 1_200);
+    assert_eq!(row.recoverable_minor, 1_200);
+    assert_eq!(row.recovered_minor, 1_200);
+    assert_eq!(row.usage_delta, rust_decimal::Decimal::ZERO);
 
     pool.close().await;
 }
