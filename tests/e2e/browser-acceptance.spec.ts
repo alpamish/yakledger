@@ -693,7 +693,7 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
 test("equipment issue history is available only to inventory viewers", async ({ page }) => {
   await signIn(page, users.alphaViewer);
   expect((await page.request.get("/api/bff/inventory/equipment-issues")).status()).toBe(403);
-  expect((await page.request.post("/api/bff/inventory/equipment-issues", { data: {} })).status()).toBe(403);
+  expect((await page.request.post("/api/bff/inventory/equipment-issues", { data: { stock_move_id: "00000000-0000-4000-8000-000000000001", fixed_asset_id: "00000000-0000-4000-8000-000000000002" } })).status()).toBe(403);
 
   await page.context().clearCookies();
   await signIn(page, users.bravoAdmin);
