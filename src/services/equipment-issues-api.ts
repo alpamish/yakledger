@@ -25,8 +25,8 @@ export interface EquipmentIssue {
   fixed_asset_id: string;
   issue_date: string;
   usage_kind: EquipmentUsageKind;
-  usage_reading: number | null;
-  usage_delta: number | null;
+  usage_reading: number | string | null;
+  usage_delta: number | string | null;
   contractor_id: string | null;
   settlement_mode: EquipmentSettlementMode;
   /** Integer minor units (100 minor units = 1 AFN). */
