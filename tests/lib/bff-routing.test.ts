@@ -110,7 +110,7 @@ describe("isRustRoute", () => {
     );
     expect(isRustRoute("/inventory/equipment-issues")).toBe(true);
     expect(isRustRoute("/inventory/equipment-issues?fixed_asset_id=asset-1")).toBe(true);
-    expect(isRustRoute("/inventory/equipment-issues-archive")).toBe(true);
+    expect(isRustRoute("/inventory-archive")).toBe(false);
   });
 
 });
