@@ -294,8 +294,8 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert_eq!(journal_project, Some(project_id));
     assert_eq!(journal_cost_center, Some(cost_center_id));
     
-    // The active contractor recovery must equal the equipment issue's
-    // recoverable amount after re-settlement, with the reversed history intact.
+    // The active deduction is still on a DRAFT claim, so it is pending rather
+    // than recovered. The report must exclude it until the claim is posted.
     let active_recovery: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM contractors.claim_deduction WHERE company_id = $1 AND equipment_issue_id = $2 AND reversed_at IS NULL",
     )
@@ -336,7 +336,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert_eq!(row.issued_cost_minor, 1_200);
     assert_eq!(row.project_cost_minor, 1_200);
     assert_eq!(row.recoverable_minor, 1_200);
-    assert_eq!(row.recovered_minor, 1_200);
+    assert_eq!(row.recovered_minor, 0);
     assert_eq!(row.usage_delta, rust_decimal::Decimal::ZERO);
 
     pool.close().await;
