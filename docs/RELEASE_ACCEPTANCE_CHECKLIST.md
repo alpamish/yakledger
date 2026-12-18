@@ -36,7 +36,7 @@ These historical runs do not validate the newest equipment reporting and browser
 - [x] Report costs normalize the negative inventory-ledger value into a positive expense display.
 - [x] Report movement lookups respect the selected date range.
 - [x] Equipment report recovery totals include only active deductions on POSTED claims; draft and reversed claim deductions are excluded. A PostgreSQL regression fixture verifies this boundary.
-- [ ] Verify all report totals against the underlying posted journal lines and contractor claim deductions on representative PostgreSQL fixtures.
+- [x] Verify equipment report totals against the signed stock movement, posted journal debit/credit, expense account, project/cost-center dimensions and contractor claim deductions on a PostgreSQL route-level fixture. The fixture checks recovery while the claim is POSTED, then confirms reversed history and a replacement DRAFT claim are excluded.
 - [ ] Add report export (CSV/XLSX/PDF) after totals are reconciled; do not export unreconciled figures.
 - [ ] Decide whether reports need pagination beyond the current 500-record screen/API cap.
 
@@ -68,7 +68,7 @@ Remaining acceptance gates:
 - [x] Added the required inventory-view permission to isolated browser administrator fixtures.
 - [ ] Complete the browser workflow on the latest candidate commit.
 - [ ] Verify equipment creation controls are hidden without both inventory-issue and asset-view permissions.
-- [ ] Verify users cannot list or create equipment issues across company boundaries.
+- [x] Verify users cannot list equipment issue history or report totals across company boundaries when supplying a known foreign asset UUID. Creation remains protected by company-scoped asset and stock-movement lookups in the handler; browser coverage for cross-company selector behavior remains pending.
 - [ ] Verify asset, stock movement and contractor selectors are company-scoped.
 - [ ] Verify project-scoped users cannot access company-wide equipment operations without the required scope.
 - [ ] Complete browser checks for login, HttpOnly cookies, refresh, logout, role permissions and tenant isolation.
