@@ -83,7 +83,7 @@ export function EquipmentIssuesPage() {
     for (const { issue, move } of joined) {
       const key = assets.find((asset) => asset.id === issue.fixed_asset_id)?.asset_no ?? issue.fixed_asset_id;
       const current = grouped.get(key) ?? { count: 0, cost: 0, recoverable: 0, usageDelta: 0 };
-      current.count += 1; current.cost += move?.value_minor ?? 0; current.recoverable += issue.recoverable_minor; current.usageDelta += issue.usage_delta ?? 0;
+      current.count += 1; current.cost += move?.value_minor ?? 0; current.recoverable += issue.recoverable_minor; current.usageDelta += Number(issue.usage_delta ?? 0);
       grouped.set(key, current);
     }
     return { totalCost, projectCost, contractorRecoverable, settledRecoverable, grouped: [...grouped.entries()] };
