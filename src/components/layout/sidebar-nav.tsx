@@ -21,6 +21,7 @@ import {
   Boxes,
   FolderTree,
   FolderKanban,
+  ClipboardList,
 } from 'lucide-react';
 
 import {
@@ -43,7 +44,7 @@ import { useTranslations } from 'next-intl';
 import { useLocaleSwitcher } from '@/i18n/locale-provider';
 import Image from 'next/image';
 
-export type NavSection = 'dashboard' | 'projects' | 'projectCost' | 'expenses' | 'employees' | 'payroll' | 'wallets' | 'contractors' | 'timesheets' | 'fuelUsage' | 'fuelStock' | 'machinery' | 'reports' | 'cashAdvance' | 'approvals' | 'settings' | 'assets' | 'inventory' | 'users' | 'costCenters';
+export type NavSection = 'dashboard' | 'projects' | 'projectCost' | 'expenses' | 'employees' | 'payroll' | 'wallets' | 'contractors' | 'timesheets' | 'fuelUsage' | 'fuelStock' | 'machinery' | 'reports' | 'cashAdvance' | 'approvals' | 'settings' | 'assets' | 'inventory' | 'equipmentIssues' | 'users' | 'costCenters';
 
 interface NavItem {
   id: NavSection;
@@ -74,6 +75,7 @@ const allNavItems: NavItem[] = [
   { id: 'machinery', label: 'Machinery', icon: Truck, permission: 'machinery:view', group: 'operations' },
   { id: 'assets', label: 'Assets', icon: Package, permission: 'assets:view', group: 'operations' },
   { id: 'inventory', label: 'Inventory', icon: Boxes, permission: 'inventory:view', group: 'operations' },
+  { id: 'equipmentIssues', label: 'Equipment Issues', icon: ClipboardList, permission: 'inventory:view', group: 'operations' },
 
   { id: 'approvals', label: 'Approvals', icon: BadgeCheck, permission: 'expenses:approve', group: 'system' },
   { id: 'settings', label: 'Settings', icon: Settings, permission: 'settings:view', group: 'system' },
