@@ -27,7 +27,8 @@
       "reports": "Reports",
       "settings": "Settings",
       "users": "Users",
-      "projects": "Projects"
+      "projects": "Projects",
+      "equipmentIssues": "Equipment Issues"
     }
   },
   "header": {
@@ -100,5 +101,36 @@
       "expenseLoadFailed": "Failed to load expense details",
       "loadFailed": "Failed to load approvals"
     }
+  },
+  "equipmentIssues": {
+    "title": "Equipment issues",
+    "subtitle": "Asset-linked stock consumption and contractor settlement history.",
+    "refresh": "Refresh",
+    "loading": "Loading equipment issues…",
+    "empty": "No equipment issues found.",
+    "loadFailed": "Could not load equipment issues. Check your inventory access and try again.",
+    "from": "From",
+    "to": "To",
+    "assetId": "Fixed asset ID",
+    "assetPlaceholder": "Filter by asset UUID",
+    "date": "Issue date",
+    "asset": "Fixed asset",
+    "usage": "Usage",
+    "settlement": "Settlement",
+    "recoverable": "Recoverable",
+    "claim": "Claim status",
+    "notes": "Notes",
+    "settled": "Settled",
+    "unsettled": "Unsettled",
+    "none": "No usage reading",
+    "hours": "Hours",
+    "odometer": "Odometer",
+    "cycles": "Cycles",
+    "projectCost": "Project cost",
+    "contractorDeduction": "Contractor deduction",
+    "freeIssue": "Free issue",
+    "yes": "Yes",
+    "no": "No",
+    "clear": "Clear filters"
   }
 }
