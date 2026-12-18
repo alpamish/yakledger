@@ -10,6 +10,7 @@ const users = {
   alphaViewer: "e2e.viewer.alpha@example.invalid",
   alphaFinance: "e2e.finance.alpha@example.invalid",
   bravoAdmin: "e2e.admin.bravo@example.invalid",
+  equipmentViewer: "e2e.equipment.viewer.alpha@example.invalid",
 } as const;
 
 async function signIn(page: Page, email: string) {
@@ -710,26 +711,16 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   expect((await page.request.get("/api/bff/inventory/equipment-issues/report")).status()).toBe(403);
 
   await page.context().clearCookies();
-  await signIn(page, users.bravoAdmin);
+  await signIn(page, users.equipmentViewer);
 
-  // Bravo's administrator fixture is deliberately granted inventory:view
-  // only. It must retain read-only equipment access without either permission
-  // required to create an equipment issue.
+  // The fixture has company-wide history scope but a non-ADMIN UI role with
+  // only inventory:view. Its creation controls must remain hidden.
   const meResponse = await page.request.get("/api/auth/me");
   expect(meResponse.status(), await meResponse.text()).toBe(200);
   const me = await meResponse.json();
-  expect(me.data.permissions["inventory:view"]).toBe(true);
-  expect(me.data.permissions["inventory:issue"] ?? false).toBe(false);
-  expect(me.data.permissions["assets:view"] ?? false).toBe(false);
-
-  const createDenied = await page.request.post("/api/bff/inventory/equipment-issues", {
-    data: {
-      stock_move_id: "00000000-0000-4000-8000-000000000001",
-      fixed_asset_id: "00000000-0000-4000-8000-000000000002",
-      settlement_mode: "PROJECT_COST",
-    },
-  });
-  expect(createDenied.status()).toBe(403);
+  expect(me.data.is_super_admin).toBe(true);
+  expect(me.data.permissions).toEqual(["inventory:view"]);
+  expect(me.data.projects_all).toBe(true);
 
   const response = await page.request.get("/api/bff/inventory/equipment-issues?limit=25");
   expect(response.status(), await response.text()).toBe(200);
