@@ -51,7 +51,7 @@ export function EquipmentIssuesPage() {
     setOptionsLoading(true);
     const results = await Promise.allSettled([
       hasPermission('assets:view') ? equipmentIssuesApi.listAssets() : Promise.resolve([]),
-      equipmentIssuesApi.listStockMoves(),
+      hasPermission('inventory:view') ? equipmentIssuesApi.listStockMoves() : Promise.resolve([]),
       hasPermission('contractors:view') ? equipmentIssuesApi.listContractors() : Promise.resolve([]),
     ]);
     if (results[0].status === 'fulfilled') {
@@ -70,7 +70,7 @@ export function EquipmentIssuesPage() {
   }, [hasPermission, fixedAssetId, stockMoveId]);
 
   React.useEffect(() => { if (hasPermission('inventory:view')) void load(); else setLoading(false); }, [hasPermission, load]);
-  React.useEffect(() => { if (hasPermission('inventory:issue')) void loadOptions(); }, [hasPermission, loadOptions]);
+  React.useEffect(() => { if (hasPermission('inventory:view')) void loadOptions(); }, [hasPermission, loadOptions]);
 
   if (!hasPermission('inventory:view')) return null;
   const canCreate = hasPermission('inventory:issue') && hasPermission('assets:view');
