@@ -44,6 +44,7 @@ describe("buildEquipmentIssueReport", () => {
       ["asset-x", { count: 1, cost: 0, recoverable: 0, usageDelta: 0 }],
     ]);
   });
+
   it("exports quoted UTF-8 CSV and neutralizes spreadsheet formulas in text fields", () => {
     const csv = buildEquipmentIssueReportCsv([{
       fixed_asset_id: "asset-1",
@@ -71,8 +72,7 @@ describe("buildEquipmentIssueReport", () => {
     expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv).toContain('"\'=HYPERLINK(""https://bad.invalid"")"');
     expect(csv).toContain('"P,01 — Road ""A"""');
-    expect(csv).toContain('"\'+CMD"');
+    expect(csv).toContain('"\'+CMD — Builder"');
     expect(csv).toContain('"125000","100000","25000","10000","12.5"');
   });
-
 });
