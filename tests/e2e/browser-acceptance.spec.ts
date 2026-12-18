@@ -27,8 +27,11 @@ async function signIn(page: Page, email: string) {
 }
 
 async function projectCodes(page: Page): Promise<string[]> {
+  await expect.poll(async () => {
+    return (await page.request.get("/api/bff/projects")).status();
+  }, { message: "project list request should become authorized after session restoration" }).toBe(200);
   const response = await page.request.get("/api/bff/projects");
-  expect(response.status(), "project list request should be authorized").toBe(200);
+  expect(response.status(), await response.text()).toBe(200);
   const rows = await response.json() as Array<{ code: string }>;
   return rows.map((row) => row.code).sort();
 }
@@ -393,7 +396,13 @@ test("cost-center UI manages hierarchy, edits versions, and safely archives node
   await page.getByRole("button", { name: "New cost center" }).click();
   await page.getByLabel("Name", { exact: true }).fill(groupName);
   await page.getByLabel("Group node (not a posting leaf)").check();
+  const createGroupResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/api/bff/cost-centers") &&
+    response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Create cost center", exact: true }).click();
+  const createdGroup = await createGroupResponse;
+  expect(createdGroup.status(), await createdGroup.text()).toBe(201);
 
   let response = await page.request.get("/api/bff/cost-centers");
   expect(response.status()).toBe(200);
@@ -602,8 +611,9 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
   };
   const sourceKey = `prisma-appsettings:e2e:${Date.now()}`;
   const companyResponse = await page.request.get("/api/bff/company");
-  expect(companyResponse.status()).toBe(200);
+  expect(companyResponse.status(), await companyResponse.text()).toBe(200);
   const company = await companyResponse.json() as { version: number; name: string };
+  source.companyName = `${company.name} legacy import ${Date.now()}`;
   const settingsResponse = await page.request.get("/api/bff/company/settings");
   expect(settingsResponse.status()).toBe(200);
   const currentSettings = await settingsResponse.json() as {
@@ -667,9 +677,11 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
   expect(importedCompanyBody).toHaveProperty("tax_id", null);
 
   const importedSettingsResponse = await page.request.get("/api/bff/company/settings");
+  expect(importedSettingsResponse.status(), await importedSettingsResponse.text()).toBe(200);
   const importedSettings = await importedSettingsResponse.json() as {
     settings: Record<string, unknown>;
   };
+  expect(importedSettings).toHaveProperty("settings");
   expect(importedSettings.settings.companyLogo).toBe(source.companyLogo);
   expect(importedSettings.settings.address).toBeNull();
   expect(importedSettings.settings.legacyCompatibility).toMatchObject({ allowSignup: false });
