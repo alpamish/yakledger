@@ -326,6 +326,12 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert_eq!(report.0.len(), 1);
     let row = &report.0[0];
     assert_eq!(row.fixed_asset_id, asset_id);
+    assert_eq!(row.project_id, Some(project_id));
+    assert_eq!(row.project_code.as_deref(), Some(format!("EQ-API-P-{suffix}").as_str()));
+    assert_eq!(row.project_name.as_deref(), Some("Equipment API Project"));
+    assert_eq!(row.contractor_id, Some(contractor_id));
+    assert_eq!(row.contractor_code.as_deref(), Some(format!("EQ-API-C-{suffix}").as_str()));
+    assert_eq!(row.contractor_name.as_deref(), Some("Equipment API Contractor"));
     assert_eq!(row.issue_count, 1);
     assert_eq!(row.issued_cost_minor, 1_200);
     assert_eq!(row.project_cost_minor, 1_200);
