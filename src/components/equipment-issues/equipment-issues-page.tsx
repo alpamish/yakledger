@@ -2,10 +2,9 @@
 
 import * as React from 'react';
 import { ClipboardList, Loader2, RefreshCw, Search, X, Plus, CheckCircle2 } from 'lucide-react';
-import { equipmentIssuesApi, type EquipmentIssue, type EquipmentAssetOption, type EquipmentStockMoveOption, type EquipmentContractorOption, type EquipmentUsageKind, type EquipmentSettlementMode } from '@/services/equipment-issues-api';
+import { equipmentIssuesApi, type EquipmentIssue, type EquipmentAssetOption, type EquipmentStockMoveOption, type EquipmentContractorOption, type EquipmentIssueReportRow, type EquipmentUsageKind, type EquipmentSettlementMode } from '@/services/equipment-issues-api';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useTranslations } from 'next-intl';
-import { buildEquipmentIssueReport } from '@/lib/equipment-issues-report';
 
 function formatMoney(minor: number): string {
   return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'AFN', maximumFractionDigits: 2 }).format(minor / 100);
@@ -14,7 +13,7 @@ function formatMoney(minor: number): string {
 export function EquipmentIssuesPage() {
   const t = useTranslations('equipmentIssues');
   const { hasPermission } = usePermissions();
-  const [items, setItems] = React.useState<EquipmentIssue[]>([]);
+  const [items, setItems] = React.useState<EquipmentIssue[]>([]);\n  const [reportRows, setReportRows] = React.useState<EquipmentIssueReportRow[]>([]);
   const [assets, setAssets] = React.useState<EquipmentAssetOption[]>([]);
   const [moves, setMoves] = React.useState<EquipmentStockMoveOption[]>([]);
   const [contractors, setContractors] = React.useState<EquipmentContractorOption[]>([]);
@@ -39,12 +38,17 @@ export function EquipmentIssuesPage() {
   const load = React.useCallback(async () => {
     setLoading(true); setError(false);
     try {
-      const rows = await equipmentIssuesApi.list({
+      const filters = {
         ...(from ? { from } : {}), ...(to ? { to } : {}),
         ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}), limit: 500,
-      });
+      };
+      const [rows, totals] = await Promise.all([
+        equipmentIssuesApi.list(filters),
+        equipmentIssuesApi.report(filters),
+      ]);
       setItems(rows);
-    } catch { setError(true); setItems([]); }
+      setReportRows(totals);
+    } catch { setError(true); setItems([]); setReportRows([]); }
     finally { setLoading(false); }
   }, [from, to, assetId]);
 
@@ -73,7 +77,21 @@ export function EquipmentIssuesPage() {
   React.useEffect(() => { if (hasPermission('inventory:view')) void load(); else setLoading(false); }, [hasPermission, load]);
   React.useEffect(() => { if (hasPermission('inventory:view')) void loadOptions(); }, [hasPermission, loadOptions]);
 
-  const report = React.useMemo(() => buildEquipmentIssueReport(items, moves, assets), [items, moves, assets]);
+  const report = React.useMemo(() => reportRows.reduce((totals, row) => ({
+    totalCost: totals.totalCost + row.issued_cost_minor,
+    projectCost: totals.projectCost + row.project_cost_minor,
+    contractorRecoverable: totals.contractorRecoverable + row.recoverable_minor,
+    settledRecoverable: totals.settledRecoverable + row.recovered_minor,
+    grouped: [...totals.grouped, [row.asset_no, {
+      count: row.issue_count,
+      cost: row.issued_cost_minor,
+      recoverable: row.recoverable_minor,
+      usageDelta: Number(row.usage_delta),
+    }] as [string, { count: number; cost: number; recoverable: number; usageDelta: number }]],
+  }), {
+    totalCost: 0, projectCost: 0, contractorRecoverable: 0, settledRecoverable: 0,
+    grouped: [] as Array<[string, { count: number; cost: number; recoverable: number; usageDelta: number }]>,
+  }), [reportRows]);
   if (!hasPermission('inventory:view')) return null;
   const canCreate = hasPermission('inventory:issue') && hasPermission('assets:view');
   const usageLabel = (item: EquipmentIssue) => {
