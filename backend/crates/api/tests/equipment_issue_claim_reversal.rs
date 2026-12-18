@@ -444,5 +444,77 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert!(matches!(foreign_create, Err(AppError::NotFound(_))),
         "foreign tenant must not create an equipment issue using another company's asset");
 
+    // Equipment issue history, aggregate reporting and issue creation are
+    // company-wide operations. A same-company user restricted to one project
+    // must not receive an unfiltered company-wide view or create an issue.
+    let project_scoped_actor = CurrentUser(AuthUser {
+        user_id: Uuid::now_v7(),
+        company_id,
+        email: format!("equipment-project-scoped-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec![
+            "inventory:view".to_string(),
+            "inventory:issue".to_string(),
+        ]),
+        project_scope: ProjectScope { all: false, ids: vec![project_id] },
+    });
+    let scoped_history = inventory::list_equipment_issues(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        project_scoped_actor.clone(),
+        Query(inventory::EquipmentIssueQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: None,
+            from: None,
+            to: None,
+            limit: Some(500),
+        }),
+    )
+    .await;
+    assert!(matches!(scoped_history, Err(AppError::Forbidden)),
+        "project-scoped users must not access unfiltered company-wide equipment history");
+
+    let scoped_report = inventory::equipment_issue_report(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        project_scoped_actor.clone(),
+        Query(inventory::EquipmentIssueReportQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: None,
+            from: None,
+            to: None,
+        }),
+    )
+    .await;
+    assert!(matches!(scoped_report, Err(AppError::Forbidden)),
+        "project-scoped users must not access unfiltered company-wide equipment report totals");
+
+    let scoped_create = inventory::create_equipment_issue(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        project_scoped_actor,
+        Json(inventory::CreateEquipmentIssue {
+            stock_move_id,
+            fixed_asset_id: asset_id,
+            usage_kind: None,
+            usage_reading: None,
+            contractor_id: None,
+            settlement_mode: Some("PROJECT_COST".to_string()),
+            recoverable_minor: None,
+            notes: Some("project-scope access regression".to_string()),
+        }),
+    )
+    .await;
+    assert!(matches!(scoped_create, Err(AppError::Forbidden)),
+        "project-scoped users must not create company-wide equipment issues");
+
+    let issue_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.equipment_issue WHERE company_id = $1 AND stock_move_id = $2",
+    )
+    .bind(company_id)
+    .bind(stock_move_id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify project-scope denial has no side effects");
+    assert_eq!(issue_count, 1, "project-scope denials must not create duplicate equipment issues");
+
     pool.close().await;
 }
