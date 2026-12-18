@@ -694,6 +694,7 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   await signIn(page, users.alphaViewer);
   expect((await page.request.get("/api/bff/inventory/equipment-issues")).status()).toBe(403);
   expect((await page.request.post("/api/bff/inventory/equipment-issues", { data: { stock_move_id: "00000000-0000-4000-8000-000000000001", fixed_asset_id: "00000000-0000-4000-8000-000000000002" } })).status()).toBe(403);
+  expect((await page.request.get("/api/bff/inventory/equipment-issues/report")).status()).toBe(403);
 
   await page.context().clearCookies();
   await signIn(page, users.bravoAdmin);
@@ -701,6 +702,9 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   expect(response.status(), await response.text()).toBe(200);
   const rows = await response.json() as Array<{ company_id: string; id: string }>;
   expect(Array.isArray(rows)).toBe(true);
+  const reportResponse = await page.request.get("/api/bff/inventory/equipment-issues/report?from=2026-01-01&to=2026-12-31");
+  expect(reportResponse.status(), await reportResponse.text()).toBe(200);
+  expect(Array.isArray(await reportResponse.json())).toBe(true);
   await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
 });
