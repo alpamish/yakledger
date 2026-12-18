@@ -711,6 +711,26 @@ test("equipment issue history is available only to inventory viewers", async ({ 
 
   await page.context().clearCookies();
   await signIn(page, users.bravoAdmin);
+
+  // Bravo's administrator fixture is deliberately granted inventory:view
+  // only. It must retain read-only equipment access without either permission
+  // required to create an equipment issue.
+  const meResponse = await page.request.get("/api/auth/me");
+  expect(meResponse.status(), await meResponse.text()).toBe(200);
+  const me = await meResponse.json();
+  expect(me.data.permissions["inventory:view"]).toBe(true);
+  expect(me.data.permissions["inventory:issue"] ?? false).toBe(false);
+  expect(me.data.permissions["assets:view"] ?? false).toBe(false);
+
+  const createDenied = await page.request.post("/api/bff/inventory/equipment-issues", {
+    data: {
+      stock_move_id: "00000000-0000-4000-8000-000000000001",
+      fixed_asset_id: "00000000-0000-4000-8000-000000000002",
+      settlement_mode: "PROJECT_COST",
+    },
+  });
+  expect(createDenied.status()).toBe(403);
+
   const response = await page.request.get("/api/bff/inventory/equipment-issues?limit=25");
   expect(response.status(), await response.text()).toBe(200);
   const rows = await response.json() as Array<{ company_id: string; id: string }>;
@@ -720,6 +740,8 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   expect(Array.isArray(await reportResponse.json())).toBe(true);
   await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
+  await expect(page.getByText("Record equipment issue", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Record issue", exact: true })).toHaveCount(0);
   await expect(page.getByRole("columnheader", { name: "Project", exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Contractor", exact: true })).toBeVisible();
 });
