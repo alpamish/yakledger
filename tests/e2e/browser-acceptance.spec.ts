@@ -718,9 +718,10 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   const meResponse = await page.request.get("/api/auth/me");
   expect(meResponse.status(), await meResponse.text()).toBe(200);
   const me = await meResponse.json();
-  expect(me.data.is_super_admin).toBe(true);
-  expect(me.data.permissions).toEqual(["inventory:view"]);
-  expect(me.data.projects_all).toBe(true);
+  expect(me.data.user.role).not.toBe("ADMIN");
+  expect(me.data.permissions["inventory:view"]).toBe(true);
+  expect(me.data.permissions["inventory:issue"] ?? false).toBe(false);
+  expect(me.data.permissions["assets:view"] ?? false).toBe(false);
 
   const response = await page.request.get("/api/bff/inventory/equipment-issues?limit=25");
   expect(response.status(), await response.text()).toBe(200);
