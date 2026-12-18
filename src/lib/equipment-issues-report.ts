@@ -74,7 +74,7 @@ export function buildEquipmentIssueReportCsv(
   ];
   const cell = (value: string | number, untrustedText = false): string => {
     let text = String(value);
-    if (untrustedText && /^[\\s]*[=+@-]/.test(text)) text = "'" + text;
+    if (untrustedText && /^\s*[=+@-]/.test(text)) text = "'" + text;
     return '"' + text.replace(/"/g, '""') + '"';
   };
   const body = rows.map((row) => [
@@ -88,5 +88,5 @@ export function buildEquipmentIssueReportCsv(
     cell(row.recovered_minor),
     cell(row.usage_delta),
   ].join(","));
-  return "\\uFEFF" + [columns.map((value) => cell(value, true)).join(","), ...body].join("\\r\\n") + "\\r\\n";
+  return "\uFEFF" + [columns.map((value) => cell(value, true)).join(","), ...body].join("\r\n") + "\r\n";
 }
