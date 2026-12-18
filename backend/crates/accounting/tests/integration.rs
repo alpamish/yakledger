@@ -471,6 +471,27 @@ async fn budget_warn_and_ignore_allow_over_budget_expenses() {
         (1, ("WARN", AccountRole::ConstructionCostMaterials)),
         (2, ("IGNORE", AccountRole::ConstructionCostLabour)),
     ] {
+        // Approved budgets are unique per project and exact period. Give each
+        // control-action case its own project rather than inventing versions.
+        let case_project_id = if version_no == 1 {
+            fx.project_id
+        } else {
+            sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO projects.project (company_id, code, name, currency) VALUES ($1, $2, $3, 'AFN') RETURNING id",
+            )
+            .bind(fx.company_id)
+            .bind(format!("P-IGNORE-{}", Uuid::new_v4().simple()))
+            .bind("IGNORE budget test project")
+            .fetch_one(&mut *tx)
+            .await
+            .expect("insert IGNORE test project")
+        };
+        let case_fx = Fixture {
+            company_id: fx.company_id,
+            user_id: fx.user_id,
+            project_id: case_project_id,
+            cost_center_id: fx.cost_center_id,
+        };
         let account_id = accounts::resolve_role(&mut *tx, fx.company_id, role)
             .await
             .expect("resolve expense account")
@@ -484,7 +505,7 @@ async fn budget_warn_and_ignore_allow_over_budget_expenses() {
             "#,
         )
         .bind(fx.company_id)
-        .bind(fx.project_id)
+        .bind(case_project_id)
         .bind(from_dmy(PERIOD_FROM))
         .bind(from_dmy(PERIOD_TO))
         .bind(version_no)
@@ -518,11 +539,11 @@ async fn budget_warn_and_ignore_allow_over_budget_expenses() {
         .expect("approve budget");
 
         let expense = command(
-            &fx,
+            &case_fx,
             JournalType::Expense,
             "expense",
             &format!("{action} over-budget expense"),
-            expense_lines(&fx, 20_000, role, AccountRole::ExpensePayable),
+            expense_lines(&case_fx, 20_000, role, AccountRole::ExpensePayable),
         );
         posting::post(&mut *tx, fx.user_id, &expense)
             .await
