@@ -978,6 +978,7 @@ pub struct EquipmentIssueQuery {
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
     pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1009,6 +1010,7 @@ pub async fn list_equipment_issues(
         }
     }
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
+    let offset = query.offset.unwrap_or(0).clamp(0, 1_000_000);
     let rows = sqlx::query_as::<_, EquipmentIssue>(&format!(
         "SELECT {EQUIPMENT_ISSUE_COLUMNS} FROM inventory.equipment_issue \
          WHERE company_id = $1 \
@@ -1016,7 +1018,7 @@ pub async fn list_equipment_issues(
            AND ($3::uuid IS NULL OR contractor_id = $3) \
            AND ($4::date IS NULL OR issue_date >= $4) \
            AND ($5::date IS NULL OR issue_date <= $5) \
-         ORDER BY issue_date DESC, created_at DESC LIMIT $6"
+         ORDER BY issue_date DESC, created_at DESC, id DESC LIMIT $6 OFFSET $7"
     ))
     .bind(user.0.company_id)
     .bind(query.fixed_asset_id)
@@ -1024,6 +1026,7 @@ pub async fn list_equipment_issues(
     .bind(query.from)
     .bind(query.to)
     .bind(limit)
+    .bind(offset)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
