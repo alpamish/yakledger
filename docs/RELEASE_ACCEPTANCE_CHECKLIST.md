@@ -86,6 +86,8 @@ The browser workflow uses a disposable `yakledger_e2e` PostgreSQL database and s
 
 - [ ] Validate finance, inventory, payroll, contractor and project reports against canonical posted data.
 - [x] XLSX and browser print-to-PDF export actions implemented and unit-tested; verify real-world page breaks, date/currency formatting and print behavior during final browser/UAT review.
+- [ ] Verify equipment report pagination returns stable grouped rows and whole-filter totals across page boundaries, including an empty page beyond the final row.
+- [ ] Verify equipment CSV, XLSX and browser print-to-PDF exports fetch every filtered report page and never export only the visible page.
 - [ ] Verify exports respect company, project and permission scopes.
 - [ ] Check RTL layout readiness where existing Farsi strings are present.
 
