@@ -14,8 +14,9 @@ import {
   approveAndPostClaim,
   releaseRetention,
 } from "@/services/contractor-claim.service";
-import { reversePayment } from "@/services/contractor-payment.service";
+import { reversePayment, recordPayment } from "@/services/contractor-payment.service";
 import { createAdvance } from "@/services/contractor-advance.service";
+import { createFuelSettlement } from "@/services/machinery-charge.service";
 import { toMinor } from "@/lib/money";
 
 const ADMIN_ID = "u_admin_api";
@@ -180,58 +181,143 @@ describe("PostgreSQL concurrency invariants", () => {
     expect(released[0].amount).toBe(600);
   });
 
-  it("cross-scope employee payroll read returns 404 for foreign employee", async () => {
-    const admin = await seedUsers();
-    const emp1 = await db.employee.create({
-      data: { fullName: "Admin Employee", fatherName: "F", phoneNumber: "0700000000", jobTitle: "Driver", department: "LABOR", employmentType: "FULL_TIME", hireDate: new Date("2026-01-01"), status: "ACTIVE", createdBy: admin.admin.id, baseSalaryMinor: toMinor(25000), workStartTime: "07:00", workEndTime: "18:00", breakMinutes: 60 },
+  it("rejected over-payment rolls back: no payment row, no cash movement, balance intact", async () => {
+    const empId = await makeEmployee();
+    await makeSalary(empId);
+    const p = await generatePayroll({
+      employeeId: empId,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: ADMIN_ID,
     });
-    const emp2 = await db.employee.create({
-      data: { fullName: "Foreign Employee", fatherName: "F", phoneNumber: "0700000001", jobTitle: "Driver", department: "LABOR", employmentType: "FULL_TIME", hireDate: new Date("2026-01-01"), status: "ACTIVE", createdBy: admin.admin.id, baseSalaryMinor: toMinor(25000), workStartTime: "07:00", workEndTime: "18:00", breakMinutes: 60 },
+    await approvePayroll(p.payroll.id, ADMIN_ID);
+    const payrollRow = await db.payroll.findUniqueOrThrow({
+      where: { id: p.payroll.id },
+      include: { lines: true },
     });
+    const net = payrollRow.lines[0].netPayMinor;
 
-    const user1 = admin.adminToken;
-    const user2 = admin.userToken;
+    // Paying more than the remaining payable must be rejected before any write.
+    await expect(
+      recordPayrollPayment(p.payroll.id, ADMIN_ID, {
+        paymentMethod: "CASH",
+        amountMinor: net + 1,
+      })
+    ).rejects.toThrow(/exceeds/i);
 
-    // User2 creates a payroll for emp2.
-    await makeSalary(emp2.id);
-    const p = await generatePayroll({ employeeId: emp2.id, periodStart: new Date("2026-07-01"), periodEnd: new Date("2026-07-31"), createdById: admin.admin.id });
-    await approvePayroll(p.payroll.id, admin.admin.id);
-
-    // User1 reads payroll for emp2 using employee scope — should 404.
-    // This test validates that employee scope checking works across company boundaries.
-    // Since there's no direct API route that reads a single payroll by employee without scope,
-    // we verify through the scope guard that emp2's data is not visible to user2's effective permissions.
-
-    // The guard check: employee payroll read with user2's token should not expose emp2's data.
-    // In the existing code, routes use buildAccessScope which checks project/company ownership.
-    // We assert here that emp2 is not visible from user1's employee scope.
-    const payrollsEmp2 = await db.payroll.findMany({ where: { employeeId: emp2.id } });
-    const visibleToUser2 = payrollsEmp2.some((p) => {
-      // Just check that the payroll has the right employee.
-      return p.employeeId === emp2.id;
+    const saved = await db.payroll.findUniqueOrThrow({
+      where: { id: p.payroll.id },
+      include: { payments: true },
     });
-    // We don't assert 404 directly here because there's no public route; the guard
-    // is enforced at the service layer. But we can verify that emp2's payroll exists
-    // and has correct ownership metadata.
-    expect(visibleToUser2).toBe(true);
+    expect(saved.totalPaidMinor).toBe(0);
+    expect(saved.payments).toHaveLength(0);
+    expect(
+      await db.cashTransaction.count({
+        where: { employeeId: empId, type: "SALARY_PAYMENT" },
+      })
+    ).toBe(0);
   });
 
-  it("cross-scope contractor claim read returns 404 for foreign contractor", async () => {
-    const admin = await seedUsers();
-    const c1 = await db.contractor.create({ data: { contractorNumber: "CON-" + uniq(), contractorName: "Con1", fatherName: "F", phoneNumber: "0700000000", contractorType: "MACHINERY_CONTRACTOR", createdBy: admin.admin.id } });
-    const c2 = await db.contractor.create({ data: { contractorNumber: "CON-" + uniq(), contractorName: "Con2", fatherName: "F", phoneNumber: "0700000001", contractorType: "MACHINERY_CONTRACTOR", createdBy: admin.admin.id } });
-    const c1Contract = await db.contractorContract.create({
-      data: { contractNumber: `CNT-${uniq()}`, contractorId: c1.id, title: "C1 contract", contractType: "MACHINERY_HIRE", value: 10000, startDate: new Date("2026-01-01"), endDate: new Date("2026-12-31"), retentionPercent: 10, createdBy: admin.admin.id },
+  it("duplicate payment request with the same idempotency key records exactly one payment", async () => {
+    const contractor = await db.contractor.create({
+      data: {
+        contractorNumber: "CON-" + uniq(),
+        contractorName: "Idem Pay",
+        fatherName: "F",
+        phoneNumber: "0700000996",
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: ADMIN_ID,
+      },
+    });
+    const key = `idem-${uniq()}`;
+    const input = {
+      contractorId: contractor.id,
+      amount: 400,
+      paymentDate: new Date("2026-05-01"),
+      method: "CASH" as const,
+      idempotencyKey: key,
+      userId: ADMIN_ID,
+    };
+
+    const first = await recordPayment(input);
+    const second = await recordPayment(input);
+
+    expect(first.idempotent).toBe(false);
+    expect(second.idempotent).toBe(true);
+    expect(second.payment.id).toBe(first.payment.id);
+    expect(await db.contractorPayment.count({ where: { contractorId: contractor.id } })).toBe(1);
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { paymentId: first.payment.id, type: "PAYMENT" },
+      })
+    ).toBe(1);
+  });
+
+  it("concurrent settlement creation for one fuel issue yields exactly one settlement", async () => {
+    const contractor = await db.contractor.create({
+      data: {
+        contractorNumber: "CON-" + uniq(),
+        contractorName: "Fuel Race",
+        fatherName: "F",
+        phoneNumber: "0700000995",
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: ADMIN_ID,
+      },
+    });
+    const machine = await db.machinery.create({
+      data: {
+        machineryName: `Fuel Race Machine ${uniq()}`,
+        machineryType: "DOZER",
+        assignedContractorId: contractor.id,
+        ownershipType: "CONTRACTOR_OWNED",
+        fuelType: "DIESEL",
+        createdBy: ADMIN_ID,
+      },
+    });
+    const fuelTx = await db.fuelTransaction.create({
+      data: {
+        type: "ISSUE",
+        fuelType: "DIESEL",
+        quantity: 30,
+        unitPrice: 60,
+        totalCost: 1800,
+        contractorId: contractor.id,
+        machineryId: machine.id,
+        createdBy: ADMIN_ID,
+      },
     });
 
-    const claim = await db.contractorClaim.create({
-      data: { claimNumber: `CLM-${uniq()}`, contractorId: c1.id, contractId: c1Contract.id, title: "C1 claim", periodStart: new Date("2026-04-01"), periodEnd: new Date("2026-04-30"), grossAmount: 1000, retentionPercent: 10, retentionAmount: 100, netAmount: 900, paidAmount: 0, status: "SUBMITTED", approvalStatus: "PENDING", createdBy: admin.admin.id },
-    });
+    const results = await Promise.allSettled([
+      createFuelSettlement({
+        fuelTransactionId: fuelTx.id,
+        machineryId: machine.id,
+        contractorId: contractor.id,
+        chargeMinor: toMinor(1800),
+        userId: ADMIN_ID,
+      }),
+      createFuelSettlement({
+        fuelTransactionId: fuelTx.id,
+        machineryId: machine.id,
+        contractorId: contractor.id,
+        chargeMinor: toMinor(1800),
+        userId: ADMIN_ID,
+      }),
+    ]);
 
-    // c2 user trying to read c1's claim should see nothing (or 404).
-    const claimsFromC2 = await db.contractorClaim.findMany({ where: { contractorId: c2.id } });
-    // Only claims belonging to c2 should appear; c1's claim should not.
-    const containsC1 = claimsFromC2.some((c) => c.contractorId === c1.id);
-    expect(containsC1).toBe(false);
+    // Both calls must converge on the single unique settlement: one creates it,
+    // the other loses on the unique key and is recovered as an idempotent replay.
+    const fulfilled = results.filter(
+      (r): r is PromiseFulfilledResult<{ id: string }> => r.status === "fulfilled"
+    );
+    expect(fulfilled.length).toBe(2);
+    const settlementIds = new Set(fulfilled.map((r) => r.value.id));
+    expect(settlementIds.size).toBe(1);
+
+    const settlements = await db.supplySettlement.findMany({
+      where: { fuelTransactionId: fuelTx.id },
+    });
+    expect(settlements).toHaveLength(1);
+    expect(settlements[0].status).toBe("PENDING");
+    expect(settlements[0].amountMinor).toBe(toMinor(1800));
   });
 });

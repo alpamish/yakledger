@@ -1,34 +1,68 @@
-// PostgreSQL tenant/project scope — cross-scope access tests.
+// PostgreSQL tenant/access-scope isolation — authenticated API boundary tests.
 //
-// Verifies that every contractor and payroll endpoint enforces `buildAccessScope`
-// so that a non-admin user cannot read or mutate records belonging to another
-// contractor/employee. Uses HTTP route handlers directly (not raw DB) to assert
-// 404 responses for out-of-scope IDs and empty results for scoped lists.
+// The repository has no Company/companyId column: tenant isolation is enforced
+// as record-ownership scope (`createdBy` + `RecordAccess` grants) through
+// `buildAccessScope` / `withScope`. Each test therefore has two distinct
+// owners — ADMIN (owner A) creates the record, and a scoped MANAGER (owner B)
+// attempts to read or mutate it through the real authenticated route handlers.
+//
+// Owner B is a MANAGER whose `content:contractors` / `content:machinery`
+// permissions are explicitly revoked via a UserPermission override, so it keeps
+// every mutation permission (claims:approve, payments:reverse, payroll:manage,
+// machinery:edit, fuelUsage:edit) while being restricted to its own records.
+//
+// For every module we assert BOTH the collection endpoint and the detail
+// endpoint separately, plus at least one mutation attempt that must leave the
+// foreign record untouched (no side effects).
 
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers, buildRequest } from "../helpers";
-import { GET as GET_CLAIMS, POST as POST_CLAIM } from "@/app/api/contractor-claims/route";
-import { GET as GET_CLAIM_DETAIL, POST as CLAIM_ACTION } from "@/app/api/contractor-claims/[id]/route";
-import { GET as GET_PAYMENTS } from "@/app/api/contractor-payments/route";
-import { GET as GET_PAYMENT_DETAIL } from "@/app/api/contractor-payments/[id]/route";
-import { GET as GET_LEDGER } from "@/app/api/contractors/[id]/ledger/route";
-import { GET as GET_OUTSTANDING } from "@/app/api/contractors/[id]/outstanding/route";
-import { GET as GET_MACHINERY } from "@/app/api/machinery/[id]/route";
-import { GET as GET_MACHINERY_LIST } from "@/app/api/machinery/route";
-import { GET as GET_FUEL_TX } from "@/app/api/fuel-transactions/[id]/route";
-import { GET as GET_FUEL_TX_LIST } from "@/app/api/fuel-transactions/route";
-import { GET as GET_PAYROLL } from "@/app/api/payroll/route";
-import { hashPassword, generateToken } from "@/lib/auth";
+import { generateToken } from "@/lib/auth";
 import { toMinor } from "@/lib/money";
+import { generatePayroll, approvePayroll } from "@/services/hr.service";
+
+import { GET as GET_CONTRACTORS } from "@/app/api/contractors/route";
+import { GET as GET_CONTRACTORS_LIST } from "@/app/api/contractors/list/route";
+import {
+  GET as GET_CONTRACTOR,
+  PUT as PUT_CONTRACTOR,
+  DELETE as DELETE_CONTRACTOR,
+} from "@/app/api/contractors/[id]/route";
+import { GET as GET_CONTRACTS } from "@/app/api/contracts/route";
+import { GET as GET_CONTRACT, PUT as PUT_CONTRACT } from "@/app/api/contracts/[id]/route";
+import { GET as GET_CLAIMS, POST as POST_CLAIM } from "@/app/api/contractor-claims/route";
+import {
+  GET as GET_CLAIM,
+  PUT as PUT_CLAIM,
+  POST as CLAIM_ACTION,
+} from "@/app/api/contractor-claims/[id]/route";
+import { GET as GET_PAYMENTS, POST as POST_PAYMENT } from "@/app/api/contractor-payments/route";
+import { GET as GET_PAYMENT } from "@/app/api/contractor-payments/[id]/route";
+import { POST as REVERSE_PAYMENT } from "@/app/api/contractor-payments/[id]/reverse/route";
+import { GET as GET_EMPLOYEES } from "@/app/api/employees/route";
+import { GET as GET_EMPLOYEES_LIST } from "@/app/api/employees/list/route";
+import { GET as GET_EMPLOYEE, PUT as PUT_EMPLOYEE } from "@/app/api/employees/[id]/route";
+import { GET as GET_PAYROLL } from "@/app/api/payroll/route";
+import { PATCH as PATCH_PAYROLL } from "@/app/api/payroll/[id]/route";
+import { POST as POST_PAYROLL_PAYMENT } from "@/app/api/payroll/[id]/payments/route";
+import { GET as GET_MACHINERY_LIST } from "@/app/api/machinery/route";
+import { GET as GET_MACHINERY, PUT as PUT_MACHINERY } from "@/app/api/machinery/[id]/route";
+import { GET as GET_FUEL_LIST } from "@/app/api/fuel-transactions/route";
+import { GET as GET_FUEL, DELETE as DELETE_FUEL } from "@/app/api/fuel-transactions/[id]/route";
 
 let adminToken = "";
-let managerToken = "";
-let userToken = "";
-let watcherToken = "";
+let ownerBToken = "";
 let adminId = "";
 let seq = 0;
 const uniq = () => `pgscope-${Date.now()}-${Math.round(Math.random() * 1e6)}-${seq++}`;
+
+/** Extract row ids from any paginated/unpaginated list payload. */
+function listIds(body: any): string[] {
+  const bucket = body?.data;
+  const rows = Array.isArray(bucket) ? bucket : Array.isArray(bucket?.data) ? bucket.data : [];
+  return rows.map((r: any) => r.id);
+}
 
 async function makeContractor(name: string) {
   return db.contractor.create({
@@ -48,7 +82,7 @@ async function makeContract(contractorId: string) {
     data: {
       contractNumber: `CNT-${uniq()}`,
       contractorId,
-      title: "Test contract",
+      title: "Scope contract",
       contractType: "BUILDING",
       value: 50000,
       startDate: new Date("2026-01-01"),
@@ -72,148 +106,405 @@ async function makeMachinery(contractorId: string) {
   });
 }
 
+async function makeEmployee(name: string) {
+  return db.employee.create({
+    data: {
+      fullName: name,
+      fatherName: "F",
+      phoneNumber: `070${Math.floor(Math.random() * 1e7)}`,
+      jobTitle: "Driver",
+      department: "LABOR",
+      employmentType: "FULL_TIME",
+      hireDate: new Date("2026-01-01"),
+      status: "ACTIVE",
+      createdBy: adminId,
+      baseSalaryMinor: toMinor(25000),
+      workStartTime: "07:00",
+      workEndTime: "18:00",
+      breakMinutes: 60,
+    },
+  });
+}
+
 beforeAll(async () => {
   const users = await seedUsers();
   adminToken = users.adminToken;
-  managerToken = users.managerToken;
-  userToken = users.userToken;
   adminId = users.admin.id;
 
-  // WATCHER holds the :view permissions but not content:contractors /
-  // content:machinery (which MANAGER inherits through create/edit
-  // dependencies), so it is scoped to records it created.
-  const watcher = await db.user.create({
+  // Owner B: full manager mutation rights, but stripped of the content:
+  // reference-list grants so every module is scoped to records it created.
+  const ownerB = await db.user.create({
     data: {
-      id: "u_watcher_pgscope",
-      email: "watcher-pgscope@test.local",
-      name: "Watcher PGScope",
+      id: "u_owner_b_pgscope",
+      email: "owner-b-pgscope@test.local",
+      name: "Owner B PGScope",
       password: "x",
-      role: "WATCHER",
+      role: "MANAGER",
     },
   });
-  watcherToken = generateToken({
-    userId: watcher.id,
-    email: watcher.email,
-    role: watcher.role,
+
+  for (const name of [
+    "content:contractors",
+    "content:machinery",
+    "content:machinery-rates",
+    "content:fuel-containers",
+  ]) {
+    const permission = await db.permission.upsert({
+      where: { name },
+      update: {},
+      create: { name, label: name, module: "content" },
+    });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: ownerB.id, permissionId: permission.id } },
+      update: { granted: false },
+      create: { userId: ownerB.id, permissionId: permission.id, granted: false },
+    });
+  }
+
+  ownerBToken = generateToken({
+    userId: ownerB.id,
+    email: ownerB.email,
+    role: ownerB.role,
   });
 });
 
-describe("PostgreSQL contractor scope enforcement", () => {
-  it("manager cannot view another contractor's claims via list or detail", async () => {
-    const c1 = await makeContractor("Scope C1");
-    const c2 = await makeContractor("Scope C2");
-    const contract1 = await makeContract(c1.id);
+describe("PostgreSQL contractor isolation", () => {
+  it("contractor collection, detail and mutation are scoped to the owner", async () => {
+    const foreign = await makeContractor("Foreign Contractor");
 
-    // Admin creates a claim on c1.
-    const claimRes = await POST_CLAIM(
+    // Collection endpoints (paginated list + dropdown list).
+    const list = await GET_CONTRACTORS(
+      buildRequest("/api/contractors?pageSize=100", { token: ownerBToken })
+    );
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(foreign.id);
+
+    const dropdown = await GET_CONTRACTORS_LIST(
+      buildRequest("/api/contractors/list", { token: ownerBToken })
+    );
+    expect(dropdown.status).toBe(200);
+    expect(listIds(await dropdown.json())).not.toContain(foreign.id);
+
+    // Detail endpoint.
+    const detail = await GET_CONTRACTOR(
+      buildRequest(`/api/contractors/${foreign.id}`, { token: ownerBToken }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(detail.status).toBe(404);
+
+    // Mutation attempts: must 404 and leave the record untouched.
+    const put = await PUT_CONTRACTOR(
+      buildRequest(`/api/contractors/${foreign.id}`, {
+        token: ownerBToken,
+        method: "PUT",
+        body: { contractorName: "Hijacked Contractor" },
+      }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(put.status).toBe(404);
+
+    const del = await DELETE_CONTRACTOR(
+      buildRequest(`/api/contractors/${foreign.id}`, {
+        token: ownerBToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(del.status).toBe(404);
+
+    const after = await db.contractor.findUniqueOrThrow({ where: { id: foreign.id } });
+    expect(after.contractorName).toBe("Foreign Contractor");
+  });
+
+  it("contract collection and detail are scoped to the owner", async () => {
+    const foreignContractor = await makeContractor("Foreign Contract Owner");
+    const foreignContract = await makeContract(foreignContractor.id);
+
+    const list = await GET_CONTRACTS(
+      buildRequest("/api/contracts?pageSize=100", { token: ownerBToken })
+    );
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(foreignContract.id);
+
+    const detail = await GET_CONTRACT(
+      buildRequest(`/api/contracts/${foreignContract.id}`, { token: ownerBToken }),
+      { params: Promise.resolve({ id: foreignContract.id }) }
+    );
+    expect(detail.status).toBe(404);
+
+    const put = await PUT_CONTRACT(
+      buildRequest(`/api/contracts/${foreignContract.id}`, {
+        token: ownerBToken,
+        method: "PUT",
+        body: { title: "Hijacked Contract" },
+      }),
+      { params: Promise.resolve({ id: foreignContract.id }) }
+    );
+    expect(put.status).toBe(404);
+
+    const after = await db.contractorContract.findUniqueOrThrow({
+      where: { id: foreignContract.id },
+    });
+    expect(after.title).toBe("Scope contract");
+  });
+
+  it("claim collection, detail and workflow action are scoped to the owner", async () => {
+    const foreignContractor = await makeContractor("Foreign Claim Contractor");
+    const foreignContract = await makeContract(foreignContractor.id);
+
+    // Admin creates the claim through the real route.
+    const created = await POST_CLAIM(
       buildRequest("/api/contractor-claims", {
         token: adminToken,
         method: "POST",
         body: {
-          contractId: contract1.id,
-          title: "Admin claim",
+          contractId: foreignContract.id,
+          title: "Foreign claim",
           periodStart: "2026-02-01",
           periodEnd: "2026-02-28",
           lines: [{ description: "Scope line", quantity: 1, amount: 1000 }],
         },
       })
     );
-    expect(claimRes.status).toBe(201);
-    const claimBody = await claimRes.json();
-    const claimId = claimBody.data.id;
+    expect(created.status).toBe(201);
+    const claimId = (await created.json()).data.id;
 
-    // Manager lists claims for c1 — should see none (no content:contractors grant).
-    const listC1 = await GET_CLAIMS(
-      buildRequest(`/api/contractor-claims?contractorId=${c1.id}`, { token: watcherToken })
+    // Collection (scoped by contractorId).
+    const list = await GET_CLAIMS(
+      buildRequest(`/api/contractor-claims?contractorId=${foreignContractor.id}`, {
+        token: ownerBToken,
+      })
     );
-    expect(listC1.status).toBe(200);
-    const listC1Body = await listC1.json();
-    expect(listC1Body.data.data).toHaveLength(0);
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(claimId);
 
-    // Manager tries to fetch the claim by ID — should 404.
-    const detail = await GET_CLAIM_DETAIL(
-      buildRequest(`/api/contractor-claims/${claimId}`, { token: watcherToken }),
+    // Detail.
+    const detail = await GET_CLAIM(
+      buildRequest(`/api/contractor-claims/${claimId}`, { token: ownerBToken }),
       { params: Promise.resolve({ id: claimId }) }
     );
     expect(detail.status).toBe(404);
 
-    // Manager lists claims for c2 — also empty.
-    const listC2 = await GET_CLAIMS(
-      buildRequest(`/api/contractor-claims?contractorId=${c2.id}`, { token: watcherToken })
+    // Draft edit and workflow action must both 404.
+    const put = await PUT_CLAIM(
+      buildRequest(`/api/contractor-claims/${claimId}`, {
+        token: ownerBToken,
+        method: "PUT",
+        body: { title: "Hijacked Claim" },
+      }),
+      { params: Promise.resolve({ id: claimId }) }
     );
-    expect(listC2.status).toBe(200);
-    const listC2Body = await listC2.json();
-    expect(listC2Body.data.data).toHaveLength(0);
+    expect(put.status).toBe(404);
+
+    const action = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claimId}`, {
+        token: ownerBToken,
+        method: "POST",
+        body: { action: "submit" },
+      }),
+      { params: Promise.resolve({ id: claimId }) }
+    );
+    expect(action.status).toBe(404);
+
+    // No side effects: still DRAFT, no ledger entries, title unchanged.
+    const after = await db.contractorClaim.findUniqueOrThrow({ where: { id: claimId } });
+    expect(after.status).toBe("DRAFT");
+    expect(after.title).toBe("Foreign claim");
+    expect(
+      await db.contractorLedgerEntry.count({ where: { claimId } })
+    ).toBe(0);
   });
 
-  it("manager cannot view another contractor's payments or ledger", async () => {
-    const c1 = await makeContractor("Scope Pay C1");
-    const c2 = await makeContractor("Scope Pay C2");
+  it("payment collection, detail and reversal are scoped to the owner", async () => {
+    const foreignContractor = await makeContractor("Foreign Payment Contractor");
 
-    // Admin creates a payment on c1.
-    const payRes = await db.contractorPayment.create({
+    // Admin records the payment through the real route.
+    const created = await POST_PAYMENT(
+      buildRequest("/api/contractor-payments", {
+        token: adminToken,
+        method: "POST",
+        body: {
+          contractorId: foreignContractor.id,
+          amount: 500,
+          paymentDate: "2026-05-01",
+          method: "CASH",
+        },
+      })
+    );
+    expect(created.status).toBe(201);
+    const paymentId = (await created.json()).data.id;
+
+    // Collection.
+    const list = await GET_PAYMENTS(
+      buildRequest(`/api/contractor-payments?contractorId=${foreignContractor.id}`, {
+        token: ownerBToken,
+      })
+    );
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(paymentId);
+
+    // Detail.
+    const detail = await GET_PAYMENT(
+      buildRequest(`/api/contractor-payments/${paymentId}`, { token: ownerBToken }),
+      { params: Promise.resolve({ id: paymentId }) }
+    );
+    expect(detail.status).toBe(404);
+
+    // Reversal attempt must 404 and leave the payment COMPLETED with no ledger reversal.
+    const reverse = await REVERSE_PAYMENT(
+      buildRequest(`/api/contractor-payments/${paymentId}/reverse`, {
+        token: ownerBToken,
+        method: "POST",
+        body: { reason: "unauthorized attempt" },
+      }),
+      { params: Promise.resolve({ id: paymentId }) }
+    );
+    expect(reverse.status).toBe(404);
+
+    const after = await db.contractorPayment.findUniqueOrThrow({ where: { id: paymentId } });
+    expect(after.status).toBe("COMPLETED");
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { paymentId, type: "PAYMENT_REVERSAL" },
+      })
+    ).toBe(0);
+  });
+});
+
+describe("PostgreSQL employee and payroll isolation", () => {
+  it("employee collection, detail and mutation are scoped to the owner", async () => {
+    const foreign = await makeEmployee("Foreign Employee");
+
+    const list = await GET_EMPLOYEES(
+      buildRequest("/api/employees?pageSize=100", { token: ownerBToken })
+    );
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(foreign.id);
+
+    const dropdown = await GET_EMPLOYEES_LIST(
+      buildRequest("/api/employees/list", { token: ownerBToken })
+    );
+    expect(dropdown.status).toBe(200);
+    expect(listIds(await dropdown.json())).not.toContain(foreign.id);
+
+    const detail = await GET_EMPLOYEE(
+      buildRequest(`/api/employees/${foreign.id}`, { token: ownerBToken }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(detail.status).toBe(404);
+
+    const put = await PUT_EMPLOYEE(
+      buildRequest(`/api/employees/${foreign.id}`, {
+        token: ownerBToken,
+        method: "PUT",
+        body: { fullName: "Hijacked Employee" },
+      }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(put.status).toBe(404);
+
+    const after = await db.employee.findUniqueOrThrow({ where: { id: foreign.id } });
+    expect(after.fullName).toBe("Foreign Employee");
+  });
+
+  it("payroll collection, line edit and payment are scoped to the owner", async () => {
+    const foreign = await makeEmployee("Foreign Payroll Employee");
+    await db.salaryHistory.create({
       data: {
-        paymentNumber: `PAY-${uniq()}`,
-        contractorId: c1.id,
-        amount: 500,
-        paymentDate: new Date("2026-05-01"),
-        method: "CASH",
-        status: "COMPLETED",
-        createdBy: adminId,
+        employeeId: foreign.id,
+        amountMinor: toMinor(25000),
+        currency: "AFN",
+        effectiveFrom: new Date("2026-01-01"),
       },
     });
 
-    // Manager tries to fetch payment detail — should 404.
-    const payDetail = await GET_PAYMENT_DETAIL(
-      buildRequest(`/api/contractor-payments/${payRes.id}`, { token: watcherToken }),
-      { params: Promise.resolve({ id: payRes.id }) }
-    );
-    expect(payDetail.status).toBe(404);
+    const generated = await generatePayroll({
+      employeeId: foreign.id,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: adminId,
+    });
+    const payrollId = generated.payroll.id;
+    await approvePayroll(payrollId, adminId);
 
-    // Manager tries to view ledger — should 404.
-    const ledger = await GET_LEDGER(
-      buildRequest(`/api/contractors/${c1.id}/ledger`, { token: watcherToken }),
-      { params: Promise.resolve({ id: c1.id }) }
-    );
-    expect(ledger.status).toBe(404);
+    const payrollRow = await db.payroll.findUniqueOrThrow({
+      where: { id: payrollId },
+      include: { lines: true },
+    });
+    const line = payrollRow.lines[0];
+    const netBefore = line.netPayMinor;
 
-    // Manager tries outstanding — should 404.
-    const outstanding = await GET_OUTSTANDING(
-      buildRequest(`/api/contractors/${c1.id}/outstanding`, { token: watcherToken }),
-      { params: Promise.resolve({ id: c1.id }) }
+    // Collection.
+    const list = await GET_PAYROLL(
+      buildRequest("/api/payroll?pageSize=100", { token: ownerBToken })
     );
-    expect(outstanding.status).toBe(404);
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(payrollId);
+
+    // Detail: the route has no GET; PATCH is the detail-scoped write and must 404.
+    const patch = await PATCH_PAYROLL(
+      buildRequest(`/api/payroll/${payrollId}`, {
+        token: ownerBToken,
+        method: "PATCH",
+        body: { lineId: line.id, bonusesMinor: 1000 },
+      }),
+      { params: Promise.resolve({ id: payrollId }) }
+    );
+    expect(patch.status).toBe(404);
+
+    // Payment attempt must 404 and leave the payroll unpaid.
+    const payment = await POST_PAYROLL_PAYMENT(
+      buildRequest(`/api/payroll/${payrollId}/payments`, {
+        token: ownerBToken,
+        method: "POST",
+        body: { amountMinor: netBefore, paymentMethod: "CASH" },
+      }),
+      { params: Promise.resolve({ id: payrollId }) }
+    );
+    expect(payment.status).toBe(404);
+
+    const lineAfter = await db.payrollLine.findUniqueOrThrow({ where: { id: line.id } });
+    expect(lineAfter.netPayMinor).toBe(netBefore);
+    const payrollAfter = await db.payroll.findUniqueOrThrow({ where: { id: payrollId } });
+    expect(payrollAfter.totalPaidMinor).toBe(0);
+    expect(await db.payrollPayment.count({ where: { payrollId } })).toBe(0);
+  });
+});
+
+describe("PostgreSQL machinery and fuel isolation", () => {
+  it("machinery collection, detail and mutation are scoped to the owner", async () => {
+    const foreignContractor = await makeContractor("Foreign Machinery Contractor");
+    const foreignMachine = await makeMachinery(foreignContractor.id);
+
+    const list = await GET_MACHINERY_LIST(
+      buildRequest("/api/machinery?pageSize=100", { token: ownerBToken })
+    );
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(foreignMachine.id);
+
+    const detail = await GET_MACHINERY(
+      buildRequest(`/api/machinery/${foreignMachine.id}`, { token: ownerBToken }),
+      { params: Promise.resolve({ id: foreignMachine.id }) }
+    );
+    expect(detail.status).toBe(404);
+
+    const put = await PUT_MACHINERY(
+      buildRequest(`/api/machinery/${foreignMachine.id}`, {
+        token: ownerBToken,
+        method: "PUT",
+        body: { machineryName: "Hijacked Machine" },
+      }),
+      { params: Promise.resolve({ id: foreignMachine.id }) }
+    );
+    expect(put.status).toBe(404);
+
+    const after = await db.machinery.findUniqueOrThrow({ where: { id: foreignMachine.id } });
+    expect(after.machineryName).toBe(foreignMachine.machineryName);
   });
 
-  it("manager cannot view another contractor's machinery", async () => {
-    const c1 = await makeContractor("Scope Mach C1");
-    const c2 = await makeContractor("Scope Mach C2");
-    const m1 = await makeMachinery(c1.id);
-    const m2 = await makeMachinery(c2.id);
-
-    // Manager tries to fetch m1 — should 404.
-    const machDetail = await GET_MACHINERY(
-      buildRequest(`/api/machinery/${m1.id}`, { token: watcherToken }),
-      { params: Promise.resolve({ id: m1.id }) }
-    );
-    expect(machDetail.status).toBe(404);
-
-    // Manager lists machinery — should not include m1 or m2.
-    const machList = await GET_MACHINERY_LIST(buildRequest("/api/machinery", { token: watcherToken }));
-    expect(machList.status).toBe(200);
-    const machListBody = await machList.json();
-    const ids = (machListBody.data.data || []).map((m: any) => m.id);
-    expect(ids).not.toContain(m1.id);
-    expect(ids).not.toContain(m2.id);
-  });
-
-  it("manager cannot view fuel transactions outside scope", async () => {
-    const c1 = await makeContractor("Scope Fuel C1");
-    const c2 = await makeContractor("Scope Fuel C2");
-    const m1 = await makeMachinery(c1.id);
-    const m2 = await makeMachinery(c2.id);
-
-    // Admin creates a fuel issue for c1.
+  it("fuel transaction collection, detail and deletion are scoped to the owner", async () => {
+    const foreignContractor = await makeContractor("Foreign Fuel Contractor");
+    const foreignMachine = await makeMachinery(foreignContractor.id);
     const fuelTx = await db.fuelTransaction.create({
       data: {
         type: "ISSUE",
@@ -221,83 +512,34 @@ describe("PostgreSQL contractor scope enforcement", () => {
         quantity: 40,
         unitPrice: 60,
         totalCost: 2400,
-        contractorId: c1.id,
-        machineryId: m1.id,
+        contractorId: foreignContractor.id,
+        machineryId: foreignMachine.id,
         createdBy: adminId,
       },
     });
 
-    // Manager tries to fetch the fuel transaction — should 404.
-    const fuelDetail = await GET_FUEL_TX(
-      buildRequest(`/api/fuel-transactions/${fuelTx.id}`, { token: watcherToken }),
+    const list = await GET_FUEL_LIST(
+      buildRequest("/api/fuel-transactions?pageSize=100", { token: ownerBToken })
+    );
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(fuelTx.id);
+
+    const detail = await GET_FUEL(
+      buildRequest(`/api/fuel-transactions/${fuelTx.id}`, { token: ownerBToken }),
       { params: Promise.resolve({ id: fuelTx.id }) }
     );
-    expect(fuelDetail.status).toBe(404);
-  });
-});
+    expect(detail.status).toBe(404);
 
-describe("PostgreSQL payroll scope enforcement", () => {
-  it("manager cannot view payroll for an employee they don't own", async () => {
-    const emp1 = await db.employee.create({
-      data: {
-        fullName: "Scope Emp 1",
-        fatherName: "F",
-        phoneNumber: "0700000010",
-        jobTitle: "Driver",
-        department: "LABOR",
-        employmentType: "FULL_TIME",
-        hireDate: new Date("2026-01-01"),
-        status: "ACTIVE",
-        createdBy: adminId,
-        baseSalaryMinor: toMinor(25000),
-        workStartTime: "07:00",
-        workEndTime: "18:00",
-        breakMinutes: 60,
-      },
-    });
-    const emp2 = await db.employee.create({
-      data: {
-        fullName: "Scope Emp 2",
-        fatherName: "F",
-        phoneNumber: "0700000011",
-        jobTitle: "Driver",
-        department: "LABOR",
-        employmentType: "FULL_TIME",
-        hireDate: new Date("2026-01-01"),
-        status: "ACTIVE",
-        createdBy: adminId,
-        baseSalaryMinor: toMinor(25000),
-        workStartTime: "07:00",
-        workEndTime: "18:00",
-        breakMinutes: 60,
-      },
-    });
-
-    // Admin creates a payroll for emp1.
-    const payroll = await db.payroll.create({
-      data: {
-        employeeId: emp1.id,
-        periodStart: new Date("2026-06-01"),
-        periodEnd: new Date("2026-06-30"),
-        status: "APPROVED",
-        totalPaidMinor: 0,
-        createdById: adminId,
-        lines: { create: [{ employeeId: emp1.id, baseSalaryMinor: toMinor(25000), grossPayMinor: toMinor(25000), netPayableMinor: toMinor(25000), netPayMinor: toMinor(25000), paymentStatus: "UNPAID" }] },
-      },
-    });
-
-    // Manager tries to fetch payroll by ID — should 404 (no employee scope).
-    const payrollDetail = await GET_PAYROLL(
-      buildRequest(`/api/payroll/${payroll.id}`, { token: managerToken })
+    // MANAGER lacks fuelUsage:delete, so deletion is forbidden (403) and the row survives.
+    const del = await DELETE_FUEL(
+      buildRequest(`/api/fuel-transactions/${fuelTx.id}`, {
+        token: ownerBToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: fuelTx.id }) }
     );
-    // The payroll list endpoint doesn't take an ID param, but the PATCH endpoint does.
-    // We verify through the list endpoint that emp1's payroll doesn't appear in manager's scope.
+    expect(del.status).toBe(403);
 
-    // Manager lists payrolls — should not include emp1's payroll.
-    const payrollList = await GET_PAYROLL(buildRequest("/api/payroll", { token: managerToken }));
-    expect(payrollList.status).toBe(200);
-    const payrollListBody = await payrollList.json();
-    const ids = (payrollListBody.data.data || []).map((p: any) => p.id);
-    expect(ids).not.toContain(payroll.id);
+    expect(await db.fuelTransaction.count({ where: { id: fuelTx.id } })).toBe(1);
   });
 });

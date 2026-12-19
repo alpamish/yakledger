@@ -378,9 +378,70 @@ describe("PostgreSQL fuel inventory accounting", () => {
     expect(payResult.payment.status).toBe("COMPLETED");
 
     // The settlement was auto-posted by approveAndPostClaim and now carries an
-    // applied deduction; the void path only cleans up APPLIED-draft chains, so
-    // this is rejected rather than silently deleted.
+    // applied deduction. A posted charge is financial history: voiding it must
+    // fail with a clean 409 (never a raw FK error) and leave the row intact.
     const { voidFuelSettlement } = await import("@/services/machinery-charge.service");
-    await expect(voidFuelSettlement(fuelTx.id, adminId)).rejects.toThrow();
+    await expect(voidFuelSettlement(fuelTx.id, adminId)).rejects.toThrow(/posted/i);
+
+    const settlementAfter = await db.supplySettlement.findUniqueOrThrow({
+      where: { id: settlement.id },
+    });
+    expect(settlementAfter.status).toBe("POSTED");
+    expect(settlementAfter.claimId).toBe(claimId);
+    expect(await db.supplySettlement.count({ where: { fuelTransactionId: fuelTx.id } })).toBe(1);
+    expect(await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })).toBe(1);
+  });
+
+  it("reactivates a voided settlement when the same issue is billed again", async () => {
+    const fuelTx = await db.fuelTransaction.create({
+      data: {
+        type: "ISSUE",
+        fuelType: "DIESEL",
+        quantity: 25,
+        unitPrice: 60,
+        totalCost: 1500,
+        contractorId,
+        machineryId,
+        createdBy: adminId,
+      },
+    });
+
+    const first = await createFuelSettlement({
+      fuelTransactionId: fuelTx.id,
+      machineryId,
+      contractorId,
+      chargeMinor: toMinor(1500),
+      userId: adminId,
+    });
+    expect(first.status).toBe("PENDING");
+
+    const { voidFuelSettlement, syncFuelSettlement } = await import(
+      "@/services/machinery-charge.service"
+    );
+    // Unbilling a PENDING charge removes the row.
+    await voidFuelSettlement(fuelTx.id, adminId);
+    expect(await db.supplySettlement.count({ where: { fuelTransactionId: fuelTx.id } })).toBe(0);
+
+    // Re-billing recreates exactly one settlement with the new amount.
+    const second = await createFuelSettlement({
+      fuelTransactionId: fuelTx.id,
+      machineryId,
+      contractorId,
+      chargeMinor: toMinor(1200),
+      userId: adminId,
+    });
+    expect(second.status).toBe("PENDING");
+    expect(second.amountMinor).toBe(toMinor(1200));
+
+    // A REVERSED row that survives (applied-then-voided) is reactivated by an
+    // edit instead of silently staying dead.
+    await db.supplySettlement.update({
+      where: { id: second.id },
+      data: { status: "REVERSED", claimId: null, appliedAt: null },
+    });
+    const reactivated = await syncFuelSettlement(fuelTx.id, toMinor(1100), adminId);
+    expect(reactivated.status).toBe("PENDING");
+    expect(reactivated.amountMinor).toBe(toMinor(1100));
+    expect(await db.supplySettlement.count({ where: { fuelTransactionId: fuelTx.id } })).toBe(1);
   });
 });

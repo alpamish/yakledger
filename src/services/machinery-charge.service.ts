@@ -105,7 +105,7 @@ export async function createFuelSettlement(
   return created;
 }
 
-/** Re-sync the charge when a PENDING fuel issue is edited. */
+/** Re-sync the charge when a fuel issue that is not yet locked on a claim is edited. */
 export async function syncFuelSettlement(
   fuelTransactionId: string,
   chargeMinor: number,
@@ -124,6 +124,22 @@ export async function syncFuelSettlement(
         409
       );
     }
+    if (settlement.status === "REVERSED") {
+      // The settlement was voided earlier but its row survives (the fuel issue is
+      // still there and fuelTransactionId is unique). Re-billing the same issue
+      // must reactivate that row, otherwise the charge would stay dead.
+      return tx.supplySettlement.update({
+        where: { id: settlement.id },
+        data: {
+          amountMinor: chargeMinor,
+          status: "PENDING",
+          claimId: null,
+          appliedAt: null,
+          postedAt: null,
+          updatedAt: new Date(),
+        },
+      });
+    }
     await tx.supplySettlement.update({
       where: { id: settlement.id },
       data: { amountMinor: chargeMinor, updatedAt: new Date() },
@@ -135,8 +151,13 @@ export async function syncFuelSettlement(
 }
 
 /**
- * Void a PENDING fuel settlement when the issue is deleted (or otherwise unwritten).
- * APPLIED/POSTED settlements block the delete.
+ * Void a fuel settlement when the issue is deleted (or unbilled).
+ *
+ * - PENDING / REVERSED rows are removed (nothing was ever claimed).
+ * - APPLIED rows are rolled back to REVERSED only while the claim is still DRAFT;
+ *   once the claim is locked the deduction must be removed on the claim first.
+ * - POSTED rows are financial history: they are never deleted, only the claim
+ *   reversal path may unwind them.
  */
 export async function voidFuelSettlement(
   fuelTransactionId: string,
@@ -149,6 +170,14 @@ export async function voidFuelSettlement(
       include: { fuelTransaction: true, claimDeductions: true },
     });
     if (!settlement) return null;
+
+    if (settlement.status === "POSTED") {
+      throw new InventoryError(
+        "Cannot delete a fuel charge that is already posted to a claim. " +
+          "Reverse the claim or payment instead.",
+        409
+      );
+    }
 
     if (settlement.status === "APPLIED" && settlement.claimId) {
       const claim = await tx.contractorClaim.findUnique({
@@ -174,7 +203,7 @@ export async function voidFuelSettlement(
     } else if (settlement.status === "APPLIED") {
       throw new InventoryError("Settlement has no claim to roll back", 409);
     } else {
-      // PENDING or REVERSED — simply remove it.
+      // PENDING or REVERSED — nothing was posted, so the row can go.
       await tx.supplySettlement.delete({ where: { id: settlement.id } });
     }
 
