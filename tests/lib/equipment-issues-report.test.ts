@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildEquipmentIssueReport, buildEquipmentIssueReportCsv } from "@/lib/equipment-issues-report";
+import { buildEquipmentIssueReport, buildEquipmentIssueReportCsv, buildEquipmentIssueReportWorkbook, buildEquipmentIssueReportPrintHtml } from "@/lib/equipment-issues-report";
+import * as XLSX from "xlsx";
 
 describe("buildEquipmentIssueReport", () => {
   it("reports positive issued and project costs from signed negative stock issues", () => {
@@ -74,5 +75,39 @@ describe("buildEquipmentIssueReport", () => {
     expect(csv).toContain('"P,01 — Road ""A"""');
     expect(csv).toContain('"\'+CMD — Builder"');
     expect(csv).toContain('"125000","100000","25000","10000","12.5"');
+  });
+});
+
+
+describe("equipment issue report exports", () => {
+  const headers = {
+    reportTitle: "Equipment cost and recovery",
+    asset: "Asset", project: "Project", contractor: "Contractor",
+    issueCount: "Issues", issuedCostMinor: "Issued cost (AFN minor)",
+    projectCostMinor: "Project cost (AFN minor)", recoverableMinor: "Recoverable (AFN minor)",
+    recoveredMinor: "Recovered (AFN minor)", usageDelta: "Usage",
+  };
+  const rows = [{
+    fixed_asset_id: "asset-1", asset_no: "EQ-001", project_id: "p1",
+    project_code: "P-1", project_name: "Road", contractor_id: "c1",
+    contractor_code: "C-1", contractor_name: "Builder", issue_count: 2,
+    issued_cost_minor: 125000, project_cost_minor: 100000,
+    recoverable_minor: 25000, recovered_minor: 10000, usage_delta: "12.5",
+  }];
+
+  it("creates a valid XLSX workbook with numeric minor-unit amounts", () => {
+    const workbook = buildEquipmentIssueReportWorkbook(rows, headers);
+    const bytes = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+    const reopened = XLSX.read(bytes, { type: "buffer" });
+    const data = XLSX.utils.sheet_to_json<(string | number)[]>(reopened.Sheets["Equipment issues"], { header: 1 });
+    expect(data[1]).toEqual(["Asset", "Project", "Contractor", "Issues", "Issued cost (AFN minor)", "Project cost (AFN minor)", "Recoverable (AFN minor)", "Recovered (AFN minor)", "Usage"]);
+    expect(data[2]?.slice(3, 8)).toEqual([2, 125000, 100000, 25000, 10000]);
+  });
+
+  it("escapes untrusted values in printable PDF markup and supports RTL", () => {
+    const html = buildEquipmentIssueReportPrintHtml([{ ...rows[0], asset_no: "<img src=x onerror=alert(1)>" }], headers, "rtl");
+    expect(html).toContain('dir="rtl"');
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).not.toContain("<img src=x");
   });
 });
