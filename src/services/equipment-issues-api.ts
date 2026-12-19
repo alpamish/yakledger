@@ -64,6 +64,21 @@ export interface EquipmentIssueFilters {
   offset?: number;
 }
 
+export interface EquipmentIssueReportTotals {
+  issue_count: number;
+  issued_cost_minor: number;
+  project_cost_minor: number;
+  recoverable_minor: number;
+  recovered_minor: number;
+  usage_delta: number | string;
+}
+
+export interface EquipmentIssueReportPage {
+  rows: EquipmentIssueReportRow[];
+  total_count: number;
+  totals: EquipmentIssueReportTotals;
+}
+
 export interface CreateEquipmentIssuePayload {
   stock_move_id: string;
   fixed_asset_id: string;
@@ -92,8 +107,8 @@ export const equipmentIssuesApi = {
   list: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssue[]> =>
     request<EquipmentIssue[]>(`/bff/inventory/equipment-issues${toQuery(filters)}`),
 
-  report: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssueReportRow[]> =>
-    request<EquipmentIssueReportRow[]>(`/bff/inventory/equipment-issues/report${toQuery(filters)}`),
+  report: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssueReportPage> =>
+    request<EquipmentIssueReportPage>(`/bff/inventory/equipment-issues/report${toQuery(filters)}`),
 
   create: (payload: CreateEquipmentIssuePayload): Promise<EquipmentIssue> =>
     request<EquipmentIssue>("/bff/inventory/equipment-issues", {
