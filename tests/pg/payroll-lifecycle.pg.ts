@@ -294,4 +294,34 @@ describe("PostgreSQL payroll lifecycle", () => {
     expect(julyAfter.lines[0].netPayMinor).toBe(toMinor(25000));
     expect(julyAfter.status).toBe("APPROVED");
   });
+
+  it("keeps the employee cash balance consistent through approval, payment and revert", async () => {
+    const empId = await freshEmployee();
+    const june = await generatePayroll({ employeeId: empId, ...JUNE, createdById: userId });
+
+    const balanceOf = async () =>
+      (await db.employeeCashAccount.findUniqueOrThrow({ where: { employeeId: empId } }))
+        .currentBalance;
+
+    // Draft: nothing is earned yet.
+    expect(await balanceOf()).toBe(0);
+
+    await approvePayroll(june.payroll.id, userId);
+    // Approved gross counts as earned; positive means the employee owes the
+    // company, so an approved-but-unpaid payroll puts the company in debt.
+    expect(Math.round(-(await balanceOf()) * 100)).toBe(JUNE_GROSS);
+
+    // Cash paid to the employee reduces that debt.
+    const half = Math.floor(JUNE_GROSS / 2);
+    await recordPayrollPayment(june.payroll.id, userId, {
+      paymentMethod: "CASH",
+      amountMinor: half,
+    });
+    expect(Math.round((await balanceOf()) * 100)).toBe(-JUNE_GROSS + half);
+
+    // Reverting drops the reverted earnings but the cash that actually left
+    // stays on the books: the balance reflects only the payment.
+    await revertPayroll(june.payroll.id, userId, "balance check");
+    expect(Math.round((await balanceOf()) * 100)).toBe(half);
+  });
 });

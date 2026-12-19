@@ -7,13 +7,16 @@
 
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
-import { seedUsers } from "../helpers";
+import { seedUsers, buildRequest } from "../helpers";
 import { createFuelSettlement } from "@/services/machinery-charge.service";
 import { applySettlementToClaim } from "@/services/machinery-supply.service";
 import { submitClaim, verifyClaim, financeReviewClaim, approveAndPostClaim } from "@/services/contractor-claim.service";
+import { getContainerBalance } from "@/lib/fuel-stock";
+import { POST as POST_BULK_FUEL_USAGE } from "@/app/api/fuel-usage/bulk/route";
 import { toMinor } from "@/lib/money";
 
 let adminId: string;
+let adminToken: string;
 let contractorId: string;
 let machineryId: string;
 let contractId: string;
@@ -68,6 +71,7 @@ async function makeMachinery(cid: string) {
 beforeAll(async () => {
   const users = await seedUsers();
   adminId = users.admin.id;
+  adminToken = users.adminToken;
   contractorId = await makeContractor();
   contractId = await makeContract(contractorId);
   machineryId = await makeMachinery(contractorId);
@@ -443,5 +447,202 @@ describe("PostgreSQL fuel inventory accounting", () => {
     expect(reactivated.status).toBe("PENDING");
     expect(reactivated.amountMinor).toBe(toMinor(1100));
     expect(await db.supplySettlement.count({ where: { fuelTransactionId: fuelTx.id } })).toBe(1);
+  });
+
+  it("reconciles container stock from purchase, transfer and issue rows", async () => {
+    const source = await db.asset.create({
+      data: {
+        name: `PG Fuel Source ${uniq()}`,
+        category: "FUEL",
+        purchaseDate: new Date("2026-01-01"),
+        purchasePrice: 6000,
+        currentValue: 6000,
+        fuelType: "DIESEL",
+        fuelCapacity: 100,
+        isMainContainer: true,
+        createdBy: adminId,
+      },
+    });
+    const destination = await db.asset.create({
+      data: {
+        name: `PG Fuel Destination ${uniq()}`,
+        category: "FUEL",
+        purchaseDate: new Date("2026-01-01"),
+        purchasePrice: 0,
+        currentValue: 0,
+        fuelType: "DIESEL",
+        fuelCapacity: 100,
+        createdBy: adminId,
+      },
+    });
+    await db.fuelTransaction.createMany({
+      data: [
+        {
+          type: "PURCHASE",
+          fuelType: "DIESEL",
+          quantity: 100,
+          unitPrice: 60,
+          totalCost: 6000,
+          containerId: source.id,
+          date: new Date("2026-08-01"),
+          createdBy: adminId,
+        },
+        {
+          type: "TRANSFER",
+          fuelType: "DIESEL",
+          quantity: 15,
+          unitPrice: 60,
+          totalCost: 900,
+          containerId: source.id,
+          destinationContainerId: destination.id,
+          date: new Date("2026-08-02"),
+          createdBy: adminId,
+        },
+        {
+          type: "ISSUE",
+          fuelType: "DIESEL",
+          quantity: 20,
+          unitPrice: 60,
+          totalCost: 1200,
+          containerId: source.id,
+          date: new Date("2026-08-03"),
+          createdBy: adminId,
+        },
+      ],
+    });
+
+    const sourceBalance = await getContainerBalance(db, source.id, "DIESEL");
+    const destinationBalance = await getContainerBalance(db, destination.id, "DIESEL");
+    expect(sourceBalance).toBe(65);
+    expect(destinationBalance).toBe(15);
+    // Conservation: what is left across containers equals purchases minus issues.
+    const purchases = await db.fuelTransaction.aggregate({
+      _sum: { quantity: true },
+      where: { type: "PURCHASE", containerId: source.id },
+    });
+    const issues = await db.fuelTransaction.aggregate({
+      _sum: { quantity: true },
+      where: { type: "ISSUE", containerId: source.id },
+    });
+    expect(sourceBalance + destinationBalance).toBe(
+      (purchases._sum.quantity ?? 0) - (issues._sum.quantity ?? 0)
+    );
+  });
+
+  it("rolls back the whole bulk issue when a later record overdraws the container", async () => {
+    const container = await db.asset.create({
+      data: {
+        name: `PG Bulk Container ${uniq()}`,
+        category: "FUEL",
+        purchaseDate: new Date("2026-01-01"),
+        purchasePrice: 6000,
+        currentValue: 6000,
+        fuelType: "DIESEL",
+        fuelCapacity: 100,
+        isMainContainer: true,
+        createdBy: adminId,
+      },
+    });
+    await db.fuelTransaction.create({
+      data: {
+        type: "PURCHASE",
+        fuelType: "DIESEL",
+        quantity: 100,
+        unitPrice: 60,
+        totalCost: 6000,
+        containerId: container.id,
+        date: new Date("2026-08-01"),
+        createdBy: adminId,
+      },
+    });
+    const usageBefore = await db.fuelUsage.count();
+    const record = (quantity: number) => ({
+      contractorId,
+      machineryId,
+      fuelType: "DIESEL",
+      quantity,
+      unitPrice: 60,
+      date: "2026-08-02",
+    });
+
+    const response = await POST_BULK_FUEL_USAGE(
+      buildRequest("/api/fuel-usage/bulk", {
+        token: adminToken,
+        method: "POST",
+        body: { containerId: container.id, records: [record(60), record(60)] },
+      })
+    );
+
+    expect(response.status).toBe(400);
+    // The first 60L issue must have rolled back with the failed second record.
+    expect(
+      await db.fuelTransaction.count({
+        where: { containerId: container.id, type: "ISSUE" },
+      })
+    ).toBe(0);
+    expect(await db.fuelUsage.count()).toBe(usageBefore);
+    expect(await getContainerBalance(db, container.id, "DIESEL")).toBe(100);
+  });
+
+  it("rolls back a settlement application that exceeds the claim's gross", async () => {
+    const fuelTx = await db.fuelTransaction.create({
+      data: {
+        type: "ISSUE",
+        fuelType: "DIESEL",
+        quantity: 10,
+        unitPrice: 60,
+        totalCost: 600,
+        contractorId,
+        machineryId,
+        createdBy: adminId,
+      },
+    });
+    const claim = await db.contractorClaim.create({
+      data: {
+        claimNumber: `CLM-FUEL-${uniq()}`,
+        contractorId,
+        contractId,
+        title: "Tiny claim",
+        periodStart: new Date("2026-01-01"),
+        periodEnd: new Date("2026-01-31"),
+        grossAmount: 100,
+        netAmount: 100,
+        status: "DRAFT",
+        createdBy: adminId,
+      },
+    });
+    await db.contractorClaimLine.create({
+      data: {
+        claimId: claim.id,
+        description: "Small line",
+        quantity: 1,
+        rateAmount: 100,
+        amount: 100,
+      },
+    });
+
+    const settlement = await createFuelSettlement({
+      fuelTransactionId: fuelTx.id,
+      machineryId,
+      contractorId,
+      chargeMinor: toMinor(600),
+      userId: adminId,
+    });
+
+    await expect(
+      applySettlementToClaim(settlement.id, claim.id, { id: adminId, role: "ADMIN" as never })
+    ).rejects.toThrow(/exceed/i);
+
+    const settlementAfter = await db.supplySettlement.findUniqueOrThrow({
+      where: { id: settlement.id },
+    });
+    expect(settlementAfter.status).toBe("PENDING");
+    expect(settlementAfter.claimId).toBeNull();
+    expect(
+      await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })
+    ).toBe(0);
+    const claimAfter = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(claimAfter.grossAmount).toBe(100);
+    expect(claimAfter.netAmount).toBe(100);
   });
 });

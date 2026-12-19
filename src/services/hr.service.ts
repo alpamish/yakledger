@@ -40,6 +40,7 @@ import type {
   PayrollAdjustmentKind,
 } from "../lib/payroll-status";
 import { Prisma } from "@prisma/client";
+import { isPrismaErrorCode } from "../lib/prisma-errors";
 import { walletService } from "./wallet.service";
 import { companyWalletService } from "./company-wallet.service";
 import { loanService } from "./loan.service";
@@ -442,52 +443,72 @@ export async function generatePayroll(params: {
   ).totalMinor;
   const netPayableMinor = fig.netPayableMinor - loanDeductionMinor;
 
-  const payroll = await db.payroll.create({
-    data: {
-      employeeId: params.employeeId,
-      periodStart,
-      periodEnd,
-      currency: salary.currency,
-      status: "DRAFT",
-      type: params.type ?? "STANDARD",
-      daysPerMonth,
-      walletId: params.walletId ?? null,
-      createdById: params.createdById,
-      lines: {
-        create: {
-          employeeId: params.employeeId,
-          baseSalaryMinor,
-          currency: salary.currency,
-          attendanceDays,
-          extraDays,
-          extraDaysPayMinor,
-          workDays,
-          overtimeHours,
-          overtimePayMinor,
-          allowancesMinor,
-          bonusesMinor,
-          deductionsMinor,
-          grossPayMinor,
-          expensesPaidMinor: fig.periodExpensesMinor,
-          deductExpenses,
-          amountAlreadyReceivedMinor: fig.amountAlreadyReceivedMinor,
-          previousDebtMinor: fig.previousDebtMinor,
-          advancesDeductedMinor: fig.amountAlreadyReceivedMinor,
-          adjustmentsDeductedMinor: adj.adjustmentsDeductedMinor,
-          adjustmentsEarnedMinor: adj.adjustmentsEarnedMinor,
-          previousAdjustmentsDeductedMinor: adj.previousAdjustmentsDeductedMinor,
-          previousAdjustmentsEarnedMinor: adj.previousAdjustmentsEarnedMinor,
-          loanDeductionMinor,
-          netPayableMinor,
-          remainingEmployeeDebtMinor: fig.remainingEmployeeDebtMinor,
-          netPayMinor: Math.max(netPayableMinor, 0),
-          paymentStatus: "UNPAID",
-          salarySnapshotDate: salary.effectiveFrom,
+  let payroll: any;
+  try {
+    payroll = await db.payroll.create({
+      data: {
+        employeeId: params.employeeId,
+        periodStart,
+        periodEnd,
+        currency: salary.currency,
+        status: "DRAFT",
+        type: params.type ?? "STANDARD",
+        daysPerMonth,
+        walletId: params.walletId ?? null,
+        createdById: params.createdById,
+        lines: {
+          create: {
+            employeeId: params.employeeId,
+            baseSalaryMinor,
+            currency: salary.currency,
+            attendanceDays,
+            extraDays,
+            extraDaysPayMinor,
+            workDays,
+            overtimeHours,
+            overtimePayMinor,
+            allowancesMinor,
+            bonusesMinor,
+            deductionsMinor,
+            grossPayMinor,
+            expensesPaidMinor: fig.periodExpensesMinor,
+            deductExpenses,
+            amountAlreadyReceivedMinor: fig.amountAlreadyReceivedMinor,
+            previousDebtMinor: fig.previousDebtMinor,
+            advancesDeductedMinor: fig.amountAlreadyReceivedMinor,
+            adjustmentsDeductedMinor: adj.adjustmentsDeductedMinor,
+            adjustmentsEarnedMinor: adj.adjustmentsEarnedMinor,
+            previousAdjustmentsDeductedMinor: adj.previousAdjustmentsDeductedMinor,
+            previousAdjustmentsEarnedMinor: adj.previousAdjustmentsEarnedMinor,
+            loanDeductionMinor,
+            netPayableMinor,
+            remainingEmployeeDebtMinor: fig.remainingEmployeeDebtMinor,
+            netPayMinor: Math.max(netPayableMinor, 0),
+            paymentStatus: "UNPAID",
+            salarySnapshotDate: salary.effectiveFrom,
+          },
         },
       },
-    },
-    include: { lines: true },
-  });
+      include: { lines: true },
+    });
+  } catch (err) {
+    // Two concurrent generations for the same employee+period race on the
+    // unique key. Return the winner instead of leaking a raw P2002.
+    if (isPrismaErrorCode(err, "P2002")) {
+      const winner = await db.payroll.findUnique({
+        where: {
+          employeeId_periodStart_periodEnd: {
+            employeeId: params.employeeId,
+            periodStart,
+            periodEnd,
+          },
+        },
+        include: { lines: true },
+      });
+      if (winner) return { payroll: winner, created: false };
+    }
+    throw err;
+  }
 
   await logPayrollChange(db, {
     payrollId: payroll.id,
@@ -976,7 +997,19 @@ export async function approvePayroll(
       where: { id: payrollId },
       select: { status: true },
     });
-    if (!fresh || (fresh.status !== payroll.status && fresh.status !== "APPROVED")) {
+    if (!fresh) throw new Error("Payroll not found");
+    // Approval is idempotent. A concurrent caller may have approved this
+    // payroll while we waited on the employee lock; re-posting the accrual (or
+    // re-running advance/loan allocation) would double-count the money. The
+    // loser of the race returns the already-approved payroll untouched.
+    if (
+      fresh.status === "APPROVED" ||
+      fresh.status === "PARTIALLY_PAID" ||
+      fresh.status === "PAID"
+    ) {
+      return;
+    }
+    if (fresh.status !== payroll.status) {
       throw new Error("Payroll changed during approval; retry");
     }
 

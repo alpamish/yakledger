@@ -9,7 +9,30 @@
  */
 import type { Prisma } from "@prisma/client";
 
-type FuelClient = Pick<Prisma.TransactionClient, "fuelTransaction" | "asset">;
+type FuelClient = Pick<
+  Prisma.TransactionClient,
+  "fuelTransaction" | "asset" | "$executeRaw"
+>;
+
+/**
+ * Serialize stock checks per container.
+ *
+ * Container balances are derived from the transaction rows (no stored
+ * balance), so two concurrent issues could both read the same balance and
+ * commit an over-draw. This takes a row lock on the container asset for the
+ * rest of the transaction using a no-op self-update, which is portable across
+ * SQLite and PostgreSQL (the same technique used for Contractor/Employee
+ * locks). Always call it inside the transaction that writes the movement.
+ */
+export async function lockFuelContainer(
+  client: FuelClient,
+  containerId: string | null | undefined
+): Promise<void> {
+  if (!containerId) return;
+  await client.$executeRaw`
+    UPDATE "Asset" SET "updatedAt" = "updatedAt" WHERE "id" = ${containerId}
+  `;
+}
 
 /** Compute the current balance of a container by replaying its transactions. */
 export async function getContainerBalance(
@@ -100,6 +123,9 @@ export async function ensureSufficientStock(
   excludeTransactionId?: string
 ): Promise<void> {
   if (!containerId || quantity <= 0) return;
+  // Lock the container before reading the derived balance so a concurrent
+  // issue/transfer cannot pass the same check and over-draw the stock.
+  await lockFuelContainer(client, containerId);
   const balance = await getContainerBalance(client, containerId, fuelType, excludeTransactionId);
   if (balance + 1e-6 < quantity) {
     throw new InsufficientStockError(

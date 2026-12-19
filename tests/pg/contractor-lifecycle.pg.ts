@@ -416,4 +416,157 @@ describe("PostgreSQL contractor financial lifecycle", () => {
       })
     ).toBe(1);
   });
+
+  async function postedClaim(cid: string, contract: string, amount: number) {
+    const claim = await db.contractorClaim.create({
+      data: {
+        claimNumber: `CLM-${uniq()}`,
+        contractorId: cid,
+        contractId: contract,
+        title: "Lifecycle claim",
+        periodStart: new Date("2026-10-01"),
+        periodEnd: new Date("2026-10-31"),
+        grossAmount: amount,
+        retentionPercent: 0,
+        retentionAmount: 0,
+        netAmount: amount,
+        paidAmount: 0,
+        status: "SUBMITTED",
+        approvalStatus: "PENDING",
+        createdBy: adminId,
+        lines: { create: [{ description: "Work", quantity: 1, rateAmount: amount, amount }] },
+      },
+    });
+    await approveAndPostClaim(claim.id, adminId);
+    return claim;
+  }
+
+  it("serializes concurrent allocations so one claim cannot be overpaid", async () => {
+    const cid = await makeContractor();
+    const contract = await makeContract(cid);
+    const claim = await postedClaim(cid, contract, 1000);
+    const payment = await recordPayment({
+      contractorId: cid,
+      amount: 1000,
+      paymentDate: new Date("2026-12-01"),
+      method: "CASH",
+      userId: adminId,
+    });
+
+    const results = await Promise.allSettled([
+      allocatePayment({
+        paymentId: payment.payment.id,
+        allocations: [{ claimId: claim.id, amount: 700 }],
+        userId: adminId,
+      }),
+      allocatePayment({
+        paymentId: payment.payment.id,
+        allocations: [{ claimId: claim.id, amount: 700 }],
+        userId: adminId,
+      }),
+    ]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const after = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(after.paidAmount).toBe(700);
+    expect(after.status).toBe("PARTIALLY_PAID");
+
+    const allocations = await db.paymentAllocation.findMany({
+      where: { paymentId: payment.payment.id },
+    });
+    expect(allocations).toHaveLength(1);
+    expect(allocations.reduce((s, a) => s + a.amount, 0)).toBeLessThanOrEqual(
+      payment.payment.amount
+    );
+  });
+
+  it("rejects over-allocation atomically: earlier allocations in the batch roll back", async () => {
+    const cid = await makeContractor();
+    const contract = await makeContract(cid);
+    const claimA = await postedClaim(cid, contract, 1000);
+    const claimB = await postedClaim(cid, contract, 300);
+    // Payment is large enough that the payment-side cap is not hit; these
+    // batches fail on the claim's outstanding balance.
+    const payment = await recordPayment({
+      contractorId: cid,
+      amount: 5000,
+      paymentDate: new Date("2026-12-01"),
+      method: "CASH",
+      userId: adminId,
+    });
+
+    // Allocating more than the claim's outstanding balance is rejected.
+    await expect(
+      allocatePayment({
+        paymentId: payment.payment.id,
+        allocations: [{ claimId: claimA.id, amount: 1100 }],
+        userId: adminId,
+      })
+    ).rejects.toThrow(/exceeds the outstanding/i);
+
+    // A batch that succeeds for claimA then fails for claimB must roll back
+    // claimA too: the first allocation must not be left committed.
+    await expect(
+      allocatePayment({
+        paymentId: payment.payment.id,
+        allocations: [
+          { claimId: claimA.id, amount: 400 },
+          { claimId: claimB.id, amount: 500 },
+        ],
+        userId: adminId,
+      })
+    ).rejects.toThrow(/exceeds the outstanding/i);
+
+    const afterA = await db.contractorClaim.findUniqueOrThrow({ where: { id: claimA.id } });
+    const afterB = await db.contractorClaim.findUniqueOrThrow({ where: { id: claimB.id } });
+    expect(afterA.paidAmount).toBe(0);
+    expect(afterA.status).toBe("POSTED");
+    expect(afterB.paidAmount).toBe(0);
+    expect(afterB.status).toBe("POSTED");
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.payment.id } })).toBe(0);
+  });
+
+  it("reconciles the contractor ledger and claim outstanding after a payment reversal", async () => {
+    const cid = await makeContractor();
+    const contract = await makeContract(cid);
+    const claim = await postedClaim(cid, contract, 1000);
+
+    const payment = await recordPayment({
+      contractorId: cid,
+      amount: 400,
+      paymentDate: new Date("2026-12-02"),
+      method: "CASH",
+      userId: adminId,
+    });
+    await allocatePayment({
+      paymentId: payment.payment.id,
+      allocations: [{ claimId: claim.id, amount: 400 }],
+      userId: adminId,
+    });
+
+    const partiallyPaid = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(partiallyPaid.paidAmount).toBe(400);
+    expect(partiallyPaid.status).toBe("PARTIALLY_PAID");
+    expect(await ledgerSum(cid)).toBe(600); // +1000 claim, -400 payment
+
+    await reversePayment({
+      paymentId: payment.payment.id,
+      reason: "reconciliation reversal",
+      userId: adminId,
+    });
+
+    const after = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(after.paidAmount).toBe(0);
+    expect(after.status).toBe("POSTED");
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.payment.id } })).toBe(0);
+
+    // Claim claim posted +1000, payment -400, reversal +400 = 1000 owed again.
+    expect(await ledgerSum(cid)).toBe(1000);
+    expect(await ledgerSum(cid, "CLAIM_POSTED")).toBe(1000);
+    expect(await ledgerSum(cid, "PAYMENT")).toBe(-400);
+    expect(await ledgerSum(cid, "PAYMENT_REVERSAL")).toBe(400);
+    expect(
+      Math.round((after.netAmount - after.advanceRecoveryTotal - after.paidAmount) * 100) / 100
+    ).toBe(1000);
+  });
 });

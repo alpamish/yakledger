@@ -29,6 +29,16 @@ import {
   PUT as PUT_CONTRACTOR,
   DELETE as DELETE_CONTRACTOR,
 } from "@/app/api/contractors/[id]/route";
+import { GET as GET_CONTRACTOR_LEDGER } from "@/app/api/contractors/[id]/ledger/route";
+import { GET as GET_CONTRACTOR_OUTSTANDING } from "@/app/api/contractors/[id]/outstanding/route";
+import {
+  GET as GET_ADVANCES,
+  POST as POST_ADVANCE,
+} from "@/app/api/contractor-advances/route";
+import {
+  GET as GET_ADVANCE,
+  PUT as PUT_ADVANCE,
+} from "@/app/api/contractor-advances/[id]/route";
 import { GET as GET_CONTRACTS } from "@/app/api/contracts/route";
 import { GET as GET_CONTRACT, PUT as PUT_CONTRACT } from "@/app/api/contracts/[id]/route";
 import { GET as GET_CLAIMS, POST as POST_CLAIM } from "@/app/api/contractor-claims/route";
@@ -214,6 +224,81 @@ describe("PostgreSQL contractor isolation", () => {
 
     const after = await db.contractor.findUniqueOrThrow({ where: { id: foreign.id } });
     expect(after.contractorName).toBe("Foreign Contractor");
+  });
+
+  it("contractor ledger, outstanding and advances are scoped to the owner", async () => {
+    const foreign = await makeContractor("Foreign Ledger Contractor");
+
+    // Admin creates the advance through the real route.
+    const created = await POST_ADVANCE(
+      buildRequest("/api/contractor-advances", {
+        token: adminToken,
+        method: "POST",
+        body: {
+          contractorId: foreign.id,
+          amount: 1000,
+          date: "2026-05-01",
+          recoveryPercent: 10,
+        },
+      })
+    );
+    expect(created.status).toBe(201);
+    const advanceId = (await created.json()).data.id;
+
+    const ledger = await GET_CONTRACTOR_LEDGER(
+      buildRequest(`/api/contractors/${foreign.id}/ledger`, { token: ownerBToken }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(ledger.status).toBe(404);
+
+    const outstanding = await GET_CONTRACTOR_OUTSTANDING(
+      buildRequest(`/api/contractors/${foreign.id}/outstanding`, { token: ownerBToken }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(outstanding.status).toBe(404);
+
+    // Collection excludes the foreign advance.
+    const list = await GET_ADVANCES(
+      buildRequest(`/api/contractor-advances?contractorId=${foreign.id}&pageSize=100`, {
+        token: ownerBToken,
+      })
+    );
+    expect(list.status).toBe(200);
+    expect(listIds(await list.json())).not.toContain(advanceId);
+
+    // Detail.
+    const detail = await GET_ADVANCE(
+      buildRequest(`/api/contractor-advances/${advanceId}`, { token: ownerBToken }),
+      { params: Promise.resolve({ id: advanceId }) }
+    );
+    expect(detail.status).toBe(404);
+
+    // Editing recovery terms must 404 and leave the row untouched.
+    const put = await PUT_ADVANCE(
+      buildRequest(`/api/contractor-advances/${advanceId}`, {
+        token: ownerBToken,
+        method: "PUT",
+        body: { recoveryPercent: 90, notes: "Hijacked advance" },
+      }),
+      { params: Promise.resolve({ id: advanceId }) }
+    );
+    expect(put.status).toBe(404);
+
+    // Creating an advance against a foreign contractor is refused as 404.
+    const advancesBefore = await db.contractorAdvance.count();
+    const post = await POST_ADVANCE(
+      buildRequest("/api/contractor-advances", {
+        token: ownerBToken,
+        method: "POST",
+        body: { contractorId: foreign.id, amount: 250, date: "2026-05-02" },
+      })
+    );
+    expect(post.status).toBe(404);
+    expect(await db.contractorAdvance.count()).toBe(advancesBefore);
+
+    const after = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advanceId } });
+    expect(after.recoveryPercent).toBe(10);
+    expect(after.notes).toBeNull();
   });
 
   it("contract collection and detail are scoped to the owner", async () => {

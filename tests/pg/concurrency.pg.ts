@@ -8,7 +8,7 @@
 
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
-import { seedUsers } from "../helpers";
+import { seedUsers, buildRequest } from "../helpers";
 import { generatePayroll, approvePayroll, recordPayrollPayment } from "@/services/hr.service";
 import {
   approveAndPostClaim,
@@ -17,11 +17,15 @@ import {
 import { reversePayment, recordPayment } from "@/services/contractor-payment.service";
 import { createAdvance } from "@/services/contractor-advance.service";
 import { createFuelSettlement } from "@/services/machinery-charge.service";
+import { POST as POST_FUEL } from "@/app/api/fuel-transactions/route";
+import { getContainerBalance } from "@/lib/fuel-stock";
 import { toMinor } from "@/lib/money";
 
 const ADMIN_ID = "u_admin_api";
+let adminToken = "";
 beforeAll(async () => {
   const users = await seedUsers();
+  adminToken = users.adminToken;
 });
 let seq = 0;
 const uniq = () => `pgconc-${Date.now()}-${Math.round(Math.random() * 1e6)}-${seq++}`;
@@ -319,5 +323,155 @@ describe("PostgreSQL concurrency invariants", () => {
     expect(settlements).toHaveLength(1);
     expect(settlements[0].status).toBe("PENDING");
     expect(settlements[0].amountMinor).toBe(toMinor(1800));
+  });
+
+  it("concurrent payroll approvals post the accrual exactly once", async () => {
+    const empId = await makeEmployee();
+    await makeSalary(empId);
+    const p = await generatePayroll({
+      employeeId: empId,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: ADMIN_ID,
+    });
+    expect(p.payroll.status).toBe("DRAFT");
+
+    const results = await Promise.allSettled([
+      approvePayroll(p.payroll.id, ADMIN_ID),
+      approvePayroll(p.payroll.id, ADMIN_ID),
+    ]);
+    expect(results.every((r) => r.status === "fulfilled")).toBe(true);
+
+    const payroll = await db.payroll.findUniqueOrThrow({
+      where: { id: p.payroll.id },
+      include: { lines: true },
+    });
+    expect(payroll.status).toBe("APPROVED");
+    expect(payroll.approvedAt).not.toBeNull();
+    expect(
+      await db.accountingEntry.count({
+        where: { payrollId: p.payroll.id, type: "PAYROLL_APPROVAL" },
+      })
+    ).toBe(1);
+    expect(
+      await db.employeeAuditEvent.count({
+        where: { employeeId: empId, action: "PAYROLL_APPROVED" },
+      })
+    ).toBe(1);
+  });
+
+  it("approving an already-approved payroll is an idempotent no-op", async () => {
+    const empId = await makeEmployee();
+    await makeSalary(empId);
+    const p = await generatePayroll({
+      employeeId: empId,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: ADMIN_ID,
+    });
+
+    await approvePayroll(p.payroll.id, ADMIN_ID);
+    const again = await approvePayroll(p.payroll.id, ADMIN_ID);
+    expect(again?.status).toBe("APPROVED");
+
+    expect(
+      await db.accountingEntry.count({
+        where: { payrollId: p.payroll.id, type: "PAYROLL_APPROVAL" },
+      })
+    ).toBe(1);
+    expect(
+      await db.employeeAuditEvent.count({
+        where: { employeeId: empId, action: "PAYROLL_APPROVED" },
+      })
+    ).toBe(1);
+  });
+
+  it("concurrent payroll generation resolves to the same payroll", async () => {
+    const empId = await makeEmployee();
+    await makeSalary(empId);
+    const params = {
+      employeeId: empId,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: ADMIN_ID,
+    };
+
+    const results = await Promise.allSettled([
+      generatePayroll(params),
+      generatePayroll(params),
+    ]);
+    const fulfilled = results.filter(
+      (r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof generatePayroll>>> =>
+        r.status === "fulfilled"
+    );
+    expect(fulfilled).toHaveLength(2);
+    expect(new Set(fulfilled.map((r) => r.value.payroll.id)).size).toBe(1);
+    expect(fulfilled.filter((r) => r.value.created)).toHaveLength(1);
+    expect(
+      await db.payroll.count({
+        where: {
+          employeeId: empId,
+          periodStart: new Date("2026-06-01"),
+          periodEnd: new Date("2026-06-30"),
+        },
+      })
+    ).toBe(1);
+  });
+
+  it("concurrent fuel issues cannot overdraw a container", async () => {
+    const container = await db.asset.create({
+      data: {
+        name: `PG Fuel Container ${uniq()}`,
+        category: "FUEL",
+        purchaseDate: new Date("2026-01-01"),
+        purchasePrice: 6000,
+        currentValue: 6000,
+        fuelType: "DIESEL",
+        fuelCapacity: 100,
+        isMainContainer: true,
+        createdBy: ADMIN_ID,
+      },
+    });
+    await db.fuelTransaction.create({
+      data: {
+        type: "PURCHASE",
+        fuelType: "DIESEL",
+        quantity: 100,
+        unitPrice: 60,
+        totalCost: 6000,
+        containerId: container.id,
+        date: new Date("2026-08-01"),
+        createdBy: ADMIN_ID,
+      },
+    });
+
+    const issue = () =>
+      POST_FUEL(
+        buildRequest("/api/fuel-transactions", {
+          token: adminToken,
+          method: "POST",
+          body: {
+            type: "ISSUE",
+            fuelType: "DIESEL",
+            quantity: 80,
+            unitPrice: 60,
+            totalCost: 4800,
+            containerId: container.id,
+            date: "2026-08-02",
+          },
+        })
+      );
+
+    const [a, b] = await Promise.all([issue(), issue()]);
+    expect([a.status, b.status].sort()).toEqual([201, 400]);
+
+    expect(
+      await db.fuelTransaction.count({
+        where: { containerId: container.id, type: "ISSUE" },
+      })
+    ).toBe(1);
+    const balance = await getContainerBalance(db, container.id, "DIESEL");
+    expect(balance).toBe(20);
+    expect(balance).toBeGreaterThanOrEqual(0);
   });
 });

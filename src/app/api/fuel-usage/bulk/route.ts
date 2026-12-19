@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
-import { ensureSufficientStock, ensureContainerFuelTypeMatches, InsufficientStockError } from "@/lib/fuel-stock";
+import { ensureSufficientStock, ensureContainerFuelTypeMatches, lockFuelContainer, InsufficientStockError } from "@/lib/fuel-stock";
 
 const FUEL_TYPE_VALUES = [
   "DIESEL", "GASOLINE", "LPG", "CNG", "OTHER",
@@ -54,6 +54,10 @@ export async function POST(request: NextRequest) {
     } as const;
 
     const created = await db.$transaction(async (tx) => {
+      // Every record draws on the same container, so take its row lock once up
+      // front: the whole batch is serialized against concurrent issues.
+      await lockFuelContainer(tx, containerId);
+
       // Resolve the average purchase price per fuel type (records may mix fuel types).
       const fuelTypes = Array.from(new Set(records.map((r) => r.fuelType)));
       const avgPriceByType: Record<string, number> = {};
