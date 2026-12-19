@@ -4,8 +4,8 @@ import * as React from 'react';
 import { ClipboardList, Loader2, RefreshCw, Search, X, Plus, CheckCircle2, Download } from 'lucide-react';
 import { equipmentIssuesApi, type EquipmentIssue, type EquipmentAssetOption, type EquipmentStockMoveOption, type EquipmentContractorOption, type EquipmentIssueReportRow, type EquipmentUsageKind, type EquipmentSettlementMode } from '@/services/equipment-issues-api';
 import { usePermissions } from '@/hooks/use-permissions';
-import { useTranslations } from 'next-intl';
-import { buildEquipmentIssueReportCsv } from '@/lib/equipment-issues-report';
+import { useLocale, useTranslations } from 'next-intl';
+import { buildEquipmentIssueReportCsv, buildEquipmentIssueReportWorkbook, buildEquipmentIssueReportPrintHtml } from '@/lib/equipment-issues-report';
 
 const EQUIPMENT_ISSUE_PAGE_SIZE = 200;
 
@@ -15,6 +15,7 @@ function formatMoney(minor: number): string {
 
 export function EquipmentIssuesPage() {
   const t = useTranslations('equipmentIssues');
+  const locale = useLocale();
   const { hasPermission } = usePermissions();
   const [items, setItems] = React.useState<EquipmentIssue[]>([]);
   const [reportRows, setReportRows] = React.useState<EquipmentIssueReportRow[]>([]);
@@ -152,6 +153,33 @@ export function EquipmentIssuesPage() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function exportReportXlsx() {
+    const workbook = buildEquipmentIssueReportWorkbook(reportRows, {
+      reportTitle: t('reportTitle'), asset: t('asset'), project: t('project'), contractor: t('contractor'),
+      issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
+      projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
+      recoveredMinor: t('recoveredMinor'), usageDelta: t('usageDelta'),
+    });
+    const XLSX = require('xlsx') as typeof import('xlsx');
+    XLSX.writeFile(workbook, `equipment-issues-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }
+
+  function exportReportPdf() {
+    const html = buildEquipmentIssueReportPrintHtml(reportRows, {
+      reportTitle: t('reportTitle'), asset: t('asset'), project: t('project'), contractor: t('contractor'),
+      issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
+      projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
+      recoveredMinor: t('recoveredMinor'), usageDelta: t('usageDelta'),
+    }, locale === 'fa' ? 'rtl' : 'ltr');
+    const printWindow = window.open('', '_blank', 'noopener,noreferrer');
+    if (!printWindow) return;
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+    printWindow.focus();
+    printWindow.print();
+  }
+
   async function submitIssue(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setFormError(''); setSuccess(false);
     const amount = Number(recoverableAfn);
@@ -211,7 +239,7 @@ export function EquipmentIssuesPage() {
         <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button type="submit" disabled={loading || loadingMore} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"><Search className="size-4" />{t('refresh')}</button><button type="button" onClick={() => { setFrom(''); setTo(''); setAssetId(''); }} className="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm hover:bg-accent"><X className="size-4" />{t('clear')}</button></div>
       </form>
       <section aria-label={t('reportTitle')} className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">{t('reportTitle')}</h2><button type="button" onClick={exportReportCsv} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportCsv')}</button></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">{t('reportTitle')}</h2><div className="flex flex-wrap gap-2"><button type="button" onClick={exportReportCsv} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportCsv')}</button><button type="button" onClick={exportReportXlsx} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportXlsx')}</button><button type="button" onClick={exportReportPdf} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportPdf')}</button></div></div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[[t('issuedValue'), formatMoney(report.totalCost)], [t('projectCost'), formatMoney(report.projectCost)], [t('recoverableTotal'), formatMoney(report.contractorRecoverable)], [t('recovered'), formatMoney(report.settledRecoverable)]].map(([label, value]) => <div key={label} className="rounded-lg border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{value}</p></div>)}
         </div>
