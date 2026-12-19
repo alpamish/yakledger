@@ -95,17 +95,7 @@ export function EquipmentIssuesPage() {
     ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}),
   }), [from, to, assetId]);
 
-  const fetchCompleteReport = React.useCallback(async () => {
-    const first = await equipmentIssuesApi.report({ ...reportFilters(), limit: EQUIPMENT_ISSUE_PAGE_SIZE, offset: 0 });
-    const all = [...first.rows];
-    for (let offset = all.length; offset < first.total_count; offset += EQUIPMENT_ISSUE_PAGE_SIZE) {
-      const page = await equipmentIssuesApi.report({ ...reportFilters(), limit: EQUIPMENT_ISSUE_PAGE_SIZE, offset });
-      all.push(...page.rows);
-      if (page.rows.length === 0) break;
-    }
-    if (all.length !== first.total_count) throw new Error('Equipment report export was incomplete');
-    return all;
-  }, [reportFilters]);
+  const fetchCompleteReport = React.useCallback(() => equipmentIssuesApi.reportAll(reportFilters()), [reportFilters]);
 
   const loadMore = React.useCallback(async () => {
     if (loading || loadingMore || !hasMore) return;
