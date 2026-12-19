@@ -135,9 +135,10 @@ export function buildEquipmentIssueReportWorkbook(
 }
 
 function escapeHtml(value: unknown): string {
-  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+  const entities: Record<string, string> = {
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  })[character] ?? character);
+  };
+  return String(value ?? "").replace(/[&<>"']/g, (character) => entities[character] ?? character);
 }
 
 /** Printable, localized report markup. Browser print-to-PDF preserves native script shaping. */
