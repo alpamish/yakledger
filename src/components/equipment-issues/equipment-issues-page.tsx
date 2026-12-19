@@ -33,6 +33,7 @@ export function EquipmentIssuesPage() {
   const [optionsLoading, setOptionsLoading] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState(false);
+  const [exportError, setExportError] = React.useState(false);
   const [formError, setFormError] = React.useState('');
   const [success, setSuccess] = React.useState(false);
   const [stockMoveId, setStockMoveId] = React.useState('');
@@ -170,13 +171,15 @@ export function EquipmentIssuesPage() {
       issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
       projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
       recoveredMinor: t('recoveredMinor'), usageDelta: t('usageDelta'),
-    }, locale.toLowerCase().startsWith('fa') ? 'rtl' : 'ltr');
+    }, locale.toLowerCase().startsWith('fa') ? 'rtl' : 'ltr', locale);
     const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
+    if (!printWindow) { setExportError(true); return; }
+    setExportError(false);
     printWindow.document.open();
     printWindow.document.write(html);
     printWindow.document.close();
     printWindow.focus();
+    printWindow.onafterprint = () => printWindow.close();
     printWindow.print();
   }
 
@@ -240,6 +243,7 @@ export function EquipmentIssuesPage() {
       </form>
       <section aria-label={t('reportTitle')} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">{t('reportTitle')}</h2><div className="flex flex-wrap gap-2"><button type="button" onClick={exportReportCsv} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportCsv')}</button><button type="button" onClick={exportReportXlsx} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportXlsx')}</button><button type="button" onClick={exportReportPdf} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportPdf')}</button></div></div>
+        {exportError && <p role="alert" className="text-sm text-destructive">{t('exportPopupBlocked')}</p>}
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[[t('issuedValue'), formatMoney(report.totalCost)], [t('projectCost'), formatMoney(report.projectCost)], [t('recoverableTotal'), formatMoney(report.contractorRecoverable)], [t('recovered'), formatMoney(report.settledRecoverable)]].map(([label, value]) => <div key={label} className="rounded-lg border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{value}</p></div>)}
         </div>
