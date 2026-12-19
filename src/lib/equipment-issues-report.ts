@@ -98,7 +98,7 @@ export interface EquipmentIssueExportHeaders extends EquipmentIssueCsvHeaders {
 }
 
 function spreadsheetText(value: string): string {
-  return /^\\s*[=+@-]/.test(value) ? "'" + value : value;
+  return /^\s*[=+@-]/.test(value) ? "'" + value : value;
 }
 
 function reportMatrix(
