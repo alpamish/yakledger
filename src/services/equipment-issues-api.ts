@@ -114,10 +114,11 @@ export const equipmentIssuesApi = {
     if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500) {
       throw new Error("Equipment report page size must be between 1 and 500");
     }
-    const first = await equipmentIssuesApi.report({ ...filters, limit: pageSize, offset: 0 });
+    const fetchPage = (offset: number) => request<EquipmentIssueReportPage>(`/bff/inventory/equipment-issues/report${toQuery({ ...filters, limit: pageSize, offset })}`);
+    const first = await fetchPage(0);
     const rows = [...first.rows];
     while (rows.length < first.total_count) {
-      const page = await equipmentIssuesApi.report({ ...filters, limit: pageSize, offset: rows.length });
+      const page = await fetchPage(rows.length);
       if (page.rows.length === 0) throw new Error("Equipment report changed while it was being exported");
       rows.push(...page.rows);
     }
