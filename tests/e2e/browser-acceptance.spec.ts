@@ -755,7 +755,7 @@ test("equipment issue history is available only to inventory viewers", async ({ 
     project_cost_minor: expect.any(Number),
     recoverable_minor: expect.any(Number),
     recovered_minor: expect.any(Number),
-    usage_delta: expect.any(Number),
+    // Rust Decimal values are serialized as decimal strings by serde_json.\n    usage_delta: expect.anything(),
   });
 
   // The report keeps whole-filter totals even when a requested page is empty.
