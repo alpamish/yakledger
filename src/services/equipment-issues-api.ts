@@ -110,6 +110,21 @@ export const equipmentIssuesApi = {
   report: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssueReportPage> =>
     request<EquipmentIssueReportPage>(`/bff/inventory/equipment-issues/report${toQuery(filters)}`),
 
+  reportAll: async (filters: EquipmentIssueFilters = {}, pageSize = 200): Promise<EquipmentIssueReportRow[]> => {
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500) {
+      throw new Error("Equipment report page size must be between 1 and 500");
+    }
+    const first = await equipmentIssuesApi.report({ ...filters, limit: pageSize, offset: 0 });
+    const rows = [...first.rows];
+    while (rows.length < first.total_count) {
+      const page = await equipmentIssuesApi.report({ ...filters, limit: pageSize, offset: rows.length });
+      if (page.rows.length === 0) throw new Error("Equipment report changed while it was being exported");
+      rows.push(...page.rows);
+    }
+    if (rows.length !== first.total_count) throw new Error("Equipment report changed while it was being exported");
+    return rows;
+  },
+
   create: (payload: CreateEquipmentIssuePayload): Promise<EquipmentIssue> =>
     request<EquipmentIssue>("/bff/inventory/equipment-issues", {
       method: "POST",
