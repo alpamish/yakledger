@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { ClipboardList, Loader2, RefreshCw, Search, X, Plus, CheckCircle2, Download } from 'lucide-react';
-import { equipmentIssuesApi, type EquipmentIssue, type EquipmentAssetOption, type EquipmentStockMoveOption, type EquipmentContractorOption, type EquipmentIssueReportRow, type EquipmentUsageKind, type EquipmentSettlementMode } from '@/services/equipment-issues-api';
+import { equipmentIssuesApi, type EquipmentIssue, type EquipmentAssetOption, type EquipmentStockMoveOption, type EquipmentContractorOption, type EquipmentIssueReportRow, type EquipmentIssueReportTotals, type EquipmentUsageKind, type EquipmentSettlementMode } from '@/services/equipment-issues-api';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useLocale, useTranslations } from 'next-intl';
 import * as XLSX from 'xlsx';
@@ -20,6 +20,9 @@ export function EquipmentIssuesPage() {
   const { hasPermission } = usePermissions();
   const [items, setItems] = React.useState<EquipmentIssue[]>([]);
   const [reportRows, setReportRows] = React.useState<EquipmentIssueReportRow[]>([]);
+  const [reportTotals, setReportTotals] = React.useState<EquipmentIssueReportTotals>({ issue_count: 0, issued_cost_minor: 0, project_cost_minor: 0, recoverable_minor: 0, recovered_minor: 0, usage_delta: 0 });
+  const [reportTotalCount, setReportTotalCount] = React.useState(0);
+  const [reportLoadingMore, setReportLoadingMore] = React.useState(false);
   const [assets, setAssets] = React.useState<EquipmentAssetOption[]>([]);
   const [moves, setMoves] = React.useState<EquipmentStockMoveOption[]>([]);
   const [contractors, setContractors] = React.useState<EquipmentContractorOption[]>([]);
@@ -59,10 +62,46 @@ export function EquipmentIssuesPage() {
       ]);
       setItems(rows);
       setHasMore(rows.length === EQUIPMENT_ISSUE_PAGE_SIZE);
-      setReportRows(totals);
-    } catch { setError(true); setItems([]); setHasMore(false); setReportRows([]); }
+      setReportRows(totals.rows);
+      setReportTotals(totals.totals);
+      setReportTotalCount(totals.total_count);
+    } catch { setError(true); setItems([]); setHasMore(false); setReportRows([]); setReportTotalCount(0); setReportTotals({ issue_count: 0, issued_cost_minor: 0, project_cost_minor: 0, recoverable_minor: 0, recovered_minor: 0, usage_delta: 0 }); }
     finally { setLoading(false); }
   }, [from, to, assetId]);
+
+  const loadMoreReport = React.useCallback(async () => {
+    if (loading || reportLoadingMore || reportRows.length >= reportTotalCount) return;
+    setReportLoadingMore(true);
+    try {
+      const page = await equipmentIssuesApi.report({
+        ...(from ? { from } : {}), ...(to ? { to } : {}),
+        ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}),
+        limit: EQUIPMENT_ISSUE_PAGE_SIZE, offset: reportRows.length,
+      });
+      setReportRows((current) => [...current, ...page.rows]);
+      setReportTotals(page.totals);
+      setReportTotalCount(page.total_count);
+    } finally {
+      setReportLoadingMore(false);
+    }
+  }, [loading, reportLoadingMore, reportRows.length, reportTotalCount, from, to, assetId]);
+
+  const reportFilters = React.useCallback(() => ({
+    ...(from ? { from } : {}), ...(to ? { to } : {}),
+    ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}),
+  }), [from, to, assetId]);
+
+  const fetchCompleteReport = React.useCallback(async () => {
+    const first = await equipmentIssuesApi.report({ ...reportFilters(), limit: EQUIPMENT_ISSUE_PAGE_SIZE, offset: 0 });
+    const all = [...first.rows];
+    for (let offset = all.length; offset < first.total_count; offset += EQUIPMENT_ISSUE_PAGE_SIZE) {
+      const page = await equipmentIssuesApi.report({ ...reportFilters(), limit: EQUIPMENT_ISSUE_PAGE_SIZE, offset });
+      all.push(...page.rows);
+      if (page.rows.length === 0) break;
+    }
+    if (all.length !== first.total_count) throw new Error('Equipment report export was incomplete');
+    return all;
+  }, [reportFilters]);
 
   const loadMore = React.useCallback(async () => {
     if (loading || loadingMore || !hasMore) return;
@@ -138,8 +177,10 @@ export function EquipmentIssuesPage() {
     PROJECT_COST: t('projectCost'), CONTRACTOR_DEDUCTION: t('contractorDeduction'), FREE_ISSUE: t('freeIssue'),
   })[mode];
 
-  function exportReportCsv() {
-    const csv = buildEquipmentIssueReportCsv(reportRows, {
+  async function exportReportCsv() {
+    try {
+    const allRows = await fetchCompleteReport();
+    const csv = buildEquipmentIssueReportCsv(allRows, {
       asset: t('asset'), project: t('project'), contractor: t('contractor'),
       issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
       projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
@@ -153,20 +194,28 @@ export function EquipmentIssuesPage() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setExportError(false);
+    } catch { setExportError(true); }
   }
 
-  function exportReportXlsx() {
-    const workbook = buildEquipmentIssueReportWorkbook(reportRows, {
+  async function exportReportXlsx() {
+    try {
+    const allRows = await fetchCompleteReport();
+    const workbook = buildEquipmentIssueReportWorkbook(allRows, {
       reportTitle: t('reportTitle'), asset: t('asset'), project: t('project'), contractor: t('contractor'),
       issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
       projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
       recoveredMinor: t('recoveredMinor'), usageDelta: t('usageDelta'),
     });
     XLSX.writeFile(workbook, `equipment-issues-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    setExportError(false);
+    } catch { setExportError(true); }
   }
 
-  function exportReportPdf() {
-    const html = buildEquipmentIssueReportPrintHtml(reportRows, {
+  async function exportReportPdf() {
+    try {
+    const allRows = await fetchCompleteReport();
+    const html = buildEquipmentIssueReportPrintHtml(allRows, {
       reportTitle: t('reportTitle'), asset: t('asset'), project: t('project'), contractor: t('contractor'),
       issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
       projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
@@ -181,6 +230,7 @@ export function EquipmentIssuesPage() {
     printWindow.focus();
     printWindow.onafterprint = () => printWindow.close();
     printWindow.print();
+    } catch { setExportError(true); }
   }
 
   async function submitIssue(event: React.FormEvent<HTMLFormElement>) {
@@ -242,12 +292,18 @@ export function EquipmentIssuesPage() {
         <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button type="submit" disabled={loading || loadingMore} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"><Search className="size-4" />{t('refresh')}</button><button type="button" onClick={() => { setFrom(''); setTo(''); setAssetId(''); }} disabled={loadingMore} className="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm hover:bg-accent disabled:opacity-50"><X className="size-4" />{t('clear')}</button></div>
       </form>
       <section aria-label={t('reportTitle')} className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">{t('reportTitle')}</h2><div className="flex flex-wrap gap-2"><button type="button" onClick={exportReportCsv} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportCsv')}</button><button type="button" onClick={exportReportXlsx} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportXlsx')}</button><button type="button" onClick={exportReportPdf} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportPdf')}</button></div></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">{t('reportTitle')}</h2><div className="flex flex-wrap gap-2"><button type="button" onClick={exportReportCsv} disabled={loading || reportTotalCount === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportCsv')}</button><button type="button" onClick={exportReportXlsx} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportXlsx')}</button><button type="button" onClick={exportReportPdf} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportPdf')}</button></div></div>
         {exportError && <p role="alert" className="text-sm text-destructive">{t('exportPopupBlocked')}</p>}
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {[[t('issuedValue'), formatMoney(report.totalCost)], [t('projectCost'), formatMoney(report.projectCost)], [t('recoverableTotal'), formatMoney(report.contractorRecoverable)], [t('recovered'), formatMoney(report.settledRecoverable)]].map(([label, value]) => <div key={label} className="rounded-lg border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{value}</p></div>)}
+          {[[t('issuedValue'), formatMoney(reportTotals.issued_cost_minor)], [t('projectCost'), formatMoney(reportTotals.project_cost_minor)], [t('recoverableTotal'), formatMoney(reportTotals.recoverable_minor)], [t('recovered'), formatMoney(reportTotals.recovered_minor)]].map(([label, value]) => <div key={label} className="rounded-lg border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{value}</p></div>)}
         </div>
         <div className="overflow-x-auto rounded-lg border bg-card"><table className="w-full min-w-[650px] text-start text-sm"><thead className="bg-muted/60 text-muted-foreground"><tr>{[t('asset'), t('project'), t('contractor'), t('issueCount'), t('issuedValue'), t('recoverableTotal'), t('usageDelta')].map((label) => <th key={label} className="px-4 py-3 text-start font-medium">{label}</th>)}</tr></thead><tbody className="divide-y">{report.grouped.map((row) => <tr key={row.key}><td className="px-4 py-3 font-mono text-xs">{row.asset}</td><td className="px-4 py-3">{row.project}</td><td className="px-4 py-3">{row.contractor}</td><td className="px-4 py-3 tabular-nums">{row.count}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.cost)}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.recoverable)}</td><td className="px-4 py-3 tabular-nums">{row.usageDelta.toLocaleString()}</td></tr>)}</tbody></table></div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">{reportRows.length} / {reportTotalCount}</p>
+          {reportRows.length < reportTotalCount && <button type="button" onClick={() => void loadMoreReport()} disabled={reportLoadingMore || loading} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50">
+            {reportLoadingMore && <Loader2 className="size-4 animate-spin" />}{t('loadMore')}
+          </button>}
+        </div>
         <p className="text-xs text-muted-foreground">{t('reportBasis')}</p>
       </section>
       <div className="overflow-hidden rounded-lg border bg-card">
