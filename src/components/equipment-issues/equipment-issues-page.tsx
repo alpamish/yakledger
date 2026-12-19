@@ -23,6 +23,7 @@ export function EquipmentIssuesPage() {
   const [reportTotals, setReportTotals] = React.useState<EquipmentIssueReportTotals>({ issue_count: 0, issued_cost_minor: 0, project_cost_minor: 0, recoverable_minor: 0, recovered_minor: 0, usage_delta: 0 });
   const [reportTotalCount, setReportTotalCount] = React.useState(0);
   const [reportLoadingMore, setReportLoadingMore] = React.useState(false);
+  const [reportLoadMoreError, setReportLoadMoreError] = React.useState(false);
   const [assets, setAssets] = React.useState<EquipmentAssetOption[]>([]);
   const [moves, setMoves] = React.useState<EquipmentStockMoveOption[]>([]);
   const [contractors, setContractors] = React.useState<EquipmentContractorOption[]>([]);
@@ -65,6 +66,7 @@ export function EquipmentIssuesPage() {
       setReportRows(totals.rows);
       setReportTotals(totals.totals);
       setReportTotalCount(totals.total_count);
+      setReportLoadMoreError(false);
     } catch { setError(true); setItems([]); setHasMore(false); setReportRows([]); setReportTotalCount(0); setReportTotals({ issue_count: 0, issued_cost_minor: 0, project_cost_minor: 0, recoverable_minor: 0, recovered_minor: 0, usage_delta: 0 }); }
     finally { setLoading(false); }
   }, [from, to, assetId]);
@@ -81,6 +83,8 @@ export function EquipmentIssuesPage() {
       setReportRows((current) => [...current, ...page.rows]);
       setReportTotals(page.totals);
       setReportTotalCount(page.total_count);
+    } catch {
+      setReportLoadMoreError(true);
     } finally {
       setReportLoadingMore(false);
     }
@@ -300,6 +304,7 @@ export function EquipmentIssuesPage() {
         <div className="overflow-x-auto rounded-lg border bg-card"><table className="w-full min-w-[650px] text-start text-sm"><thead className="bg-muted/60 text-muted-foreground"><tr>{[t('asset'), t('project'), t('contractor'), t('issueCount'), t('issuedValue'), t('recoverableTotal'), t('usageDelta')].map((label) => <th key={label} className="px-4 py-3 text-start font-medium">{label}</th>)}</tr></thead><tbody className="divide-y">{report.grouped.map((row) => <tr key={row.key}><td className="px-4 py-3 font-mono text-xs">{row.asset}</td><td className="px-4 py-3">{row.project}</td><td className="px-4 py-3">{row.contractor}</td><td className="px-4 py-3 tabular-nums">{row.count}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.cost)}</td><td className="px-4 py-3 tabular-nums">{formatMoney(row.recoverable)}</td><td className="px-4 py-3 tabular-nums">{row.usageDelta.toLocaleString()}</td></tr>)}</tbody></table></div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">{reportRows.length} / {reportTotalCount}</p>
+          {reportLoadMoreError && <span role="alert" className="text-xs text-destructive">{t('loadMoreFailed')}</span>}
           {reportRows.length < reportTotalCount && <button type="button" onClick={() => void loadMoreReport()} disabled={reportLoadingMore || loading} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50">
             {reportLoadingMore && <Loader2 className="size-4 animate-spin" />}{t('loadMore')}
           </button>}
