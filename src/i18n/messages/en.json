@@ -168,6 +168,7 @@
     "loadMore": "Load more",
     "loadMoreFailed": "Could not load more equipment issues. Try again.",
     "exportXlsx": "Export XLSX",
-    "exportPdf": "Print / Save PDF"
+    "exportPdf": "Print / Save PDF",
+    "exportPopupBlocked": "Allow pop-ups to print or save this report as PDF."
   }
 }
