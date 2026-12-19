@@ -340,9 +340,42 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         permissions: PermissionSet(vec!["inventory:view".to_string()]),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     });
+    let first_history_page = inventory::list_equipment_issues(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(report_actor.0.clone()),
+        Query(inventory::EquipmentIssueQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: Some(contractor_id),
+            from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
+            to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+            limit: Some(1),
+            offset: Some(0),
+        }),
+    )
+    .await
+    .expect("load first equipment history page");
+    assert_eq!(first_history_page.0.len(), 1);
+    assert_eq!(first_history_page.0[0].id, issue_id);
+
+    let second_history_page = inventory::list_equipment_issues(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(report_actor.0.clone()),
+        Query(inventory::EquipmentIssueQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: Some(contractor_id),
+            from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
+            to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+            limit: Some(1),
+            offset: Some(1),
+        }),
+    )
+    .await
+    .expect("load second equipment history page");
+    assert!(second_history_page.0.is_empty(), "offset must advance beyond the only matching issue");
+
     let report = inventory::equipment_issue_report(
         State(AppState { pool: pool.clone(), config: Config::default() }),
-        report_actor,
+        CurrentUser(report_actor.0.clone()),
         Query(inventory::EquipmentIssueReportQuery {
             fixed_asset_id: Some(asset_id),
             contractor_id: Some(contractor_id),
