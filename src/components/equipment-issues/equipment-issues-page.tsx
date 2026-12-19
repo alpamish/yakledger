@@ -26,6 +26,7 @@ export function EquipmentIssuesPage() {
   const [assetId, setAssetId] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [loadingMore, setLoadingMore] = React.useState(false);
+  const [loadMoreError, setLoadMoreError] = React.useState(false);
   const [hasMore, setHasMore] = React.useState(false);
   const [optionsLoading, setOptionsLoading] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -42,7 +43,7 @@ export function EquipmentIssuesPage() {
   const [notes, setNotes] = React.useState('');
 
   const load = React.useCallback(async () => {
-    setLoading(true); setError(false);
+    setLoading(true); setError(false); setLoadMoreError(false);
     try {
       const filters = {
         ...(from ? { from } : {}), ...(to ? { to } : {}),
@@ -71,8 +72,9 @@ export function EquipmentIssuesPage() {
       });
       setItems((current) => [...current, ...rows]);
       setHasMore(rows.length === EQUIPMENT_ISSUE_PAGE_SIZE);
+      setLoadMoreError(false);
     } catch {
-      setError(true);
+      setLoadMoreError(true);
     } finally {
       setLoadingMore(false);
     }
@@ -177,7 +179,7 @@ export function EquipmentIssuesPage() {
     <section className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div><h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><ClipboardList className="size-6 text-emerald-600" />{t('title')}</h1><p className="mt-1 text-sm text-muted-foreground">{t('subtitle')}</p></div>
-        <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />{t('refresh')}</button>
+        <button type="button" onClick={() => void load()} disabled={loading || loadingMore} className="inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />{t('refresh')}</button>
       </div>
 
       {canCreate && <form onSubmit={submitIssue} className="space-y-4 rounded-lg border bg-card p-4">
@@ -206,7 +208,7 @@ export function EquipmentIssuesPage() {
         <label className="grid gap-1 text-sm"><span className="text-muted-foreground">{t('from')}</span><input type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)} className="h-9 rounded-md border bg-background px-3" /></label>
         <label className="grid gap-1 text-sm"><span className="text-muted-foreground">{t('to')}</span><input type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} className="h-9 rounded-md border bg-background px-3" /></label>
         <label className="grid gap-1 text-sm sm:col-span-2"><span className="text-muted-foreground">{t('assetId')}</span><input value={assetId} onChange={(event) => setAssetId(event.target.value)} placeholder={t('assetPlaceholder')} className="h-9 rounded-md border bg-background px-3" /></label>
-        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button type="submit" disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"><Search className="size-4" />{t('refresh')}</button><button type="button" onClick={() => { setFrom(''); setTo(''); setAssetId(''); }} className="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm hover:bg-accent"><X className="size-4" />{t('clear')}</button></div>
+        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4"><button type="submit" disabled={loading || loadingMore} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"><Search className="size-4" />{t('refresh')}</button><button type="button" onClick={() => { setFrom(''); setTo(''); setAssetId(''); }} className="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm hover:bg-accent"><X className="size-4" />{t('clear')}</button></div>
       </form>
       <section aria-label={t('reportTitle')} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">{t('reportTitle')}</h2><button type="button" onClick={exportReportCsv} disabled={loading || reportRows.length === 0} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"><Download className="size-4" />{t('exportCsv')}</button></div>
@@ -224,9 +226,12 @@ export function EquipmentIssuesPage() {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">{t('showingIssues', { count: items.length })}</p>
-        {hasMore && <button type="button" onClick={() => void loadMore()} disabled={loadingMore || loading} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50">
-          {loadingMore && <Loader2 className="size-4 animate-spin" />}{t('loadMore')}
-        </button>}
+        {hasMore && <div className="flex flex-wrap items-center gap-2">
+          {loadMoreError && <span role="alert" className="text-xs text-destructive">{t('loadMoreFailed')}</span>}
+          <button type="button" onClick={() => void loadMore()} disabled={loadingMore || loading} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50">
+            {loadingMore && <Loader2 className="size-4 animate-spin" />}{t('loadMore')}
+          </button>
+        </div>}
       </div>
     </section>
   );
