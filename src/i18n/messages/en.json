@@ -163,6 +163,8 @@
     "recovered": "Recovered through claims",
     "issueCount": "Issues",
     "usageDelta": "Usage consumed",
-    "reportBasis": "All matching issues are included. Costs come from posted journal debit lines; recovered amounts come from active contractor claim deductions."
+    "reportBasis": "All matching issues are included. Costs come from posted journal debit lines; recovered amounts come from active contractor claim deductions.",
+    "showingIssues": "Showing {count} equipment issues",
+    "loadMore": "Load more"
   }
 }
