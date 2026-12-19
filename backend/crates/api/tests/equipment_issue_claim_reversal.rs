@@ -394,6 +394,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             from: None,
             to: None,
             limit: Some(500),
+            offset: None,
         }),
     )
     .await
@@ -468,6 +469,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             from: None,
             to: None,
             limit: Some(500),
+            offset: None,
         }),
     )
     .await;
