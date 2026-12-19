@@ -734,7 +734,39 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   expect(Array.isArray(rows)).toBe(true);
   const reportResponse = await page.request.get("/api/bff/inventory/equipment-issues/report?from=2026-01-01&to=2026-12-31");
   expect(reportResponse.status(), await reportResponse.text()).toBe(200);
-  expect(Array.isArray(await reportResponse.json())).toBe(true);
+  const reportPage = await reportResponse.json() as {
+    rows: Array<Record<string, unknown>>;
+    total_count: number;
+    totals: {
+      issue_count: number;
+      issued_cost_minor: number;
+      project_cost_minor: number;
+      recoverable_minor: number;
+      recovered_minor: number;
+      usage_delta: number;
+    };
+  };
+  expect(Array.isArray(reportPage.rows)).toBe(true);
+  expect(Number.isInteger(reportPage.total_count)).toBe(true);
+  expect(reportPage.total_count).toBeGreaterThanOrEqual(reportPage.rows.length);
+  expect(reportPage.totals).toMatchObject({
+    issue_count: expect.any(Number),
+    issued_cost_minor: expect.any(Number),
+    project_cost_minor: expect.any(Number),
+    recoverable_minor: expect.any(Number),
+    recovered_minor: expect.any(Number),
+    usage_delta: expect.any(Number),
+  });
+
+  // The report keeps whole-filter totals even when a requested page is empty.
+  const emptyPageResponse = await page.request.get(
+    "/api/bff/inventory/equipment-issues/report?from=2026-01-01&to=2026-12-31&limit=1&offset=999999",
+  );
+  expect(emptyPageResponse.status(), await emptyPageResponse.text()).toBe(200);
+  const emptyPage = await emptyPageResponse.json() as typeof reportPage;
+  expect(emptyPage.rows).toEqual([]);
+  expect(emptyPage.total_count).toBe(reportPage.total_count);
+  expect(emptyPage.totals).toEqual(reportPage.totals);
   await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
   // This company-wide fixture is a super-admin, so its write controls are
