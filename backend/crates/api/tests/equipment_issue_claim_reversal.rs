@@ -385,6 +385,8 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             contractor_id: Some(contractor_id),
             from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
             to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+            limit: Some(1),
+            offset: Some(0),
         }),
     ).await.expect("load journal-reconciled equipment report");
     assert_eq!(report.0.rows.len(), 1);
@@ -531,6 +533,8 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             contractor_id: None,
             from: None,
             to: None,
+            limit: Some(200),
+            offset: Some(0),
         }),
     )
     .await;
