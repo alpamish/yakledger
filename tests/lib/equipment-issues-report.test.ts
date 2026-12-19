@@ -102,6 +102,7 @@ describe("equipment issue report exports", () => {
     const data = XLSX.utils.sheet_to_json<(string | number)[]>(reopened.Sheets["Equipment issues"], { header: 1 });
     expect(data[1]).toEqual(["Asset", "Project", "Contractor", "Issues", "Issued cost (AFN minor)", "Project cost (AFN minor)", "Recoverable (AFN minor)", "Recovered (AFN minor)", "Usage"]);
     expect(data[2]?.slice(3, 8)).toEqual([2, 125000, 100000, 25000, 10000]);
+    expect(data[2]?.[0]).toBe("EQ-001");
   });
 
   it("escapes untrusted values in printable PDF markup and supports RTL", () => {
