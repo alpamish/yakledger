@@ -90,3 +90,74 @@ export function buildEquipmentIssueReportCsv(
   ].join(","));
   return "\uFEFF" + [columns.map((value) => cell(value, true)).join(","), ...body].join("\r\n") + "\r\n";
 }
+
+ 
+import * as XLSX from "xlsx";
+
+export interface EquipmentIssueExportHeaders extends EquipmentIssueCsvHeaders {
+  reportTitle: string;
+}
+
+function reportMatrix(
+  rows: import("@/services/equipment-issues-api").EquipmentIssueReportRow[],
+  headers: EquipmentIssueExportHeaders,
+): (string | number)[][] {
+  return [
+    [headers.reportTitle],
+    [headers.asset, headers.project, headers.contractor, headers.issueCount,
+      headers.issuedCostMinor, headers.projectCostMinor, headers.recoverableMinor,
+      headers.recoveredMinor, headers.usageDelta],
+    ...rows.map((row) => [
+      row.asset_no,
+      [row.project_code, row.project_name].filter(Boolean).join(" — "),
+      [row.contractor_code, row.contractor_name].filter(Boolean).join(" — "),
+      row.issue_count, row.issued_cost_minor, row.project_cost_minor,
+      row.recoverable_minor, row.recovered_minor, Number(row.usage_delta),
+    ]),
+  ];
+}
+
+/** Create a real XLSX workbook; all monetary values remain integer AFN minor units. */
+export function buildEquipmentIssueReportWorkbook(
+  rows: import("@/services/equipment-issues-api").EquipmentIssueReportRow[],
+  headers: EquipmentIssueExportHeaders,
+): XLSX.WorkBook {
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet(reportMatrix(rows, headers));
+  sheet["!cols"] = [{ wch: 18 }, { wch: 28 }, { wch: 28 }, { wch: 12 },
+    { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(workbook, sheet, "Equipment issues");
+  workbook.Props = { Title: headers.reportTitle, Subject: "Equipment issue cost and recovery" };
+  return workbook;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character] ?? character);
+}
+
+/** Printable, localized report markup. Browser print-to-PDF preserves native script shaping. */
+export function buildEquipmentIssueReportPrintHtml(
+  rows: import("@/services/equipment-issues-api").EquipmentIssueReportRow[],
+  headers: EquipmentIssueExportHeaders,
+  direction: "ltr" | "rtl" = "ltr",
+): string {
+  const columns = [headers.asset, headers.project, headers.contractor, headers.issueCount,
+    headers.issuedCostMinor, headers.projectCostMinor, headers.recoverableMinor,
+    headers.recoveredMinor, headers.usageDelta];
+  const body = rows.map((row) => [
+    row.asset_no,
+    [row.project_code, row.project_name].filter(Boolean).join(" — "),
+    [row.contractor_code, row.contractor_name].filter(Boolean).join(" — "),
+    row.issue_count, row.issued_cost_minor, row.project_cost_minor,
+    row.recoverable_minor, row.recovered_minor, row.usage_delta,
+  ]);
+  const table = [columns, ...body].map((cells, index) =>
+    "<tr>" + cells.map((cell) => index === 0
+      ? "<th>" + escapeHtml(cell) + "</th>"
+      : "<td>" + escapeHtml(cell) + "</td>").join("") + "</tr>").join("");
+  return `<!doctype html><html lang="en" dir="${direction}"><head><meta charset="utf-8"><title>${escapeHtml(headers.reportTitle)}</title>
+<style>body{font-family:Arial,sans-serif;margin:24px;color:#111}h1{font-size:20px;margin-bottom:18px}table{border-collapse:collapse;width:100%;font-size:11px}th,td{border:1px solid #bbb;padding:7px;text-align:start;overflow-wrap:anywhere}th{background:#eee} @media print{body{margin:12mm}thead{display:table-header-group}}</style>
+</head><body><h1>${escapeHtml(headers.reportTitle)}</h1><table><thead>${table.slice(0, table.indexOf("</tr>") + 5)}</thead><tbody>${table.slice(table.indexOf("</tr>") + 5)}</tbody></table></body></html>`;
+}
