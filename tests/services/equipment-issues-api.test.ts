@@ -45,7 +45,7 @@ describe("equipmentIssuesApi", () => {
   });
 
   it("loads journal-reconciled equipment report totals with the selected filters", async () => {
-    requestMock.mockResolvedValue([]);
+    requestMock.mockResolvedValue({ rows: [], total_count: 0, totals: { issue_count: 0, issued_cost_minor: 0, project_cost_minor: 0, recoverable_minor: 0, recovered_minor: 0, usage_delta: 0 } });
     await equipmentIssuesApi.report({
       fixed_asset_id: "asset-1",
       contractor_id: "contractor-1",
@@ -55,6 +55,14 @@ describe("equipmentIssuesApi", () => {
     expect(requestMock).toHaveBeenCalledWith(
       "/bff/inventory/equipment-issues/report?fixed_asset_id=asset-1&contractor_id=contractor-1&from=2026-02-01&to=2026-02-28"
     );
+  });
+
+  it("requests stable report pages with the requested limit and offset", async () => {
+    requestMock.mockResolvedValue({ rows: [], total_count: 9, totals: { issue_count: 9, issued_cost_minor: 900, project_cost_minor: 800, recoverable_minor: 700, recovered_minor: 600, usage_delta: "12.5" } });
+    const page = await equipmentIssuesApi.report({ limit: 4, offset: 4 });
+    expect(requestMock).toHaveBeenCalledWith("/bff/inventory/equipment-issues/report?limit=4&offset=4");
+    expect(page.total_count).toBe(9);
+    expect(page.totals.issued_cost_minor).toBe(900);
   });
 
   it("creates an equipment issue using the Rust snake_case contract", async () => {
