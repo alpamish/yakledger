@@ -98,6 +98,10 @@ export interface EquipmentIssueExportHeaders extends EquipmentIssueCsvHeaders {
   reportTitle: string;
 }
 
+function spreadsheetText(value: string): string {
+  return /^\\s*[=+@-]/.test(value) ? "'" + value : value;
+}
+
 function reportMatrix(
   rows: import("@/services/equipment-issues-api").EquipmentIssueReportRow[],
   headers: EquipmentIssueExportHeaders,
@@ -108,9 +112,9 @@ function reportMatrix(
       headers.issuedCostMinor, headers.projectCostMinor, headers.recoverableMinor,
       headers.recoveredMinor, headers.usageDelta],
     ...rows.map((row) => [
-      row.asset_no,
-      [row.project_code, row.project_name].filter(Boolean).join(" — "),
-      [row.contractor_code, row.contractor_name].filter(Boolean).join(" — "),
+      spreadsheetText(row.asset_no),
+      spreadsheetText([row.project_code, row.project_name].filter(Boolean).join(" — ")),
+      spreadsheetText([row.contractor_code, row.contractor_name].filter(Boolean).join(" — ")),
       row.issue_count, row.issued_cost_minor, row.project_cost_minor,
       row.recoverable_minor, row.recovered_minor, Number(row.usage_delta),
     ]),
