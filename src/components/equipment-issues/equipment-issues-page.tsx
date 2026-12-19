@@ -5,6 +5,7 @@ import { ClipboardList, Loader2, RefreshCw, Search, X, Plus, CheckCircle2, Downl
 import { equipmentIssuesApi, type EquipmentIssue, type EquipmentAssetOption, type EquipmentStockMoveOption, type EquipmentContractorOption, type EquipmentIssueReportRow, type EquipmentUsageKind, type EquipmentSettlementMode } from '@/services/equipment-issues-api';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useLocale, useTranslations } from 'next-intl';
+import * as XLSX from 'xlsx';
 import { buildEquipmentIssueReportCsv, buildEquipmentIssueReportWorkbook, buildEquipmentIssueReportPrintHtml } from '@/lib/equipment-issues-report';
 
 const EQUIPMENT_ISSUE_PAGE_SIZE = 200;
@@ -160,7 +161,6 @@ export function EquipmentIssuesPage() {
       projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
       recoveredMinor: t('recoveredMinor'), usageDelta: t('usageDelta'),
     });
-    const XLSX = require('xlsx') as typeof import('xlsx');
     XLSX.writeFile(workbook, `equipment-issues-${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
 
@@ -170,8 +170,8 @@ export function EquipmentIssuesPage() {
       issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
       projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
       recoveredMinor: t('recoveredMinor'), usageDelta: t('usageDelta'),
-    }, locale === 'fa' ? 'rtl' : 'ltr');
-    const printWindow = window.open('', '_blank', 'noopener,noreferrer');
+    }, locale.toLowerCase().startsWith('fa') ? 'rtl' : 'ltr');
+    const printWindow = window.open('', '_blank');
     if (!printWindow) return;
     printWindow.document.open();
     printWindow.document.write(html);
