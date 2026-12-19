@@ -236,12 +236,16 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             contractor_id: Some(contractor_id),
             from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
             to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+            limit: Some(1),
+            offset: Some(0),
         }),
     )
     .await
     .expect("load posted-claim equipment recovery report");
-    assert_eq!(posted_report.0.len(), 1);
-    assert_eq!(posted_report.0[0].recovered_minor, 1_200);
+    assert_eq!(posted_report.0.rows.len(), 1);
+    assert_eq!(posted_report.0.total_count, 1);
+    assert_eq!(posted_report.0.totals.recovered_minor, 1_200);
+    assert_eq!(posted_report.0.rows[0].recovered_minor, 1_200);
 
     let actor = CurrentUser(AuthUser {
         user_id,
@@ -383,8 +387,14 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
         }),
     ).await.expect("load journal-reconciled equipment report");
-    assert_eq!(report.0.len(), 1);
-    let row = &report.0[0];
+    assert_eq!(report.0.rows.len(), 1);
+    assert_eq!(report.0.total_count, 1);
+    assert_eq!(report.0.totals.issue_count, 1);
+    assert_eq!(report.0.totals.issued_cost_minor, 1_200);
+    assert_eq!(report.0.totals.project_cost_minor, 1_200);
+    assert_eq!(report.0.totals.recoverable_minor, 1_200);
+    assert_eq!(report.0.totals.recovered_minor, 0);
+    let row = &report.0.rows[0];
     assert_eq!(row.fixed_asset_id, asset_id);
     assert_eq!(row.project_id, Some(project_id));
     assert_eq!(row.project_code.as_deref(), Some(format!("EQ-API-P-{suffix}").as_str()));
@@ -441,11 +451,15 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             contractor_id: None,
             from: None,
             to: None,
+            limit: Some(200),
+            offset: Some(0),
         }),
     )
     .await
     .expect("foreign tenant equipment report query");
-    assert!(foreign_report.0.is_empty(), "foreign tenant must not see equipment report totals");
+    assert!(foreign_report.0.rows.is_empty(), "foreign tenant must not see equipment report rows");
+    assert_eq!(foreign_report.0.total_count, 0);
+    assert_eq!(foreign_report.0.totals.issued_cost_minor, 0);
 
     // A foreign tenant cannot create an issue by supplying known identifiers
     // from another company. Asset ownership is checked before stock movement
