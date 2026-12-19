@@ -396,6 +396,21 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert_eq!(report.0.totals.project_cost_minor, 1_200);
     assert_eq!(report.0.totals.recoverable_minor, 1_200);
     assert_eq!(report.0.totals.recovered_minor, 0);
+    let empty_report_page = inventory::equipment_issue_report(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(report_actor.0.clone()),
+        Query(inventory::EquipmentIssueReportQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: Some(contractor_id),
+            from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
+            to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+            limit: Some(1),
+            offset: Some(1),
+        }),
+    ).await.expect("load empty equipment report page");
+    assert!(empty_report_page.0.rows.is_empty());
+    assert_eq!(empty_report_page.0.total_count, 1);
+    assert_eq!(empty_report_page.0.totals.issued_cost_minor, 1_200);
     let row = &report.0.rows[0];
     assert_eq!(row.fixed_asset_id, asset_id);
     assert_eq!(row.project_id, Some(project_id));
