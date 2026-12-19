@@ -1123,8 +1123,7 @@ pub async fn equipment_issue_report(
     let limit = query.limit.unwrap_or(200).min(500);
     let offset = query.offset.unwrap_or(0);
 
-    let page_rows = sqlx::query_as::<_, EquipmentIssueReportPageRow>(
-        r#"
+    let report_sql = r#"
         WITH issue_costs AS (
             SELECT
                 ei.company_id,
@@ -1214,20 +1213,35 @@ pub async fn equipment_issue_report(
         ORDER BY asset_no, project_code NULLS LAST, contractor_code NULLS LAST,
                  fixed_asset_id, project_id NULLS LAST, contractor_id NULLS LAST
         LIMIT $6 OFFSET $7
-        "#,
-    )
-    .bind(user.0.company_id)
-    .bind(query.fixed_asset_id)
-    .bind(query.contractor_id)
-    .bind(query.from)
-    .bind(query.to)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let total_count = page_rows.first().map(|row| row.total_count).unwrap_or(0);
-    let totals = page_rows.first().map(|row| EquipmentIssueReportTotals {
+        "#;
+    let page_rows = sqlx::query_as::<_, EquipmentIssueReportPageRow>(report_sql)
+        .bind(user.0.company_id)
+        .bind(query.fixed_asset_id)
+        .bind(query.contractor_id)
+        .bind(query.from)
+        .bind(query.to)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&state.pool)
+        .await?;
+    // A page beyond the end still reports the full filtered count and totals.
+    let metadata_rows = if page_rows.is_empty() && offset > 0 {
+        sqlx::query_as::<_, EquipmentIssueReportPageRow>(report_sql)
+            .bind(user.0.company_id)
+            .bind(query.fixed_asset_id)
+            .bind(query.contractor_id)
+            .bind(query.from)
+            .bind(query.to)
+            .bind(1_i64)
+            .bind(0_i64)
+            .fetch_all(&state.pool)
+            .await?
+    } else {
+        Vec::new()
+    };
+    let metadata = page_rows.first().or_else(|| metadata_rows.first());
+    let total_count = metadata.map(|row| row.total_count).unwrap_or(0);
+    let totals = metadata.map(|row| EquipmentIssueReportTotals {
         issue_count: row.total_issue_count,
         issued_cost_minor: row.total_issued_cost_minor,
         project_cost_minor: row.total_project_cost_minor,
