@@ -743,7 +743,7 @@ test("equipment issue history is available only to inventory viewers", async ({ 
       project_cost_minor: number;
       recoverable_minor: number;
       recovered_minor: number;
-      usage_delta: number | string;
+      usage_delta: string;
     };
   };
   expect(Array.isArray(reportPage.rows)).toBe(true);
