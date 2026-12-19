@@ -217,24 +217,27 @@ export function EquipmentIssuesPage() {
   }
 
   async function exportReportPdf() {
-    try {
-    const allRows = await fetchCompleteReport();
-    const html = buildEquipmentIssueReportPrintHtml(allRows, {
-      reportTitle: t('reportTitle'), asset: t('asset'), project: t('project'), contractor: t('contractor'),
-      issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
-      projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
-      recoveredMinor: t('recoveredMinor'), usageDelta: t('usageDelta'),
-    }, locale.toLowerCase().startsWith('fa') ? 'rtl' : 'ltr', locale);
     const printWindow = window.open('', '_blank');
     if (!printWindow) { setExportError(true); return; }
-    setExportError(false);
-    printWindow.document.open();
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.onafterprint = () => printWindow.close();
-    printWindow.print();
-    } catch { setExportError(true); }
+    try {
+      const allRows = await fetchCompleteReport();
+      const html = buildEquipmentIssueReportPrintHtml(allRows, {
+        reportTitle: t('reportTitle'), asset: t('asset'), project: t('project'), contractor: t('contractor'),
+        issueCount: t('issueCount'), issuedCostMinor: t('issuedCostMinor'),
+        projectCostMinor: t('projectCostMinor'), recoverableMinor: t('recoverableMinor'),
+        recoveredMinor: t('recoveredMinor'), usageDelta: t('usageDelta'),
+      }, locale.toLowerCase().startsWith('fa') ? 'rtl' : 'ltr', locale);
+      setExportError(false);
+      printWindow.document.open();
+      printWindow.document.write(html);
+      printWindow.document.close();
+      printWindow.focus();
+      printWindow.onafterprint = () => printWindow.close();
+      printWindow.print();
+    } catch {
+      printWindow.close();
+      setExportError(true);
+    }
   }
 
   async function submitIssue(event: React.FormEvent<HTMLFormElement>) {
