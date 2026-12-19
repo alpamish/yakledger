@@ -1038,6 +1038,8 @@ pub struct EquipmentIssueReportQuery {
     pub contractor_id: Option<Uuid>,
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -1058,6 +1060,48 @@ pub struct EquipmentIssueReportRow {
     pub usage_delta: Decimal,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct EquipmentIssueReportTotals {
+    pub issue_count: i64,
+    pub issued_cost_minor: i64,
+    pub project_cost_minor: i64,
+    pub recoverable_minor: i64,
+    pub recovered_minor: i64,
+    pub usage_delta: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EquipmentIssueReportPage {
+    pub rows: Vec<EquipmentIssueReportRow>,
+    pub total_count: i64,
+    pub totals: EquipmentIssueReportTotals,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct EquipmentIssueReportPageRow {
+    fixed_asset_id: Uuid,
+    asset_no: String,
+    project_id: Option<Uuid>,
+    project_code: Option<String>,
+    project_name: Option<String>,
+    contractor_id: Option<Uuid>,
+    contractor_code: Option<String>,
+    contractor_name: Option<String>,
+    issue_count: i64,
+    issued_cost_minor: i64,
+    project_cost_minor: i64,
+    recoverable_minor: i64,
+    recovered_minor: i64,
+    usage_delta: Decimal,
+    total_count: i64,
+    total_issue_count: i64,
+    total_issued_cost_minor: i64,
+    total_project_cost_minor: i64,
+    total_recoverable_minor: i64,
+    total_recovered_minor: i64,
+    total_usage_delta: Decimal,
+}
+
 /// Company-scoped equipment costs reconciled to posted inventory journals.
 /// Contractor recovery is sourced from active claim deductions, not merely
 /// the issue's settlement flag, so reversed claim history is excluded.
@@ -1065,7 +1109,7 @@ pub async fn equipment_issue_report(
     State(state): State<AppState>,
     user: CurrentUser,
     Query(query): Query<EquipmentIssueReportQuery>,
-) -> AppResult<Json<Vec<EquipmentIssueReportRow>>> {
+) -> AppResult<Json<EquipmentIssueReportPage>> {
     require(&user.0, "inventory:view")?;
     require_company_wide_project_scope(&user.0)?;
     if let (Some(from), Some(to)) = (query.from, query.to) {
@@ -1073,8 +1117,13 @@ pub async fn equipment_issue_report(
             return Err(AppError::Validation("to must not be before from".to_string()));
         }
     }
+    if query.limit.is_some_and(|limit| limit < 1) || query.offset.is_some_and(|offset| offset < 0) {
+        return Err(AppError::Validation("limit must be positive and offset cannot be negative".to_string()));
+    }
+    let limit = query.limit.unwrap_or(200).min(500);
+    let offset = query.offset.unwrap_or(0);
 
-    let rows = sqlx::query_as::<_, EquipmentIssueReportRow>(
+    let page_rows = sqlx::query_as::<_, EquipmentIssueReportPageRow>(
         r#"
         WITH issue_costs AS (
             SELECT
@@ -1131,27 +1180,40 @@ pub async fn equipment_issue_report(
               AND ($3::uuid IS NULL OR ei.contractor_id = $3)
               AND ($4::date IS NULL OR ei.issue_date >= $4)
               AND ($5::date IS NULL OR ei.issue_date <= $5)
+        ),
+        grouped AS (
+            SELECT
+                fixed_asset_id,
+                asset_no,
+                project_id,
+                project_code,
+                project_name,
+                contractor_id,
+                contractor_code,
+                contractor_name,
+                COUNT(*)::bigint AS issue_count,
+                SUM(issued_cost_minor)::bigint AS issued_cost_minor,
+                SUM(project_cost_minor)::bigint AS project_cost_minor,
+                SUM(recoverable_minor)::bigint AS recoverable_minor,
+                SUM(recovered_minor)::bigint AS recovered_minor,
+                COALESCE(SUM(usage_delta), 0)::numeric AS usage_delta
+            FROM issue_costs
+            GROUP BY fixed_asset_id, asset_no, project_id, project_code, project_name,
+                     contractor_id, contractor_code, contractor_name
         )
         SELECT
-            fixed_asset_id,
-            asset_no,
-            project_id,
-            project_code,
-            project_name,
-            contractor_id,
-            contractor_code,
-            contractor_name,
-            COUNT(*)::bigint AS issue_count,
-            SUM(issued_cost_minor)::bigint AS issued_cost_minor,
-            SUM(project_cost_minor)::bigint AS project_cost_minor,
-            SUM(recoverable_minor)::bigint AS recoverable_minor,
-            SUM(recovered_minor)::bigint AS recovered_minor,
-            COALESCE(SUM(usage_delta), 0)::numeric AS usage_delta
-        FROM issue_costs
-        GROUP BY fixed_asset_id, asset_no, project_id, project_code, project_name,
-                 contractor_id, contractor_code, contractor_name
+            grouped.*,
+            COUNT(*) OVER()::bigint AS total_count,
+            SUM(issue_count) OVER()::bigint AS total_issue_count,
+            SUM(issued_cost_minor) OVER()::bigint AS total_issued_cost_minor,
+            SUM(project_cost_minor) OVER()::bigint AS total_project_cost_minor,
+            SUM(recoverable_minor) OVER()::bigint AS total_recoverable_minor,
+            SUM(recovered_minor) OVER()::bigint AS total_recovered_minor,
+            SUM(usage_delta) OVER()::numeric AS total_usage_delta
+        FROM grouped
         ORDER BY asset_no, project_code NULLS LAST, contractor_code NULLS LAST,
-                 fixed_asset_id
+                 fixed_asset_id, project_id NULLS LAST, contractor_id NULLS LAST
+        LIMIT $6 OFFSET $7
         "#,
     )
     .bind(user.0.company_id)
@@ -1159,10 +1221,45 @@ pub async fn equipment_issue_report(
     .bind(query.contractor_id)
     .bind(query.from)
     .bind(query.to)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&state.pool)
     .await?;
 
-    Ok(Json(rows))
+    let total_count = page_rows.first().map(|row| row.total_count).unwrap_or(0);
+    let totals = page_rows.first().map(|row| EquipmentIssueReportTotals {
+        issue_count: row.total_issue_count,
+        issued_cost_minor: row.total_issued_cost_minor,
+        project_cost_minor: row.total_project_cost_minor,
+        recoverable_minor: row.total_recoverable_minor,
+        recovered_minor: row.total_recovered_minor,
+        usage_delta: row.total_usage_delta,
+    }).unwrap_or(EquipmentIssueReportTotals {
+        issue_count: 0,
+        issued_cost_minor: 0,
+        project_cost_minor: 0,
+        recoverable_minor: 0,
+        recovered_minor: 0,
+        usage_delta: Decimal::ZERO,
+    });
+    let rows = page_rows.into_iter().map(|row| EquipmentIssueReportRow {
+        fixed_asset_id: row.fixed_asset_id,
+        asset_no: row.asset_no,
+        project_id: row.project_id,
+        project_code: row.project_code,
+        project_name: row.project_name,
+        contractor_id: row.contractor_id,
+        contractor_code: row.contractor_code,
+        contractor_name: row.contractor_name,
+        issue_count: row.issue_count,
+        issued_cost_minor: row.issued_cost_minor,
+        project_cost_minor: row.project_cost_minor,
+        recoverable_minor: row.recoverable_minor,
+        recovered_minor: row.recovered_minor,
+        usage_delta: row.usage_delta,
+    }).collect();
+
+    Ok(Json(EquipmentIssueReportPage { rows, total_count, totals }))
 }
 
 pub async fn create_equipment_issue(
