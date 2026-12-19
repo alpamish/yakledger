@@ -38,6 +38,7 @@ export function EquipmentIssuesPage() {
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState(false);
   const [exportError, setExportError] = React.useState(false);
+  const [exportLoadError, setExportLoadError] = React.useState(false);
   const [formError, setFormError] = React.useState('');
   const [success, setSuccess] = React.useState(false);
   const [stockMoveId, setStockMoveId] = React.useState('');
@@ -173,6 +174,7 @@ export function EquipmentIssuesPage() {
   })[mode];
 
   async function exportReportCsv() {
+    setExportLoadError(false);
     try {
     const allRows = await fetchCompleteReport();
     const csv = buildEquipmentIssueReportCsv(allRows, {
@@ -190,10 +192,11 @@ export function EquipmentIssuesPage() {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setExportError(false);
-    } catch { setExportError(true); }
+    } catch { setExportLoadError(true); }
   }
 
   async function exportReportXlsx() {
+    setExportLoadError(false);
     try {
     const allRows = await fetchCompleteReport();
     const workbook = buildEquipmentIssueReportWorkbook(allRows, {
@@ -204,10 +207,11 @@ export function EquipmentIssuesPage() {
     });
     XLSX.writeFile(workbook, `equipment-issues-${new Date().toISOString().slice(0, 10)}.xlsx`);
     setExportError(false);
-    } catch { setExportError(true); }
+    } catch { setExportLoadError(true); }
   }
 
   async function exportReportPdf() {
+    setExportLoadError(false);
     const printWindow = window.open('', '_blank');
     if (!printWindow) { setExportError(true); return; }
     try {
@@ -227,7 +231,7 @@ export function EquipmentIssuesPage() {
       printWindow.print();
     } catch {
       printWindow.close();
-      setExportError(true);
+      setExportLoadError(true);
     }
   }
 
