@@ -7,6 +7,8 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useTranslations } from 'next-intl';
 import { buildEquipmentIssueReportCsv } from '@/lib/equipment-issues-report';
 
+const EQUIPMENT_ISSUE_PAGE_SIZE = 200;
+
 function formatMoney(minor: number): string {
   return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'AFN', maximumFractionDigits: 2 }).format(minor / 100);
 }
@@ -23,6 +25,8 @@ export function EquipmentIssuesPage() {
   const [to, setTo] = React.useState('');
   const [assetId, setAssetId] = React.useState('');
   const [loading, setLoading] = React.useState(true);
+  const [loadingMore, setLoadingMore] = React.useState(false);
+  const [hasMore, setHasMore] = React.useState(false);
   const [optionsLoading, setOptionsLoading] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState(false);
@@ -42,17 +46,37 @@ export function EquipmentIssuesPage() {
     try {
       const filters = {
         ...(from ? { from } : {}), ...(to ? { to } : {}),
-        ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}), limit: 500,
+        ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}),
+        limit: EQUIPMENT_ISSUE_PAGE_SIZE, offset: 0,
       };
       const [rows, totals] = await Promise.all([
         equipmentIssuesApi.list(filters),
         equipmentIssuesApi.report(filters),
       ]);
       setItems(rows);
+      setHasMore(rows.length === EQUIPMENT_ISSUE_PAGE_SIZE);
       setReportRows(totals);
-    } catch { setError(true); setItems([]); setReportRows([]); }
+    } catch { setError(true); setItems([]); setHasMore(false); setReportRows([]); }
     finally { setLoading(false); }
   }, [from, to, assetId]);
+
+  const loadMore = React.useCallback(async () => {
+    if (loading || loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const rows = await equipmentIssuesApi.list({
+        ...(from ? { from } : {}), ...(to ? { to } : {}),
+        ...(assetId.trim() ? { fixed_asset_id: assetId.trim() } : {}),
+        limit: EQUIPMENT_ISSUE_PAGE_SIZE, offset: items.length,
+      });
+      setItems((current) => [...current, ...rows]);
+      setHasMore(rows.length === EQUIPMENT_ISSUE_PAGE_SIZE);
+    } catch {
+      setError(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loading, loadingMore, hasMore, from, to, assetId, items.length]);
 
   const loadOptions = React.useCallback(async () => {
     setOptionsLoading(true);
@@ -198,7 +222,12 @@ export function EquipmentIssuesPage() {
         : items.length === 0 ? <div className="p-12 text-center text-sm text-muted-foreground">{t('empty')}</div>
         : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-start text-sm"><thead className="bg-muted/60 text-muted-foreground"><tr>{[t('date'),t('asset'),t('usage'),t('settlement'),t('recoverable'),t('claim'),t('notes')].map((label) => <th key={label} className="px-4 py-3 text-start font-medium">{label}</th>)}</tr></thead><tbody className="divide-y">{items.map((item) => <tr key={item.id} className="align-top hover:bg-muted/30"><td className="whitespace-nowrap px-4 py-3 tabular-nums">{item.issue_date}</td><td className="px-4 py-3"><span className="font-mono text-xs">{assets.find((a) => a.id === item.fixed_asset_id)?.asset_no ?? item.fixed_asset_id}</span></td><td className="px-4 py-3">{usageLabel(item)}{item.usage_delta !== null && <span className="block text-xs text-muted-foreground">Δ {item.usage_delta}</span>}</td><td className="px-4 py-3">{settlementLabel(item.settlement_mode)}</td><td className="whitespace-nowrap px-4 py-3 tabular-nums">{formatMoney(item.recoverable_minor)}</td><td className="px-4 py-3">{item.settled_claim_id ? <span className="text-emerald-700 dark:text-emerald-400">{t('settled')}</span> : t('unsettled')}</td><td className="max-w-xs px-4 py-3 text-muted-foreground">{item.notes || '—'}</td></tr>)}</tbody></table></div>}
       </div>
-      <p className="text-xs text-muted-foreground">{items.length} / 500</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">{t('showingIssues', { count: items.length })}</p>
+        {hasMore && <button type="button" onClick={() => void loadMore()} disabled={loadingMore || loading} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50">
+          {loadingMore && <Loader2 className="size-4 animate-spin" />}{t('loadMore')}
+        </button>}
+      </div>
     </section>
   );
 }
