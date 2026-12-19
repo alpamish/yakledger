@@ -61,6 +61,7 @@ export interface EquipmentIssueFilters {
   from?: string;
   to?: string;
   limit?: number;
+  offset?: number;
 }
 
 export interface CreateEquipmentIssuePayload {
