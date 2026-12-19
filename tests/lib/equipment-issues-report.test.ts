@@ -103,11 +103,14 @@ describe("equipment issue report exports", () => {
     expect(data[1]).toEqual(["Asset", "Project", "Contractor", "Issues", "Issued cost (AFN minor)", "Project cost (AFN minor)", "Recoverable (AFN minor)", "Recovered (AFN minor)", "Usage"]);
     expect(data[2]?.slice(3, 8)).toEqual([2, 125000, 100000, 25000, 10000]);
     expect(data[2]?.[0]).toBe("EQ-001");
+    const unsafe = buildEquipmentIssueReportWorkbook([{ ...rows[0], asset_no: "=HYPERLINK(\"https://bad.invalid\")" }], headers);
+    expect(unsafe.Sheets["Equipment issues"]?.A3?.v).toBe("'=HYPERLINK(\"https://bad.invalid\")");
   });
 
   it("escapes untrusted values in printable PDF markup and supports RTL", () => {
     const html = buildEquipmentIssueReportPrintHtml([{ ...rows[0], asset_no: "<img src=x onerror=alert(1)>" }], headers, "rtl");
     expect(html).toContain('dir="rtl"');
+    expect(html).toContain('lang="en"');
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(html).not.toContain("<img src=x");
   });
