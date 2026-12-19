@@ -65,6 +65,23 @@ describe("equipmentIssuesApi", () => {
     expect(page.totals.issued_cost_minor).toBe(900);
   });
 
+  it("fetches every report page for complete exports", async () => {
+    requestMock
+      .mockResolvedValueOnce({ rows: [{ asset_no: "EQ-001" }, { asset_no: "EQ-002" }], total_count: 3, totals: { issue_count: 3, issued_cost_minor: 300, project_cost_minor: 250, recoverable_minor: 200, recovered_minor: 100, usage_delta: 6 } })
+      .mockResolvedValueOnce({ rows: [{ asset_no: "EQ-003" }], total_count: 3, totals: { issue_count: 3, issued_cost_minor: 300, project_cost_minor: 250, recoverable_minor: 200, recovered_minor: 100, usage_delta: 6 } });
+    const rows = await equipmentIssuesApi.reportAll({ fixed_asset_id: "asset-1" }, 2);
+    expect(rows.map((row) => row.asset_no)).toEqual(["EQ-001", "EQ-002", "EQ-003"]);
+    expect(requestMock).toHaveBeenNthCalledWith(1, "/bff/inventory/equipment-issues/report?fixed_asset_id=asset-1&limit=2&offset=0");
+    expect(requestMock).toHaveBeenNthCalledWith(2, "/bff/inventory/equipment-issues/report?fixed_asset_id=asset-1&limit=2&offset=2");
+  });
+
+  it("rejects an incomplete export if a later report page is empty", async () => {
+    requestMock
+      .mockResolvedValueOnce({ rows: [{ asset_no: "EQ-001" }], total_count: 2, totals: { issue_count: 2, issued_cost_minor: 200, project_cost_minor: 150, recoverable_minor: 100, recovered_minor: 50, usage_delta: 2 } })
+      .mockResolvedValueOnce({ rows: [], total_count: 2, totals: { issue_count: 2, issued_cost_minor: 200, project_cost_minor: 150, recoverable_minor: 100, recovered_minor: 50, usage_delta: 2 } });
+    await expect(equipmentIssuesApi.reportAll({}, 1)).rejects.toThrow("changed while it was being exported");
+  });
+
   it("creates an equipment issue using the Rust snake_case contract", async () => {
     const payload = {
       stock_move_id: "move-1",
