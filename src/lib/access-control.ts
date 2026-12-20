@@ -168,7 +168,7 @@ export async function buildAccessScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
-  if (isAdmin(user)) return {};
+  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return {};
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -241,7 +241,7 @@ export async function canManageRecord(
   entity: string,
   record: { id: string; createdBy: string }
 ): Promise<boolean> {
-  if (isAdmin(user)) return true;
+  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return true;
   if (record.createdBy === user.id) return true;
 
   const grant = await db.recordAccess.findUnique({
