@@ -110,9 +110,8 @@ describe("access-control.buildAccessScope", () => {
     });
   });
 
-  it("a non-admin with no grants is scoped only to own records", async () => {
-    // WATCHER has no create/edit perms, so no reference content:* deps apply.
-    const scope = await buildAccessScope(watcherUser, "contractor");
+  it("a non-admin without a mapped entity view permission is scoped only to own records", async () => {
+    const scope = await buildAccessScope(watcherUser, "unmappedEntity");
     expect(scope).toEqual({ OR: [{ createdBy: "u_watcher" }] });
   });
 
@@ -129,22 +128,21 @@ describe("access-control.buildAccessScope", () => {
       create: { userId: "u_watcher", permissionId: perm.id, granted: true },
     });
 
+    const limitedUser = { ...watcherUser, role: "EXPENSE_USER" } as AuthUser;
     const ownOnly = { OR: [{ createdBy: "u_watcher" }] };
-    expect(await buildAccessScope(watcherUser, "machinery")).toEqual(ownOnly);
-    expect(await buildViewScope(watcherUser, "machinery")).toEqual(ownOnly);
-    expect(await buildListScope(watcherUser, "machinery")).toEqual(ownOnly);
-    expect(await buildAggregateScope(watcherUser, "machinery")).toEqual(ownOnly);
-    expect(await buildAccessScope(watcherUser, "employee")).toEqual(ownOnly);
+    // EXPENSE_USER receives content:machinery only through the dependency graph,
+    // not machinery:view. The reference-list grant must not widen record access.
+    expect(await buildAccessScope(limitedUser, "machinery")).toEqual(ownOnly);
+    expect(await buildViewScope(limitedUser, "machinery")).toEqual(ownOnly);
+    expect(await buildListScope(limitedUser, "machinery")).toEqual(ownOnly);
+    expect(await buildAggregateScope(limitedUser, "machinery")).toEqual(ownOnly);
 
-    // USER inherits content:contractors/content:machinery through form dependencies.
-    // Those grants populate selectors but must not make all contractor/machinery
-    // records visible.
-    expect(await buildAccessScope(regularUser, "contractor")).toEqual({
-      OR: [{ createdBy: "u_regular" }],
-    });
-    expect(await buildAccessScope(regularUser, "machinery")).toEqual({
-      OR: [{ createdBy: "u_regular" }],
-    });
+    // Actual entity data-view permissions intentionally grant company-wide
+    // read scope. This is distinct from the content:* selector dependency.
+    expect(await buildAccessScope(regularUser, "contractor")).toEqual({});
+    expect(await buildAccessScope(regularUser, "machinery")).toEqual({});
+    expect(await buildAccessScope(watcherUser, "contractor")).toEqual({});
+    expect(await buildAccessScope(watcherUser, "machinery")).toEqual({});
   });
 });
 
