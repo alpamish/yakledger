@@ -82,7 +82,7 @@ export async function buildViewScope(
  * Build a `where` clause for LIST views of an approval entity: a creator
  * always sees their own records at any status (including PENDING, so they can
  * track what is awaiting approval), while records shared/granted to the user
- * appear only once APPROVED. Admin/`content:` holders see APPROVED + REJECTED
+ * appear only once APPROVED. Administrators see APPROVED + REJECTED
  * (PENDING stays in the Approvals page for them).
  *
  * For entities without an approval workflow this behaves like `buildAccessScope`.
