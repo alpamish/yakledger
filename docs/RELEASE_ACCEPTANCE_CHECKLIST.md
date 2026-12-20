@@ -130,3 +130,20 @@ Remaining operational gates:
 A release may be considered only after all mandatory test, reconciliation, security, recovery and deployment gates above are closed and reviewed. The current working branch must remain unmerged until the owner explicitly approves the release/merge process.
 
 No claim of full Dari support, full Rust/Prisma parity, offsite disaster recovery, or production readiness should be made before the corresponding gates are completed.
+
+## 8. Cross-module security and platform audit follow-ups
+
+The independent payroll/contractor/fuel audit reported additional items that are not release-closed by the equipment work:
+
+- [ ] Review the permission dependency graph: form/reference-data dependencies such as `content:contractors` and `content:machinery` can currently be inherited transitively by non-admin roles and are also interpreted by record-scope helpers as unrestricted content access. Separate reference-list visibility from unrestricted record access, then add role- and user-override regression tests before changing the model.
+- [ ] Decide and implement the PostgreSQL backup API contract. The application backup engine in `src/lib/backup.ts` is SQLite-oriented, while PostgreSQL backup/restore is provided by external operational scripts. Ensure API routes explicitly reject unsupported PostgreSQL operations or safely delegate to a documented PostgreSQL workflow; do not silently invoke SQLite logic for PostgreSQL.
+- [ ] Establish a Prisma migration-history baseline and documented forward/rollback policy. The current PostgreSQL schema has been managed with `db:push`; do not introduce a migration baseline without reviewing existing deployed schema compatibility.
+- [ ] Ensure the OpenCode audit branch receives the required CI workflow branch-filter updates independently before relying on its future pushes for validation. Do not merge or rewrite that branch without owner approval.
+
+Latest assistant-branch validation evidence (different commits; not a single exact-candidate green run):
+- Frontend validation passed on `5db358d2cbba1efd882664293b39d54796f253d6` (workflow #50621343561).
+- Rust validation passed on `23423b38` (workflow #50621224409).
+- Browser acceptance environment passed on `bf14292c` (workflow #50621220046).
+- Migration tooling validation passed on `847ef1fb` (workflow #50621227679).
+
+The above workflow results are useful component evidence but do not constitute one all-workflows-green result for the exact current branch head. The cancelled frontend runs were superseded by a later push.
