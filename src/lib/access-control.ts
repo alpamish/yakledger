@@ -97,7 +97,7 @@ export async function buildListScope(
     approvalStatus: { in: [APPROVED, REJECTED] },
   };
 
-  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return approvedOrRejected;
+  if (isAdmin(user)) return approvedOrRejected;
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -128,7 +128,7 @@ export async function buildAggregateScope(
 
   const approvedOnly = { approvalStatus: APPROVED };
 
-  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return approvedOnly;
+  if (isAdmin(user)) return approvedOnly;
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -155,7 +155,7 @@ export async function buildAccessScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
-  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return {};
+  if (isAdmin(user)) return {};
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -209,7 +209,7 @@ export async function canViewRecord(
   entity: string,
   record: { id: string; createdBy: string }
 ): Promise<boolean> {
-  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return true;
+  if (isAdmin(user)) return true;
   if (record.createdBy === user.id) return true;
   const grant = await db.recordAccess.findUnique({
     where: {
