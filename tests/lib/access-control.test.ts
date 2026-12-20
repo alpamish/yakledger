@@ -135,6 +135,16 @@ describe("access-control.buildAccessScope", () => {
     expect(await buildListScope(watcherUser, "machinery")).toEqual(ownOnly);
     expect(await buildAggregateScope(watcherUser, "machinery")).toEqual(ownOnly);
     expect(await buildAccessScope(watcherUser, "employee")).toEqual(ownOnly);
+
+    // USER inherits content:contractors/content:machinery through form dependencies.
+    // Those grants populate selectors but must not make all contractor/machinery
+    // records visible.
+    expect(await buildAccessScope(regularUser, "contractor")).toEqual({
+      OR: [{ createdBy: "u_regular" }],
+    });
+    expect(await buildAccessScope(regularUser, "machinery")).toEqual({
+      OR: [{ createdBy: "u_regular" }],
+    });
   });
 });
 
