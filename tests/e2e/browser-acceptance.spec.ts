@@ -11,6 +11,8 @@ const users = {
   alphaFinance: "e2e.finance.alpha@example.invalid",
   bravoAdmin: "e2e.admin.bravo@example.invalid",
   equipmentViewer: "e2e.equipment.viewer.alpha@example.invalid",
+  equipmentNoIssue: "e2e.equipment.no-issue.alpha@example.invalid",
+  equipmentNoAssetView: "e2e.equipment.no-asset-view.alpha@example.invalid",
 } as const;
 
 async function signIn(page: Page, email: string) {
@@ -864,4 +866,36 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
   const printPreview = await popupPromise;
   await expect(printPreview.locator("body")).toContainText("E2E-ASSET-200");
   expect(requestedOffsets).toEqual([0, 200]);
+});
+
+test("equipment issue creation requires both inventory:issue and assets:view", async ({ page }) => {
+  const cases = [
+    {
+      email: users.equipmentNoIssue,
+      present: "assets:view",
+      absent: "inventory:issue",
+    },
+    {
+      email: users.equipmentNoAssetView,
+      present: "inventory:issue",
+      absent: "assets:view",
+    },
+  ] as const;
+
+  for (const testCase of cases) {
+    await signIn(page, testCase.email);
+    const meResponse = await page.request.get("/api/auth/me");
+    expect(meResponse.status(), await meResponse.text()).toBe(200);
+    const me = await meResponse.json();
+    expect(me.data.permissions["inventory:view"]).toBe(true);
+    expect(me.data.permissions[testCase.present]).toBe(true);
+    expect(me.data.permissions[testCase.absent] ?? false).toBe(false);
+
+    await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
+    await expect(page.getByText("Record equipment issue", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Record issue", exact: true })).toHaveCount(0);
+
+    await page.context().clearCookies();
+  }
 });
