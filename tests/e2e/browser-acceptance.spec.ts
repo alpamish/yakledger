@@ -863,7 +863,7 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
   requestedOffsets.length = 0;
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: /PDF/i }).click();
-  const printPreview = await popupPromise;
+  await popupPromise;
   expect(requestedOffsets).toEqual([0, 200]);
 });
 
