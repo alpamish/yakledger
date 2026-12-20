@@ -716,6 +716,9 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
   await expect(page.getByText("Record equipment issue", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Record issue", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /CSV/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /XLSX/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /PDF/i })).toBeDisabled();
 
   await page.context().clearCookies();
   await signIn(page, users.equipmentViewer);
@@ -836,6 +839,9 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
   await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
   await expect(page.getByText("E2E-ASSET-000", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Load more/i }).click();
+  await expect(page.getByText("E2E-ASSET-200", { exact: true })).toBeVisible();
+  await expect(page.getByText("201 / 201", { exact: true })).toBeVisible();
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: /CSV/i }).click();
