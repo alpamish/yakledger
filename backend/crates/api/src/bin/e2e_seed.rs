@@ -17,6 +17,8 @@ const ADMIN_A_EMAIL: &str = "e2e.admin.alpha@example.invalid";
 const VIEWER_EMAIL: &str = "e2e.viewer.alpha@example.invalid";
 const FINANCE_EMAIL: &str = "e2e.finance.alpha@example.invalid";
 const EQUIPMENT_VIEWER_EMAIL: &str = "e2e.equipment.viewer.alpha@example.invalid";
+const EQUIPMENT_NO_ISSUE_EMAIL: &str = "e2e.equipment.no-issue.alpha@example.invalid";
+const EQUIPMENT_NO_ASSET_VIEW_EMAIL: &str = "e2e.equipment.no-asset-view.alpha@example.invalid";
 const ADMIN_B_EMAIL: &str = "e2e.admin.bravo@example.invalid";
 
 #[tokio::main]
@@ -54,7 +56,7 @@ async fn main() -> Result<()> {
     println!("E2E fixtures seeded successfully.");
     println!("Company A: {COMPANY_A}; Company B: {COMPANY_B}");
     println!("Alpha allowed project includes an AFN expense account, default cost center, and approved WARN/STOP/IGNORE budgets.");
-    println!("Admin A: {ADMIN_A_EMAIL}; scoped viewer: {VIEWER_EMAIL}; scoped finance user: {FINANCE_EMAIL}; Admin B: {ADMIN_B_EMAIL}");
+    println!("Admin A: {ADMIN_A_EMAIL}; scoped viewer: {VIEWER_EMAIL}; scoped finance user: {FINANCE_EMAIL}; equipment permission fixtures: {EQUIPMENT_NO_ISSUE_EMAIL}, {EQUIPMENT_NO_ASSET_VIEW_EMAIL}; Admin B: {ADMIN_B_EMAIL}");
     println!("Test password is supplied through YL_E2E_PASSWORD and is not printed.");
     Ok(())
 }
@@ -95,6 +97,8 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     // backend company-wide history scope is available, while the browser's
     // role permission map can exercise read-only equipment controls.
     let equipment_viewer = upsert_user(&mut tx, company_a, EQUIPMENT_VIEWER_EMAIL, "E2E Alpha Equipment Viewer", password, true).await?;
+    let equipment_no_issue = upsert_user(&mut tx, company_a, EQUIPMENT_NO_ISSUE_EMAIL, "E2E Alpha Equipment Without Issue Permission", password, false).await?;
+    let equipment_no_asset_view = upsert_user(&mut tx, company_a, EQUIPMENT_NO_ASSET_VIEW_EMAIL, "E2E Alpha Equipment Without Asset View Permission", password, false).await?;
     let admin_b = upsert_user(&mut tx, company_b, ADMIN_B_EMAIL, "E2E Bravo Admin", password, true).await?;
 
     // The browser admins must receive the same canonical ADMIN role grants
@@ -105,6 +109,8 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     ensure_role(&mut tx, company_a, "E2E_VIEWER", "E2E Project Viewer").await?;
     ensure_role(&mut tx, company_a, "E2E_FINANCE", "E2E Project Finance").await?;
     ensure_role(&mut tx, company_a, "E2E_EQUIPMENT_VIEWER", "E2E Equipment Viewer").await?;
+    ensure_role(&mut tx, company_a, "E2E_EQUIPMENT_NO_ISSUE", "E2E Equipment Without Issue Permission").await?;
+    ensure_role(&mut tx, company_a, "E2E_EQUIPMENT_NO_ASSET_VIEW", "E2E Equipment Without Asset View Permission").await?;
 
     let admin_role_a: Uuid = sqlx::query_scalar(
         "SELECT id FROM core.role WHERE company_id = $1 AND code = 'ADMIN'",
@@ -213,6 +219,42 @@ async fn seed(pool: &PgPool, password: &str) -> Result<()> {
     sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
         .bind(equipment_viewer)
         .bind(equipment_viewer_role_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let equipment_no_issue_role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_EQUIPMENT_NO_ISSUE'",
+    )
+    .bind(company_a)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO core.role_permission (role_id, permission_code) VALUES ($1, 'inventory:view'), ($1, 'assets:view') ON CONFLICT DO NOTHING",
+    )
+    .bind(equipment_no_issue_role_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(equipment_no_issue)
+        .bind(equipment_no_issue_role_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let equipment_no_asset_view_role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.role WHERE company_id = $1 AND code = 'E2E_EQUIPMENT_NO_ASSET_VIEW'",
+    )
+    .bind(company_a)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO core.role_permission (role_id, permission_code) VALUES ($1, 'inventory:view'), ($1, 'inventory:issue') ON CONFLICT DO NOTHING",
+    )
+    .bind(equipment_no_asset_view_role_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO core.user_role (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(equipment_no_asset_view)
+        .bind(equipment_no_asset_view_role_id)
         .execute(&mut *tx)
         .await?;
 
