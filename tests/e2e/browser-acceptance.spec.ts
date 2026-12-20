@@ -775,3 +775,71 @@ test("equipment issue history is available only to inventory viewers", async ({ 
   await expect(page.getByRole("columnheader", { name: "Project", exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Contractor", exact: true })).toBeVisible();
 });
+
+test("equipment CSV export fetches every page of the filtered report", async ({ page }) => {
+  const allRows = Array.from({ length: 201 }, (_, index) => ({
+    fixed_asset_id: `e2e-asset-${String(index).padStart(3, "0")}`,
+    asset_no: `E2E-ASSET-${String(index).padStart(3, "0")}`,
+    project_id: null,
+    project_code: null,
+    project_name: null,
+    contractor_id: null,
+    contractor_code: null,
+    contractor_name: null,
+    issue_count: 1,
+    issued_cost_minor: 12500,
+    project_cost_minor: 12500,
+    recoverable_minor: 0,
+    recovered_minor: 0,
+    usage_delta: "0",
+  }));
+  const totals = {
+    issue_count: allRows.length,
+    issued_cost_minor: allRows.length * 12500,
+    project_cost_minor: allRows.length * 12500,
+    recoverable_minor: 0,
+    recovered_minor: 0,
+    usage_delta: "0",
+  };
+  const requestedOffsets: number[] = [];
+
+  await page.route("**/api/bff/inventory/equipment-issues/report**", async (route) => {
+    const url = new URL(route.request().url());
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const limit = Number(url.searchParams.get("limit") ?? 200);
+    requestedOffsets.push(offset);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        rows: allRows.slice(offset, offset + limit),
+        total_count: allRows.length,
+        totals,
+      }),
+    });
+  });
+  await page.route("**/api/bff/inventory/equipment-issues?*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
+  await page.route("**/api/bff/assets**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
+  await page.route("**/api/bff/inventory/moves**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
+  await page.route("**/api/bff/contractors**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
+
+  await signIn(page, users.equipmentViewer);
+  await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
+  await expect(page.getByText("E2E-ASSET-000", { exact: true })).toBeVisible();
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /CSV/i }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^equipment-issues-\\d{4}-\\d{2}-\\d{2}\\.csv$/);
+  expect(requestedOffsets.filter((offset) => offset === 0).length).toBeGreaterThanOrEqual(2);
+  expect(requestedOffsets).toContain(200);
+});
