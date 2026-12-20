@@ -74,9 +74,9 @@ The complete native Bun/Vitest suite and PostgreSQL test suite passed on candida
 - [x] Added browser coverage for inventory permission denial and authorized equipment issue history access.
 - [x] Added the required inventory-view permission to isolated browser administrator fixtures.
 - [x] Browser acceptance passed on equipment export candidate `7d8bdf0845f8bad6e3b6b5a126de2f4d04e2b8f9` (workflow #50466799666). Re-run after subsequent pagination-lock UI refinement before release.
-- [ ] Verify equipment creation controls are hidden without both inventory-issue and asset-view permissions.
+- [ ] Verify equipment creation controls are hidden when either inventory-issue or asset-view permission is missing. Browser acceptance now has separate isolated users missing each permission; CI evidence is pending.
 - [x] Verify users cannot list equipment issue history or report totals across company boundaries when supplying a known foreign asset UUID. Creation remains protected by company-scoped asset and stock-movement lookups in the handler; browser coverage for cross-company selector behavior remains pending.
-- [ ] Verify asset, stock movement and contractor selectors are company-scoped.
+- [ ] Verify asset, stock movement and contractor selectors are company-scoped. Current Rust list handlers filter by the authenticated company and require company-wide project scope; a cross-company selector regression fixture remains pending.
 - [ ] Verify project-scoped users cannot access company-wide equipment operations without the required scope.
 - [ ] Complete browser checks for login, HttpOnly cookies, refresh, logout, role permissions and tenant isolation.
 
