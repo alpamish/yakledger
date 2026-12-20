@@ -1,6 +1,7 @@
 import {
   isAdmin,
   buildAccessScope,
+  buildViewScope,
   buildListScope,
   buildAggregateScope,
   withScope,
@@ -115,7 +116,7 @@ describe("access-control.buildAccessScope", () => {
     expect(scope).toEqual({ OR: [{ createdBy: "u_watcher" }] });
   });
 
-  it("a content-permission grant relaxes the scope to unrestricted for that entity", async () => {
+  it("reference-list permission grants do not bypass record ownership or explicit sharing", async () => {
     await db.permission.upsert({
       where: { name: "content:machinery" },
       update: {},
@@ -128,10 +129,12 @@ describe("access-control.buildAccessScope", () => {
       create: { userId: "u_watcher", permissionId: perm.id, granted: true },
     });
 
-    expect(await buildAccessScope(watcherUser, "machinery")).toEqual({});
-    expect(await buildAccessScope(watcherUser, "employee")).toEqual({
-      OR: [{ createdBy: "u_watcher" }],
-    });
+    const ownOnly = { OR: [{ createdBy: "u_watcher" }] };
+    expect(await buildAccessScope(watcherUser, "machinery")).toEqual(ownOnly);
+    expect(await buildViewScope(watcherUser, "machinery")).toEqual(ownOnly);
+    expect(await buildListScope(watcherUser, "machinery")).toEqual(ownOnly);
+    expect(await buildAggregateScope(watcherUser, "machinery")).toEqual(ownOnly);
+    expect(await buildAccessScope(watcherUser, "employee")).toEqual(ownOnly);
   });
 });
 
