@@ -20,6 +20,7 @@ import { POST as POST_PAYMENT } from "@/app/api/contractor-payments/route";
 import { POST as ALLOCATE } from "@/app/api/contractor-payments/[id]/allocations/route";
 import { db } from "@/lib/db";
 import { generateToken } from "@/lib/auth";
+import { approveAndPostClaim, reverseClaim } from "@/services/contractor-claim.service";
 import { seedUsers, buildRequest } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
@@ -779,6 +780,165 @@ describe("AFN 1,000 receivable threshold across aging and finance reports", () =
     const contractSummary = (await contractSummaryResponse.json()).data;
     expect(contractSummary.receivableAdjustments.find((row: { contractorId: string }) => row.contractorId === exact.contractorId).outstanding).toBe(1000);
     expect(contractSummary.receivableAdjustments.find((row: { contractorId: string }) => row.contractorId === below.contractorId).outstanding).toBe(0);
+  });
+});
+
+describe("Reversed claims are excluded from finance reports", () => {
+  it("drops a VOID claim and its historical deductions from deductions and claims-payments", async () => {
+    const suffix = `reversal-${Date.now()}`;
+    const contractor = await db.contractor.create({
+      data: {
+        contractorNumber: `CON-${suffix}`,
+        contractorName: `Reversed Reports ${suffix}`,
+        fatherName: "F",
+        phoneNumber: `079${String(Date.now()).slice(-7)}`,
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: tokens.admin.id,
+      },
+    });
+    const contract = await db.contractorContract.create({
+      data: {
+        contractNumber: `CNT-${suffix}`,
+        contractorId: contractor.id,
+        title: "Reversal report contract",
+        contractType: "MACHINERY_HIRE",
+        value: 50000,
+        startDate: new Date("2026-01-01"),
+        endDate: new Date("2026-12-31"),
+        retentionPercent: 10,
+        createdBy: tokens.admin.id,
+      },
+    });
+    const claim = await db.contractorClaim.create({
+      data: {
+        claimNumber: `CLM-${suffix}`,
+        contractorId: contractor.id,
+        contractId: contract.id,
+        title: "Reversal report claim",
+        periodStart: new Date("2026-05-01"),
+        periodEnd: new Date("2026-05-31"),
+        grossAmount: 1000,
+        retentionPercent: 10,
+        retentionAmount: 100,
+        deductionsTotal: 200,
+        netAmount: 700,
+        status: "SUBMITTED",
+        approvalStatus: "PENDING",
+        createdBy: tokens.admin.id,
+      },
+    });
+    await db.contractorClaimLine.create({
+      data: {
+        claimId: claim.id,
+        description: "Reversal line",
+        quantity: 1,
+        rateAmount: 1000,
+        amount: 1000,
+      },
+    });
+    await db.contractorDeduction.create({
+      data: {
+        claimId: claim.id,
+        type: "FUEL",
+        description: "Reversal deduction",
+        amount: 200,
+        appliedBy: tokens.admin.id,
+      },
+    });
+
+    const deductionsBefore = (
+      await (
+        await GET_DEDUCTIONS(
+          buildRequest("/api/contractors/reports/deductions", { token: tokens.adminToken })
+        )
+      ).json()
+    ).data;
+    const claimsBefore = (
+      await (
+        await GET_CLAIMS_PAYMENTS(
+          buildRequest("/api/contractors/reports/claims-payments", {
+            token: tokens.adminToken,
+          })
+        )
+      ).json()
+    ).data;
+
+    await approveAndPostClaim(claim.id, tokens.admin.id);
+
+    const postedDeductions = (
+      await (
+        await GET_DEDUCTIONS(
+          buildRequest("/api/contractors/reports/deductions", { token: tokens.adminToken })
+        )
+      ).json()
+    ).data;
+    expect(
+      postedDeductions.rows.find(
+        (row: { contractorId: string }) => row.contractorId === contractor.id
+      ).total
+    ).toBe(200);
+
+    const postedClaims = (
+      await (
+        await GET_CLAIMS_PAYMENTS(
+          buildRequest("/api/contractors/reports/claims-payments", {
+            token: tokens.adminToken,
+          })
+        )
+      ).json()
+    ).data;
+    const postedRow = postedClaims.rows.find(
+      (row: { contractorId: string }) => row.contractorId === contractor.id
+    );
+    expect(postedRow.claimCount).toBe(1);
+    expect(postedRow.grossAmount).toBe(1000);
+    expect(postedRow.deductionsTotal).toBe(200);
+    expect(postedRow.netAmount).toBe(700);
+
+    await reverseClaim(claim.id, tokens.admin.id, "duplicate claim");
+
+    const voidClaimRow = await db.contractorClaim.findUniqueOrThrow({
+      where: { id: claim.id },
+      include: { deductions: true },
+    });
+    expect(voidClaimRow.status).toBe("VOID");
+    expect(voidClaimRow.postedAt).not.toBeNull();
+    expect(voidClaimRow.deductions).toHaveLength(1);
+
+    const deductionsAfter = (
+      await (
+        await GET_DEDUCTIONS(
+          buildRequest("/api/contractors/reports/deductions", { token: tokens.adminToken })
+        )
+      ).json()
+    ).data;
+    expect(
+      deductionsAfter.rows.find(
+        (row: { contractorId: string }) => row.contractorId === contractor.id
+      )
+    ).toBeUndefined();
+    // The VOID claim's 200 AFN deduction disappears from the report.
+    expect(deductionsAfter.grandTotal).toBe(deductionsBefore.grandTotal - 200);
+
+    const claimsAfter = (
+      await (
+        await GET_CLAIMS_PAYMENTS(
+          buildRequest("/api/contractors/reports/claims-payments", {
+            token: tokens.adminToken,
+          })
+        )
+      ).json()
+    ).data;
+    expect(
+      claimsAfter.rows.find(
+        (row: { contractorId: string }) => row.contractorId === contractor.id
+      )
+    ).toBeUndefined();
+    expect(claimsAfter.totals.claimCount).toBe(claimsBefore.totals.claimCount);
+    expect(claimsAfter.totals.grossAmount).toBe(claimsBefore.totals.grossAmount);
+    expect(claimsAfter.totals.deductionsTotal).toBe(claimsBefore.totals.deductionsTotal);
+    expect(claimsAfter.totals.netAmount).toBe(claimsBefore.totals.netAmount);
+    expect(claimsAfter.totals.outstanding).toBe(claimsBefore.totals.outstanding);
   });
 });
 

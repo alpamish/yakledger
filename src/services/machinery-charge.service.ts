@@ -13,6 +13,7 @@ import { Prisma } from "@prisma/client";
 import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { toMinor } from "@/lib/money";
+import { lockContractor } from "@/services/contractor-ledger.service";
 import { InventoryError } from "@/services/inventory.service";
 
 export { InventoryError };
@@ -113,6 +114,17 @@ export async function syncFuelSettlement(
   outerTx?: Tx
 ) {
   const run = async (tx: Tx) => {
+    // Serialize with the claim-side settlement lifecycle (apply/remove) before
+    // reading the settlement: otherwise an apply could snapshot the old amount
+    // while this re-price commits, leaving the deduction and settlement out of
+    // step.
+    const ref = await tx.supplySettlement.findUnique({
+      where: { fuelTransactionId },
+      select: { contractorId: true },
+    });
+    if (!ref) throw new InventoryError("No settlement exists for this fuel issue", 404);
+    await lockContractor(tx, ref.contractorId);
+
     const settlement = await tx.supplySettlement.findUnique({
       where: { fuelTransactionId },
       include: { fuelTransaction: true },
@@ -165,6 +177,15 @@ export async function voidFuelSettlement(
   outerTx?: Tx
 ) {
   const run = async (tx: Tx) => {
+    // Serialize with the claim-side settlement lifecycle so an apply cannot
+    // create a deduction from a settlement that is being voided concurrently.
+    const ref = await tx.supplySettlement.findUnique({
+      where: { fuelTransactionId },
+      select: { contractorId: true },
+    });
+    if (!ref) return null;
+    await lockContractor(tx, ref.contractorId);
+
     const settlement = await tx.supplySettlement.findUnique({
       where: { fuelTransactionId },
       include: { fuelTransaction: true, claimDeductions: true },
@@ -191,7 +212,9 @@ export async function voidFuelSettlement(
           409
         );
       }
-      // Retire the deduction so the settlement can be voided.
+      // Retire the deduction so the settlement can be voided, then refresh the
+      // draft claim so its deductionsTotal/netAmount no longer include the
+      // voided charge (mirrors finalizeMachinerySupplyReversal).
       if (settlement.claimDeductions.length > 0) {
         const deduction = settlement.claimDeductions[0];
         await tx.contractorDeduction.delete({ where: { id: deduction.id } });
@@ -200,6 +223,8 @@ export async function voidFuelSettlement(
         where: { id: settlement.id },
         data: { status: "REVERSED", claimId: null, appliedAt: null },
       });
+      const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
+      await recomputeClaimTotals(settlement.claimId, tx);
     } else if (settlement.status === "APPLIED") {
       throw new InventoryError("Settlement has no claim to roll back", 409);
     } else {

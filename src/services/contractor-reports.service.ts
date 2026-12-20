@@ -434,6 +434,9 @@ export async function getDeductionsReport(
     where: {
       claim: {
         contractor: contractorWhere,
+        // A reversed (VOID) claim keeps its deduction rows for audit history;
+        // they no longer reduce any payable and must not be counted here.
+        status: { not: "VOID" },
         ...(fromDate || toDate
           ? {
               periodEnd: {
@@ -498,6 +501,9 @@ export async function getClaimsPaymentsReport(
     db.contractorClaim.findMany({
       where: {
         contractor: contractorWhere,
+        // Only live posted claims: reversed claims keep postedAt for audit
+        // history but their ledger liability was unwound.
+        status: { in: ["POSTED", "PARTIALLY_PAID", "PAID"] },
         postedAt: { not: null },
         ...inPeriod("periodEnd"),
       },

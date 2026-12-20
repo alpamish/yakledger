@@ -286,7 +286,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      return tx.fuelUsage.create({
+      const fuelUsage = await tx.fuelUsage.create({
         data: {
           contractorId: data.contractorId,
           machineryId: data.machineryId,
@@ -308,17 +308,18 @@ export async function POST(request: NextRequest) {
         },
         include: includes,
       });
-    });
 
-    // Create audit log entry
-    await db.auditLog.create({
-      data: {
-        action: "CREATE",
-        entity: "FuelUsage",
-        entityId: fuelUsage.id,
-        details: `Created fuel usage record: ${data.quantity} ${data.fuelType} for AFN ${totalCost} (deducted from container)`,
-        userId: user.id,
-      },
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "FuelUsage",
+          entityId: fuelUsage.id,
+          details: `Created fuel usage record: ${data.quantity} ${data.fuelType} for AFN ${totalCost} (deducted from container)`,
+          userId: user.id,
+        },
+      });
+
+      return fuelUsage;
     });
 
     return NextResponse.json(

@@ -52,6 +52,18 @@ export type SalaryAtDate = {
   effectiveFrom: Date;
 };
 
+/**
+ * Acquire the employee row write lock (portable no-op self-update) so every
+ * payroll mutation for the same employee — approval, payment, revert,
+ * recalculation and line edits — is serialized on one stable row.
+ */
+async function lockEmployee(tx: Prisma.TransactionClient, employeeId: string) {
+  const locked = await tx.$executeRaw`
+    UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+  `;
+  if (locked !== 1) throw new Error("Employee not found");
+}
+
 /** Returns the salary applicable on `date` (latest effectiveFrom <= date). */
 export async function getEmployeeSalaryAtDate(
   employeeId: string,
@@ -1724,152 +1736,164 @@ export async function updatePayrollLine(
   },
   editedById?: string
 ) {
-  const line = await db.payrollLine.findUnique({
+  const ref = await db.payrollLine.findUnique({
     where: { id: lineId },
-    include: { payroll: true },
+    select: { employeeId: true },
   });
-  if (!line) throw new Error("Payroll line not found");
-  const payroll = line.payroll;
-  if (!isPayrollEditable(payroll.status)) {
-    throw new Error(
-      "Paid or cancelled payroll lines cannot be edited; use a correction or adjustment"
-    );
-  }
+  if (!ref) throw new Error("Payroll line not found");
 
-  const payrollId = line.payrollId;
-  const paidMinor = payroll.totalPaidMinor;
-  // A live partial approval consumed its advance offsets at approval time, so
-  // only the salary side is recomputed. Payment history itself is never touched.
-  const frozenDebt = payroll.status === "PARTIALLY_PAID";
+  const outcome = await db.$transaction(async (tx) => {
+    // Serialize with payment/approval/revert/recalculation on the same
+    // employee: read the payroll and compute all figures only after the lock
+    // so a payment or revert committed while we waited is never overwritten.
+    await lockEmployee(tx, ref.employeeId);
 
-  const overtimeHours = updates.overtimeHours ?? line.overtimeHours;
-  const allowancesMinor = updates.allowancesMinor ?? line.allowancesMinor;
-  const bonusesMinor = updates.bonusesMinor ?? line.bonusesMinor;
-  const deductionsMinor = updates.deductionsMinor ?? line.deductionsMinor;
-  const extraDaysPayMinor = updates.extraDaysPayMinor ?? line.extraDaysPayMinor;
-  const deductExpenses = updates.deductExpenses ?? line.deductExpenses;
-
-  // Recompute overtime using the full salary applicable to the period, not
-  // the attendance-prorated base salary.
-  const { rate, paidDailyHours } = await employeePayrollParams(line.employeeId);
-  const daysPerMonth = payroll.daysPerMonth || 31;
-  const salaryAtPeriod = await getEmployeeSalaryAtDate(line.employeeId, payroll.periodEnd);
-  const hourlyBaseMinor = daysPerMonth === 31
-    ? (salaryAtPeriod?.amountMinor ?? line.baseSalaryMinor)
-    : line.baseSalaryMinor;
-  const hourlyMinor = Math.round(hourlyBaseMinor / daysPerMonth / paidDailyHours);
-  const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
-
-  // Recompute gross — stored manual adjustments stay inside it until the
-  // next full recomputation refreshes them.
-  const grossPayMinor =
-    line.baseSalaryMinor +
-    overtimePayMinor +
-    extraDaysPayMinor +
-    allowancesMinor +
-    bonusesMinor -
-    deductionsMinor +
-    line.adjustmentsEarnedMinor -
-    line.adjustmentsDeductedMinor;
-
-  // Recompute debt figures (period expenses offset the debt only when the
-  // line's deductExpenses toggle is on — see computePayrollFigures).
-  const fig = await computePayrollFigures(
-    line.employeeId,
-    payroll.periodStart,
-    payroll.periodEnd,
-    grossPayMinor,
-    { deductExpenses }
-  );
-  const previousDebtMinor = frozenDebt ? line.previousDebtMinor : fig.previousDebtMinor;
-  // The expense offset nets against the debt for the payable figures only —
-  // previousDebtMinor stays the raw ledger fact (same as generate/approve).
-  // A frozen (partially paid) line uses the offset its approval was built on.
-  const expenseOffsetMinor = frozenDebt
-    ? line.deductExpenses
-      ? Math.min(
-          line.expensesPaidMinor,
-          Math.max(line.previousDebtMinor, 0)
-        )
-      : 0
-    : fig.expenseOffsetMinor;
-  const effectiveDebtMinor = previousDebtMinor - expenseOffsetMinor;
-  const amountAlreadyReceivedMinor = Math.max(
-    0,
-    Math.min(grossPayMinor, effectiveDebtMinor)
-  );
-
-  // Loan repayment (§1 "Loans"): an explicit HR entry becomes the override;
-  // an existing override keeps its stored value; a partially paid payroll
-  // keeps the plan it was approved with; anything else is re-proposed fresh
-  // from the ledger (the proposal already treats this payroll's own
-  // allocations as restored — they are rebuilt inside the transaction).
-  const loanCapMinor = Math.max(grossPayMinor - effectiveDebtMinor, 0);
-  let loanDeductionMinor: number;
-  let loanDeductionOverridden = line.loanDeductionOverridden;
-  if (updates.loanDeductionMinor !== undefined) {
-    validateLoanDeduction(updates.loanDeductionMinor, loanCapMinor);
-    if (payroll.status === "DRAFT") {
-      // Drafts hold no allocations, so the outstanding balances are exact.
-      const outstanding = await loanService.outstandingTotalMinor(line.employeeId);
-      if (updates.loanDeductionMinor > outstanding) {
-        throw new Error(
-          `Loan deduction (${fromMinor(updates.loanDeductionMinor)} AFN) exceeds the outstanding ` +
-            `loan balances (${fromMinor(outstanding)} AFN); HR must adjust the deduction`
-        );
-      }
+    const line = await tx.payrollLine.findUnique({
+      where: { id: lineId },
+      include: { payroll: true },
+    });
+    if (!line) throw new Error("Payroll line not found");
+    const payroll = line.payroll;
+    if (!isPayrollEditable(payroll.status)) {
+      throw new Error(
+        "Paid or cancelled payroll lines cannot be edited; use a correction or adjustment"
+      );
     }
-    loanDeductionMinor = updates.loanDeductionMinor;
-    loanDeductionOverridden = true;
-  } else if (line.loanDeductionOverridden) {
-    validateLoanDeduction(line.loanDeductionMinor, loanCapMinor);
-    loanDeductionMinor = line.loanDeductionMinor;
-  } else if (payroll.status === "PARTIALLY_PAID") {
-    loanDeductionMinor = line.loanDeductionMinor;
-  } else {
-    loanDeductionMinor = (
-      await loanService.proposeDeduction(line.employeeId, loanCapMinor, db, {
-        effectivePayrollId: payroll.status === "DRAFT" ? undefined : payrollId,
-      })
-    ).totalMinor;
-  }
 
-  // Allow manual override of netPayableMinor / remainingEmployeeDebtMinor
-  const netPayableMinor =
-    updates.netPayableMinor ??
-    grossPayMinor - effectiveDebtMinor - loanDeductionMinor;
-  const remainingEmployeeDebtMinor =
-    updates.remainingEmployeeDebtMinor ??
-    Math.max(effectiveDebtMinor - grossPayMinor, 0);
-  const netPayMinor = Math.max(netPayableMinor, 0);
+    const payrollId = line.payrollId;
+    const paidMinor = payroll.totalPaidMinor;
+    // A live partial approval consumed its advance offsets at approval time, so
+    // only the salary side is recomputed. Payment history itself is never touched.
+    const frozenDebt = payroll.status === "PARTIALLY_PAID";
 
-  // A correction may never eat into money that has already been paid out
-  // (reverted drafts carry their surviving payments as well).
-  if (paidMinor > 0 && netPayMinor < paidMinor) {
-    throw new Error(
-      `Net pay (${fromMinor(netPayMinor)} AFN) cannot be lower than the ${fromMinor(paidMinor)} AFN already paid`
+    const overtimeHours = updates.overtimeHours ?? line.overtimeHours;
+    const allowancesMinor = updates.allowancesMinor ?? line.allowancesMinor;
+    const bonusesMinor = updates.bonusesMinor ?? line.bonusesMinor;
+    const deductionsMinor = updates.deductionsMinor ?? line.deductionsMinor;
+    const extraDaysPayMinor = updates.extraDaysPayMinor ?? line.extraDaysPayMinor;
+    const deductExpenses = updates.deductExpenses ?? line.deductExpenses;
+
+    // Recompute overtime using the full salary applicable to the period, not
+    // the attendance-prorated base salary.
+    const { rate, paidDailyHours } = await employeePayrollParams(line.employeeId, tx);
+    const daysPerMonth = payroll.daysPerMonth || 31;
+    const salaryAtPeriod = await getEmployeeSalaryAtDate(line.employeeId, payroll.periodEnd, tx);
+    const hourlyBaseMinor = daysPerMonth === 31
+      ? (salaryAtPeriod?.amountMinor ?? line.baseSalaryMinor)
+      : line.baseSalaryMinor;
+    const hourlyMinor = Math.round(hourlyBaseMinor / daysPerMonth / paidDailyHours);
+    const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
+
+    // Recompute gross — stored manual adjustments stay inside it until the
+    // next full recomputation refreshes them.
+    const grossPayMinor =
+      line.baseSalaryMinor +
+      overtimePayMinor +
+      extraDaysPayMinor +
+      allowancesMinor +
+      bonusesMinor -
+      deductionsMinor +
+      line.adjustmentsEarnedMinor -
+      line.adjustmentsDeductedMinor;
+
+    // Recompute debt figures (period expenses offset the debt only when the
+    // line's deductExpenses toggle is on — see computePayrollFigures).
+    const fig = await computePayrollFigures(
+      line.employeeId,
+      payroll.periodStart,
+      payroll.periodEnd,
+      grossPayMinor,
+      { deductExpenses },
+      tx
     );
-  }
+    const previousDebtMinor = frozenDebt ? line.previousDebtMinor : fig.previousDebtMinor;
+    // The expense offset nets against the debt for the payable figures only —
+    // previousDebtMinor stays the raw ledger fact (same as generate/approve).
+    // A frozen (partially paid) line uses the offset its approval was built on.
+    const expenseOffsetMinor = frozenDebt
+      ? line.deductExpenses
+        ? Math.min(
+            line.expensesPaidMinor,
+            Math.max(line.previousDebtMinor, 0)
+          )
+        : 0
+      : fig.expenseOffsetMinor;
+    const effectiveDebtMinor = previousDebtMinor - expenseOffsetMinor;
+    const amountAlreadyReceivedMinor = Math.max(
+      0,
+      Math.min(grossPayMinor, effectiveDebtMinor)
+    );
 
-  const settledInFull = paidMinor > 0 && netPayMinor <= paidMinor;
-  const paymentStatus =
-    paidMinor <= 0
-      ? line.paymentStatus
-      : settledInFull
+    // Loan repayment (§1 "Loans"): an explicit HR entry becomes the override;
+    // an existing override keeps its stored value; a partially paid payroll
+    // keeps the plan it was approved with; anything else is re-proposed fresh
+    // from the ledger (the proposal already treats this payroll's own
+    // allocations as restored — they are rebuilt inside the transaction).
+    const loanCapMinor = Math.max(grossPayMinor - effectiveDebtMinor, 0);
+    let loanDeductionMinor: number;
+    let loanDeductionOverridden = line.loanDeductionOverridden;
+    if (updates.loanDeductionMinor !== undefined) {
+      validateLoanDeduction(updates.loanDeductionMinor, loanCapMinor);
+      if (payroll.status === "DRAFT") {
+        // Drafts hold no allocations, so the outstanding balances are exact.
+        const outstanding = await loanService.outstandingTotalMinor(line.employeeId, tx);
+        if (updates.loanDeductionMinor > outstanding) {
+          throw new Error(
+            `Loan deduction (${fromMinor(updates.loanDeductionMinor)} AFN) exceeds the outstanding ` +
+              `loan balances (${fromMinor(outstanding)} AFN); HR must adjust the deduction`
+          );
+        }
+      }
+      loanDeductionMinor = updates.loanDeductionMinor;
+      loanDeductionOverridden = true;
+    } else if (line.loanDeductionOverridden) {
+      validateLoanDeduction(line.loanDeductionMinor, loanCapMinor);
+      loanDeductionMinor = line.loanDeductionMinor;
+    } else if (payroll.status === "PARTIALLY_PAID") {
+      loanDeductionMinor = line.loanDeductionMinor;
+    } else {
+      loanDeductionMinor = (
+        await loanService.proposeDeduction(line.employeeId, loanCapMinor, tx, {
+          effectivePayrollId: payroll.status === "DRAFT" ? undefined : payrollId,
+        })
+      ).totalMinor;
+    }
+
+    // Allow manual override of netPayableMinor / remainingEmployeeDebtMinor
+    const netPayableMinor =
+      updates.netPayableMinor ??
+      grossPayMinor - effectiveDebtMinor - loanDeductionMinor;
+    const remainingEmployeeDebtMinor =
+      updates.remainingEmployeeDebtMinor ??
+      Math.max(effectiveDebtMinor - grossPayMinor, 0);
+    const netPayMinor = Math.max(netPayableMinor, 0);
+
+    // A correction may never eat into money that has already been paid out
+    // (reverted drafts carry their surviving payments as well).
+    if (paidMinor > 0 && netPayMinor < paidMinor) {
+      throw new Error(
+        `Net pay (${fromMinor(netPayMinor)} AFN) cannot be lower than the ${fromMinor(paidMinor)} AFN already paid`
+      );
+    }
+
+    const settledInFull = paidMinor > 0 && netPayMinor <= paidMinor;
+    const paymentStatus =
+      paidMinor <= 0
+        ? line.paymentStatus
+        : settledInFull
+          ? "PAID"
+          : "PARTIALLY_PAID";
+    const payrollStatus =
+      payroll.status === "PARTIALLY_PAID" && settledInFull
         ? "PAID"
-        : "PARTIALLY_PAID";
-  const payrollStatus =
-    payroll.status === "PARTIALLY_PAID" && settledInFull
-      ? "PAID"
-      : payroll.status;
+        : payroll.status;
 
-  // The approval accrual is posted against the gross; correcting an approved
-  // payroll in place reverses it and posts the corrected entry (PDF §4:
-  // corrections reverse the original and create the corrected entry).
-  const needsAccountingFix =
-    payroll.approvedAt != null && grossPayMinor !== line.grossPayMinor;
+    // The approval accrual is posted against the gross; correcting an approved
+    // payroll in place reverses it and posts the corrected entry (PDF §4:
+    // corrections reverse the original and create the corrected entry).
+    const needsAccountingFix =
+      payroll.approvedAt != null && grossPayMinor !== line.grossPayMinor;
 
-  await db.$transaction(async (tx) => {
     if (needsAccountingFix) {
       const employee = await tx.employee.findUnique({
         where: { id: line.employeeId },
@@ -1981,17 +2005,20 @@ export async function updatePayrollLine(
     },
     userId: editedById ?? null,
     });
+
+    const updated = await tx.payroll.findUnique({
+      where: { id: payrollId },
+      include: { lines: true, employee: { select: { id: true, fullName: true, employeeNumber: true } } },
+    });
+    return { updated, employeeId: line.employeeId, recompute: payroll.status !== "DRAFT" };
   });
 
   // Approved earnings feed the employee balance; a corrected net changes it.
-  if (payroll.status !== "DRAFT") {
-    await walletService.recomputeBalance(line.employeeId);
+  if (outcome.recompute) {
+    await walletService.recomputeBalance(outcome.employeeId);
   }
 
-  return db.payroll.findUnique({
-    where: { id: payrollId },
-    include: { lines: true, employee: { select: { id: true, fullName: true, employeeNumber: true } } },
-  });
+  return outcome.updated;
 }
 
 /**
@@ -2004,25 +2031,34 @@ export async function revertPayroll(
   userId: string,
   reason?: string
 ) {
-  const payroll = await db.payroll.findUnique({
+  const ref = await db.payroll.findUnique({
     where: { id: payrollId },
-    include: { lines: true },
+    select: { employeeId: true },
   });
-  if (!payroll) throw new Error("Payroll not found");
-  if (
-    payroll.status !== "APPROVED" &&
-    payroll.status !== "PARTIALLY_PAID" &&
-    payroll.status !== "NEEDS_RECALCULATION"
-  ) {
-    throw new Error("Only an unpaid or partially paid payroll can be reverted");
-  }
-  if (payroll.revertedAt) {
-    throw new Error("Payroll has already been reverted");
-  }
+  if (!ref) throw new Error("Payroll not found");
+  const employeeId = ref.employeeId;
 
-  const employeeId = payroll.employeeId;
+  const periodStart = await db.$transaction(async (tx) => {
+    // Serialize with payment/approval/revert so two concurrent reverts cannot
+    // both reverse the same accounting accrual or free allocations twice.
+    await lockEmployee(tx, employeeId);
 
-  await db.$transaction(async (tx) => {
+    const payroll = await tx.payroll.findUnique({
+      where: { id: payrollId },
+      include: { lines: true },
+    });
+    if (!payroll) throw new Error("Payroll not found");
+    if (
+      payroll.status !== "APPROVED" &&
+      payroll.status !== "PARTIALLY_PAID" &&
+      payroll.status !== "NEEDS_RECALCULATION"
+    ) {
+      throw new Error("Only an unpaid or partially paid payroll can be reverted");
+    }
+    if (payroll.revertedAt) {
+      throw new Error("Payroll has already been reverted");
+    }
+
     // Recorded payments (cash transactions, company expenses and the
     // PayrollPayment rows behind them) are real financial history and survive
     // the correction (PDF §1 "Payroll Editing & Correction"): only the
@@ -2089,16 +2125,18 @@ export async function revertPayroll(
       reason: reason ?? null,
       userId,
     });
+
+    return payroll.periodStart;
   });
 
   await walletService.recomputeBalance(employeeId);
 
   // A reverted payroll no longer earns an approved balance: refresh any later
   // approved payrolls that were carrying its open amount.
-  await repriceLaterPayrolls(employeeId, payroll.periodStart, userId);
+  await repriceLaterPayrolls(employeeId, periodStart, userId);
 
   return db.payroll.findUnique({
-    where: { id: payroll.id },
+    where: { id: payrollId },
     include: { lines: true },
   });
 }
@@ -2459,6 +2497,15 @@ async function _recalculatePayroll(
     keepStatus?: boolean;
   }
 ) {
+  // Serialize with payment/approval/revert/line-edit before reading status:
+  // a payroll could have been paid or reverted while this transaction waited.
+  const payrollRef = await tx.payroll.findUnique({
+    where: { id: payrollId },
+    select: { employeeId: true },
+  });
+  if (!payrollRef) throw new Error("Payroll not found");
+  await lockEmployee(tx, payrollRef.employeeId);
+
   const payroll = await tx.payroll.findUnique({
     where: { id: payrollId },
     include: { lines: true },

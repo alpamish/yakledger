@@ -60,10 +60,13 @@ import { GET as GET_MACHINERY_LIST } from "@/app/api/machinery/route";
 import { GET as GET_MACHINERY, PUT as PUT_MACHINERY } from "@/app/api/machinery/[id]/route";
 import { GET as GET_FUEL_LIST } from "@/app/api/fuel-transactions/route";
 import { GET as GET_FUEL, DELETE as DELETE_FUEL } from "@/app/api/fuel-transactions/[id]/route";
+import { POST as POST_BULK_FUEL_USAGE } from "@/app/api/fuel-usage/bulk/route";
+import { getContainerBalance } from "@/lib/fuel-stock";
 
 let adminToken = "";
 let ownerBToken = "";
 let adminId = "";
+let ownerBId = "";
 let seq = 0;
 const uniq = () => `pgscope-${Date.now()}-${Math.round(Math.random() * 1e6)}-${seq++}`;
 
@@ -171,6 +174,7 @@ beforeAll(async () => {
     });
   }
 
+  ownerBId = ownerB.id;
   ownerBToken = generateToken({
     userId: ownerB.id,
     email: ownerB.email,
@@ -626,5 +630,115 @@ describe("PostgreSQL machinery and fuel isolation", () => {
     expect(del.status).toBe(403);
 
     expect(await db.fuelTransaction.count({ where: { id: fuelTx.id } })).toBe(1);
+  });
+
+  it("bulk fuel usage enforces container and contractor scope", async () => {
+    const makeContainer = async (createdBy: string) => {
+      const asset = await db.asset.create({
+        data: {
+          name: `Scope Tank ${uniq()}`,
+          category: "FUEL",
+          purchaseDate: new Date("2026-01-01"),
+          purchasePrice: 6000,
+          currentValue: 6000,
+          fuelType: "DIESEL",
+          fuelCapacity: 200,
+          createdBy,
+        },
+      });
+      await db.fuelTransaction.create({
+        data: {
+          type: "PURCHASE",
+          fuelType: "DIESEL",
+          quantity: 100,
+          unitPrice: 60,
+          totalCost: 6000,
+          containerId: asset.id,
+          date: new Date("2026-08-01"),
+          createdBy,
+        },
+      });
+      return asset.id;
+    };
+
+    const foreignContainerId = await makeContainer(adminId);
+    const foreignContractor = await makeContractor("Foreign Bulk Contractor");
+    const foreignMachine = await makeMachinery(foreignContractor.id);
+
+    const ownContainerId = await makeContainer(ownerBId);
+    const ownContractor = await db.contractor.create({
+      data: {
+        contractorNumber: `CON-${uniq()}`,
+        contractorName: "Owner B Bulk Contractor",
+        fatherName: "F",
+        phoneNumber: `070${Math.floor(Math.random() * 1e7)}`,
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: ownerBId,
+      },
+    });
+    const ownMachine = await db.machinery.create({
+      data: {
+        machineryName: `Owner B Bulk Machine ${uniq()}`,
+        machineryType: "DOZER",
+        assignedContractorId: ownContractor.id,
+        ownershipType: "CONTRACTOR_OWNED",
+        fuelType: "DIESEL",
+        createdBy: ownerBId,
+      },
+    });
+
+    const record = (contractorId: string, machineryId: string) => ({
+      contractorId,
+      machineryId,
+      fuelType: "DIESEL",
+      quantity: 5,
+      unitPrice: 60,
+      date: "2026-08-02",
+    });
+
+    const usageBefore = await db.fuelUsage.count();
+    const auditBefore = await db.auditLog.count({ where: { entity: "FuelUsage" } });
+
+    const foreignContainer = await POST_BULK_FUEL_USAGE(
+      buildRequest("/api/fuel-usage/bulk", {
+        token: ownerBToken,
+        method: "POST",
+        body: {
+          containerId: foreignContainerId,
+          records: [record(foreignContractor.id, foreignMachine.id)],
+        },
+      })
+    );
+    expect(foreignContainer.status).toBe(404);
+
+    const foreignContractorRes = await POST_BULK_FUEL_USAGE(
+      buildRequest("/api/fuel-usage/bulk", {
+        token: ownerBToken,
+        method: "POST",
+        body: {
+          containerId: ownContainerId,
+          records: [record(foreignContractor.id, foreignMachine.id)],
+        },
+      })
+    );
+    expect(foreignContractorRes.status).toBe(404);
+
+    expect(await db.fuelUsage.count()).toBe(usageBefore);
+    expect(await db.auditLog.count({ where: { entity: "FuelUsage" } })).toBe(auditBefore);
+    expect(await getContainerBalance(db, ownContainerId, "DIESEL")).toBe(100);
+    expect(await getContainerBalance(db, foreignContainerId, "DIESEL")).toBe(100);
+
+    const ownBatch = await POST_BULK_FUEL_USAGE(
+      buildRequest("/api/fuel-usage/bulk", {
+        token: ownerBToken,
+        method: "POST",
+        body: {
+          containerId: ownContainerId,
+          records: [record(ownContractor.id, ownMachine.id)],
+        },
+      })
+    );
+    expect(ownBatch.status).toBe(201);
+    expect(await getContainerBalance(db, ownContainerId, "DIESEL")).toBe(95);
   });
 });

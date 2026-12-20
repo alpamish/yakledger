@@ -9,14 +9,24 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers, buildRequest } from "../helpers";
-import { generatePayroll, approvePayroll, recordPayrollPayment } from "@/services/hr.service";
+import {
+  generatePayroll,
+  approvePayroll,
+  recordPayrollPayment,
+  revertPayroll,
+  updatePayrollLine,
+} from "@/services/hr.service";
 import {
   approveAndPostClaim,
   releaseRetention,
 } from "@/services/contractor-claim.service";
+import { applySettlementToClaim } from "@/services/machinery-supply.service";
 import { reversePayment, recordPayment } from "@/services/contractor-payment.service";
 import { createAdvance } from "@/services/contractor-advance.service";
-import { createFuelSettlement } from "@/services/machinery-charge.service";
+import {
+  createFuelSettlement,
+  voidFuelSettlement,
+} from "@/services/machinery-charge.service";
 import { POST as POST_FUEL } from "@/app/api/fuel-transactions/route";
 import { getContainerBalance } from "@/lib/fuel-stock";
 import { toMinor } from "@/lib/money";
@@ -95,6 +105,89 @@ describe("PostgreSQL concurrency invariants", () => {
       where: { employeeId: empId, type: "SALARY_PAYMENT" },
     });
     expect(Math.round((cashOut._sum.amount ?? 0) * 100)).toBe(net);
+  });
+
+  it("concurrent reverts reverse the payroll accrual exactly once", async () => {
+    const empId = await makeEmployee();
+    await makeSalary(empId);
+    const p = await generatePayroll({
+      employeeId: empId,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: ADMIN_ID,
+    });
+    await approvePayroll(p.payroll.id, ADMIN_ID);
+
+    const results = await Promise.allSettled([
+      revertPayroll(p.payroll.id, ADMIN_ID, "duplicate revert"),
+      revertPayroll(p.payroll.id, ADMIN_ID, "duplicate revert"),
+    ]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((r) => r.status === "rejected");
+    expect(String(rejected!.reason)).toMatch(/already been reverted|only an unpaid/i);
+
+    const saved = await db.payroll.findUniqueOrThrow({ where: { id: p.payroll.id } });
+    expect(saved.status).toBe("DRAFT");
+    expect(saved.revertedAt).not.toBeNull();
+    expect(
+      await db.accountingEntry.count({
+        where: { payrollId: p.payroll.id, type: "PAYROLL_REVERSAL" },
+      })
+    ).toBe(1);
+    expect(
+      await db.payrollAuditLog.count({
+        where: { payrollId: p.payroll.id, action: "REVERTED" },
+      })
+    ).toBe(1);
+  });
+
+  it("a line edit racing a full payment leaves exactly one settled outcome", async () => {
+    const empId = await makeEmployee();
+    await makeSalary(empId);
+    const p = await generatePayroll({
+      employeeId: empId,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: ADMIN_ID,
+    });
+    await approvePayroll(p.payroll.id, ADMIN_ID);
+    const payrollRow = await db.payroll.findUniqueOrThrow({
+      where: { id: p.payroll.id },
+      include: { lines: true },
+    });
+    const line = payrollRow.lines[0];
+    const netBefore = line.netPayMinor;
+
+    const results = await Promise.allSettled([
+      updatePayrollLine(line.id, { bonusesMinor: toMinor(500) }, ADMIN_ID),
+      recordPayrollPayment(p.payroll.id, ADMIN_ID, {
+        paymentMethod: "CASH",
+        amountMinor: netBefore,
+      }),
+    ]);
+
+    // One of them wins the employee lock; the loser must revalidate against
+    // the committed state instead of overwriting it.
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        expect(String(result.reason)).toMatch(/cannot be edited|changed during payment/i);
+      }
+    }
+
+    const saved = await db.payroll.findUniqueOrThrow({
+      where: { id: p.payroll.id },
+      include: { lines: true, payments: true },
+    });
+    const paidMinor = saved.payments.reduce((sum, payment) => sum + payment.amountMinor, 0);
+    expect(saved.totalPaidMinor).toBe(paidMinor);
+    expect(Math.max(saved.lines[0].netPayMinor, 0)).toBeGreaterThanOrEqual(paidMinor);
+    if (results[0].status === "fulfilled") {
+      expect(saved.lines[0].bonusesMinor).toBe(toMinor(500));
+    } else {
+      expect(saved.lines[0].bonusesMinor).toBe(0);
+    }
   });
 
   it("concurrent claim approvals post liability exactly once", async () => {
@@ -323,6 +416,115 @@ describe("PostgreSQL concurrency invariants", () => {
     expect(settlements).toHaveLength(1);
     expect(settlements[0].status).toBe("PENDING");
     expect(settlements[0].amountMinor).toBe(toMinor(1800));
+  });
+
+  it("a settlement apply racing a void leaves the draft claim totals consistent", async () => {
+    const contractor = await db.contractor.create({
+      data: {
+        contractorNumber: "CON-" + uniq(),
+        contractorName: "Fuel Apply Void Race",
+        fatherName: "F",
+        phoneNumber: "0700000994",
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: ADMIN_ID,
+      },
+    });
+    const contract = await db.contractorContract.create({
+      data: {
+        contractNumber: `CNT-${uniq()}`,
+        contractorId: contractor.id,
+        title: "Fuel Apply Void Race",
+        contractType: "MACHINERY_HIRE",
+        value: 50000,
+        startDate: new Date("2026-01-01"),
+        endDate: new Date("2026-12-31"),
+        retentionPercent: 10,
+        createdBy: ADMIN_ID,
+      },
+    });
+    const machine = await db.machinery.create({
+      data: {
+        machineryName: `Fuel Race Machine ${uniq()}`,
+        machineryType: "DOZER",
+        assignedContractorId: contractor.id,
+        ownershipType: "CONTRACTOR_OWNED",
+        fuelType: "DIESEL",
+        createdBy: ADMIN_ID,
+      },
+    });
+    const fuelTx = await db.fuelTransaction.create({
+      data: {
+        type: "ISSUE",
+        fuelType: "DIESEL",
+        quantity: 20,
+        unitPrice: 60,
+        totalCost: 1200,
+        contractorId: contractor.id,
+        machineryId: machine.id,
+        createdBy: ADMIN_ID,
+      },
+    });
+    const claim = await db.contractorClaim.create({
+      data: {
+        claimNumber: `CLM-${uniq()}`,
+        contractorId: contractor.id,
+        contractId: contract.id,
+        title: "Fuel race claim",
+        periodStart: new Date("2026-01-01"),
+        periodEnd: new Date("2026-01-31"),
+        grossAmount: 5000,
+        netAmount: 5000,
+        status: "DRAFT",
+        createdBy: ADMIN_ID,
+      },
+    });
+    await db.contractorClaimLine.create({
+      data: {
+        claimId: claim.id,
+        description: "Fuel race line",
+        quantity: 1,
+        rateAmount: 5000,
+        amount: 5000,
+      },
+    });
+    const settlement = await createFuelSettlement({
+      fuelTransactionId: fuelTx.id,
+      machineryId: machine.id,
+      contractorId: contractor.id,
+      chargeMinor: toMinor(1200),
+      userId: ADMIN_ID,
+    });
+
+    const results = await Promise.allSettled([
+      applySettlementToClaim(settlement.id, claim.id, {
+        id: ADMIN_ID,
+        role: "ADMIN",
+      } as never),
+      voidFuelSettlement(fuelTx.id, ADMIN_ID),
+    ]);
+    // The void must always settle; the apply either wins first or sees the
+    // settlement gone.
+    expect(results[1].status).toBe("fulfilled");
+
+    const claimAfter = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    const liveDeductions = await db.contractorDeduction.count({
+      where: { supplySettlementId: settlement.id },
+    });
+    const savedSettlement = await db.supplySettlement.findUnique({
+      where: { id: settlement.id },
+    });
+    if (savedSettlement && savedSettlement.status === "APPLIED") {
+      // Only reachable if the void did not run; not expected here, but the
+      // invariant would still require the claim totals to match the deduction.
+      expect(liveDeductions).toBe(1);
+      expect(claimAfter.deductionsTotal).toBe(1200);
+      expect(claimAfter.netAmount).toBe(3800);
+    } else {
+      expect(savedSettlement?.status ?? "REVERSED").toBe("REVERSED");
+      expect(liveDeductions).toBe(0);
+      expect(claimAfter.deductionsTotal).toBe(0);
+      expect(claimAfter.netAmount).toBe(5000);
+    }
   });
 
   it("concurrent payroll approvals post the accrual exactly once", async () => {

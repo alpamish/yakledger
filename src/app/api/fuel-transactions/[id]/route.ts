@@ -121,23 +121,27 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       }
     }
 
-    // A settlement may exist for this issue (billable contractor fuel). Editing
-    // the billed amount is refused when the settlement is already on a claim.
-    const linkedSettlement = await db.supplySettlement.findUnique({
-      where: { fuelTransactionId: id },
-      select: { id: true, status: true },
-    });
-    const isBillableIssue = existing.type === "ISSUE" && !!existing.contractorId && !!existing.machineryId;
-
-    // Effective values (an edit only sends a subset).
+    // Effective values (an edit only sends a subset). Billability is judged on
+    // the post-edit row, not the old one: converting an ISSUE to PURCHASE or
+    // clearing a billing parent must retire any existing settlement.
     const effQuantity = data.quantity ?? existing.quantity;
     const effUnitPrice = data.unitPrice !== undefined ? data.unitPrice ?? 0 : existing.unitPrice ?? 0;
     const effTotalCost = data.totalCost !== undefined ? data.totalCost ?? 0 : existing.totalCost ?? 0;
+    const effectiveType = data.type ?? existing.type;
+    const effectiveContractorId =
+      data.contractorId !== undefined ? data.contractorId : existing.contractorId;
+    const effectiveMachineryId =
+      data.machineryId !== undefined ? data.machineryId : existing.machineryId;
+    const parentResourcesChanged =
+      effectiveContractorId !== existing.contractorId ||
+      effectiveMachineryId !== existing.machineryId;
     // An edit that does not mention the override keeps the stored one.
     const effectiveBillingUnitPrice =
       data.billingUnitPrice !== undefined
         ? data.billingUnitPrice
         : existing.billingUnitPrice ?? null;
+    const isBillableIssue =
+      effectiveType === "ISSUE" && !!effectiveContractorId && !!effectiveMachineryId;
     const charge = isBillableIssue
       ? computeFuelCharge(effectiveBillingUnitPrice, null, effUnitPrice, effQuantity, effTotalCost)
       : null;
@@ -145,14 +149,27 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const transaction = await db.$transaction(async (tx) => {
       // Validate the post-update balance: the edited row's own previous draw is
       // excluded so we only check against other transactions.
-      const effectiveType = data.type ?? existing.type;
       const effectiveFuelType = data.fuelType ?? existing.fuelType;
       const effectiveSourceId = data.containerId !== undefined ? data.containerId : existing.containerId;
       const effectiveQuantity = data.quantity ?? existing.quantity;
       const effectiveAssetId = data.assetId !== undefined ? data.assetId : existing.assetId;
       const effectiveDestinationId = data.destinationContainerId !== undefined ? data.destinationContainerId : existing.destinationContainerId;
-      const effectiveContractorId = data.contractorId !== undefined ? data.contractorId : existing.contractorId;
-      const effectiveMachineryId = data.machineryId !== undefined ? data.machineryId : existing.machineryId;
+
+      // A settlement snapshots the contractor/machinery and the billed amount.
+      // Rebinding those parents while the issue stays billable would leave the
+      // charge attributed to the old contractor, so it must be reversed and
+      // recreated instead. Clearing a parent (making the issue non-billable)
+      // is handled below by voiding the settlement.
+      const linkedSettlement = await tx.supplySettlement.findUnique({
+        where: { fuelTransactionId: id },
+        select: { id: true, status: true },
+      });
+      if (linkedSettlement && parentResourcesChanged && charge) {
+        throw new InventoryError(
+          "Cannot change the contractor or machinery while a fuel settlement exists; reverse and recreate the issue instead",
+          409
+        );
+      }
 
       const assetScope = await buildAccessScope(user, "asset");
       for (const resourceId of [effectiveAssetId, effectiveSourceId, effectiveDestinationId]) {
@@ -217,25 +234,33 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
-      // Keep the charge snapshot on the row in step with the settlement.
-      if (linkedSettlement && charge) {
-        await tx.fuelTransaction.update({
-          where: { id },
-          data: {
-            billingUnitPrice:
-              data.billingUnitPrice != null && data.billingUnitPrice > 0
-                ? data.billingUnitPrice
-                : effUnitPrice > 0
-                  ? effUnitPrice
-                  : null,
-            billingTotal: fromMinor(charge.chargeMinor),
-          },
-        });
-      }
-
-      // Keep the settlement and audit atomic with the fuel row and usage.
-      if (linkedSettlement && charge) {
-        await syncFuelSettlement(existing.id, charge.chargeMinor, user.id, tx);
+      // Keep the charge snapshot and the settlement in step with the edited
+      // issue. A row that stops being a billable ISSUE (type changed, or a
+      // billing parent cleared) must void its pending/applied charge rather
+      // than leave a stale settlement behind; a charge already posted to a
+      // claim refuses the void and rolls the edit back.
+      if (linkedSettlement) {
+        if (charge) {
+          await tx.fuelTransaction.update({
+            where: { id },
+            data: {
+              billingUnitPrice:
+                data.billingUnitPrice != null && data.billingUnitPrice > 0
+                  ? data.billingUnitPrice
+                  : effUnitPrice > 0
+                    ? effUnitPrice
+                    : null,
+              billingTotal: fromMinor(charge.chargeMinor),
+            },
+          });
+          await syncFuelSettlement(existing.id, charge.chargeMinor, user.id, tx);
+        } else {
+          await tx.fuelTransaction.update({
+            where: { id },
+            data: { billingUnitPrice: null, billingTotal: null },
+          });
+          await voidFuelSettlement(existing.id, user.id, tx);
+        }
       }
       await tx.auditLog.create({
         data: { action: "UPDATE", entity: "FuelTransaction", entityId: id, details: "Updated fuel transaction", userId: user.id },
@@ -272,6 +297,10 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     await db.$transaction(async (tx) => {
       // Void the charge settlement if one exists and it is not yet locked on a claim.
       await voidFuelSettlement(id, user.id, tx);
+      // An APPLIED-but-draft charge is retained as REVERSED for history while
+      // its fuel row still exists. Deleting the fuel row would violate the
+      // Restrict FK, so the now-void settlement is removed with its source.
+      await tx.supplySettlement.deleteMany({ where: { fuelTransactionId: id } });
       await tx.fuelUsage.deleteMany({ where: { fuelTransactionId: id } });
       await tx.fuelTransaction.delete({ where: { id } });
 

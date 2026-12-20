@@ -213,6 +213,13 @@ describe("PostgreSQL fuel inventory accounting", () => {
     });
     expect(refreshed?.status).toBe("REVERSED");
     expect(refreshed?.claimId).toBeNull();
+    expect(
+      await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })
+    ).toBe(0);
+    // Voiding the applied charge must also refresh the draft claim's totals.
+    const claimAfter = await db.contractorClaim.findUniqueOrThrow({ where: { id: claimId } });
+    expect(claimAfter.deductionsTotal).toBe(0);
+    expect(claimAfter.netAmount).toBe(3000);
   });
 
   it("refuses to void a settlement whose claim is no longer DRAFT", async () => {

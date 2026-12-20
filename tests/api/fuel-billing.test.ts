@@ -324,6 +324,125 @@ describe("fuel issue — billed charge", () => {
     expect(res.status).toBe(409);
     expect(await db.fuelTransaction.findUnique({ where: { id: data.id } })).not.toBeNull();
   });
+
+  it("clears the charge and voids a pending settlement when the issue stops being an issue", async () => {
+    const c = await stockedContainer("Unbill tank");
+    const created = await txn(issueBody(c.id));
+    const { data } = await created.json();
+
+    const res = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${data.id}`, {
+        token: adminToken,
+        method: "PUT",
+        body: { type: "PURCHASE" },
+      }),
+      withId(data.id)
+    );
+    expect(res.status).toBe(200);
+
+    const row = await db.fuelTransaction.findUniqueOrThrow({ where: { id: data.id } });
+    expect(row.type).toBe("PURCHASE");
+    expect(row.billingUnitPrice).toBeNull();
+    expect(row.billingTotal).toBeNull();
+    expect(
+      await db.supplySettlement.findUnique({ where: { fuelTransactionId: data.id } })
+    ).toBeNull();
+  });
+
+  it("refuses to reattribute an existing settlement to another contractor", async () => {
+    const c = await stockedContainer("Reattribute tank");
+    const created = await txn(issueBody(c.id));
+    const { data } = await created.json();
+
+    seq += 1;
+    const otherContractor = await db.contractor.create({
+      data: {
+        contractorNumber: `CON-FUEL-OTHER-${seq}`,
+        contractorName: "Fuel Reattribute Co",
+        fatherName: "Test",
+        phoneNumber: `072${String(seq).padStart(7, "0")}`,
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: adminId,
+      },
+    });
+    const otherMachine = await db.machinery.create({
+      data: {
+        machineryName: "Fuel Reattribute Loader",
+        machineryType: "LOADER",
+        assignedContractorId: otherContractor.id,
+        ownershipType: "CONTRACTOR_OWNED",
+        fuelType: "DIESEL",
+        createdBy: adminId,
+      },
+    });
+
+    const res = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${data.id}`, {
+        token: adminToken,
+        method: "PUT",
+        body: {
+          contractorId: otherContractor.id,
+          machineryId: otherMachine.id,
+        },
+      }),
+      withId(data.id)
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/contractor or machinery/i);
+
+    const unchanged = await db.fuelTransaction.findUniqueOrThrow({ where: { id: data.id } });
+    expect(unchanged.contractorId).toBe(contractorId);
+    expect(unchanged.machineryId).toBe(machineId);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { fuelTransactionId: data.id },
+    });
+    expect(settlement.contractorId).toBe(contractorId);
+    expect(settlement.machineryId).toBe(machineId);
+  });
+
+  it("recomputes the draft claim when deleting an applied fuel issue", async () => {
+    const c = await stockedContainer("Applied delete tank");
+    const created = await txn(issueBody(c.id));
+    const { data } = await created.json();
+
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { fuelTransactionId: data.id },
+    });
+    const claim = await makeDraftClaim(5000);
+    await applySettlementToClaim(settlement.id, claim.id, {
+      id: adminId,
+      role: "ADMIN",
+    } as never);
+
+    const appliedClaim = await db.contractorClaim.findUniqueOrThrow({
+      where: { id: claim.id },
+    });
+    expect(appliedClaim.deductionsTotal).toBe(2400);
+    expect(appliedClaim.netAmount).toBe(2600);
+
+    const res = await DELETE_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${data.id}`, {
+        token: adminToken,
+        method: "DELETE",
+      }),
+      withId(data.id)
+    );
+    expect(res.status).toBe(200);
+
+    expect(await db.fuelTransaction.findUnique({ where: { id: data.id } })).toBeNull();
+    expect(
+      await db.supplySettlement.count({ where: { fuelTransactionId: data.id } })
+    ).toBe(0);
+    expect(
+      await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })
+    ).toBe(0);
+
+    const refreshedClaim = await db.contractorClaim.findUniqueOrThrow({
+      where: { id: claim.id },
+    });
+    expect(refreshedClaim.deductionsTotal).toBe(0);
+    expect(refreshedClaim.netAmount).toBe(5000);
+  });
 });
 
 describe("fuel usage — billed charge (UI path)", () => {
@@ -417,5 +536,136 @@ describe("fuel usage — billed charge (UI path)", () => {
         where: { fuelTransactionId: data.fuelTransactionId },
       })
     ).toBeNull();
+  });
+
+  it("voids an applied settlement and recomputes the draft claim when usage is unbilled", async () => {
+    const c = await stockedContainer("Usage unbill tank");
+    const created = await createUsage(usageBody(c.id));
+    const { data } = await created.json();
+
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { fuelTransactionId: data.fuelTransactionId },
+    });
+    const claim = await makeDraftClaim(5000);
+    await applySettlementToClaim(settlement.id, claim.id, {
+      id: adminId,
+      role: "ADMIN",
+    } as never);
+
+    const res = await PUT_USAGE(
+      buildRequest(`/api/fuel-usage/${data.id}`, {
+        token: adminToken,
+        method: "PUT",
+        body: { billable: false },
+      }),
+      withId(data.id)
+    );
+    expect(res.status).toBe(200);
+
+    const voided = await db.supplySettlement.findUniqueOrThrow({
+      where: { id: settlement.id },
+    });
+    expect(voided.status).toBe("REVERSED");
+    expect(voided.claimId).toBeNull();
+    expect(
+      await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })
+    ).toBe(0);
+
+    const refreshedClaim = await db.contractorClaim.findUniqueOrThrow({
+      where: { id: claim.id },
+    });
+    expect(refreshedClaim.deductionsTotal).toBe(0);
+    expect(refreshedClaim.netAmount).toBe(5000);
+
+    const fuelTxn = await db.fuelTransaction.findUniqueOrThrow({
+      where: { id: data.fuelTransactionId },
+    });
+    expect(fuelTxn.billingUnitPrice).toBeNull();
+    expect(fuelTxn.billingTotal).toBeNull();
+  });
+
+  it("deletes an applied usage with its settlement and recomputes the draft claim", async () => {
+    const c = await stockedContainer("Usage applied delete tank");
+    const created = await createUsage(usageBody(c.id));
+    const { data } = await created.json();
+
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { fuelTransactionId: data.fuelTransactionId },
+    });
+    const claim = await makeDraftClaim(5000);
+    await applySettlementToClaim(settlement.id, claim.id, {
+      id: adminId,
+      role: "ADMIN",
+    } as never);
+
+    const res = await DELETE_USAGE(
+      buildRequest(`/api/fuel-usage/${data.id}`, {
+        token: adminToken,
+        method: "DELETE",
+      }),
+      withId(data.id)
+    );
+    expect(res.status).toBe(200);
+
+    expect(await db.fuelUsage.findUnique({ where: { id: data.id } })).toBeNull();
+    expect(
+      await db.fuelTransaction.findUnique({ where: { id: data.fuelTransactionId } })
+    ).toBeNull();
+    expect(
+      await db.supplySettlement.count({ where: { fuelTransactionId: data.fuelTransactionId } })
+    ).toBe(0);
+    expect(
+      await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })
+    ).toBe(0);
+
+    const refreshedClaim = await db.contractorClaim.findUniqueOrThrow({
+      where: { id: claim.id },
+    });
+    expect(refreshedClaim.deductionsTotal).toBe(0);
+    expect(refreshedClaim.netAmount).toBe(5000);
+  });
+
+  it("does not write a DELETE audit row when a locked usage cannot be deleted", async () => {
+    const c = await stockedContainer("Usage locked delete tank");
+    const created = await createUsage(usageBody(c.id));
+    const { data } = await created.json();
+
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { fuelTransactionId: data.fuelTransactionId },
+    });
+    const claim = await makeDraftClaim(5000);
+    await applySettlementToClaim(settlement.id, claim.id, {
+      id: adminId,
+      role: "ADMIN",
+    } as never);
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { status: "SUBMITTED" },
+    });
+
+    const auditBefore = await db.auditLog.count({
+      where: { action: "DELETE", entity: "FuelUsage", entityId: data.id },
+    });
+    const res = await DELETE_USAGE(
+      buildRequest(`/api/fuel-usage/${data.id}`, {
+        token: adminToken,
+        method: "DELETE",
+      }),
+      withId(data.id)
+    );
+    expect(res.status).toBe(409);
+
+    expect(
+      await db.auditLog.count({
+        where: { action: "DELETE", entity: "FuelUsage", entityId: data.id },
+      })
+    ).toBe(auditBefore);
+    expect(await db.fuelUsage.findUnique({ where: { id: data.id } })).not.toBeNull();
+    expect(
+      await db.supplySettlement.findUnique({ where: { id: settlement.id } })
+    ).toMatchObject({ status: "APPLIED", claimId: claim.id });
+    expect(
+      await db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } })
+    ).toBe(1);
   });
 });

@@ -377,18 +377,18 @@ export async function PUT(
         }
       }
 
-      return fuelUsage;
-    });
+      // Create audit log entry atomically with the update.
+      await tx.auditLog.create({
+        data: {
+          action: "UPDATE",
+          entity: "FuelUsage",
+          entityId: fuelUsage.id,
+          details: `Updated fuel usage record${existing.fuelTransactionId ? ' (and linked stock transaction)' : ''}`,
+          userId: user.id,
+        },
+      });
 
-    // Create audit log entry
-    await db.auditLog.create({
-      data: {
-        action: "UPDATE",
-        entity: "FuelUsage",
-        entityId: fuelUsage.id,
-        details: `Updated fuel usage record${existing.fuelTransactionId ? ' (and linked stock transaction)' : ''}`,
-        userId: user.id,
-      },
+      return fuelUsage;
     });
 
     return NextResponse.json({
@@ -443,27 +443,32 @@ export async function DELETE(
       );
     }
 
-    // Create audit log entry before deletion
-    await db.auditLog.create({
-      data: {
-        action: "DELETE",
-        entity: "FuelUsage",
-        entityId: id,
-        details: `Deleted fuel usage record: ${fuelUsage.quantity} ${fuelUsage.fuelType} (AFN ${fuelUsage.totalCost})${fuelUsage.fuelTransactionId ? ' and linked stock transaction' : ''}`,
-        userId: user.id,
-      },
-    });
-
     // Delete both FuelUsage and linked FuelTransaction in a transaction
     await db.$transaction(async (tx) => {
       if (fuelUsage.fuelTransactionId) {
         // Remove/void the billed charge before the source row (FK is Restrict).
         await voidFuelSettlement(fuelUsage.fuelTransactionId, user.id, tx);
+        // A draft-claim charge is kept as REVERSED while the fuel row exists;
+        // remove it here because the source transaction is being deleted.
+        await tx.supplySettlement.deleteMany({
+          where: { fuelTransactionId: fuelUsage.fuelTransactionId },
+        });
         await tx.fuelTransaction.delete({
           where: { id: fuelUsage.fuelTransactionId },
         });
       }
       await tx.fuelUsage.delete({ where: { id } });
+
+      // Create audit log entry only once the delete is committed.
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE",
+          entity: "FuelUsage",
+          entityId: id,
+          details: `Deleted fuel usage record: ${fuelUsage.quantity} ${fuelUsage.fuelType} (AFN ${fuelUsage.totalCost})${fuelUsage.fuelTransactionId ? ' and linked stock transaction' : ''}`,
+          userId: user.id,
+        },
+      });
     });
 
     return NextResponse.json({

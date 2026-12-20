@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
+import { resolveApprovalStatusOnCreate, APPROVED, buildAccessScope, withScope } from "@/lib/access-control";
 import { ensureSufficientStock, ensureContainerFuelTypeMatches, lockFuelContainer, InsufficientStockError } from "@/lib/fuel-stock";
+import { InventoryError } from "@/services/machinery-charge.service";
 
 const FUEL_TYPE_VALUES = [
   "DIESEL", "GASOLINE", "LPG", "CNG", "OTHER",
@@ -54,6 +55,47 @@ export async function POST(request: NextRequest) {
     } as const;
 
     const created = await db.$transaction(async (tx) => {
+      // Enforce the caller's record ownership on every referenced resource:
+      // the bulk path must not bypass the per-record scope checks that
+      // POST /api/fuel-usage performs.
+      const [assetScope, contractorScope, machineryScope] = await Promise.all([
+        buildAccessScope(user, "asset"),
+        buildAccessScope(user, "contractor"),
+        buildAccessScope(user, "machinery"),
+      ]);
+      const container = await tx.asset.findFirst({
+        where: withScope({ id: containerId }, assetScope),
+        select: { id: true },
+      });
+      if (!container) throw new InventoryError("Fuel container not found", 404);
+
+      const contractorIds = Array.from(new Set(records.map((r) => r.contractorId)));
+      const machineryIds = Array.from(new Set(records.map((r) => r.machineryId)));
+      const contractors: { id: string }[] = await tx.contractor.findMany({
+        where: withScope({ id: { in: contractorIds } }, contractorScope),
+        select: { id: true },
+      });
+      const machineries: { id: string; assignedContractorId: string | null }[] =
+        await tx.machinery.findMany({
+          where: withScope({ id: { in: machineryIds } }, machineryScope),
+          select: { id: true, assignedContractorId: true },
+        });
+      const allowedContractors = new Set(contractors.map((c) => c.id));
+      const machineryById = new Map(machineries.map((m) => [m.id, m]));
+      for (const record of records) {
+        if (!allowedContractors.has(record.contractorId)) {
+          throw new InventoryError("Contractor not found", 404);
+        }
+        const machinery = machineryById.get(record.machineryId);
+        if (!machinery) throw new InventoryError("Machinery not found", 404);
+        if (machinery.assignedContractorId !== record.contractorId) {
+          throw new InventoryError(
+            "Machinery does not belong to the selected contractor",
+            400
+          );
+        }
+      }
+
       // Every record draws on the same container, so take its row lock once up
       // front: the whole batch is serialized against concurrent issues.
       await lockFuelContainer(tx, containerId);
@@ -121,18 +163,19 @@ export async function POST(request: NextRequest) {
         });
         results.push(fuelUsage);
       }
-      return results;
-    });
 
-    // Create a single audit log for the bulk operation
-    await db.auditLog.create({
-      data: {
-        action: "CREATE",
-        entity: "FuelUsage",
-        entityId: `bulk-${created[0]?.id ?? 'unknown'}`,
-        details: `Bulk created ${created.length} fuel usage records (deducted from container)`,
-        userId: user.id,
-      },
+      // One audit log for the bulk operation, committed atomically with it.
+      await tx.auditLog.create({
+        data: {
+          action: "CREATE",
+          entity: "FuelUsage",
+          entityId: `bulk-${results[0]?.id ?? "unknown"}`,
+          details: `Bulk created ${results.length} fuel usage records (deducted from container)`,
+          userId: user.id,
+        },
+      });
+
+      return results;
     });
 
     return NextResponse.json(
@@ -146,6 +189,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof InsufficientStockError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+    if (error instanceof InventoryError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("Bulk create fuel usage error:", error);
     return NextResponse.json(
