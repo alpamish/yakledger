@@ -1,16 +1,6 @@
 import { db } from "./db";
 import { checkUserPermission, type AuthUser } from "./permissions";
 
-const ENTITY_CONTENT_PERMISSION: Record<string, string> = {
-  machinery: "content:machinery",
-  employee: "content:employees",
-  contractor: "content:contractors",
-  machineryRate: "content:machinery-rates",
-  // Contracts ride along with the contractor reference-list permission:
-  // anyone who can see all contractors can see their contracts.
-  contract: "content:contractors",
-};
-
 export const APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
 
@@ -73,11 +63,6 @@ export async function buildViewScope(
 ): Promise<Record<string, unknown>> {
   if (isAdmin(user)) return {};
 
-  const contentPermission = ENTITY_CONTENT_PERMISSION[entity];
-  if (contentPermission && (await checkUserPermission(user.id, user.role, contentPermission))) {
-    return {};
-  }
-
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
     select: { entityId: true },
@@ -114,11 +99,6 @@ export async function buildListScope(
 
   if (isAdmin(user)) return approvedOrRejected;
 
-  const contentPermission = ENTITY_CONTENT_PERMISSION[entity];
-  if (contentPermission && (await checkUserPermission(user.id, user.role, contentPermission))) {
-    return approvedOrRejected;
-  }
-
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
     select: { entityId: true },
@@ -150,11 +130,6 @@ export async function buildAggregateScope(
   const approvedOnly = { approvalStatus: APPROVED };
 
   if (isAdmin(user)) return approvedOnly;
-
-  const contentPermission = ENTITY_CONTENT_PERMISSION[entity];
-  if (contentPermission && (await checkUserPermission(user.id, user.role, contentPermission))) {
-    return approvedOnly;
-  }
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
