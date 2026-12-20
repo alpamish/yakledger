@@ -16,6 +16,29 @@ describe("/api/backup — auth, password gate, restore", () => {
     expect(res.status).toBe(403);
   });
 
+  it("rejects in-app backup operations explicitly when DATABASE_URL is PostgreSQL", async () => {
+    const originalDatabaseUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = "postgresql://backup-test:secret@127.0.0.1:5432/yakledger";
+    try {
+      const getResponse = await GET(buildRequest("/api/backup", { token: tokens.adminToken }));
+      expect(getResponse.status).toBe(409);
+      expect((await getResponse.json()).error).toContain("backend/scripts/db-backup.sh");
+
+      const postResponse = await POST(
+        buildRequest("/api/backup", {
+          token: tokens.adminToken,
+          method: "POST",
+          body: { action: "create" },
+        })
+      );
+      expect(postResponse.status).toBe(409);
+      expect((await postResponse.json()).error).toContain("PostgreSQL restore drill");
+    } finally {
+      if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = originalDatabaseUrl;
+    }
+  });
+
   it("POST restore without password → 400", async () => {
     const res = await POST(
       buildRequest("/api/backup", {
