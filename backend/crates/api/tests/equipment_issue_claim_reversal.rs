@@ -10,7 +10,7 @@ use yl_accounting::{accounts, posting};
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::{claims, inventory, journals::ReverseJournal},
+    routes::{assets, claims, contractors, inventory, journals::ReverseJournal},
 };
 use yl_core::{
     account_role::AccountRole,
@@ -497,7 +497,11 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         email: format!("equipment-foreign-{suffix}@test.invalid"),
         session_id: Uuid::now_v7(),
         is_super_admin: false,
-        permissions: PermissionSet(vec!["inventory:view".to_string()]),
+        permissions: PermissionSet(vec![
+            "inventory:view".to_string(),
+            "assets:view".to_string(),
+            "contractors:view".to_string(),
+        ]),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     };
     let foreign_history = inventory::list_equipment_issues(
@@ -517,7 +521,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert!(foreign_history.0.is_empty(), "foreign tenant must not see equipment issue history");
     let foreign_report = inventory::equipment_issue_report(
         State(AppState { pool: pool.clone(), config: Config::default() }),
-        CurrentUser(foreign_auth_user),
+        CurrentUser(foreign_auth_user.clone()),
         Query(inventory::EquipmentIssueReportQuery {
             fixed_asset_id: Some(asset_id),
             contractor_id: None,
@@ -532,6 +536,42 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert!(foreign_report.0.rows.is_empty(), "foreign tenant must not see equipment report rows");
     assert_eq!(foreign_report.0.total_count, 0);
     assert_eq!(foreign_report.0.totals.issued_cost_minor, 0);
+
+    // The equipment form's three selector endpoints must enforce the same
+    // company boundary: a foreign tenant with broad project scope and all
+    // relevant view permissions must not receive known identifiers from this
+    // company's assets, stock movements or contractors.
+    let foreign_assets = assets::list_assets(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(foreign_auth_user.clone()),
+        Query(assets::AssetQuery { status: None, category_id: None, limit: Some(500) }),
+    )
+    .await
+    .expect("foreign tenant asset selector query");
+    assert!(!foreign_assets.0.iter().any(|row| row.id == asset_id),
+        "asset selector must not leak another company's fixed asset");
+
+    let foreign_moves = inventory::list_moves(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(foreign_auth_user.clone()),
+        Query(inventory::MoveQuery {
+            item_id: None, warehouse_id: None, from: None, to: None, limit: Some(500),
+        }),
+    )
+    .await
+    .expect("foreign tenant stock movement selector query");
+    assert!(!foreign_moves.0.iter().any(|row| row.id == stock_move_id),
+        "stock movement selector must not leak another company's movement");
+
+    let foreign_contractors = contractors::list_contractors(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(foreign_auth_user.clone()),
+        Query(contractors::ContractorQuery { status: None, limit: Some(500) }),
+    )
+    .await
+    .expect("foreign tenant contractor selector query");
+    assert!(!foreign_contractors.0.iter().any(|row| row.id == contractor_id),
+        "contractor selector must not leak another company's contractor");
 
     // A foreign tenant cannot create an issue by supplying known identifiers
     // from another company. Asset ownership is checked before stock movement
