@@ -57,7 +57,7 @@ export type SalaryAtDate = {
  * payroll mutation for the same employee — approval, payment, revert,
  * recalculation and line edits — is serialized on one stable row.
  */
-async function lockEmployee(tx: Prisma.TransactionClient, employeeId: string) {
+export async function lockEmployee(tx: Prisma.TransactionClient, employeeId: string) {
   const locked = await tx.$executeRaw`
     UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
   `;

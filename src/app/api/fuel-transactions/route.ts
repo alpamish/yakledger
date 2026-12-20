@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { Prisma } from "@prisma/client";
 import { buildAccessScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
+import { fuelTransactionAccessWhere } from "@/lib/fuel-access";
 import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
 import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { createPurchaseExpense } from "@/services/purchase-expense.service";
@@ -93,7 +94,7 @@ export async function GET(request: NextRequest) {
     const sortField = validSortFields.includes(sortBy) ? sortBy : "date";
     const order = sortOrder === "asc" ? "asc" : "desc";
 
-    const scopedWhere = withScope(where, await buildAccessScope(user, "fuelTransaction"));
+    const scopedWhere = await fuelTransactionAccessWhere(user, where);
 
     const [transactions, total] = await Promise.all([
       db.fuelTransaction.findMany({

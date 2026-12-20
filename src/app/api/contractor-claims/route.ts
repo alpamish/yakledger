@@ -126,6 +126,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Claims are scoped through their contractor (same boundary as GET/list).
+    // Without this check a scoped caller could create a claim against a
+    // foreign contract by supplying its id directly.
+    const contractorScope = await buildAccessScope(user, "contractor");
+    const contract = await db.contractorContract.findFirst({
+      where: withScope({ id: data.contractId }, { contractor: contractorScope }),
+      select: { id: true },
+    });
+    if (!contract) {
+      return NextResponse.json(
+        { success: false, error: "Contract not found" },
+        { status: 404 }
+      );
+    }
+
     const claim = isManual
       ? await createManualClaim({
           contractId: data.contractId,

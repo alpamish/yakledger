@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
+import { fuelTransactionAccessWhere } from "@/lib/fuel-access";
 import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
 import { computeFuelCharge, voidFuelSettlement, syncFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor } from "@/lib/money";
@@ -42,7 +43,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
     const { id } = await params;
     const transaction = await db.fuelTransaction.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "fuelTransaction")),
+      where: await fuelTransactionAccessWhere(user, { id }),
       include: transactionIncludes,
     });
     if (!transaction) return NextResponse.json({ success: false, error: "Fuel transaction not found" }, { status: 404 });
@@ -61,7 +62,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     const { id } = await params;
     const existing = await db.fuelTransaction.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "fuelTransaction")),
+      where: await fuelTransactionAccessWhere(user, { id }),
       select: {
         id: true,
         type: true,
@@ -164,6 +165,20 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         where: { fuelTransactionId: id },
         select: { id: true, status: true },
       });
+      const linkedUsage = await tx.fuelUsage.findFirst({
+        where: { fuelTransactionId: id },
+        select: { id: true },
+      });
+      if (
+        linkedUsage &&
+        parentResourcesChanged &&
+        (effectiveContractorId == null || effectiveMachineryId == null)
+      ) {
+        throw new InventoryError(
+          "Cannot clear the contractor or machinery while a fuel usage record is linked; update the usage first",
+          409
+        );
+      }
       if (linkedSettlement && parentResourcesChanged && charge) {
         throw new InventoryError(
           "Cannot change the contractor or machinery while a fuel settlement exists; reverse and recreate the issue instead",
@@ -219,6 +234,12 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           select: { id: true },
         });
         if (usage) {
+          if (!updated.contractorId) {
+            throw new InventoryError(
+              "A linked fuel usage requires a contractor on the issue",
+              409
+            );
+          }
           await tx.fuelUsage.update({
             where: { id: usage.id },
             data: {
@@ -227,8 +248,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
               unitPrice: updated.unitPrice ?? 0,
               totalCost: updated.totalCost ?? 0,
               date: updated.date,
-              contractorId: updated.contractorId ?? existing.contractorId ?? "",
-              machineryId: updated.machineryId ?? existing.machineryId ?? null,
+              contractorId: updated.contractorId,
+              machineryId: updated.machineryId ?? null,
             },
           });
         }
@@ -289,7 +310,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
 
     const { id } = await params;
     const existing = await db.fuelTransaction.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "fuelTransaction")),
+      where: await fuelTransactionAccessWhere(user, { id }),
       select: { id: true },
     });
     if (!existing) return NextResponse.json({ success: false, error: "Fuel transaction not found" }, { status: 404 });

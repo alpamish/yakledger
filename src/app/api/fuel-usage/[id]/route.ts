@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, isAdminUser } from "@/lib/permissions";
-import { buildAccessScope, buildListScope, withScope, resolveApprovalStatusOnEdit, APPROVED } from "@/lib/access-control";
+import { buildAccessScope, withScope, resolveApprovalStatusOnEdit, APPROVED } from "@/lib/access-control";
+import { fuelUsageAccessWhere } from "@/lib/fuel-access";
 import { ensureSufficientStock, InsufficientStockError } from "@/lib/fuel-stock";
 import { computeFuelCharge, createFuelSettlement, syncFuelSettlement, voidFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor } from "@/lib/money";
@@ -40,25 +41,8 @@ export async function GET(
 
     const { id } = await params;
 
-    const [usageScope, contractorScope, machineryScope, expenseScope, fuelTransactionScope] = await Promise.all([
-      buildListScope(user, "fuelUsage"),
-      buildAccessScope(user, "contractor"),
-      buildAccessScope(user, "machinery"),
-      buildAccessScope(user, "expense"),
-      buildAccessScope(user, "fuelTransaction"),
-    ]);
     const fuelUsage = await db.fuelUsage.findFirst({
-      where: withScope(
-        withScope({ id }, usageScope),
-        {
-          AND: [
-            { contractor: { is: withScope({}, contractorScope) } },
-            { OR: [{ machineryId: null }, { machinery: { is: withScope({}, machineryScope) } }] },
-            { OR: [{ linkedExpenseId: null }, { linkedExpense: { is: withScope({}, expenseScope) } }] },
-            { OR: [{ fuelTransactionId: null }, { fuelTransaction: { is: withScope({}, fuelTransactionScope) } }] },
-          ],
-        }
-      ),
+      where: await fuelUsageAccessWhere(user, { id }, { list: true }),
       include: {
         contractor: {
           select: { id: true, contractorName: true, contractorType: true },
@@ -127,7 +111,7 @@ export async function PUT(
 
     // Get existing record including fuelTransactionId
     const existing = await db.fuelUsage.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "fuelUsage")),
+      where: await fuelUsageAccessWhere(user, { id }),
       select: {
         quantity: true,
         unitPrice: true,
@@ -425,7 +409,7 @@ export async function DELETE(
 
     // Get fuel usage info before deletion for audit log and linked transaction
     const fuelUsage = await db.fuelUsage.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "fuelUsage")),
+      where: await fuelUsageAccessWhere(user, { id }),
       select: { fuelType: true, quantity: true, totalCost: true, fuelTransactionId: true, approvalStatus: true },
     });
 

@@ -124,9 +124,14 @@ export const companyWalletService = {
     });
   },
 
-  async hasUserAccess(walletId: string, userId: string, role: string): Promise<boolean> {
+  async hasUserAccess(
+    walletId: string,
+    userId: string,
+    role: string,
+    client: typeof db | Tx = db
+  ): Promise<boolean> {
     if (ADMIN_ROLES.includes(role)) return true;
-    const wallet = await db.wallet.findUnique({
+    const wallet = await client.wallet.findUnique({
       where: { id: walletId },
       include: { users: { select: { userId: true } } },
     });

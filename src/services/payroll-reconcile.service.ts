@@ -1,6 +1,7 @@
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { fromMinor } from "@/lib/money";
-import { logPayrollChange } from "@/services/hr.service";
+import { lockEmployee, logPayrollChange } from "@/services/hr.service";
 
 /**
  * Payrolls settled through the normal "Record payment" flow get a
@@ -51,13 +52,25 @@ export interface PayrollReconcileResult {
 
 const RECONCILABLE_STATUSES = ["APPROVED", "PARTIALLY_PAID"] as const;
 
-export async function reconcilePayrollPaymentsFromExpenses(
-  opts: { dryRun?: boolean; payrollIds?: string[] } = {}
-): Promise<PayrollReconcileResult> {
-  const dryRun = opts.dryRun ?? false;
-  const payrollIds = opts.payrollIds?.filter((id) => typeof id === "string" && id.length > 0);
+type DbClient = typeof db | Prisma.TransactionClient;
 
-  const payrolls = await db.payroll.findMany({
+interface PlannedWrite {
+  change: PayrollReconcileChange;
+  lineId: string | null;
+  lineStatus: string;
+  paymentMethod: string | null;
+  setPaymentMethod: boolean;
+}
+
+async function planReconciliation(
+  client: DbClient,
+  payrollIds: string[] | undefined
+): Promise<{
+  examined: number;
+  changes: PayrollReconcileChange[];
+  writes: PlannedWrite[];
+}> {
+  const payrolls = await client.payroll.findMany({
     where: {
       ...(payrollIds !== undefined ? { id: { in: payrollIds } } : {}),
       status: { in: [...RECONCILABLE_STATUSES] },
@@ -82,21 +95,13 @@ export async function reconcilePayrollPaymentsFromExpenses(
     orderBy: [{ periodStart: "asc" }, { createdAt: "asc" }],
   });
 
-  const empty: PayrollReconcileResult = {
-    dryRun,
-    examined: payrolls.length,
-    updated: 0,
-    paid: 0,
-    partiallyPaid: 0,
-    skipped: payrolls.length,
-    totalPaidMinorDelta: 0,
-    changes: [],
-  };
-  if (payrolls.length === 0) return empty;
+  if (payrolls.length === 0) {
+    return { examined: 0, changes: [], writes: [] };
+  }
 
   // One query for every linked salary expense: aggregate in memory so the
   // latest payment method is available too.
-  const expenses = await db.expense.findMany({
+  const expenses = await client.expense.findMany({
     where: {
       payrollId: { in: payrolls.map((p) => p.id) },
       category: "SALARY",
@@ -129,13 +134,7 @@ export async function reconcilePayrollPaymentsFromExpenses(
   }
 
   const changes: PayrollReconcileChange[] = [];
-  const writes: Array<{
-    change: PayrollReconcileChange;
-    lineId: string | null;
-    lineStatus: string;
-    paymentMethod: string | null;
-    setPaymentMethod: boolean;
-  }> = [];
+  const writes: PlannedWrite[] = [];
 
   for (const payroll of payrolls) {
     const expense = expenseByPayroll.get(payroll.id);
@@ -189,68 +188,113 @@ export async function reconcilePayrollPaymentsFromExpenses(
     });
   }
 
-  if (!dryRun && writes.length > 0) {
-    await db.$transaction(async (tx) => {
-      for (const write of writes) {
-        const { change } = write;
-        await tx.payroll.update({
-          where: { id: change.payrollId },
-          data: {
-            status: change.nextStatus,
-            totalPaidMinor: change.nextPaidMinor,
-          },
-        });
+  return { examined: payrolls.length, changes, writes };
+}
 
-        if (write.lineId) {
-          await tx.payrollLine.update({
-            where: { id: write.lineId },
-            data: {
-              paymentStatus: write.lineStatus,
-              ...(write.setPaymentMethod
-                ? { paymentMethod: write.paymentMethod }
-                : {}),
-            },
-          });
-        }
-
-        await logPayrollChange(tx, {
-          payrollId: change.payrollId,
-          employeeId: change.employeeId,
-          action: "PAYMENT_RECONCILED",
-          summary: `Settlement reconciled from ${change.expenseCount} salary expense(s): ${fromMinor(
-            change.previousPaidMinor
-          )} → ${fromMinor(change.nextPaidMinor)} AFN (${change.nextStatus})`,
-          oldValues: {
-            status: change.previousStatus,
-            totalPaidMinor: change.previousPaidMinor,
-          },
-          newValues: {
-            status: change.nextStatus,
-            totalPaidMinor: change.nextPaidMinor,
-            expensePaidMinor: change.expensePaidMinor,
-            expenseCount: change.expenseCount,
-          },
-          userId: null,
-        });
-      }
-    });
+function summarize(
+  dryRun: boolean,
+  planned: {
+    examined: number;
+    changes: PayrollReconcileChange[];
   }
-
-  const paid = changes.filter((c) => c.nextStatus === "PAID").length;
-  const partiallyPaid = changes.filter((c) => c.nextStatus === "PARTIALLY_PAID").length;
-  const totalPaidMinorDelta = changes.reduce(
-    (sum, c) => sum + Math.max(c.nextPaidMinor - c.previousPaidMinor, 0),
-    0
-  );
-
+): PayrollReconcileResult {
+  const { examined, changes } = planned;
   return {
     dryRun,
-    examined: payrolls.length,
+    examined,
     updated: changes.length,
-    paid,
-    partiallyPaid,
-    skipped: payrolls.length - changes.length,
-    totalPaidMinorDelta,
+    paid: changes.filter((c) => c.nextStatus === "PAID").length,
+    partiallyPaid: changes.filter((c) => c.nextStatus === "PARTIALLY_PAID").length,
+    skipped: examined - changes.length,
+    totalPaidMinorDelta: changes.reduce(
+      (sum, c) => sum + Math.max(c.nextPaidMinor - c.previousPaidMinor, 0),
+      0
+    ),
     changes,
   };
+}
+
+export async function reconcilePayrollPaymentsFromExpenses(
+  opts: { dryRun?: boolean; payrollIds?: string[] } = {}
+): Promise<PayrollReconcileResult> {
+  const dryRun = opts.dryRun ?? false;
+  const payrollIds = opts.payrollIds?.filter((id) => typeof id === "string" && id.length > 0);
+
+  if (dryRun) {
+    const planned = await planReconciliation(db, payrollIds);
+    return summarize(true, planned);
+  }
+
+  // Serialize with payment/approval/revert/line-edit on every affected
+  // employee before reading the settlement figures. Without the lock a stale
+  // pre-transaction snapshot could overwrite a payment or revert that commits
+  // while reconciliation waits to write.
+  const result = await db.$transaction(async (tx) => {
+    // Lock every employee that has a matching payroll, regardless of current
+    // status: a payroll can move into APPROVED/PARTIALLY_PAID (e.g. via
+    // revert) between the candidate read and the locked re-read.
+    const candidates = await tx.payroll.findMany({
+      where: payrollIds !== undefined ? { id: { in: payrollIds } } : {},
+      select: { employeeId: true },
+    });
+    if (candidates.length === 0) {
+      return summarize(false, { examined: 0, changes: [] });
+    }
+
+    const employeeIds = [...new Set<string>(candidates.map((p) => p.employeeId as string))].sort();
+    for (const employeeId of employeeIds) {
+      await lockEmployee(tx, employeeId);
+    }
+
+    // Re-read everything under the locks; payrolls may have been paid,
+    // reverted or edited while this transaction was waiting.
+    const planned = await planReconciliation(tx, payrollIds);
+
+    for (const write of planned.writes) {
+      const { change } = write;
+      await tx.payroll.update({
+        where: { id: change.payrollId },
+        data: {
+          status: change.nextStatus,
+          totalPaidMinor: change.nextPaidMinor,
+        },
+      });
+
+      if (write.lineId) {
+        await tx.payrollLine.update({
+          where: { id: write.lineId },
+          data: {
+            paymentStatus: write.lineStatus,
+            ...(write.setPaymentMethod
+              ? { paymentMethod: write.paymentMethod }
+              : {}),
+          },
+        });
+      }
+
+      await logPayrollChange(tx, {
+        payrollId: change.payrollId,
+        employeeId: change.employeeId,
+        action: "PAYMENT_RECONCILED",
+        summary: `Settlement reconciled from ${change.expenseCount} salary expense(s): ${fromMinor(
+          change.previousPaidMinor
+        )} → ${fromMinor(change.nextPaidMinor)} AFN (${change.nextStatus})`,
+        oldValues: {
+          status: change.previousStatus,
+          totalPaidMinor: change.previousPaidMinor,
+        },
+        newValues: {
+          status: change.nextStatus,
+          totalPaidMinor: change.nextPaidMinor,
+          expensePaidMinor: change.expensePaidMinor,
+          expenseCount: change.expenseCount,
+        },
+        userId: null,
+      });
+    }
+
+    return summarize(false, planned);
+  });
+
+  return result;
 }

@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requirePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { createAdvance, AdvanceError } from "@/services/contractor-advance.service";
+import { companyWalletService } from "@/services/company-wallet.service";
 
 const createAdvanceSchema = z.object({
   contractorId: z.string().min(1, "Contractor is required"),
@@ -95,6 +96,24 @@ export async function POST(request: NextRequest) {
     });
     if (!contractor) {
       return NextResponse.json({ success: false, error: "Contractor not found" }, { status: 404 });
+    }
+
+    if (data.walletId) {
+      const wallet = await db.wallet.findFirst({
+        where: { id: data.walletId, isActive: true },
+        select: { id: true },
+      });
+      const hasUserAccess = await companyWalletService.hasUserAccess(
+        data.walletId,
+        user.id,
+        user.role
+      );
+      if (!wallet || !hasUserAccess) {
+        return NextResponse.json(
+          { success: false, error: "Wallet not found or not accessible" },
+          { status: 404 }
+        );
+      }
     }
 
     const advance = await createAdvance({

@@ -1,8 +1,8 @@
 import { GET as GET_STOCK } from "@/app/api/fuel-transactions/stock/route";
 import { GET as GET_TRANSACTIONS, POST as POST_TRANSACTION } from "@/app/api/fuel-transactions/route";
-import { PUT as PUT_TRANSACTION } from "@/app/api/fuel-transactions/[id]/route";
+import { GET as GET_TRANSACTION, PUT as PUT_TRANSACTION, DELETE as DELETE_TRANSACTION } from "@/app/api/fuel-transactions/[id]/route";
 import { POST as POST_USAGE } from "@/app/api/fuel-usage/route";
-import { GET as GET_USAGE, PUT as PUT_USAGE } from "@/app/api/fuel-usage/[id]/route";
+import { GET as GET_USAGE, PUT as PUT_USAGE, DELETE as DELETE_USAGE } from "@/app/api/fuel-usage/[id]/route";
 import { db } from "@/lib/db";
 import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest } from "../helpers";
 
@@ -572,5 +572,256 @@ describe("/api/fuel-usage — container integration & getById", () => {
     const body = await getRes.json();
     expect(body.data.quantity).toBe(25);
     expect(body.data.contractor.contractorName).toBe("GetById Co");
+  });
+});
+
+describe("/api/fuel-usage/[id] — single-record parent scope", () => {
+  it("rejects PUT and DELETE when parent resources are outside the actor scope", async () => {
+    const container = await createContainer("Parent scope usage tank", "DIESEL", 500);
+    await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 100,
+      unitPrice: 50,
+      totalCost: 5000,
+      containerId: container.id,
+    });
+    const contractor = await createContractor("Parent scope usage contractor");
+    const machinery = await createMachinery(contractor.id, "Parent scope usage machine");
+    const created = await POST_USAGE(
+      buildRequest("/api/fuel-usage", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId: contractor.id,
+          machineryId: machinery.id,
+          fuelType: "DIESEL",
+          quantity: 5,
+          unitPrice: 50,
+          date: new Date().toISOString(),
+          containerId: container.id,
+        },
+      })
+    );
+    expect(created.status).toBe(201);
+    const usage = (await created.json()).data;
+    const usageId = usage.id as string;
+    const fuelTransactionId = usage.fuelTransactionId as string;
+    await db.fuelUsage.update({
+      where: { id: usageId },
+      data: { approvalStatus: "PENDING" },
+    });
+
+    const editPermission = await db.permission.findUnique({ where: { name: "fuelUsage:edit" } });
+    const deletePermission = await db.permission.findUnique({ where: { name: "fuelUsage:delete" } });
+    expect(editPermission).toBeTruthy();
+    expect(deletePermission).toBeTruthy();
+    const contentNames = ["content:contractors", "content:machinery", "content:fuel-containers"];
+    const contentPermissions = await db.permission.findMany({ where: { name: { in: contentNames } } });
+    expect(contentPermissions.length).toBe(contentNames.length);
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: deletePermission!.id } },
+      create: { userId: TEST_USER.id, permissionId: deletePermission!.id, granted: true },
+      update: { granted: true },
+    });
+    for (const permission of contentPermissions) {
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission.id } },
+        create: { userId: TEST_USER.id, permissionId: permission.id, granted: false },
+        update: { granted: false },
+      });
+    }
+    // The record itself is granted to the user; only its parent resources are foreign.
+    await db.recordAccess.createMany({
+      data: [
+        { entity: "fuelUsage", entityId: usageId, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+        { entity: "fuelTransaction", entityId: fuelTransactionId, userId: TEST_USER.id, grantedBy: TEST_ADMIN.id, accessType: "edit" },
+      ],
+    });
+    try {
+      const put = await PUT_USAGE(
+        buildRequest(`/api/fuel-usage/${usageId}`, {
+          token: tokens.userToken,
+          method: "PUT",
+          body: { notes: "Should not update" },
+        }),
+        { params: Promise.resolve({ id: usageId }) }
+      );
+      expect(put.status).toBe(404);
+
+      const del = await DELETE_USAGE(
+        buildRequest(`/api/fuel-usage/${usageId}`, {
+          token: tokens.userToken,
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: usageId }) }
+      );
+      expect(del.status).toBe(404);
+
+      const unchanged = await db.fuelUsage.findUniqueOrThrow({ where: { id: usageId } });
+      expect(unchanged.notes).toBeNull();
+      expect(await db.fuelTransaction.count({ where: { id: fuelTransactionId } })).toBe(1);
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { userId: TEST_USER.id, entityId: { in: [usageId, fuelTransactionId] } },
+      });
+      await db.userPermission.deleteMany({
+        where: { userId: TEST_USER.id, permissionId: deletePermission!.id },
+      });
+      for (const permission of contentPermissions) {
+        await db.userPermission.deleteMany({
+          where: { userId: TEST_USER.id, permissionId: permission.id },
+        });
+      }
+    }
+  });
+});
+
+describe("/api/fuel-transactions/[id] — single-record parent scope", () => {
+  it("hides and refuses DELETE when parent resources are outside the actor scope", async () => {
+    const contractor = await createContractor("Parent scope txn contractor");
+    const machinery = await createMachinery(contractor.id, "Parent scope txn machine");
+    const fuelTx = await db.fuelTransaction.create({
+      data: {
+        type: "ISSUE",
+        fuelType: "DIESEL",
+        quantity: 10,
+        unitPrice: 60,
+        totalCost: 600,
+        contractorId: contractor.id,
+        machineryId: machinery.id,
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+
+    const deletePermission = await db.permission.findUnique({ where: { name: "fuelUsage:delete" } });
+    expect(deletePermission).toBeTruthy();
+    const contentNames = ["content:contractors", "content:machinery", "content:fuel-containers"];
+    const contentPermissions = await db.permission.findMany({ where: { name: { in: contentNames } } });
+    expect(contentPermissions.length).toBe(contentNames.length);
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: deletePermission!.id } },
+      create: { userId: TEST_USER.id, permissionId: deletePermission!.id, granted: true },
+      update: { granted: true },
+    });
+    for (const permission of contentPermissions) {
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission.id } },
+        create: { userId: TEST_USER.id, permissionId: permission.id, granted: false },
+        update: { granted: false },
+      });
+    }
+    await db.recordAccess.create({
+      data: {
+        entity: "fuelTransaction",
+        entityId: fuelTx.id,
+        userId: TEST_USER.id,
+        grantedBy: TEST_ADMIN.id,
+        accessType: "edit",
+      },
+    });
+    try {
+      const getRes = await GET_TRANSACTION(
+        buildRequest(`/api/fuel-transactions/${fuelTx.id}`, { token: tokens.userToken }),
+        { params: Promise.resolve({ id: fuelTx.id }) }
+      );
+      expect(getRes.status).toBe(404);
+
+      const put = await PUT_TRANSACTION(
+        buildRequest(`/api/fuel-transactions/${fuelTx.id}`, {
+          token: tokens.userToken,
+          method: "PUT",
+          body: { notes: "Should not update" },
+        }),
+        { params: Promise.resolve({ id: fuelTx.id }) }
+      );
+      expect(put.status).toBe(404);
+
+      const del = await DELETE_TRANSACTION(
+        buildRequest(`/api/fuel-transactions/${fuelTx.id}`, {
+          token: tokens.userToken,
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: fuelTx.id }) }
+      );
+      expect(del.status).toBe(404);
+
+      const unchanged = await db.fuelTransaction.findUniqueOrThrow({ where: { id: fuelTx.id } });
+      expect(unchanged.notes).toBeNull();
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { userId: TEST_USER.id, entityId: fuelTx.id },
+      });
+      await db.userPermission.deleteMany({
+        where: { userId: TEST_USER.id, permissionId: deletePermission!.id },
+      });
+      for (const permission of contentPermissions) {
+        await db.userPermission.deleteMany({
+          where: { userId: TEST_USER.id, permissionId: permission.id },
+        });
+      }
+    }
+  });
+});
+
+describe("/api/fuel-transactions/[id] — linked fuel usage consistency", () => {
+  it("refuses clearing a parent while a fuel usage record is linked", async () => {
+    const container = await createContainer("Linked usage consistency tank", "DIESEL", 500);
+    await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 100,
+      unitPrice: 50,
+      totalCost: 5000,
+      containerId: container.id,
+    });
+    const contractor = await createContractor("Linked usage consistency contractor");
+    const machinery = await createMachinery(contractor.id, "Linked usage consistency machine");
+    const created = await POST_USAGE(
+      buildRequest("/api/fuel-usage", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId: contractor.id,
+          machineryId: machinery.id,
+          fuelType: "DIESEL",
+          quantity: 5,
+          unitPrice: 50,
+          date: new Date().toISOString(),
+          containerId: container.id,
+        },
+      })
+    );
+    expect(created.status).toBe(201);
+    const usage = (await created.json()).data;
+    const usageId = usage.id as string;
+    const fuelTransactionId = usage.fuelTransactionId as string;
+
+    const clearContractor = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${fuelTransactionId}`, {
+        token: tokens.adminToken,
+        method: "PUT",
+        body: { contractorId: null },
+      }),
+      { params: Promise.resolve({ id: fuelTransactionId }) }
+    );
+    expect(clearContractor.status).toBe(409);
+
+    const clearMachinery = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${fuelTransactionId}`, {
+        token: tokens.adminToken,
+        method: "PUT",
+        body: { machineryId: null },
+      }),
+      { params: Promise.resolve({ id: fuelTransactionId }) }
+    );
+    expect(clearMachinery.status).toBe(409);
+
+    const txnAfter = await db.fuelTransaction.findUniqueOrThrow({ where: { id: fuelTransactionId } });
+    expect(txnAfter.contractorId).toBe(contractor.id);
+    expect(txnAfter.machineryId).toBe(machinery.id);
+    const usageAfter = await db.fuelUsage.findUniqueOrThrow({ where: { id: usageId } });
+    expect(usageAfter.contractorId).toBe(contractor.id);
+    expect(usageAfter.machineryId).toBe(machinery.id);
   });
 });

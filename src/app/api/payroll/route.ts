@@ -14,6 +14,8 @@ import {
 } from "@/services/hr.service";
 import { payrollGenerateSchema } from "@/lib/validations/hr";
 
+import { companyWalletService } from "@/services/company-wallet.service";
+
 export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:view");
   if ("status" in result) return result;
@@ -182,6 +184,35 @@ export async function POST(request: NextRequest) {
             success: false,
             error: "One or more selected employees were not found or are not accessible",
           },
+          { status: 404 }
+        );
+      }
+    }
+
+    // A preferred wallet stored on the draft payroll must be active, usable
+    // by the caller, and eligible for every targeted employee. Otherwise the
+    // draft could persist a wallet that payment/PATCH later reject.
+    if (d.walletId) {
+      const wallet = await db.wallet.findFirst({
+        where: { id: d.walletId, isActive: true },
+        select: {
+          id: true,
+          employees: { select: { employeeId: true } },
+        },
+      });
+      const hasUserAccess = await companyWalletService.hasUserAccess(
+        d.walletId,
+        user.id,
+        user.role
+      );
+      const assigned = new Set(wallet?.employees.map((e) => e.employeeId) ?? []);
+      const eligible =
+        !!wallet &&
+        hasUserAccess &&
+        (assigned.size === 0 || employeeIds.every((id) => assigned.has(id)));
+      if (!eligible) {
+        return NextResponse.json(
+          { success: false, error: "Wallet not found or not accessible" },
           { status: 404 }
         );
       }

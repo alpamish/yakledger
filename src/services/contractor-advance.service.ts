@@ -74,6 +74,37 @@ export async function createAdvance(input: CreateAdvanceInput) {
     // transaction.
     await lockContractor(tx, contractorId);
 
+    if (contractId) {
+      const contract = await tx.contractorContract.findUnique({
+        where: { id: contractId },
+        select: { id: true, contractorId: true },
+      });
+      if (!contract) throw new AdvanceError("Contract not found", 404);
+      if (contract.contractorId !== contractorId) {
+        throw new AdvanceError("Contract does not belong to this contractor", 400);
+      }
+    }
+    if (walletId) {
+      const wallet = await tx.wallet.findUnique({
+        where: { id: walletId },
+        select: { isActive: true },
+      });
+      const actor = await tx.user.findUnique({
+        where: { id: userId },
+        select: { role: true },
+      });
+      const allowed =
+        !!wallet &&
+        wallet.isActive &&
+        (await companyWalletService.hasUserAccess(
+          walletId,
+          userId,
+          actor?.role ?? "USER",
+          tx
+        ));
+      if (!allowed) throw new AdvanceError("Wallet not found or not accessible", 404);
+    }
+
     const advanceNumber = await generateBusinessNumber(tx, ADVANCE_NUMBER);
 
     const expense = await tx.expense.create({

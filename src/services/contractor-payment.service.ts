@@ -207,6 +207,39 @@ export async function recordPayment(input: RecordPaymentInput) {
         if (replay) return resolveIdempotentReplay(replay, idempotentCandidate);
       }
 
+      // Validate the contract belongs to this contractor and the cash wallet
+      // is active/usable by the actor before writing any money rows.
+      if (contractId) {
+        const contract = await tx.contractorContract.findUnique({
+          where: { id: contractId },
+          select: { id: true, contractorId: true },
+        });
+        if (!contract) throw new PaymentError("Contract not found", 404);
+        if (contract.contractorId !== contractorId) {
+          throw new PaymentError("Contract does not belong to this contractor", 400);
+        }
+      }
+      if (method === "CASH" && walletId) {
+        const wallet = await tx.wallet.findUnique({
+          where: { id: walletId },
+          select: { isActive: true },
+        });
+        const actor = await tx.user.findUnique({
+          where: { id: userId },
+          select: { role: true },
+        });
+        const allowed =
+          !!wallet &&
+          wallet.isActive &&
+          (await companyWalletService.hasUserAccess(
+            walletId,
+            userId,
+            actor?.role ?? "USER",
+            tx
+          ));
+        if (!allowed) throw new PaymentError("Wallet not found or not accessible", 404);
+      }
+
       const paymentNumber = await generateBusinessNumber(tx, PAYMENT_NUMBER);
 
       // 1. Expense row for the cash-out (D4: payments reuse the expense model

@@ -19,10 +19,14 @@ import {
 import {
   approveAndPostClaim,
   releaseRetention,
+  createManualClaim,
+  createClaimFromTimesheets,
 } from "@/services/contractor-claim.service";
 import { applySettlementToClaim } from "@/services/machinery-supply.service";
 import { reversePayment, recordPayment } from "@/services/contractor-payment.service";
-import { createAdvance } from "@/services/contractor-advance.service";
+import { createAdvance, writeOffAdvance } from "@/services/contractor-advance.service";
+import { reconcilePayrollPaymentsFromExpenses } from "@/services/payroll-reconcile.service";
+import { PUT as PUT_ADVANCE } from "@/app/api/contractor-advances/[id]/route";
 import {
   createFuelSettlement,
   voidFuelSettlement,
@@ -675,5 +679,250 @@ describe("PostgreSQL concurrency invariants", () => {
     const balance = await getContainerBalance(db, container.id, "DIESEL");
     expect(balance).toBe(20);
     expect(balance).toBeGreaterThanOrEqual(0);
+  });
+
+  it("concurrent manual claims for one schedule period bill it exactly once", async () => {
+    const contractor = await db.contractor.create({
+      data: {
+        contractorNumber: `CON-${uniq()}`,
+        contractorName: `Schedule race contractor ${uniq()}`,
+        fatherName: "F",
+        phoneNumber: `07${Math.floor(Math.random() * 1e7)}`,
+        contractorType: "STRUCTURAL_CONTRACTOR",
+        createdBy: ADMIN_ID,
+      },
+    });
+    const contract = await db.contractorContract.create({
+      data: {
+        contractNumber: `CNT-${uniq()}`,
+        contractorId: contractor.id,
+        title: "Schedule race contract",
+        contractType: "BUILDING",
+        value: 50000,
+        startDate: new Date("2026-01-01"),
+        endDate: new Date("2026-12-31"),
+        retentionPercent: 10,
+        createdBy: ADMIN_ID,
+      },
+    });
+    const item = await db.contractScheduleItem.create({
+      data: {
+        contractId: contract.id,
+        dueDate: new Date("2026-09-01"),
+        periodLabel: "2026-09",
+        amount: 5000,
+      },
+    });
+
+    const results = await Promise.allSettled([
+      createManualClaim({
+        contractId: contract.id,
+        lines: [],
+        scheduleItemIds: [item.id],
+        userId: ADMIN_ID,
+      }),
+      createManualClaim({
+        contractId: contract.id,
+        lines: [],
+        scheduleItemIds: [item.id],
+        userId: ADMIN_ID,
+      }),
+    ]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((r) => r.status === "rejected");
+    expect(rejected?.status).toBe("rejected");
+    if (rejected?.status === "rejected") {
+      expect(String(rejected.reason)).toMatch(/already billed/i);
+    }
+
+    const claims = await db.contractorClaim.findMany({
+      where: { contractId: contract.id },
+    });
+    expect(claims).toHaveLength(1);
+    const savedItem = await db.contractScheduleItem.findUniqueOrThrow({
+      where: { id: item.id },
+    });
+    expect(savedItem.claimId).toBe(claims[0].id);
+  });
+
+  it("concurrent claims for one timesheet bill it exactly once", async () => {
+    const contractor = await db.contractor.create({
+      data: {
+        contractorNumber: `CON-${uniq()}`,
+        contractorName: `Timesheet race contractor ${uniq()}`,
+        fatherName: "F",
+        phoneNumber: `07${Math.floor(Math.random() * 1e7)}`,
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: ADMIN_ID,
+      },
+    });
+    const contract = await db.contractorContract.create({
+      data: {
+        contractNumber: `CNT-${uniq()}`,
+        contractorId: contractor.id,
+        title: "Timesheet race contract",
+        contractType: "MACHINERY_HIRE",
+        value: 50000,
+        startDate: new Date("2026-01-01"),
+        endDate: new Date("2026-12-31"),
+        retentionPercent: 10,
+        createdBy: ADMIN_ID,
+      },
+    });
+    const timesheet = await db.timesheet.create({
+      data: {
+        contractorId: contractor.id,
+        contractId: contract.id,
+        rateLabel: "HOUR",
+        rateAmount: 150,
+        date: new Date("2026-09-01"),
+        totalHours: 8,
+        approvalStatus: "APPROVED",
+        approvedBy: ADMIN_ID,
+        approvedAt: new Date(),
+        createdBy: ADMIN_ID,
+      },
+    });
+
+    const results = await Promise.allSettled([
+      createClaimFromTimesheets({
+        contractId: contract.id,
+        timesheetIds: [timesheet.id],
+        userId: ADMIN_ID,
+      }),
+      createClaimFromTimesheets({
+        contractId: contract.id,
+        timesheetIds: [timesheet.id],
+        userId: ADMIN_ID,
+      }),
+    ]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((r) => r.status === "rejected");
+    expect(rejected?.status).toBe("rejected");
+    if (rejected?.status === "rejected") {
+      expect(String(rejected.reason)).toMatch(/already claimed/i);
+    }
+
+    const claims = await db.contractorClaim.findMany({
+      where: { contractId: contract.id },
+    });
+    expect(claims).toHaveLength(1);
+    expect(
+      await db.contractorClaimLine.count({
+        where: { timesheetId: timesheet.id },
+      })
+    ).toBe(1);
+  });
+
+  it("payroll reconciliation racing a payment never overwrites the payment", async () => {
+    const empId = await makeEmployee();
+    await makeSalary(empId);
+    const p = await generatePayroll({
+      employeeId: empId,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: ADMIN_ID,
+    });
+    await approvePayroll(p.payroll.id, ADMIN_ID);
+    const employee = await db.employee.findUniqueOrThrow({ where: { id: empId } });
+    await db.expense.create({
+      data: {
+        title: "Salary payment",
+        category: "SALARY",
+        amount: 10_000,
+        paymentMethod: "CASH",
+        paidTo: employee.fullName,
+        paidBy: "Admin",
+        expenseDate: new Date("2026-06-30"),
+        createdBy: ADMIN_ID,
+        approvalStatus: "APPROVED",
+        payrollId: p.payroll.id,
+      },
+    });
+
+    const [reconcile, payment] = await Promise.allSettled([
+      reconcilePayrollPaymentsFromExpenses({ payrollIds: [p.payroll.id] }),
+      recordPayrollPayment(p.payroll.id, ADMIN_ID, {
+        paymentMethod: "CASH",
+        amountMinor: 1_500_000,
+      }),
+    ]);
+    expect(reconcile.status).toBe("fulfilled");
+
+    const saved = await db.payroll.findUniqueOrThrow({
+      where: { id: p.payroll.id },
+      include: { payments: true },
+    });
+    if (payment.status === "fulfilled") {
+      // The payment committed: reconciliation must not overwrite it with the
+      // smaller stale expense snapshot.
+      expect(saved.payments).toHaveLength(1);
+      expect(saved.totalPaidMinor).toBeGreaterThanOrEqual(1_500_000);
+    } else {
+      // Reconciliation committed first; the stale payment is rejected instead
+      // of double-posting or overwriting the reconciled amount.
+      expect(String(payment.reason)).toMatch(/changed during payment/i);
+      expect(saved.payments).toHaveLength(0);
+      expect(saved.totalPaidMinor).toBe(1_000_000);
+    }
+    expect(["PARTIALLY_PAID", "PAID"]).toContain(saved.status);
+  });
+
+  it("advance edit racing a write-off never edits after write-off", async () => {
+    const contractor = await db.contractor.create({
+      data: {
+        contractorNumber: `CON-${uniq()}`,
+        contractorName: `Advance race contractor ${uniq()}`,
+        fatherName: "F",
+        phoneNumber: `07${Math.floor(Math.random() * 1e7)}`,
+        contractorType: "MACHINERY_CONTRACTOR",
+        createdBy: ADMIN_ID,
+      },
+    });
+    const advance = await createAdvance({
+      contractorId: contractor.id,
+      amount: 1000,
+      date: new Date("2026-09-01"),
+      userId: ADMIN_ID,
+    });
+
+    const [putResult, writeOffResult] = await Promise.allSettled([
+      PUT_ADVANCE(
+        buildRequest(`/api/contractor-advances/${advance.id}`, {
+          token: adminToken,
+          method: "PUT",
+          body: { notes: "race edit", recoveryPercent: 50 },
+        }),
+        { params: Promise.resolve({ id: advance.id }) }
+      ),
+      writeOffAdvance({
+        advanceId: advance.id,
+        reason: "race write-off",
+        userId: ADMIN_ID,
+      }),
+    ]);
+
+    expect(putResult.status).toBe("fulfilled");
+    expect(writeOffResult.status).toBe("fulfilled");
+    const putStatus = putResult.status === "fulfilled" ? putResult.value.status : 0;
+    expect([200, 409]).toContain(putStatus);
+
+    const saved = await db.contractorAdvance.findUniqueOrThrow({
+      where: { id: advance.id },
+    });
+    expect(saved.status).toBe("WRITTEN_OFF");
+    if (putStatus === 409) {
+      expect(saved.notes).toBeNull();
+      expect(saved.recoveryPercent).toBeNull();
+    } else {
+      expect(saved.notes).toBe("race edit");
+    }
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { advanceId: advance.id, type: "WRITE_OFF" },
+      })
+    ).toBe(1);
   });
 });

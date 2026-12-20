@@ -59,7 +59,15 @@ import { POST as POST_PAYROLL_PAYMENT } from "@/app/api/payroll/[id]/payments/ro
 import { GET as GET_MACHINERY_LIST } from "@/app/api/machinery/route";
 import { GET as GET_MACHINERY, PUT as PUT_MACHINERY } from "@/app/api/machinery/[id]/route";
 import { GET as GET_FUEL_LIST } from "@/app/api/fuel-transactions/route";
-import { GET as GET_FUEL, DELETE as DELETE_FUEL } from "@/app/api/fuel-transactions/[id]/route";
+import {
+  GET as GET_FUEL,
+  PUT as PUT_FUEL,
+  DELETE as DELETE_FUEL,
+} from "@/app/api/fuel-transactions/[id]/route";
+import {
+  PUT as PUT_USAGE,
+  DELETE as DELETE_USAGE,
+} from "@/app/api/fuel-usage/[id]/route";
 import { POST as POST_BULK_FUEL_USAGE } from "@/app/api/fuel-usage/bulk/route";
 import { getContainerBalance } from "@/lib/fuel-stock";
 
@@ -740,5 +748,160 @@ describe("PostgreSQL machinery and fuel isolation", () => {
     );
     expect(ownBatch.status).toBe(201);
     expect(await getContainerBalance(db, ownContainerId, "DIESEL")).toBe(95);
+  });
+
+  it("claim creation against a foreign contract is refused", async () => {
+    const foreignContractor = await makeContractor("Foreign Claim Create Contractor");
+    const foreignContract = await makeContract(foreignContractor.id);
+    const before = await db.contractorClaim.count();
+    const res = await POST_CLAIM(
+      buildRequest("/api/contractor-claims", {
+        token: ownerBToken,
+        method: "POST",
+        body: {
+          contractId: foreignContract.id,
+          lines: [{ description: "Foreign claim", amount: 1000 }],
+        },
+      })
+    );
+    expect(res.status).toBe(404);
+    expect(await db.contractorClaim.count()).toBe(before);
+  });
+
+  it("fuel transaction detail, update and deletion enforce parent scope even with record access", async () => {
+    const foreignContractor = await makeContractor("Foreign Fuel Parent Contractor");
+    const foreignMachine = await makeMachinery(foreignContractor.id);
+    const fuelTx = await db.fuelTransaction.create({
+      data: {
+        type: "ISSUE",
+        fuelType: "DIESEL",
+        quantity: 10,
+        unitPrice: 60,
+        totalCost: 600,
+        contractorId: foreignContractor.id,
+        machineryId: foreignMachine.id,
+        createdBy: adminId,
+      },
+    });
+    await db.recordAccess.create({
+      data: {
+        entity: "fuelTransaction",
+        entityId: fuelTx.id,
+        userId: ownerBId,
+        grantedBy: adminId,
+        accessType: "edit",
+      },
+    });
+    const deletePermission = await db.permission.findUnique({
+      where: { name: "fuelUsage:delete" },
+    });
+    expect(deletePermission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: ownerBId, permissionId: deletePermission!.id } },
+      create: { userId: ownerBId, permissionId: deletePermission!.id, granted: true },
+      update: { granted: true },
+    });
+    try {
+      const detail = await GET_FUEL(
+        buildRequest(`/api/fuel-transactions/${fuelTx.id}`, { token: ownerBToken }),
+        { params: Promise.resolve({ id: fuelTx.id }) }
+      );
+      expect(detail.status).toBe(404);
+
+      const put = await PUT_FUEL(
+        buildRequest(`/api/fuel-transactions/${fuelTx.id}`, {
+          token: ownerBToken,
+          method: "PUT",
+          body: { notes: "Hijacked fuel txn" },
+        }),
+        { params: Promise.resolve({ id: fuelTx.id }) }
+      );
+      expect(put.status).toBe(404);
+
+      const del = await DELETE_FUEL(
+        buildRequest(`/api/fuel-transactions/${fuelTx.id}`, {
+          token: ownerBToken,
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: fuelTx.id }) }
+      );
+      expect(del.status).toBe(404);
+
+      const after = await db.fuelTransaction.findUniqueOrThrow({ where: { id: fuelTx.id } });
+      expect(after.notes).toBeNull();
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { userId: ownerBId, entityId: fuelTx.id },
+      });
+      await db.userPermission.deleteMany({
+        where: { userId: ownerBId, permissionId: deletePermission!.id },
+      });
+    }
+  });
+
+  it("fuel usage update and deletion enforce parent scope even with record access", async () => {
+    const foreignContractor = await makeContractor("Foreign Fuel Usage Contractor");
+    const foreignMachine = await makeMachinery(foreignContractor.id);
+    const usage = await db.fuelUsage.create({
+      data: {
+        contractorId: foreignContractor.id,
+        machineryId: foreignMachine.id,
+        fuelType: "DIESEL",
+        quantity: 5,
+        unitPrice: 60,
+        totalCost: 300,
+        date: new Date("2026-08-01"),
+        approvalStatus: "PENDING",
+        createdBy: adminId,
+      },
+    });
+    await db.recordAccess.create({
+      data: {
+        entity: "fuelUsage",
+        entityId: usage.id,
+        userId: ownerBId,
+        grantedBy: adminId,
+        accessType: "edit",
+      },
+    });
+    const deletePermission = await db.permission.findUnique({
+      where: { name: "fuelUsage:delete" },
+    });
+    expect(deletePermission).toBeTruthy();
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: ownerBId, permissionId: deletePermission!.id } },
+      create: { userId: ownerBId, permissionId: deletePermission!.id, granted: true },
+      update: { granted: true },
+    });
+    try {
+      const put = await PUT_USAGE(
+        buildRequest(`/api/fuel-usage/${usage.id}`, {
+          token: ownerBToken,
+          method: "PUT",
+          body: { notes: "Hijacked fuel usage" },
+        }),
+        { params: Promise.resolve({ id: usage.id }) }
+      );
+      expect(put.status).toBe(404);
+
+      const del = await DELETE_USAGE(
+        buildRequest(`/api/fuel-usage/${usage.id}`, {
+          token: ownerBToken,
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: usage.id }) }
+      );
+      expect(del.status).toBe(404);
+
+      const after = await db.fuelUsage.findUniqueOrThrow({ where: { id: usage.id } });
+      expect(after.notes).toBeNull();
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { userId: ownerBId, entityId: usage.id },
+      });
+      await db.userPermission.deleteMany({
+        where: { userId: ownerBId, permissionId: deletePermission!.id },
+      });
+    }
   });
 });
