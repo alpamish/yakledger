@@ -30,10 +30,26 @@ async function requireAdmin(
   return { user };
 }
 
+function unsupportedPostgresResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      success: false,
+      error:
+        "The in-app backup API supports SQLite only. For PostgreSQL, use backend/scripts/db-backup.sh and the documented PostgreSQL restore drill.",
+    },
+    { status: 409 }
+  );
+}
+
+function isPostgresDatabaseConfigured(): boolean {
+  return (process.env.DATABASE_URL ?? "").startsWith("postgres");
+}
+
 // GET /api/backup - list existing backups
 export async function GET(request: NextRequest) {
   const denied = await requireAdmin(request);
   if (denied instanceof NextResponse) return denied;
+  if (isPostgresDatabaseConfigured()) return unsupportedPostgresResponse();
   try {
     const backups = await listBackups();
     return NextResponse.json({ success: true, data: backups });
@@ -49,6 +65,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const admin = await requireAdmin(request);
   if (admin instanceof NextResponse) return admin;
+  if (isPostgresDatabaseConfigured()) return unsupportedPostgresResponse();
   const user = admin.user;
 
   let body: { action?: string; reason?: string; file?: string; password?: string };
