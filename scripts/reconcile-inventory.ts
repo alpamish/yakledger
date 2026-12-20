@@ -15,6 +15,7 @@ import "dotenv/config";
 import { db } from "../src/lib/db";
 import { PrismaClient } from "@prisma/client";
 import { recomputeBalances } from "../src/services/stock-transaction.service";
+import { movingAverageUnitCost, movingAverageUnitCostAfterRemoval } from "../src/lib/stock-math";
 
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
@@ -52,10 +53,11 @@ async function main() {
   // Derive the expected balances in memory (dry-run replay).
   const rows = await db.stockTransaction.findMany({
     where: {
+      status: { in: ["POSTED", "REVERSED"] },
       ...(itemArg ? { item: { itemCode: itemArg } } : {}),
       ...(whArg ? { warehouse: { code: whArg } } : {}),
     },
-    orderBy: { postedAt: "asc" },
+    orderBy: [{ postedAt: "asc" }, { txnNumber: "asc" }],
     include: {
       item: { select: { itemCode: true, name: true } },
       warehouse: { select: { code: true } },
@@ -67,14 +69,28 @@ async function main() {
     const key = `${r.itemId}|${r.warehouseId}`;
     const b = derived.get(key) ?? { quantity: 0, avgUnitCostMinor: 0, key };
     if (r.direction === 1) {
-      if (r.unitCostMinor != null && b.quantity + r.quantity > 0) {
-        b.avgUnitCostMinor =
-          (Math.max(b.quantity, 0) * b.avgUnitCostMinor + r.quantity * r.unitCostMinor) /
-          (b.quantity + r.quantity);
+      if (r.unitCostMinor != null) {
+        b.avgUnitCostMinor = movingAverageUnitCost(
+          b.quantity,
+          b.avgUnitCostMinor,
+          r.quantity,
+          r.unitCostMinor
+        );
       }
       b.quantity += r.quantity;
     } else {
+      if (r.type === "REVERSAL" && r.unitCostMinor != null) {
+        b.avgUnitCostMinor = movingAverageUnitCostAfterRemoval(
+          b.quantity,
+          b.avgUnitCostMinor,
+          r.quantity,
+          r.unitCostMinor
+        );
+      }
       b.quantity -= r.quantity;
+    }
+    if (b.quantity < 0) {
+      throw new Error(`Ledger replays to a negative balance for ${r.itemId}/${r.warehouseId} at ${r.txnNumber}`);
     }
     derived.set(key, b);
   }
