@@ -44,7 +44,7 @@ The browser acceptance run exercised the same browser-facing feature commit; the
 - [x] Verify equipment report totals against the signed stock movement, posted journal debit/credit, expense account, project/cost-center dimensions and contractor claim deductions on a PostgreSQL route-level fixture. The fixture checks recovery while the claim is POSTED, then confirms reversed history and a replacement DRAFT claim are excluded.
 - [x] CSV, XLSX and print-to-PDF exports are implemented and covered by unit tests. XLSX monetary values remain numeric AFN minor units; text fields are protected against spreadsheet formula injection. PDF output is produced through the browser print dialog, not a server-generated PDF file.
 - [x] Equipment history uses 200-record pages with a Load more action; pagination failure preserves already-loaded rows and supports retry. Filter controls are locked while a page is loading to prevent stale results from being appended after a filter change.
-- [ ] Decide whether the report aggregation endpoint needs a separate cap or pagination strategy for exceptionally large datasets.
+- [x] Report pagination decision: retain the 500-row maximum page size and whole-filter aggregation totals; do not add an aggregate row cap that could silently truncate reports or exports. The API returns deterministic grouped ordering and total_count, while the client fetches pages sequentially and fails if a page disappears or the returned row count changes. Monitor query duration and dataset size during UAT; consider keyset pagination only if measured scale requires it.
 
 The equipment report is a summary over the linked stock movement and equipment issue records. It is not a replacement accounting ledger. The posted journal remains the accounting source of truth; contractor claims remain the recovery source of truth.
 
@@ -86,8 +86,8 @@ The browser workflow uses a disposable `yakledger_e2e` PostgreSQL database and s
 
 - [ ] Validate finance, inventory, payroll, contractor and project reports against canonical posted data.
 - [x] XLSX and browser print-to-PDF export actions implemented and unit-tested; verify real-world page breaks, date/currency formatting and print behavior during final browser/UAT review.
-- [ ] Verify equipment report pagination returns stable grouped rows and whole-filter totals across page boundaries, including an empty page beyond the final row.
-- [ ] Verify equipment CSV, XLSX and browser print-to-PDF exports fetch every filtered report page and never export only the visible page.
+- [ ] Verify equipment report pagination returns stable grouped rows and whole-filter totals across page boundaries, including an empty page beyond the final row. Browser acceptance now exercises a two-page report and the empty-page totals contract; CI evidence is pending.
+- [ ] Verify equipment CSV, XLSX and browser print-to-PDF exports fetch every filtered report page and never export only the visible page. Browser acceptance now exercises all three export actions against a 201-row mocked report and checks that the second page is fetched; CI evidence is pending.
 - [ ] Verify exports respect company, project and permission scopes.
 - [ ] Check RTL layout readiness where existing Farsi strings are present.
 
