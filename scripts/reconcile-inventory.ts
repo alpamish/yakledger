@@ -6,7 +6,7 @@
  * button in the UI reports drift. Filters are optional; run scoped when you
  * suspect one item/warehouse, run unscoped for a full pass.
  *
- *   DATABASE_URL="file:./db/custom.db" bunx tsx scripts/reconcile-inventory.ts [--item=ITM-00001] [--warehouse=WH-00001]
+ *   DATABASE_URL="file:./db/custom.db" bunx tsx scripts/reconcile-inventory.ts [--item=ITM-00001] [--warehouse=WH-00001] [--apply --actor=USER_ID]
  *
  * Read-only unless you pass --apply; by default it DRY-RUNs, comparing the
  * ledger-derived balances against the stored derived rows and printing diffs.
@@ -15,12 +15,12 @@ import "dotenv/config";
 import { db } from "../src/lib/db";
 import { PrismaClient } from "@prisma/client";
 import { recomputeBalances } from "../src/services/stock-transaction.service";
-import { TEST_ADMIN } from "../tests/helpers";
 
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
 const itemArg = args.find((a) => a.startsWith("--item="))?.slice(7);
 const whArg = args.find((a) => a.startsWith("--warehouse="))?.slice(12);
+const actorArg = args.find((a) => a.startsWith("--actor="))?.slice(8);
 
 const readOnly = new PrismaClient();
 
@@ -105,13 +105,18 @@ async function main() {
     return;
   }
 
-  const admin = await db.user.findUnique({ where: { id: TEST_ADMIN.id }, select: { id: true } });
-  if (!admin) {
-    console.error("No admin user found for the reconcile audit entry. Run without --apply first to inspect.");
+  if (!actorArg) {
+    console.error("Applying reconciliation requires --actor=<existing user ID> for the audit entry.");
     await db.$disconnect();
     process.exit(1);
   }
-  const result = await recomputeBalances({}, admin.id);
+  const actor = await db.user.findUnique({ where: { id: actorArg }, select: { id: true } });
+  if (!actor) {
+    console.error(`Actor ${actorArg} does not exist. Supply an existing user ID with --actor.`);
+    await db.$disconnect();
+    process.exit(1);
+  }
+  const result = await recomputeBalances({}, actor.id);
   console.log(`Recomputed ${result.length} balance row(s) from the ledger.`);
   await db.$disconnect();
 }
