@@ -199,7 +199,8 @@ export function withScope<T extends Record<string, unknown>>(
 }
 
 /**
- * A single-record lookup that also enforces ownership/grant access.
+ * A single-record lookup that enforces ownership/grant access, unless the
+ * user is an administrator or has explicit entity edit permission.
  * Returns the record or null (callers return 404).
  */
 export async function findAccessibleRecord<
@@ -215,7 +216,7 @@ export async function findAccessibleRecord<
 }
 
 /**
- * Can the user view this record? Admin, owner, or granted access.
+ * Can the user view this record? Admin, explicit entity editor, owner, or grantee.
  */
 export async function canViewRecord(
   user: AuthUser,
@@ -233,8 +234,8 @@ export async function canViewRecord(
 }
 
 /**
- * Can the user edit/manage this record? Admin, owner, or an explicit
- * `edit` access grant.
+ * Can the user edit/manage this record? Admin, entity editor, owner, or an
+ * explicit `edit` access grant.
  */
 export async function canManageRecord(
   user: AuthUser,
