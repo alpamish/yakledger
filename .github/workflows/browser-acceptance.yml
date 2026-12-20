@@ -9,6 +9,7 @@ on:
       - "phase1d/**"
       - "phase2a/**"
       - "phase-b/**"
+      - "opencode/**"
     paths:
       - "backend/**"
       - ".github/workflows/browser-acceptance.yml"
