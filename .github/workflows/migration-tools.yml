@@ -7,6 +7,9 @@ on:
       - "phase1b/**"
       - "phase1c/**"
       - "phase1d/**"
+      - "phase2a/**"
+      - "phase-b/**"
+      - "opencode/**"
     paths:
       - "scripts/migration/**"
       - ".github/workflows/migration-tools.yml"
