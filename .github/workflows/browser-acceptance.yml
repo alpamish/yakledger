@@ -89,6 +89,8 @@ jobs:
             finance_permission_count integer;
             finance_membership_count integer;
             admin_permission_count integer;
+            equipment_no_issue_permission_count integer;
+            equipment_no_asset_view_permission_count integer;
           BEGIN
             SELECT count(*) INTO company_count
               FROM core.company WHERE code IN ('E2E-ALPHA', 'E2E-BRAVO');
@@ -98,6 +100,9 @@ jobs:
                'e2e.admin.alpha@example.invalid',
                'e2e.viewer.alpha@example.invalid',
                'e2e.finance.alpha@example.invalid',
+               'e2e.equipment.viewer.alpha@example.invalid',
+               'e2e.equipment.no-issue.alpha@example.invalid',
+               'e2e.equipment.no-asset-view.alpha@example.invalid',
                'e2e.admin.bravo@example.invalid'
              );
             SELECT count(*) INTO project_count
@@ -138,14 +143,31 @@ jobs:
                )
                AND rp.permission_code IN ('accounting:view', 'expenses:create');
 
-            IF company_count <> 2 OR user_count <> 4 OR project_count <> 3
+            SELECT count(*) INTO equipment_no_issue_permission_count
+              FROM core.user_role ur
+              JOIN core.app_user u ON u.id = ur.user_id
+              JOIN core.role_permission rp ON rp.role_id = ur.role_id
+             WHERE u.email = 'e2e.equipment.no-issue.alpha@example.invalid'
+               AND rp.permission_code IN ('inventory:view', 'assets:view');
+
+            SELECT count(*) INTO equipment_no_asset_view_permission_count
+              FROM core.user_role ur
+              JOIN core.app_user u ON u.id = ur.user_id
+              JOIN core.role_permission rp ON rp.role_id = ur.role_id
+             WHERE u.email = 'e2e.equipment.no-asset-view.alpha@example.invalid'
+               AND rp.permission_code IN ('inventory:view', 'inventory:issue');
+
+            IF company_count <> 2 OR user_count <> 7 OR project_count <> 3
                OR membership_count <> 1 OR finance_membership_count <> 1
                OR viewer_permission_count <> 1 OR finance_permission_count <> 4
-               OR admin_permission_count <> 4 THEN
+               OR admin_permission_count <> 4
+               OR equipment_no_issue_permission_count <> 2
+               OR equipment_no_asset_view_permission_count <> 2 THEN
               RAISE EXCEPTION
-                'E2E fixture verification failed: companies %, users %, projects %, viewer memberships %, finance memberships %, viewer permissions %, finance permissions %, admin permissions %',
+                'E2E fixture verification failed: companies %, users %, projects %, viewer memberships %, finance memberships %, viewer permissions %, finance permissions %, admin permissions %, no-issue permissions %, no-asset-view permissions %',
                 company_count, user_count, project_count, membership_count, finance_membership_count,
-                viewer_permission_count, finance_permission_count, admin_permission_count;
+                viewer_permission_count, finance_permission_count, admin_permission_count,
+                equipment_no_issue_permission_count, equipment_no_asset_view_permission_count;
             END IF;
           END $$;
           SELECT 'isolated E2E fixture verification passed' AS result;
