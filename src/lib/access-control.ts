@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { checkUserPermission, type AuthUser } from "./permissions";
+import type { AuthUser } from "./permissions";
 
 export const APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
