@@ -842,25 +842,25 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
   await page.getByRole("button", { name: /Load more/i }).click();
   await expect(page.getByText("E2E-ASSET-200", { exact: true })).toBeVisible();
   await expect(page.getByText("201 / 201", { exact: true })).toBeVisible();
+  requestedOffsets.length = 0;
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: /CSV/i }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^equipment-issues-\\d{4}-\\d{2}-\\d{2}\\.csv$/);
-  expect(requestedOffsets.filter((offset) => offset === 0).length).toBeGreaterThanOrEqual(2);
-  expect(requestedOffsets).toContain(200);
+  expect(requestedOffsets).toEqual([0, 200]);
 
   requestedOffsets.length = 0;
   const workbookDownloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: /XLSX/i }).click();
   const workbookDownload = await workbookDownloadPromise;
   expect(workbookDownload.suggestedFilename()).toMatch(/^equipment-issues-\\d{4}-\\d{2}-\\d{2}\\.xlsx$/);
-  expect(requestedOffsets).toContain(200);
+  expect(requestedOffsets).toEqual([0, 200]);
 
   requestedOffsets.length = 0;
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: /PDF/i }).click();
   const printPreview = await popupPromise;
   await expect(printPreview.locator("body")).toContainText("E2E-ASSET-200");
-  expect(requestedOffsets).toContain(200);
+  expect(requestedOffsets).toEqual([0, 200]);
 });
