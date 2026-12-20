@@ -1,5 +1,31 @@
 import { db } from "./db";
-import type { AuthUser } from "./permissions";
+import { checkUserPermission, type AuthUser } from "./permissions";
+
+const ENTITY_VIEW_PERMISSION: Record<string, string> = {
+  employee: "employees:view",
+  contractor: "contractors:view",
+  machinery: "machinery:view",
+  machineryRate: "machinery:view",
+  contract: "contracts:view",
+};
+
+const ENTITY_EDIT_PERMISSION: Record<string, string> = {
+  employee: "employees:edit",
+  contractor: "contractors:edit",
+  machinery: "machinery:edit",
+  machineryRate: "machinery:edit",
+  contract: "contracts:edit",
+};
+
+async function hasCompanyWideViewPermission(user: AuthUser, entity: string): Promise<boolean> {
+  const permission = ENTITY_VIEW_PERMISSION[entity];
+  return Boolean(permission && await checkUserPermission(user.id, user.role, permission));
+}
+
+async function hasCompanyWideEditPermission(user: AuthUser, entity: string): Promise<boolean> {
+  const permission = ENTITY_EDIT_PERMISSION[entity];
+  return Boolean(permission && await checkUserPermission(user.id, user.role, permission));
+}
 
 export const APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
@@ -61,7 +87,7 @@ export async function buildViewScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
-  if (isAdmin(user)) return {};
+  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return {};
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -97,7 +123,7 @@ export async function buildListScope(
     approvalStatus: { in: [APPROVED, REJECTED] },
   };
 
-  if (isAdmin(user)) return approvedOrRejected;
+  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return approvedOrRejected;
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -129,7 +155,7 @@ export async function buildAggregateScope(
 
   const approvedOnly = { approvalStatus: APPROVED };
 
-  if (isAdmin(user)) return approvedOnly;
+  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return approvedOnly;
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -211,7 +237,7 @@ export async function canViewRecord(
   entity: string,
   record: { id: string; createdBy: string }
 ): Promise<boolean> {
-  if (isAdmin(user)) return true;
+  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return true;
   if (record.createdBy === user.id) return true;
   const grant = await db.recordAccess.findUnique({
     where: {
@@ -230,7 +256,7 @@ export async function canManageRecord(
   entity: string,
   record: { id: string; createdBy: string }
 ): Promise<boolean> {
-  if (isAdmin(user)) return true;
+  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return true;
   if (record.createdBy === user.id) return true;
 
   const grant = await db.recordAccess.findUnique({
