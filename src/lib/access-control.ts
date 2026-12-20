@@ -159,11 +159,6 @@ export async function buildAccessScope(
 ): Promise<Record<string, unknown>> {
   if (isAdmin(user)) return {};
 
-  const contentPermission = ENTITY_CONTENT_PERMISSION[entity];
-  if (contentPermission && (await checkUserPermission(user.id, user.role, contentPermission))) {
-    return {};
-  }
-
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
     select: { entityId: true },
