@@ -1,31 +1,5 @@
 import { db } from "./db";
-import { checkUserPermission, type AuthUser } from "./permissions";
-
-const ENTITY_VIEW_PERMISSION: Record<string, string> = {
-  employee: "employees:view",
-  contractor: "contractors:view",
-  machinery: "machinery:view",
-  machineryRate: "machinery:view",
-  contract: "contracts:view",
-};
-
-const ENTITY_EDIT_PERMISSION: Record<string, string> = {
-  employee: "employees:edit",
-  contractor: "contractors:edit",
-  machinery: "machinery:edit",
-  machineryRate: "machinery:edit",
-  contract: "contracts:edit",
-};
-
-async function hasCompanyWideViewPermission(user: AuthUser, entity: string): Promise<boolean> {
-  const permission = ENTITY_VIEW_PERMISSION[entity];
-  return Boolean(permission && await checkUserPermission(user.id, user.role, permission));
-}
-
-async function hasCompanyWideEditPermission(user: AuthUser, entity: string): Promise<boolean> {
-  const permission = ENTITY_EDIT_PERMISSION[entity];
-  return Boolean(permission && await checkUserPermission(user.id, user.role, permission));
-}
+import type { AuthUser } from "./permissions";
 
 export const APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
@@ -80,14 +54,14 @@ export function approvedOnly(): { approvalStatus: ApprovalStatus } {
 /**
  * Build a `where` clause for viewing records: the user's own records are
  * visible at any approval status, while records shared/granted to the user
- * are only visible once APPROVED. Admin/`content:` permission holders get an
- * empty scope (full visibility, including pending records of others).
+ * are only visible once APPROVED. Only administrators get an empty scope (full visibility, including pending
+ * records of others); reference-list and module permissions do not widen it.
  */
 export async function buildViewScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
-  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return {};
+  if (isAdmin(user)) return {};
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -108,7 +82,7 @@ export async function buildViewScope(
  * Build a `where` clause for LIST views of an approval entity: a creator
  * always sees their own records at any status (including PENDING, so they can
  * track what is awaiting approval), while records shared/granted to the user
- * appear only once APPROVED. Administrators and users with the entity's data-view permission see APPROVED + REJECTED
+ * appear only once APPROVED. Administrators see APPROVED + REJECTED
  * (PENDING stays in the Approvals page for them).
  *
  * For entities without an approval workflow this behaves like `buildAccessScope`.
@@ -143,8 +117,7 @@ export async function buildListScope(
 /**
  * Build a `where` clause for AGGREGATE queries (counts/sums/trends) of an
  * approval entity: only APPROVED records are financially "valid", so PENDING
- * and REJECTED are never counted. Admin/`content:` holders still scope to
- * APPROVED-only. For entities without an approval workflow this behaves like
+ * and REJECTED are never counted. Administrators still scope to APPROVED-only. For entities without an approval workflow this behaves like
  * `buildAccessScope`.
  */
 export async function buildAggregateScope(
@@ -176,8 +149,7 @@ export async function buildAggregateScope(
 
 /**
  * Build a Prisma `where` clause that restricts access to records the user
- * created OR was explicitly granted access to. Admins get an empty scope
- * (i.e. unrestricted access).
+ * created OR was explicitly granted access to. Only admins get an empty scope (i.e. unrestricted access).
  */
 export async function buildAccessScope(
   user: AuthUser,
@@ -256,7 +228,7 @@ export async function canManageRecord(
   entity: string,
   record: { id: string; createdBy: string }
 ): Promise<boolean> {
-  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return true;
+  if (isAdmin(user)) return true;
   if (record.createdBy === user.id) return true;
 
   const grant = await db.recordAccess.findUnique({
