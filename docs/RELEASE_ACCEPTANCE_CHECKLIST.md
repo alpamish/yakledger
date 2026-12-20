@@ -76,8 +76,8 @@ The complete native Bun/Vitest suite and PostgreSQL test suite passed on candida
 - [x] Browser acceptance passed on equipment export candidate `7d8bdf0845f8bad6e3b6b5a126de2f4d04e2b8f9` (workflow #50466799666). Re-run after subsequent pagination-lock UI refinement before release.
 - [ ] Verify equipment creation controls are hidden when either inventory-issue or asset-view permission is missing. Browser acceptance now has separate isolated users missing each permission; CI evidence is pending.
 - [x] Verify users cannot list equipment issue history or report totals across company boundaries when supplying a known foreign asset UUID. Creation remains protected by company-scoped asset and stock-movement lookups in the handler; browser coverage for cross-company selector behavior remains pending.
-- [ ] Verify asset, stock movement and contractor selectors are company-scoped. A PostgreSQL regression now calls all three selector handlers as a foreign-company user with the relevant view permissions and asserts no known foreign identifiers leak; CI evidence is pending.
-- [ ] Verify project-scoped users cannot access company-wide equipment operations without the required scope.
+- [x] Verify asset, stock movement and contractor selectors are company-scoped. A PostgreSQL regression calls all three selector handlers as a foreign-company user with the relevant view permissions and asserts no known foreign identifiers leak; Rust validation run #50632480307 passed.
+- [x] Verify project-scoped users cannot access company-wide equipment operations without the required scope. The PostgreSQL regression asserts history listing, report totals and issue creation are denied without company-wide project scope, and that denied creation has no side effects; Rust validation run #50632480307 passed.
 - [ ] Complete browser checks for login, HttpOnly cookies, refresh, logout, role permissions and tenant isolation.
 
 The browser workflow uses a disposable `yakledger_e2e` PostgreSQL database and seeded test-only identities. It must not be pointed at a live database.
