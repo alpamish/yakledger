@@ -23,6 +23,8 @@ on:
       - "tsconfig.json"
       - "vitest.config.ts"
       - "vitest.pg.config.ts"
+      - "next.config.ts"
+      - "scripts/reconcile-inventory.ts"
       - ".github/workflows/frontend-validation.yml"
   pull_request:
     branches:
