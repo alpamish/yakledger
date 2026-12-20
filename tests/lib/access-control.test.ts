@@ -137,19 +137,17 @@ describe("access-control.buildAccessScope", () => {
     expect(await buildListScope(limitedUser, "machinery")).toEqual(ownOnly);
     expect(await buildAggregateScope(limitedUser, "machinery")).toEqual(ownOnly);
 
-    // Module-level view permissions authorize the module, not every record.
-    // Company-wide record visibility remains an explicit admin capability;
-    // other users need ownership or a record-level grant.
-    expect(await buildAccessScope(regularUser, "contractor")).toEqual({
-      OR: [{ createdBy: "u_regular" }],
-    });
-    expect(await buildAccessScope(regularUser, "machinery")).toEqual({
-      OR: [{ createdBy: "u_regular" }],
-    });
+    // Explicit entity edit permissions grant company-wide record scope because
+    // the role can manage those records. View-only roles remain owner/grant scoped.
+    expect(await buildAccessScope(regularUser, "contractor")).toEqual({});
+    expect(await buildAccessScope(regularUser, "machinery")).toEqual({});
     expect(await buildAccessScope(watcherUser, "contractor")).toEqual({
       OR: [{ createdBy: "u_watcher" }],
     });
     expect(await buildAccessScope(watcherUser, "machinery")).toEqual({
+      OR: [{ createdBy: "u_watcher" }],
+    });
+    expect(await buildViewScope(watcherUser, "contractor")).toEqual({
       OR: [{ createdBy: "u_watcher" }],
     });
   });
