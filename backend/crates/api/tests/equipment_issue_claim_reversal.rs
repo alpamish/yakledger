@@ -377,12 +377,39 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .expect("load second equipment history page");
     assert!(second_history_page.0.is_empty(), "offset must advance beyond the only matching issue");
 
+    // Add a second issue for the same asset/project but without a contractor.
+    // This creates a second grouped report row so page boundaries and whole-filter
+    // totals are exercised against real PostgreSQL aggregation.
+    let mut extra_tx = pool.begin().await.expect("begin second equipment issue fixture");
+    let second_stock_source_id = Uuid::now_v7();
+    let second_stock_journal = posting::post(
+        &mut extra_tx,
+        user_id,
+        &journal_command(
+            company_id, project_id, cost_center_id, "EQUIPMENT_API_STOCK",
+            second_stock_source_id, JournalType::Stock,
+            AccountRole::ConstructionCostFuel, AccountRole::InventoryFuel,
+        ),
+    ).await.expect("post second equipment stock issue journal");
+    let second_stock_move_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description) VALUES ($1, $2, DATE '2026-02-05', $3, $4, 'ISSUE', -2, -1200, $5, $6, $7, 'EQUIPMENT_API_STOCK', $8, 'Second diesel issue for pagination') RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-SM2-{suffix}")).bind(item_id).bind(warehouse_id)
+    .bind(project_id).bind(cost_center_id).bind(second_stock_journal.entry.id).bind(second_stock_source_id)
+    .fetch_one(&mut *extra_tx).await.expect("insert second stock movement");
+    sqlx::query(
+        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', NULL, 'PROJECT_COST', 0, 'NONE', $4)",
+    )
+    .bind(company_id).bind(second_stock_move_id).bind(asset_id).bind(user_id)
+    .execute(&mut *extra_tx).await.expect("insert second equipment issue");
+    extra_tx.commit().await.expect("commit second equipment issue fixture");
+
     let report = inventory::equipment_issue_report(
         State(AppState { pool: pool.clone(), config: Config::default() }),
         CurrentUser(report_actor.0.clone()),
         Query(inventory::EquipmentIssueReportQuery {
             fixed_asset_id: Some(asset_id),
-            contractor_id: Some(contractor_id),
+            contractor_id: None,
             from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
             to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
             limit: Some(1),
@@ -390,27 +417,45 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         }),
     ).await.expect("load journal-reconciled equipment report");
     assert_eq!(report.0.rows.len(), 1);
-    assert_eq!(report.0.total_count, 1);
-    assert_eq!(report.0.totals.issue_count, 1);
-    assert_eq!(report.0.totals.issued_cost_minor, 1_200);
-    assert_eq!(report.0.totals.project_cost_minor, 1_200);
+    assert_eq!(report.0.total_count, 2);
+    assert_eq!(report.0.totals.issue_count, 2);
+    assert_eq!(report.0.totals.issued_cost_minor, 2_400);
+    assert_eq!(report.0.totals.project_cost_minor, 2_400);
     assert_eq!(report.0.totals.recoverable_minor, 1_200);
     assert_eq!(report.0.totals.recovered_minor, 0);
-    let empty_report_page = inventory::equipment_issue_report(
+    let second_report_page = inventory::equipment_issue_report(
         State(AppState { pool: pool.clone(), config: Config::default() }),
         CurrentUser(report_actor.0.clone()),
         Query(inventory::EquipmentIssueReportQuery {
             fixed_asset_id: Some(asset_id),
-            contractor_id: Some(contractor_id),
+            contractor_id: None,
             from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
             to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
             limit: Some(1),
             offset: Some(1),
         }),
+    ).await.expect("load second equipment report page");
+    assert_eq!(second_report_page.0.rows.len(), 1);
+    assert_eq!(second_report_page.0.total_count, 2);
+    assert_eq!(second_report_page.0.totals, report.0.totals);
+    assert_eq!(second_report_page.0.rows[0].contractor_id, None);
+    assert_eq!(second_report_page.0.rows[0].issue_count, 1);
+
+    let empty_report_page = inventory::equipment_issue_report(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(report_actor.0.clone()),
+        Query(inventory::EquipmentIssueReportQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: None,
+            from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
+            to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+            limit: Some(1),
+            offset: Some(2),
+        }),
     ).await.expect("load empty equipment report page");
     assert!(empty_report_page.0.rows.is_empty());
-    assert_eq!(empty_report_page.0.total_count, 1);
-    assert_eq!(empty_report_page.0.totals.issued_cost_minor, 1_200);
+    assert_eq!(empty_report_page.0.total_count, 2);
+    assert_eq!(empty_report_page.0.totals, report.0.totals);
     let row = &report.0.rows[0];
     assert_eq!(row.fixed_asset_id, asset_id);
     assert_eq!(row.project_id, Some(project_id));
