@@ -437,7 +437,12 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     ).await.expect("load second equipment report page");
     assert_eq!(second_report_page.0.rows.len(), 1);
     assert_eq!(second_report_page.0.total_count, 2);
-    assert_eq!(second_report_page.0.totals, report.0.totals);
+    assert_eq!(second_report_page.0.totals.issue_count, report.0.totals.issue_count);
+    assert_eq!(second_report_page.0.totals.issued_cost_minor, report.0.totals.issued_cost_minor);
+    assert_eq!(second_report_page.0.totals.project_cost_minor, report.0.totals.project_cost_minor);
+    assert_eq!(second_report_page.0.totals.recoverable_minor, report.0.totals.recoverable_minor);
+    assert_eq!(second_report_page.0.totals.recovered_minor, report.0.totals.recovered_minor);
+    assert_eq!(second_report_page.0.totals.usage_delta, report.0.totals.usage_delta);
     assert_eq!(second_report_page.0.rows[0].contractor_id, None);
     assert_eq!(second_report_page.0.rows[0].issue_count, 1);
 
@@ -455,7 +460,12 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     ).await.expect("load empty equipment report page");
     assert!(empty_report_page.0.rows.is_empty());
     assert_eq!(empty_report_page.0.total_count, 2);
-    assert_eq!(empty_report_page.0.totals, report.0.totals);
+    assert_eq!(empty_report_page.0.totals.issue_count, report.0.totals.issue_count);
+    assert_eq!(empty_report_page.0.totals.issued_cost_minor, report.0.totals.issued_cost_minor);
+    assert_eq!(empty_report_page.0.totals.project_cost_minor, report.0.totals.project_cost_minor);
+    assert_eq!(empty_report_page.0.totals.recoverable_minor, report.0.totals.recoverable_minor);
+    assert_eq!(empty_report_page.0.totals.recovered_minor, report.0.totals.recovered_minor);
+    assert_eq!(empty_report_page.0.totals.usage_delta, report.0.totals.usage_delta);
     let row = &report.0.rows[0];
     assert_eq!(row.fixed_asset_id, asset_id);
     assert_eq!(row.project_id, Some(project_id));
