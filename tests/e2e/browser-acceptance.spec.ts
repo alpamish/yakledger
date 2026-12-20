@@ -821,8 +821,9 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
       }),
     });
   });
-  await page.route("**/api/bff/inventory/equipment-issues?*", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  await page.route(
+    (url) => url.pathname === "/api/bff/inventory/equipment-issues",
+    (route) => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
   await page.route("**/api/bff/assets**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
