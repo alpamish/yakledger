@@ -190,7 +190,8 @@ export async function request<T>(
 ): Promise<T> {
   const method = options.method || "GET";
 
-  const cached = getCached<T>(endpoint, method);
+  const skipCache = options.cache === "no-store";
+  const cached = skipCache ? null : getCached<T>(endpoint, method);
   if (cached !== null) return cached;
 
   const token = getToken();
@@ -281,7 +282,7 @@ export async function request<T>(
 
   const data = await response.json() as T;
 
-  if (method === "GET") {
+  if (method === "GET" && !skipCache) {
     const ttl = computeTTL(endpoint);
     setCache(endpoint, method, data, ttl);
   }
