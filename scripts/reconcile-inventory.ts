@@ -25,6 +25,16 @@ const actorArg = args.find((a) => a.startsWith("--actor="))?.slice(8);
 const readOnly = new PrismaClient();
 
 async function main() {
+  const selectedItem = itemArg
+    ? await db.inventoryItem.findUnique({ where: { itemCode: itemArg }, select: { id: true } })
+    : null;
+  if (itemArg && !selectedItem) throw new Error(`Unknown inventory item code: ${itemArg}`);
+
+  const selectedWarehouse = whArg
+    ? await db.warehouse.findUnique({ where: { code: whArg }, select: { id: true } })
+    : null;
+  if (whArg && !selectedWarehouse) throw new Error(`Unknown warehouse code: ${whArg}`);
+
   const where = {
     ...(itemArg ? { item: { itemCode: itemArg } } : {}),
     ...(whArg ? { warehouse: { code: whArg } } : {}),
@@ -116,7 +126,10 @@ async function main() {
     await db.$disconnect();
     process.exit(1);
   }
-  const result = await recomputeBalances({}, actor.id);
+  const result = await recomputeBalances(
+    { itemId: selectedItem?.id, warehouseId: selectedWarehouse?.id },
+    actor.id
+  );
   console.log(`Recomputed ${result.length} balance row(s) from the ledger.`);
   await db.$disconnect();
 }
