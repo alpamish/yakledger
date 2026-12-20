@@ -831,6 +831,7 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
     route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
   );
 
+  await page.addInitScript(() => { window.print = () => undefined; });
   await signIn(page, users.equipmentViewer);
   await page.getByRole("button", { name: "Equipment Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Equipment issues", exact: true })).toBeVisible();
@@ -841,5 +842,19 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^equipment-issues-\\d{4}-\\d{2}-\\d{2}\\.csv$/);
   expect(requestedOffsets.filter((offset) => offset === 0).length).toBeGreaterThanOrEqual(2);
+  expect(requestedOffsets).toContain(200);
+
+  requestedOffsets.length = 0;
+  const workbookDownloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /XLSX/i }).click();
+  const workbookDownload = await workbookDownloadPromise;
+  expect(workbookDownload.suggestedFilename()).toMatch(/^equipment-issues-\\d{4}-\\d{2}-\\d{2}\\.xlsx$/);
+  expect(requestedOffsets).toContain(200);
+
+  requestedOffsets.length = 0;
+  const popupPromise = page.waitForEvent("popup");
+  await page.getByRole("button", { name: /PDF/i }).click();
+  const printPreview = await popupPromise;
+  await expect(printPreview.locator("body")).toContainText("E2E-ASSET-200");
   expect(requestedOffsets).toContain(200);
 });
