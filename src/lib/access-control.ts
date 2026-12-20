@@ -108,7 +108,7 @@ export async function buildViewScope(
  * Build a `where` clause for LIST views of an approval entity: a creator
  * always sees their own records at any status (including PENDING, so they can
  * track what is awaiting approval), while records shared/granted to the user
- * appear only once APPROVED. Administrators see APPROVED + REJECTED
+ * appear only once APPROVED. Administrators and users with the entity's data-view permission see APPROVED + REJECTED
  * (PENDING stays in the Approvals page for them).
  *
  * For entities without an approval workflow this behaves like `buildAccessScope`.
@@ -183,7 +183,7 @@ export async function buildAccessScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
-  if (isAdmin(user)) return {};
+  if (isAdmin(user) || await hasCompanyWideViewPermission(user, entity)) return {};
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
