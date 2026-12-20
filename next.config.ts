@@ -2,9 +2,6 @@ import type { NextConfig } from "next";
 
 let nextConfig: NextConfig = {
   output: "standalone",
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   reactStrictMode: false,
   poweredByHeader: false,
   devIndicators: false,
