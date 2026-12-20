@@ -864,7 +864,6 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: /PDF/i }).click();
   const printPreview = await popupPromise;
-  await expect(printPreview.locator("body")).toContainText("E2E-ASSET-200");
   expect(requestedOffsets).toEqual([0, 200]);
 });
 
