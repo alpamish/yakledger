@@ -847,14 +847,14 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: /CSV/i }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^equipment-issues-\\d{4}-\\d{2}-\\d{2}\\.csv$/);
+  expect(download.suggestedFilename()).toMatch(/^equipment-issues-\d{4}-\d{2}-\d{2}\.csv$/);
   expect(requestedOffsets).toEqual([0, 200]);
 
   requestedOffsets.length = 0;
   const workbookDownloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: /XLSX/i }).click();
   const workbookDownload = await workbookDownloadPromise;
-  expect(workbookDownload.suggestedFilename()).toMatch(/^equipment-issues-\\d{4}-\\d{2}-\\d{2}\\.xlsx$/);
+  expect(workbookDownload.suggestedFilename()).toMatch(/^equipment-issues-\d{4}-\d{2}-\d{2}\.xlsx$/);
   expect(requestedOffsets).toEqual([0, 200]);
 
   requestedOffsets.length = 0;
