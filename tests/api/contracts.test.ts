@@ -8,7 +8,7 @@ import { POST as DECIDE_VARIATION } from "@/app/api/contracts/[id]/variations/[v
 import { POST as POST_CONTRACTOR } from "@/app/api/contractors/route";
 import { POST as POST_TIMESHEET } from "@/app/api/timesheets/route";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest } from "../helpers";
+import { seedUsers, buildRequest, grantRecordAccess } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorId: string;
@@ -41,6 +41,7 @@ beforeAll(async () => {
   const body = await res.json();
   expect(res.status).toBe(201);
   contractorId = body.data.id;
+  await grantRecordAccess("contractor", contractorId, tokens.user.id);
   const machinery = await db.machinery.findFirst({ where: { assignedContractorId: contractorId } });
   machineryId = machinery!.id;
 });
@@ -67,6 +68,7 @@ async function createContract(
   );
   expect(res.status).toBe(201);
   const body = await res.json();
+  await grantRecordAccess("contract", body.data.id, tokens.user.id);
   return body.data;
 }
 
