@@ -137,10 +137,17 @@ describe("access-control.buildAccessScope", () => {
     expect(await buildListScope(limitedUser, "machinery")).toEqual(ownOnly);
     expect(await buildAggregateScope(limitedUser, "machinery")).toEqual(ownOnly);
 
-    // Explicit entity edit permissions grant company-wide record scope because
-    // the role can manage those records. View-only roles remain owner/grant scoped.
-    expect(await buildAccessScope(regularUser, "contractor")).toEqual({});
-    expect(await buildAccessScope(regularUser, "machinery")).toEqual({});
+    // Entity edit permissions authorize operations, but do not widen record
+    // visibility beyond ownership or explicit sharing.
+    expect(await buildAccessScope(regularUser, "contractor")).toEqual({
+      OR: [{ createdBy: "u_regular" }],
+    });
+    expect(await buildAccessScope(regularUser, "machinery")).toEqual({
+      OR: [{ createdBy: "u_regular" }],
+    });
+    expect(await buildViewScope(regularUser, "employee")).toEqual({
+      OR: [{ createdBy: "u_regular" }],
+    });
     expect(await buildAccessScope(watcherUser, "contractor")).toEqual({
       OR: [{ createdBy: "u_watcher" }],
     });
