@@ -7,8 +7,7 @@ use uuid::Uuid;
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::projects,
-    routes::expenses,
+    routes::{expenses, journals, projects},
 };
 use yl_core::{
     config::Config,
@@ -207,7 +206,7 @@ async fn project_budget_cost_center_reconciles_expense_and_both_journal_lines() 
         State(state.clone()),
         CurrentUser(auth.clone()),
         Path(expense.id),
-        Json(expenses::ReverseJournal {
+        Json(journals::ReverseJournal {
             reversal_date: Some(NaiveDate::from_ymd_opt(2026, 6, 16).unwrap()),
             reason: Some("Project expense correction".to_string()),
         }),
