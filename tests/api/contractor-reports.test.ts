@@ -20,7 +20,7 @@ import { POST as POST_PAYMENT } from "@/app/api/contractor-payments/route";
 import { POST as ALLOCATE } from "@/app/api/contractor-payments/[id]/allocations/route";
 import { db } from "@/lib/db";
 import { generateToken } from "@/lib/auth";
-import { seedUsers, buildRequest } from "../helpers";
+import { seedUsers, buildRequest, grantRecordAccess } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorId: string;
@@ -114,6 +114,7 @@ beforeAll(async () => {
   const conBody = await conRes.json();
   expect(conRes.status).toBe(201);
   contractorId = conBody.data.id;
+  await grantRecordAccess("contractor", contractorId, tokens.user.id);
   const machinery = await db.machinery.findFirst({ where: { assignedContractorId: contractorId } });
   machineryId = machinery!.id;
 
@@ -543,8 +544,7 @@ describe("Access control", () => {
     const res = await GET_RETENTION(
       buildRequest("/api/contractors/reports/retention", { token: tokens.userToken })
     );
-    // USER holds contractors:edit, which implies content:contractors — so the
-    // full portfolio is in scope (unlike the WATCHER above).
+    // The USER has an explicit record grant; edit permission alone does not widen visibility.
     expect(res.status).toBe(200);
     const body = (await res.json()).data;
     expect(body.rows).toHaveLength(1);
