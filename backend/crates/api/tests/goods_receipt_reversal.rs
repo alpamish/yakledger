@@ -161,18 +161,6 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
     .await
     .expect("insert receipt and issue movements");
 
-    // Before reversal, the signed stock subledger value must equal the net
-    // posted GL balance of the item's inventory control account.
-    let opening_subledger_value: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(value_minor), 0)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2",
-    ).bind(company_id).bind(item_id).fetch_one(&pool).await.expect("read pre-reversal stock valuation");
-    let opening_gl_inventory_value: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(jl.debit_minor - jl.credit_minor), 0)::bigint FROM accounting.journal_line jl JOIN accounting.journal_entry je ON je.id = jl.journal_id WHERE je.company_id = $1 AND jl.account_id = $2 AND je.status IN ('POSTED','REVERSED')",
-    ).bind(company_id).bind(inventory_account_id).fetch_one(&pool).await.expect("read pre-reversal inventory control balance");
-    assert_eq!(opening_subledger_value, 500);
-    assert_eq!(opening_gl_inventory_value, 500);
-    assert_eq!(opening_subledger_value, opening_gl_inventory_value, "receipt subledger must reconcile to inventory GL before reversal");
-
     let state = AppState { pool: pool.clone(), config: Config::default() };
     let actor = AuthUser {
         user_id,
@@ -371,6 +359,18 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .bind(company_id).bind(format!("SM-SUCCESS-{suffix}")).bind(item_id).bind(warehouse_id)
     .bind(project_id).bind(cost_center_id).bind(journal_id).bind(grn_id).bind(user_id)
     .execute(&pool).await.expect("insert receipt stock movement");
+
+    // Before reversal, the signed stock subledger value must equal the net
+    // posted GL balance of the item's inventory control account.
+    let opening_subledger_value: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(value_minor), 0)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2",
+    ).bind(company_id).bind(item_id).fetch_one(&pool).await.expect("read pre-reversal stock valuation");
+    let opening_gl_inventory_value: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(jl.debit_minor - jl.credit_minor), 0)::bigint FROM accounting.journal_line jl JOIN accounting.journal_entry je ON je.id = jl.journal_id WHERE je.company_id = $1 AND jl.account_id = $2 AND je.status IN ('POSTED','REVERSED')",
+    ).bind(company_id).bind(inventory_account_id).fetch_one(&pool).await.expect("read pre-reversal inventory control balance");
+    assert_eq!(opening_subledger_value, 500);
+    assert_eq!(opening_gl_inventory_value, 500);
+    assert_eq!(opening_subledger_value, opening_gl_inventory_value, "receipt subledger must reconcile to inventory GL before reversal");
 
     let state = AppState { pool: pool.clone(), config: Config::default() };
     let actor = AuthUser {
