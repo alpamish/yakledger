@@ -331,6 +331,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/inventory/equipment-issues/report", get(inventory::equipment_issue_report))
         .route("/inventory/opening-balances", post(inventory::create_opening_stock))
+        .route("/inventory/moves/{id}/reverse", post(inventory::reverse_stock_movement))
         .route("/inventory/issues", post(inventory::issue_stock))
         .route("/inventory/adjustments", post(inventory::adjust_stock))
         .route("/inventory/on-hand", get(inventory::on_hand))
