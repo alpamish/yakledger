@@ -836,6 +836,126 @@ mod stock_issue_idempotency_tests {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct CreateOpeningStock {
+    pub opening_date: NaiveDate,
+    pub item_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub quantity: Decimal,
+    pub unit_cost: Decimal,
+    pub project_id: Option<Uuid>,
+    pub cost_center_id: Option<Uuid>,
+    pub description: Option<String>,
+}
+
+/// Record a one-time opening quantity and value for an item/warehouse pair.
+/// The debit is posted to the item's inventory control account and the credit
+/// to Opening Balance Equity; the stock movement and journal commit atomically.
+pub async fn create_opening_stock(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<CreateOpeningStock>,
+) -> AppResult<(StatusCode, Json<StockMove>)> {
+    require(&user.0, "inventory:adjust")?;
+    require_company_wide_project_scope(&user.0)?;
+    if payload.quantity <= Decimal::ZERO || payload.unit_cost <= Decimal::ZERO {
+        return Err(AppError::Validation(
+            "opening quantity and unit cost must both be positive".to_string(),
+        ));
+    }
+    let value = round_minor(payload.quantity * payload.unit_cost)?;
+    if value <= 0 {
+        return Err(AppError::Validation(
+            "opening stock value must be at least one minor currency unit".to_string(),
+        ));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let item = item_by_id(&mut tx, user.0.company_id, payload.item_id).await?;
+    if !item.is_active {
+        return Err(AppError::Conflict("item is not active".to_string()));
+    }
+    lock_item(&mut tx, user.0.company_id, payload.item_id).await?;
+    let warehouse = warehouse_by_id(&mut tx, user.0.company_id, payload.warehouse_id).await?;
+    if !warehouse.is_active {
+        return Err(AppError::Conflict("warehouse is not active".to_string()));
+    }
+
+    // The item-row lock is shared with every stock-movement insert trigger,
+    // so no receipt/issue/adjustment can race this first-opening check.
+    let has_history: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3)",
+    )
+    .bind(user.0.company_id)
+    .bind(payload.item_id)
+    .bind(payload.warehouse_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_history {
+        return Err(AppError::Conflict(
+            "opening stock can only be recorded before any movement exists for this item and warehouse".to_string(),
+        ));
+    }
+
+    let project_id = payload.project_id.or(warehouse.project_id);
+    let cost_center_id = payload.cost_center_id.or(warehouse.cost_center_id);
+    let (project_id, cost_center_id) = if project_id.is_none() && cost_center_id.is_none() {
+        (None, Some(crate::routes::wallets::default_cost_center(&mut tx, user.0.company_id).await?))
+    } else {
+        (project_id, cost_center_id)
+    };
+    validate_project_dimensions_in_company(&mut tx, user.0.company_id, project_id, cost_center_id).await?;
+
+    let description = payload.description.clone().filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("Opening stock — {}", item.name));
+    let source_id = Uuid::now_v7();
+    let amount = MoneyMinor(value);
+    let cmd = JournalCommand {
+        company_id: user.0.company_id,
+        journal_type: JournalType::Stock,
+        posting_date: payload.opening_date,
+        source_type: "STOCK_OPENING".to_string(),
+        source_id,
+        reversal_of_id: None,
+        description: description.clone(),
+        currency: Currency::AFN,
+        lines: vec![
+            JournalLineCommand::debit(inventory_role_for_item(&item.inventory_role), amount)
+                .with_dimensions(project_id, cost_center_id)
+                .with_description(description.clone()),
+            JournalLineCommand::credit(AccountRole::OpeningBalanceEquity, amount)
+                .with_dimensions(project_id, cost_center_id)
+                .with_description(description.clone()),
+        ],
+    };
+    let journal = yl_accounting::posting::post(&mut tx, user.0.user_id, &cmd).await?;
+    let movement = insert_move(
+        &mut tx,
+        user.0.company_id,
+        NewStockMove {
+            move_date: payload.opening_date,
+            item_id: payload.item_id,
+            warehouse_id: payload.warehouse_id,
+            movement_type: "OPENING",
+            quantity: payload.quantity,
+            unit_cost: Some(payload.unit_cost),
+            value_minor: value,
+            project_id,
+            cost_center_id,
+            journal_id: journal.entry.id,
+            source_type: "STOCK_OPENING",
+            source_id,
+            idempotency_key: None,
+            request_fingerprint: None,
+            description: &description,
+            created_by: user.0.user_id,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(movement)))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct AdjustStock {
     pub adjustment_date: Option<NaiveDate>,
     pub item_id: Uuid,
