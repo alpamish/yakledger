@@ -1169,17 +1169,23 @@ pub async fn reverse_stock_movement(
         )
         .await?;
     }
-    let (on_hand, _) = stock_balance(
+    let (on_hand, on_value) = stock_balance(
         &mut tx,
         user.0.company_id,
         original.item_id,
         original.warehouse_id,
     )
     .await?;
-    if original.quantity > Decimal::ZERO && on_hand < original.quantity {
+    // A quantity-only check can leave a negative inventory valuation when
+    // later low-cost receipts replace the original, higher-cost stock. The
+    // exact historical value must still be available before removing a
+    // positive movement from both the stock and GL ledgers.
+    if original.quantity > Decimal::ZERO
+        && (on_hand < original.quantity || on_value < original.value_minor)
+    {
         return Err(AppError::Conflict(format!(
-            "cannot reverse this stock increase: only {} remains, but {} must be removed",
-            on_hand, original.quantity
+            "cannot reverse this stock increase: {} units and {} minor value remain, but {} units and {} minor value must be removed",
+            on_hand, on_value, original.quantity, original.value_minor
         )));
     }
 
