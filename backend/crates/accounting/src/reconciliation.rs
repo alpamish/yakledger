@@ -90,7 +90,6 @@ fn reconciliation_difference(subledger: i64, signed_gl: i64) -> AppResult<i64> {
 pub async fn reconcile_inventory(
     conn: &mut PgConnection,
     company_id: Uuid,
-    as_of: NaiveDate,
 ) -> AppResult<Vec<SubledgerReconciliationLine>> {
     let mut lines = Vec::with_capacity(2);
     for (role, item_role, subledger, subledger_name) in [
@@ -98,38 +97,18 @@ pub async fn reconcile_inventory(
         (AccountRole::InventoryFuel, "FUEL", "inventory_fuel", "Inventory — fuel"),
     ] {
         let account = resolve_role(conn, company_id, role).await?;
-        // This report is explicitly as-of dated. Keep both sides on the same
-        // cutoff rather than using the all-time account_balance helper.
-        let gl: i64 = sqlx::query_scalar::<_, i64>(
-            r#"
-            SELECT COALESCE(SUM(jl.debit_minor - jl.credit_minor), 0)::bigint
-            FROM accounting.journal_line jl
-            JOIN accounting.journal_entry je ON je.id = jl.journal_id
-            WHERE je.company_id = $1
-              AND je.status IN ('POSTED','REVERSED')
-              AND je.posting_date <= $2
-              AND jl.account_id = $3
-            "#,
-        )
-        .bind(company_id)
-        .bind(as_of)
-        .bind(account.id)
-        .fetch_one(&mut *conn)
-        .await?;
+        let gl = account_balance(conn, company_id, account.id).await?;
         let stock_value: i64 = sqlx::query_scalar::<_, i64>(
             r#"
             SELECT COALESCE(SUM(sm.value_minor), 0)::bigint
             FROM inventory.stock_move sm
             JOIN inventory.item i
               ON i.company_id = sm.company_id AND i.id = sm.item_id
-            WHERE sm.company_id = $1
-              AND UPPER(i.inventory_role) = $2
-              AND sm.move_date <= $3
+            WHERE sm.company_id = $1 AND UPPER(i.inventory_role) = $2
             "#,
         )
         .bind(company_id)
         .bind(item_role)
-        .bind(as_of)
         .fetch_one(&mut *conn)
         .await?;
         let difference = reconciliation_difference(stock_value, gl)?;
@@ -429,7 +408,7 @@ pub async fn full_reconciliation(
     company_id: Uuid,
     as_of: NaiveDate,
 ) -> AppResult<SubledgerReconciliationReport> {
-    let mut lines = reconcile_inventory(conn, company_id, as_of).await?;
+    let mut lines = reconcile_inventory(conn, company_id).await?;
     lines.push(reconcile_supplier_payable(conn, company_id).await?);
     lines.push(reconcile_contractor_payable(conn, company_id).await?);
     lines.push(reconcile_retention_payable(conn, company_id).await?);
