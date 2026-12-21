@@ -311,6 +311,11 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     )
     .bind(company_id).bind(fiscal_year_id)
     .fetch_one(&pool).await.expect("insert accounting period");
+    let mut chart_tx = pool.begin().await.expect("begin chart seed transaction");
+    yl_accounting::accounts::seed_chart(&mut chart_tx, company_id)
+        .await
+        .expect("seed chart of accounts and role defaults");
+    chart_tx.commit().await.expect("commit chart seed");
     let inventory_account_id: Uuid = sqlx::query_scalar(
         "INSERT INTO accounting.account (company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, 'Inventory', 'ASSET', 'STOCK', 'DEBIT') RETURNING id",
     )
