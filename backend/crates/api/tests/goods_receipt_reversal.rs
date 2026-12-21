@@ -8,7 +8,7 @@ use uuid::Uuid;
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::{inventory, inventory::UpdateItem, journals, journals::ReverseJournal, procurement},
+    routes::{inventory, inventory::{CreateOpeningStock, UpdateItem}, journals, journals::ReverseJournal, procurement},
 };
 use yl_core::{
     config::Config,
@@ -160,6 +160,14 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
     .execute(&pool)
     .await
     .expect("insert receipt and issue movements");
+
+    // Seed the company's chart so the opening-stock endpoint resolves the
+    // materials control account and Opening Balance Equity role.
+    let mut chart_tx = pool.begin().await.expect("begin chart seed transaction");
+    yl_accounting::accounts::seed_chart(&mut chart_tx, company_id)
+        .await
+        .expect("seed chart of accounts and role defaults");
+    chart_tx.commit().await.expect("commit chart seed");
 
     let state = AppState { pool: pool.clone(), config: Config::default() };
     let actor = AuthUser {
@@ -380,7 +388,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         session_id: Uuid::now_v7(),
         is_super_admin: false,
         permissions: PermissionSet(
-            ["procurement:goodsReceipts:reverse", "accounting:reverse", "inventory:edit"]
+            ["procurement:goodsReceipts:reverse", "accounting:reverse", "inventory:edit", "inventory:adjust"]
                 .into_iter().map(str::to_string).collect(),
         ),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
@@ -389,6 +397,66 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
         reason: Some("integration test successful reversal".to_string()),
     });
+
+    // A separate item with no stock history can receive a journal-backed
+    // opening balance. A second opening for the same item/warehouse is rejected.
+    let opening_item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name, inventory_role) VALUES ($1, $2, 'Opening balance test item', 'MATERIALS') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("ITEM-OPENING-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert opening balance item");
+    let opening_payload = || Json(CreateOpeningStock {
+        opening_date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+        item_id: opening_item_id,
+        warehouse_id,
+        quantity: rust_decimal::Decimal::new(10, 0),
+        unit_cost: rust_decimal::Decimal::new(250, 0),
+        project_id: Some(project_id),
+        cost_center_id: Some(cost_center_id),
+        description: Some("Opening stock route regression".to_string()),
+    });
+    let opening = inventory::create_opening_stock(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        opening_payload(),
+    )
+    .await
+    .expect("create opening stock");
+    assert_eq!(opening.0, StatusCode::CREATED);
+    assert_eq!(opening.1.movement_type, "OPENING");
+    assert_eq!(opening.1.quantity, rust_decimal::Decimal::new(10, 0));
+    assert_eq!(opening.1.value_minor, 2_500);
+
+    let duplicate_opening = inventory::create_opening_stock(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        opening_payload(),
+    )
+    .await;
+    assert!(
+        matches!(duplicate_opening, Err(AppError::Conflict(_))),
+        "duplicate opening stock must conflict: {duplicate_opening:?}"
+    );
+    let (opening_gl_value, opening_equity_value): (i64, i64) = sqlx::query_as(
+        r#"SELECT
+             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code = '1200'), 0)::bigint,
+             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code = '3003'), 0)::bigint
+           FROM accounting.journal_line jl
+           JOIN accounting.journal_entry je ON je.id = jl.journal_id
+           JOIN accounting.account a ON a.company_id = je.company_id AND a.id = jl.account_id
+           WHERE je.company_id = $1 AND je.source_type = 'STOCK_OPENING'
+             AND je.source_id = $2 AND je.status = 'POSTED'"#,
+    )
+    .bind(company_id)
+    .bind(opening.1.source_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read opening stock journal balances");
+    assert_eq!(opening_gl_value, 2_500);
+    assert_eq!(opening_equity_value, -2_500);
     // Changing an item's inventory role after a receipt would silently
     // move its historical valuation to another GL control account.
     let role_change = inventory::update_item(
