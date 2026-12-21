@@ -410,7 +410,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     // credit totals; this catches a movement whose value drifts from GL.
     let (movement_count, valuation_minor, journal_debit, journal_credit): (i64, i64, i64, i64) =
         sqlx::query_as(
-            "SELECT COUNT(DISTINCT sm.id)::bigint, COALESCE(SUM(DISTINCT sm.value_minor), 0)::bigint, COALESCE(SUM(jl.debit_minor), 0)::bigint, COALESCE(SUM(jl.credit_minor), 0)::bigint FROM inventory.stock_move sm JOIN accounting.journal_line jl ON jl.company_id = sm.company_id AND jl.journal_id = sm.journal_id WHERE sm.company_id = $1 AND sm.item_id = $2 AND sm.warehouse_id = $3 AND sm.id IN ($4, $5)",
+            "WITH selected_moves AS (SELECT id, journal_id, value_minor FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3 AND id IN ($4, $5)), selected_journals AS (SELECT DISTINCT journal_id FROM selected_moves), stock_totals AS (SELECT COUNT(*)::bigint AS movement_count, COALESCE(SUM(value_minor), 0)::bigint AS valuation_minor FROM selected_moves), journal_totals AS (SELECT COALESCE(SUM(jl.debit_minor), 0)::bigint AS debit_minor, COALESCE(SUM(jl.credit_minor), 0)::bigint AS credit_minor FROM selected_journals sj JOIN accounting.journal_line jl ON jl.company_id = $1 AND jl.journal_id = sj.journal_id) SELECT st.movement_count, st.valuation_minor, jt.debit_minor, jt.credit_minor FROM stock_totals st CROSS JOIN journal_totals jt",
         )
         .bind(company_id)
         .bind(item_id)
