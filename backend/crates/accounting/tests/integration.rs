@@ -924,7 +924,7 @@ async fn reconciliation_is_consistent_and_exports_csv() {
         r#"INSERT INTO inventory.stock_move
            (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
             quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
-           VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ADJUSTMENT_IN', 5, 1000, 5000,
+           VALUES ($1, $2, DATE '2026-01-20', $3, $4, 'ADJUSTMENT_IN', 5, 1000, 5000,
                    $5, 'STOCK_ADJUSTMENT', $6, 'Materials gain for reconciliation')"#,
     )
     .bind(fx.company_id)
@@ -955,7 +955,7 @@ async fn reconciliation_is_consistent_and_exports_csv() {
         r#"INSERT INTO inventory.stock_move
            (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
             quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
-           VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ISSUE', -2, 1000, -2000,
+           VALUES ($1, $2, DATE '2026-01-20', $3, $4, 'ISSUE', -2, 1000, -2000,
                    $5, 'STOCK_ISSUE', $6, 'Fuel issue for reconciliation')"#,
     )
     .bind(fx.company_id)
