@@ -168,12 +168,12 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         &mut tx,
         user_id,
         &journal_command(
-            company_id, project_id, cost_center_id, "EQUIPMENT_API_STOCK", stock_source_id,
+            company_id, project_id, cost_center_id, "STOCK_ISSUE", stock_source_id,
             JournalType::Stock, AccountRole::ConstructionCostFuel, AccountRole::InventoryFuel,
         ),
     ).await.expect("post stock issue journal");
     let stock_move_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description) VALUES ($1, $2, DATE '2026-02-05', $3, $4, 'ISSUE', -2, -1200, $5, $6, $7, 'EQUIPMENT_API_STOCK', $8, 'Diesel issued to excavator') RETURNING id",
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description) VALUES ($1, $2, DATE '2026-02-05', $3, $4, 'ISSUE', -2, -1200, $5, $6, $7, 'STOCK_ISSUE', $8, 'Diesel issued to excavator') RETURNING id",
     )
     .bind(company_id).bind(format!("EQ-API-SM-{suffix}")).bind(item_id).bind(warehouse_id)
     .bind(project_id).bind(cost_center_id).bind(stock_journal.entry.id).bind(stock_source_id)
@@ -205,6 +205,45 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     )
     .bind(company_id).bind(first_claim_id).bind(fuel_expense.id).bind(cost_center_id).bind(issue_id)
     .execute(&mut *tx).await.expect("insert equipment deduction");
+
+    // A stock movement assigned to equipment must not be reversed while the
+    // equipment issue still references it. This exercises the source-aware
+    // inventory endpoint and the lower-level accounting reversal guard.
+    let reversal_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-api-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec![
+            "inventory:adjust".to_string(),
+            "accounting:reverse".to_string(),
+        ]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let protected_reversal = inventory::reverse_stock_movement(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        reversal_actor,
+        Path(stock_move_id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()),
+            reason: "Must preserve equipment issue journal".to_string(),
+        }),
+    ).await;
+    assert!(
+        matches!(protected_reversal, Err(AppError::Conflict(_))),
+        "equipment-linked stock movement reversal must conflict: {protected_reversal:?}"
+    );
+    let (protected_status, protected_reversals): (String, i64) = sqlx::query_as(
+        "SELECT je.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry reversal WHERE reversal.company_id = je.company_id AND reversal.reversal_of_id = je.id) FROM accounting.journal_entry je WHERE je.company_id = $1 AND je.id = $2",
+    )
+    .bind(company_id)
+    .bind(stock_journal.entry.id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify equipment stock journal remains posted");
+    assert_eq!(protected_status, "POSTED");
+    assert_eq!(protected_reversals, 0);
 
     let second_claim_id: Uuid = sqlx::query_scalar(
         "INSERT INTO contractors.claim (company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, net_minor) VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-03-01', DATE '2026-03-31', 'DRAFT', 5000, 5000) RETURNING id",
