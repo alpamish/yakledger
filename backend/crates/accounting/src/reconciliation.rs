@@ -85,6 +85,47 @@ fn reconciliation_difference(subledger: i64, signed_gl: i64) -> AppResult<i64> {
     })
 }
 
+/// Reconcile signed inventory stock-movement valuation to each inventory control account.
+/// Materials and fuel are separate subledgers because they resolve to separate GL roles.
+pub async fn reconcile_inventory(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+) -> AppResult<Vec<SubledgerReconciliationLine>> {
+    let mut lines = Vec::with_capacity(2);
+    for (role, item_role, subledger, subledger_name) in [
+        (AccountRole::InventoryMaterials, "MATERIALS", "inventory_materials", "Inventory — materials"),
+        (AccountRole::InventoryFuel, "FUEL", "inventory_fuel", "Inventory — fuel"),
+    ] {
+        let account = resolve_role(conn, company_id, role).await?;
+        let gl = account_balance(conn, company_id, account.id).await?;
+        let stock_value: i64 = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT COALESCE(SUM(sm.value_minor), 0)::bigint
+            FROM inventory.stock_move sm
+            JOIN inventory.item i
+              ON i.company_id = sm.company_id AND i.id = sm.item_id
+            WHERE sm.company_id = $1 AND UPPER(i.inventory_role) = $2
+            "#,
+        )
+        .bind(company_id)
+        .bind(item_role)
+        .fetch_one(&mut *conn)
+        .await?;
+        let difference = reconciliation_difference(stock_value, gl)?;
+        lines.push(SubledgerReconciliationLine {
+            subledger: subledger.to_string(),
+            subledger_name: subledger_name.to_string(),
+            gl_account_code: account.code,
+            gl_account_name: account.name,
+            gl_balance_minor: gl,
+            subledger_balance_minor: stock_value,
+            difference_minor: difference,
+            reconciled: difference == 0,
+        });
+    }
+    Ok(lines)
+}
+
 pub async fn reconcile_supplier_payable(
     conn: &mut PgConnection,
     company_id: Uuid,
@@ -367,7 +408,7 @@ pub async fn full_reconciliation(
     company_id: Uuid,
     as_of: NaiveDate,
 ) -> AppResult<SubledgerReconciliationReport> {
-    let mut lines = Vec::new();
+    let mut lines = reconcile_inventory(conn, company_id).await?;
     lines.push(reconcile_supplier_payable(conn, company_id).await?);
     lines.push(reconcile_contractor_payable(conn, company_id).await?);
     lines.push(reconcile_retention_payable(conn, company_id).await?);
