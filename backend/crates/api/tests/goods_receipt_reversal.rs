@@ -637,17 +637,19 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .expect("read stock after issue and adjustment reversals");
     assert_eq!(restored_qty, rust_decimal::Decimal::ZERO);
     assert_eq!(restored_value, 0);
-    let (net_inventory, net_adjustment, net_project_cost): (i64, i64, i64) = sqlx::query_as(
-        r#"SELECT
-             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code = '1200'), 0)::bigint,
-             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code = '5100'), 0)::bigint,
-             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code IN ('5001', '5002')), 0)::bigint
-           FROM accounting.journal_line jl
-           JOIN accounting.journal_entry je ON je.company_id = jl.company_id AND je.id = jl.journal_id
-           JOIN accounting.account a ON a.company_id = je.company_id AND a.id = jl.account_id
-           WHERE je.company_id = $1
-             AND (je.id IN ($2, $3, $4)
-                  OR je.reversal_of_id IN ($2, $3, $4))"#,
+    let unbalanced_accounts: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*)::bigint
+           FROM (
+             SELECT jl.account_id
+             FROM accounting.journal_line jl
+             JOIN accounting.journal_entry je
+               ON je.company_id = jl.company_id AND je.id = jl.journal_id
+             WHERE je.company_id = $1
+               AND (je.id IN ($2, $3, $4)
+                    OR je.reversal_of_id IN ($2, $3, $4))
+             GROUP BY jl.account_id
+             HAVING SUM(jl.debit_minor - jl.credit_minor) <> 0
+           ) unbalanced"#,
     )
     .bind(company_id)
     .bind(adjustment_gain.1.journal_id)
@@ -656,9 +658,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .fetch_one(&pool)
     .await
     .expect("read net GL balances after stock reversals");
-    assert_eq!(net_inventory, 0);
-    assert_eq!(net_adjustment, 0);
-    assert_eq!(net_project_cost, 0);
+    assert_eq!(unbalanced_accounts, 0, "every affected GL account must net to zero after reversal");
 
     // Keep quantity sufficient but deliberately lower total value than the
     // original opening movement. A quantity-only reversal guard would permit
