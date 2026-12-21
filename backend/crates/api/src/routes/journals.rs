@@ -257,6 +257,18 @@ pub async fn reverse_journal(
 
     let mut tx = state.pool.begin().await?;
     let original = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
+    let has_stock_movements = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE company_id = $1 AND journal_id = $2)",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_stock_movements {
+        return Err(AppError::Conflict(
+            "stock-linked journals must be reversed through their source-document workflow so the stock ledger receives a compensating movement".into(),
+        ));
+    }
     for line in &original.lines {
         require_project_dimensions(&mut tx, &user.0, line.project_id, line.cost_center_id).await?;
     }
