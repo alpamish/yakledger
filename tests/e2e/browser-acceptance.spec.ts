@@ -709,6 +709,45 @@ test("legacy AppSettings screenshot source imports safely into the isolated Rust
 });
 
 
+test("inventory canonical controls follow refreshed company-wide project scope", async ({ page }) => {
+  await signIn(page, users.alphaViewer);
+  await page.reload();
+
+  const scopedMeResponse = await page.request.get("/api/auth/me");
+  expect(scopedMeResponse.status(), await scopedMeResponse.text()).toBe(200);
+  const scopedMe = await scopedMeResponse.json();
+  expect(scopedMe.data.user.projectsAll).toBe(false);
+  expect(scopedMe.data.user.projectIds).toEqual(expect.any(Array));
+  expect(scopedMe.data.user.projectIds.length).toBeGreaterThan(0);
+
+  // Backend authorization remains authoritative even if a client attempts
+  // to call canonical inventory endpoints directly.
+  expect((await page.request.get("/api/bff/inventory/moves?limit=25")).status()).toBe(403);
+  expect((await page.request.post(
+    "/api/bff/inventory/moves/00000000-0000-4000-8000-000000000001/reverse",
+    { data: { reason: "E2E scoped-user authorization check" } },
+  )).status()).toBe(403);
+
+  await page.getByRole("button", { name: "Inventory", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Opening balance", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Canonical ledger", exact: true })).toHaveCount(0);
+
+  await page.context().clearCookies();
+  await signIn(page, users.alphaAdmin);
+  await page.reload();
+
+  const companyMeResponse = await page.request.get("/api/auth/me");
+  expect(companyMeResponse.status(), await companyMeResponse.text()).toBe(200);
+  const companyMe = await companyMeResponse.json();
+  expect(companyMe.data.user.projectsAll).toBe(true);
+
+  await page.getByRole("button", { name: "Inventory", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Opening balance", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Canonical ledger", exact: true })).toBeVisible();
+});
+
 test("equipment issue history is available only to inventory viewers", async ({ page }) => {
   await signIn(page, users.alphaViewer);
   expect((await page.request.get("/api/bff/inventory/equipment-issues")).status()).toBe(403);
