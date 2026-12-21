@@ -968,6 +968,25 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     .await
     .expect("insert fuel stock movement");
 
+    // A historical item cannot be reclassified without a dedicated GL
+    // reclassification workflow. The trigger is a database-level backstop.
+    sqlx::query("SAVEPOINT inventory_role_guard")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint before inventory role change");
+    let role_change = sqlx::query(
+        "UPDATE inventory.item SET inventory_role = 'FUEL' WHERE company_id = $1 AND id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(material_item_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(role_change.is_err(), "inventory role change must fail after stock movements");
+    sqlx::query("ROLLBACK TO SAVEPOINT inventory_role_guard")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected inventory role change");
+
     let report = reconciliation::full_reconciliation(&mut *tx, fx.company_id, from_dmy(PERIOD_TO))
         .await
         .expect("reconciliation");
