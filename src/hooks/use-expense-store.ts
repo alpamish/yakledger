@@ -246,7 +246,22 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
         checkRevision !== authCheckRevision
       ) return;
       if (response.data) {
-        set({ userPermissions: response.data.permissions ?? {} });
+        const refreshedUser = response.data.user;
+        const currentUser = get().user;
+
+        set({
+          user: currentUser && refreshedUser
+            ? {
+                ...currentUser,
+                ...refreshedUser,
+                // Older compatibility responses may omit project scope. Preserve
+                // the current value in that case, but always honor explicit false.
+                projectsAll: refreshedUser.projectsAll ?? currentUser.projectsAll,
+                projectIds: refreshedUser.projectIds ?? currentUser.projectIds,
+              }
+            : currentUser,
+          userPermissions: response.data.permissions ?? {},
+        });
       }
     } catch {
       // silently fail; checkAuth/login owns the authentication state.
