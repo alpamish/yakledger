@@ -875,6 +875,97 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     .await
     .expect("insert employee loan subledger row");
 
+    // Inventory valuation must reconcile separately for materials and fuel.
+    let warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Reconciliation Warehouse') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("RECON-WH-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert reconciliation warehouse");
+    let material_item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name, inventory_role) VALUES ($1, $2, 'Reconciliation materials', 'MATERIALS') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("RECON-MAT-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert materials item");
+    let fuel_item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name, inventory_role) VALUES ($1, $2, 'Reconciliation fuel', 'FUEL') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("RECON-FUEL-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert fuel item");
+
+    let material_source_id = Uuid::now_v7();
+    let material_journal = JournalCommand {
+        source_id: material_source_id,
+        ..command(
+            &fx,
+            JournalType::Stock,
+            "STOCK_ADJUSTMENT",
+            "Inventory materials gain",
+            vec![
+                JournalLineCommand::debit(AccountRole::InventoryMaterials, MoneyMinor::new(5_000)),
+                JournalLineCommand::credit(AccountRole::InventoryAdjustment, MoneyMinor::new(5_000)),
+            ],
+        )
+    };
+    let material_posted = posting::post(&mut *tx, fx.user_id, &material_journal)
+        .await
+        .expect("post materials adjustment journal");
+    sqlx::query(
+        r#"INSERT INTO inventory.stock_move
+           (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+            quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
+           VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ADJUSTMENT_IN', 5, 1000, 5000,
+                   $5, 'STOCK_ADJUSTMENT', $6, 'Materials gain for reconciliation')"#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("RECON-MAT-SM-{}", Uuid::now_v7().simple()))
+    .bind(material_item_id)
+    .bind(warehouse_id)
+    .bind(material_posted.entry.id)
+    .bind(material_source_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert materials stock movement");
+
+    let fuel_source_id = Uuid::now_v7();
+    let fuel_journal = JournalCommand {
+        source_id: fuel_source_id,
+        ..command(
+            &fx,
+            JournalType::Stock,
+            "STOCK_ISSUE",
+            "Inventory fuel issue",
+            expense_lines(&fx, 2_000, AccountRole::ConstructionCostFuel, AccountRole::InventoryFuel),
+        )
+    };
+    let fuel_posted = posting::post(&mut *tx, fx.user_id, &fuel_journal)
+        .await
+        .expect("post fuel issue journal");
+    sqlx::query(
+        r#"INSERT INTO inventory.stock_move
+           (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+            quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
+           VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ISSUE', -2, 1000, -2000,
+                   $5, 'STOCK_ISSUE', $6, 'Fuel issue for reconciliation')"#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("RECON-FUEL-SM-{}", Uuid::now_v7().simple()))
+    .bind(fuel_item_id)
+    .bind(warehouse_id)
+    .bind(fuel_posted.entry.id)
+    .bind(fuel_source_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert fuel stock movement");
+
     let report = reconciliation::full_reconciliation(&mut *tx, fx.company_id, from_dmy(PERIOD_TO))
         .await
         .expect("reconciliation");
@@ -889,6 +980,18 @@ async fn reconciliation_is_consistent_and_exports_csv() {
         assert!(line.reconciled, "subledger {} not reconciled: {line:?}", line.subledger);
     }
     assert!(report.reconciled);
+    let materials = report.lines.iter()
+        .find(|line| line.subledger == "inventory_materials")
+        .expect("materials inventory reconciliation line");
+    assert_eq!(materials.subledger_balance_minor, 5_000);
+    assert_eq!(materials.gl_balance_minor, 5_000);
+    assert_eq!(materials.difference_minor, 0);
+    let fuel = report.lines.iter()
+        .find(|line| line.subledger == "inventory_fuel")
+        .expect("fuel inventory reconciliation line");
+    assert_eq!(fuel.subledger_balance_minor, -2_000);
+    assert_eq!(fuel.gl_balance_minor, -2_000);
+    assert_eq!(fuel.difference_minor, 0);
     let employee_loans = report.lines.iter()
         .find(|line| line.subledger == "employee_loans")
         .expect("employee-loan reconciliation line");
