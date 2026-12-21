@@ -18,7 +18,7 @@ import { POST as REVOKE_AUTH } from "@/app/api/payment-authorizations/[id]/revok
 import { POST as POST_PAYMENT } from "@/app/api/contractor-payments/route";
 import { db } from "@/lib/db";
 import { hashPassword, generateToken } from "@/lib/auth";
-import { seedUsers, buildRequest, TEST_MANAGER } from "../helpers";
+import { seedUsers, buildRequest, TEST_MANAGER, grantRecordAccess } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorA: string; // gets authorizations + payments; used for lifecycle
@@ -71,6 +71,10 @@ beforeAll(async () => {
   tokens = await seedUsers();
   contractorA = await makeContractor("Compliance A");
   contractorB = await makeContractor("Compliance B");
+  for (const contractorId of [contractorA, contractorB]) {
+    await grantRecordAccess("contractor", contractorId, tokens.manager.id);
+    await grantRecordAccess("contractor", contractorId, tokens.user.id);
+  }
 });
 
 describe("Payment authorization enforcement", () => {
