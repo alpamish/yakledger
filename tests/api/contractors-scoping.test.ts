@@ -2,7 +2,7 @@ import { GET as GET_LIST } from "@/app/api/contractors/list/route";
 import { GET as GET_CONTRACTORS, POST as POST_CONTRACTOR } from "@/app/api/contractors/route";
 import { POST as BULK_ACTION } from "@/app/api/contractors/bulk-action/route";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest, TEST_ADMIN } from "../helpers";
+import { seedUsers, buildRequest, TEST_ADMIN, grantRecordAccess } from "../helpers";
 import { generateToken } from "@/lib/auth";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
@@ -50,6 +50,8 @@ beforeAll(async () => {
 
   foreignContractorId = await mkContractor("Foreign Co", TEST_ADMIN.id);
   ownContractorId = await mkContractor("Watcher Own Co", watcher.id);
+  await grantRecordAccess("contractor", foreignContractorId, tokens.user.id);
+  await grantRecordAccess("contractor", foreignContractorId, tokens.manager.id);
 
   // Store watcher token for scoping assertions.
   watcherToken = generateToken({ userId: watcher.id, email: watcher.email, role: watcher.role });
