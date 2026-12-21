@@ -1,18 +1,6 @@
 import { db } from "./db";
-import { checkUserPermission, type AuthUser } from "./permissions";
+import type { AuthUser } from "./permissions";
 
-const ENTITY_EDIT_PERMISSION: Record<string, string> = {
-  employee: "employees:edit",
-  contractor: "contractors:edit",
-  machinery: "machinery:edit",
-  machineryRate: "machinery:edit",
-  contract: "contracts:edit",
-};
-
-async function hasCompanyWideEditPermission(user: AuthUser, entity: string): Promise<boolean> {
-  const permission = ENTITY_EDIT_PERMISSION[entity];
-  return Boolean(permission && await checkUserPermission(user.id, user.role, permission));
-}
 
 export const APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
@@ -68,13 +56,13 @@ export function approvedOnly(): { approvalStatus: ApprovalStatus } {
  * Build a `where` clause for viewing records: the user's own records are
  * visible at any approval status, while records shared/granted to the user
  * are only visible once APPROVED. Only administrators get an empty scope (full visibility, including pending
- * records of others); reference-list and module permissions do not widen it.
+ * records of others); entity edit and reference-list permissions do not widen it.
  */
 export async function buildViewScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
-  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return {};
+  if (isAdmin(user)) return {};
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -110,7 +98,7 @@ export async function buildListScope(
     approvalStatus: { in: [APPROVED, REJECTED] },
   };
 
-  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return approvedOrRejected;
+  if (isAdmin(user)) return approvedOrRejected;
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -141,7 +129,7 @@ export async function buildAggregateScope(
 
   const approvedOnly = { approvalStatus: APPROVED };
 
-  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return approvedOnly;
+  if (isAdmin(user)) return approvedOnly;
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -168,7 +156,7 @@ export async function buildAccessScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
-  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return {};
+  if (isAdmin(user)) return {};
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -200,7 +188,7 @@ export function withScope<T extends Record<string, unknown>>(
 
 /**
  * A single-record lookup that enforces ownership/grant access, unless the
- * user is an administrator or has explicit entity edit permission.
+ * user is an administrator.
  * Returns the record or null (callers return 404).
  */
 export async function findAccessibleRecord<
@@ -216,14 +204,14 @@ export async function findAccessibleRecord<
 }
 
 /**
- * Can the user view this record? Admin, explicit entity editor, owner, or grantee.
+ * Can the user view this record? Admin, owner, or grantee.
  */
 export async function canViewRecord(
   user: AuthUser,
   entity: string,
   record: { id: string; createdBy: string }
 ): Promise<boolean> {
-  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return true;
+  if (isAdmin(user)) return true;
   if (record.createdBy === user.id) return true;
   const grant = await db.recordAccess.findUnique({
     where: {
@@ -234,15 +222,15 @@ export async function canViewRecord(
 }
 
 /**
- * Can the user edit/manage this record? Admin, entity editor, owner, or an
- * explicit `edit` access grant.
+ * Can the user edit/manage this record? Admin, owner, or an explicit `edit`
+ * access grant.
  */
 export async function canManageRecord(
   user: AuthUser,
   entity: string,
   record: { id: string; createdBy: string }
 ): Promise<boolean> {
-  if (isAdmin(user) || await hasCompanyWideEditPermission(user, entity)) return true;
+  if (isAdmin(user)) return true;
   if (record.createdBy === user.id) return true;
 
   const grant = await db.recordAccess.findUnique({
