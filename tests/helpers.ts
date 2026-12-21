@@ -57,6 +57,21 @@ export async function seedUsers(): Promise<SeedResult> {
   };
 }
 
+/** Explicitly share a fixture record with a test actor; role permissions alone do not widen record visibility. */
+export async function grantRecordAccess(
+  entity: string,
+  entityId: string,
+  userId: string,
+  accessType: "view" | "edit" = "edit",
+  grantedBy: string = TEST_ADMIN.id
+): Promise<void> {
+  await db.recordAccess.upsert({
+    where: { entity_entityId_userId: { entity, entityId, userId } },
+    update: { accessType, grantedBy },
+    create: { entity, entityId, userId, accessType, grantedBy },
+  });
+}
+
 export const TEST_JWT_SECRET = "vitest-test-secret";
 
 interface BuildRequestOpts {
