@@ -937,6 +937,44 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     .await
     .expect("insert materials stock movement");
 
+    // A materials loss adjustment must reduce the same control account and
+    // stock subledger by the same signed value.
+    let material_loss_source_id = Uuid::now_v7();
+    let material_loss_journal = JournalCommand {
+        source_id: material_loss_source_id,
+        ..command(
+            &fx,
+            JournalType::Stock,
+            "STOCK_ADJUSTMENT",
+            "Inventory materials loss",
+            vec![
+                JournalLineCommand::debit(AccountRole::InventoryAdjustment, MoneyMinor::new(2_000))
+                    .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+                JournalLineCommand::credit(AccountRole::InventoryMaterials, MoneyMinor::new(2_000))
+                    .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+            ],
+        )
+    };
+    let material_loss_posted = posting::post(&mut *tx, fx.user_id, &material_loss_journal)
+        .await
+        .expect("post materials loss journal");
+    sqlx::query(
+        r#"INSERT INTO inventory.stock_move
+           (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+            quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
+           VALUES ($1, $2, DATE '2026-01-20', $3, $4, 'ADJUSTMENT_OUT', -2, 1000, -2000,
+                   $5, 'STOCK_ADJUSTMENT', $6, 'Materials loss for reconciliation')"#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("RECON-MAT-LOSS-{}", Uuid::now_v7().simple()))
+    .bind(material_item_id)
+    .bind(warehouse_id)
+    .bind(material_loss_posted.entry.id)
+    .bind(material_loss_source_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert materials loss stock movement");
+
     let fuel_source_id = Uuid::now_v7();
     let fuel_journal = JournalCommand {
         source_id: fuel_source_id,
@@ -1004,8 +1042,8 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     let materials = report.lines.iter()
         .find(|line| line.subledger == "inventory_materials")
         .expect("materials inventory reconciliation line");
-    assert_eq!(materials.subledger_balance_minor, 5_000);
-    assert_eq!(materials.gl_balance_minor, 5_000);
+    assert_eq!(materials.subledger_balance_minor, 3_000);
+    assert_eq!(materials.gl_balance_minor, 3_000);
     assert_eq!(materials.difference_minor, 0);
     let fuel = report.lines.iter()
         .find(|line| line.subledger == "inventory_fuel")
