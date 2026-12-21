@@ -8,7 +8,7 @@ use uuid::Uuid;
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::{inventory, inventory::{CreateOpeningStock, UpdateItem}, journals, journals::ReverseJournal, procurement},
+    routes::{inventory, inventory::{AdjustStock, CreateOpeningStock, IssueStock, UpdateItem}, journals, journals::ReverseJournal, procurement},
 };
 use yl_core::{
     config::Config,
@@ -385,7 +385,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         session_id: Uuid::now_v7(),
         is_super_admin: false,
         permissions: PermissionSet(
-            ["procurement:goodsReceipts:reverse", "accounting:reverse", "inventory:edit", "inventory:adjust"]
+            ["procurement:goodsReceipts:reverse", "accounting:reverse", "inventory:edit", "inventory:adjust", "inventory:issue"]
                 .into_iter().map(str::to_string).collect(),
         ),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
@@ -533,6 +533,220 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         matches!(duplicate_reversal, Err(AppError::Conflict(_))),
         "a stock movement may only be reversed once: {duplicate_reversal:?}"
     );
+    // Exercise source-aware reversal for an adjustment gain, stock issue,
+    // and adjustment loss. Reverse in dependency order so the positive gain
+    // can be removed only after its later outbound movements are restored.
+    let adjustment_gain = inventory::adjust_stock(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Json(AdjustStock {
+            adjustment_date: Some(NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()),
+            item_id: opening_item_id,
+            warehouse_id,
+            direction: "GAIN".to_string(),
+            quantity: rust_decimal::Decimal::new(10, 0),
+            unit_cost: Some(rust_decimal::Decimal::new(250, 0)),
+            project_id: Some(project_id),
+            cost_center_id: Some(cost_center_id),
+            reason: "Seed stock for reversal lifecycle".to_string(),
+        }),
+    )
+    .await
+    .expect("post stock adjustment gain");
+    assert_eq!(adjustment_gain.1.movement_type, "ADJUSTMENT_IN");
+    assert_eq!(adjustment_gain.1.value_minor, 2_500);
+
+    let issue = inventory::issue_stock(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Json(IssueStock {
+            issue_date: Some(NaiveDate::from_ymd_opt(2026, 1, 3).unwrap()),
+            item_id: opening_item_id,
+            warehouse_id,
+            quantity: rust_decimal::Decimal::new(4, 0),
+            project_id: Some(project_id),
+            cost_center_id: Some(cost_center_id),
+            expense_account_code: None,
+            description: Some("Stock issue reversal regression".to_string()),
+            idempotency_key: Some(format!("issue-reversal-{suffix}")),
+        }),
+    )
+    .await
+    .expect("post stock issue");
+    assert_eq!(issue.1.movement_type, "ISSUE");
+    assert_eq!(issue.1.value_minor, -1_000);
+
+    let adjustment_loss = inventory::adjust_stock(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Json(AdjustStock {
+            adjustment_date: Some(NaiveDate::from_ymd_opt(2026, 1, 4).unwrap()),
+            item_id: opening_item_id,
+            warehouse_id,
+            direction: "LOSS".to_string(),
+            quantity: rust_decimal::Decimal::new(2, 0),
+            unit_cost: None,
+            project_id: Some(project_id),
+            cost_center_id: Some(cost_center_id),
+            reason: "Stock loss reversal regression".to_string(),
+        }),
+    )
+    .await
+    .expect("post stock adjustment loss");
+    assert_eq!(adjustment_loss.1.movement_type, "ADJUSTMENT_OUT");
+    assert_eq!(adjustment_loss.1.value_minor, -500);
+
+    for movement in [&adjustment_loss.1, &issue.1, &adjustment_gain.1] {
+        let reversed = inventory::reverse_stock_movement(
+            State(state.clone()),
+            CurrentUser(actor.clone()),
+            Path(movement.id),
+            Json(inventory::ReverseStockMovement {
+                reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+                reason: format!("Reverse {}", movement.move_no),
+            }),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("reverse {}: {error:?}", movement.move_no));
+        assert_eq!(reversed.1.quantity, -movement.quantity);
+        assert_eq!(reversed.1.value_minor, -movement.value_minor);
+        assert_eq!(reversed.1.source_type, "STOCK_MOVE_REVERSAL");
+        let duplicate = inventory::reverse_stock_movement(
+            State(state.clone()),
+            CurrentUser(actor.clone()),
+            Path(movement.id),
+            Json(inventory::ReverseStockMovement {
+                reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+                reason: "Duplicate reversal".to_string(),
+            }),
+        )
+        .await;
+        assert!(
+            matches!(duplicate, Err(AppError::Conflict(_))),
+            "duplicate stock reversal must conflict: {duplicate:?}"
+        );
+    }
+    let (restored_qty, restored_value): (rust_decimal::Decimal, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(quantity), 0), COALESCE(SUM(value_minor), 0)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
+    )
+    .bind(company_id)
+    .bind(opening_item_id)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read stock after issue and adjustment reversals");
+    assert_eq!(restored_qty, rust_decimal::Decimal::ZERO);
+    assert_eq!(restored_value, 0);
+    let (net_inventory, net_adjustment, net_project_cost): (i64, i64, i64) = sqlx::query_as(
+        r#"SELECT
+             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code = '1200'), 0)::bigint,
+             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code = '5100'), 0)::bigint,
+             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code IN ('5001', '5002')), 0)::bigint
+           FROM accounting.journal_line jl
+           JOIN accounting.journal_entry je ON je.company_id = jl.company_id AND je.id = jl.journal_id
+           JOIN accounting.account a ON a.company_id = je.company_id AND a.id = jl.account_id
+           WHERE je.company_id = $1
+             AND (je.id IN ($2, $3, $4)
+                  OR je.reversal_of_id IN ($2, $3, $4))"#,
+    )
+    .bind(company_id)
+    .bind(adjustment_gain.1.journal_id)
+    .bind(issue.1.journal_id)
+    .bind(adjustment_loss.1.journal_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read net GL balances after stock reversals");
+    assert_eq!(net_inventory, 0);
+    assert_eq!(net_adjustment, 0);
+    assert_eq!(net_project_cost, 0);
+
+    // Keep quantity sufficient but deliberately lower total value than the
+    // original opening movement. A quantity-only reversal guard would permit
+    // this and leave a negative inventory valuation.
+    let low_value_item_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.item (company_id, code, name, inventory_role) VALUES ($1, $2, 'Low value reversal guard item', 'MATERIALS') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("ITEM-LOW-VALUE-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert low value reversal guard item");
+    let high_opening = inventory::create_opening_stock(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Json(CreateOpeningStock {
+            opening_date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            item_id: low_value_item_id,
+            warehouse_id,
+            quantity: rust_decimal::Decimal::new(10, 0),
+            unit_cost: rust_decimal::Decimal::new(500, 0),
+            project_id: Some(project_id),
+            cost_center_id: Some(cost_center_id),
+            description: Some("High-value opening for valuation guard".to_string()),
+        }),
+    )
+    .await
+    .expect("create high-value opening movement");
+    inventory::adjust_stock(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Json(AdjustStock {
+            adjustment_date: Some(NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()),
+            item_id: low_value_item_id,
+            warehouse_id,
+            direction: "LOSS".to_string(),
+            quantity: rust_decimal::Decimal::new(9, 0),
+            unit_cost: None,
+            project_id: Some(project_id),
+            cost_center_id: Some(cost_center_id),
+            reason: "Consume high-cost stock".to_string(),
+        }),
+    )
+    .await
+    .expect("post high-cost stock loss");
+    inventory::adjust_stock(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Json(AdjustStock {
+            adjustment_date: Some(NaiveDate::from_ymd_opt(2026, 1, 3).unwrap()),
+            item_id: low_value_item_id,
+            warehouse_id,
+            direction: "GAIN".to_string(),
+            quantity: rust_decimal::Decimal::new(9, 0),
+            unit_cost: Some(rust_decimal::Decimal::new(100, 0)),
+            project_id: Some(project_id),
+            cost_center_id: Some(cost_center_id),
+            reason: "Replace with lower-cost stock".to_string(),
+        }),
+    )
+    .await
+    .expect("post lower-cost stock gain");
+    let (available_quantity, available_value): (rust_decimal::Decimal, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(quantity), 0), COALESCE(SUM(value_minor), 0)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
+    )
+    .bind(company_id)
+    .bind(low_value_item_id)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read lower-cost replacement stock");
+    assert_eq!(available_quantity, rust_decimal::Decimal::new(10, 0));
+    assert_eq!(available_value, 1_400);
+    let insufficient_value_reversal = inventory::reverse_stock_movement(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Path(high_opening.1.id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            reason: "Must not create negative inventory valuation".to_string(),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(insufficient_value_reversal, Err(AppError::Conflict(_))),
+        "reversal must reject sufficient quantity with insufficient value: {insufficient_value_reversal:?}"
+    );
+
     // Changing an item's inventory role after a receipt would silently
     // move its historical valuation to another GL control account.
     let role_change = inventory::update_item(
