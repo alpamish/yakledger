@@ -8,7 +8,7 @@ use uuid::Uuid;
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::{journals::ReverseJournal, procurement},
+    routes::{journals, journals::ReverseJournal, procurement},
 };
 use yl_core::{
     config::Config,
@@ -380,7 +380,8 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         session_id: Uuid::now_v7(),
         is_super_admin: false,
         permissions: PermissionSet(
-            ["procurement:goodsReceipts:reverse"].into_iter().map(str::to_string).collect(),
+            ["procurement:goodsReceipts:reverse", "accounting:reverse"]
+                .into_iter().map(str::to_string).collect(),
         ),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     };
@@ -388,6 +389,23 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
         reason: Some("integration test successful reversal".to_string()),
     });
+    // The generic journal endpoint must not reverse a stock-linked journal:
+    // only the goods-receipt source workflow can create the compensating move.
+    let generic_reversal = journals::reverse_journal(
+        State(state.clone()), CurrentUser(actor.clone()), Path(journal_id), payload(),
+    ).await;
+    assert!(
+        matches!(generic_reversal, Err(AppError::Conflict(_))),
+        "generic reversal must reject a stock-linked journal: {generic_reversal:?}"
+    );
+    let still_posted: String = sqlx::query_scalar(
+        "SELECT status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+    ).bind(company_id).bind(journal_id).fetch_one(&pool).await.expect("read stock journal after generic reversal rejection");
+    assert_eq!(still_posted, "POSTED");
+    let no_generic_reversal: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id = $1 AND reversal_of_id = $2",
+    ).bind(company_id).bind(journal_id).fetch_one(&pool).await.expect("count generic stock journal reversals");
+    assert_eq!(no_generic_reversal, 0);
     // Two partial matched invoices reserve the full receipt value in aggregate; reversal must fail
     // before accounting or stock mutations occur.
     let blocked = procurement::reverse_goods_receipt(
