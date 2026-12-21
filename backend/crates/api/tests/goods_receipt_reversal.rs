@@ -480,6 +480,45 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .expect("read opening stock after reversal");
     assert_eq!(opening_qty, rust_decimal::Decimal::ZERO);
     assert_eq!(opening_value, 0);
+
+    let (opening_journal_status, reversal_journal_status): (String, Option<String>) =
+        sqlx::query_as(
+            r#"SELECT original.status,
+                      (SELECT reversal.status
+                       FROM accounting.journal_entry reversal
+                       WHERE reversal.company_id = original.company_id
+                         AND reversal.reversal_of_id = original.id)
+               FROM accounting.journal_entry original
+               WHERE original.company_id = $1 AND original.id = $2"#,
+        )
+        .bind(company_id)
+        .bind(opening.1.journal_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read opening and reversal journal statuses");
+    assert_eq!(opening_journal_status, "REVERSED");
+    assert_eq!(reversal_journal_status.as_deref(), Some("POSTED"));
+
+    let (net_inventory_gl, net_opening_equity_gl): (i64, i64) = sqlx::query_as(
+        r#"SELECT
+             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code = '1200'), 0)::bigint,
+             COALESCE(SUM(jl.debit_minor - jl.credit_minor) FILTER (WHERE a.code = '3003'), 0)::bigint
+           FROM accounting.journal_line jl
+           JOIN accounting.journal_entry je
+             ON je.company_id = jl.company_id AND je.id = jl.journal_id
+           JOIN accounting.account a
+             ON a.company_id = je.company_id AND a.id = jl.account_id
+           WHERE je.company_id = $1
+             AND (je.id = $2 OR je.reversal_of_id = $2)"#,
+    )
+    .bind(company_id)
+    .bind(opening.1.journal_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read net opening and reversal GL balances");
+    assert_eq!(net_inventory_gl, 0);
+    assert_eq!(net_opening_equity_gl, 0);
+
     let duplicate_reversal = inventory::reverse_stock_movement(
         State(state.clone()),
         CurrentUser(actor.clone()),
