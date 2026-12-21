@@ -851,15 +851,13 @@ export interface CreateOpeningStockPayload {
  */
 export const canonicalInventoryApi = {
   getItems: () =>
-    canonicalRequest<CanonicalInventoryItem[]>("/bff/inventory/items", {
-      params: { active: true, limit: 500 },
+    canonicalRequest<CanonicalInventoryItem[]>("/bff/inventory/items?active=true&limit=500", {
       cache: "no-store",
-    } as RequestInit & { params?: Record<string, string | number | boolean | undefined> }),
+    }),
   getWarehouses: () =>
-    canonicalRequest<CanonicalWarehouse[]>("/bff/inventory/warehouses", {
-      params: { active: true },
+    canonicalRequest<CanonicalWarehouse[]>("/bff/inventory/warehouses?active=true", {
       cache: "no-store",
-    } as RequestInit & { params?: Record<string, string | number | boolean | undefined> }),
+    }),
   createOpeningStock: (payload: CreateOpeningStockPayload) =>
     canonicalRequest<CanonicalStockMove>("/bff/inventory/opening-balances", {
       method: "POST",
