@@ -1,7 +1,7 @@
 //! PostgreSQL route-level regression coverage for goods-receipt reversal.
 //! Exercises duplicate-line aggregation and verifies a rejected reversal is atomic.
 
-use axum::{extract::{Path, State}, Json};
+use axum::{extract::{Path, State}, http::StatusCode, Json};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
