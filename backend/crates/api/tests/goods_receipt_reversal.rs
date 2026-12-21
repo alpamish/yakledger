@@ -8,7 +8,7 @@ use uuid::Uuid;
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
-    routes::{journals, journals::ReverseJournal, procurement},
+    routes::{inventory, inventory::UpdateItem, journals, journals::ReverseJournal, procurement},
 };
 use yl_core::{
     config::Config,
@@ -380,7 +380,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         session_id: Uuid::now_v7(),
         is_super_admin: false,
         permissions: PermissionSet(
-            ["procurement:goodsReceipts:reverse", "accounting:reverse"]
+            ["procurement:goodsReceipts:reverse", "accounting:reverse", "inventory:edit"]
                 .into_iter().map(str::to_string).collect(),
         ),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
@@ -389,6 +389,31 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
         reason: Some("integration test successful reversal".to_string()),
     });
+    // Changing an item's inventory role after a receipt would silently
+    // move its historical valuation to another GL control account.
+    let role_change = inventory::update_item(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Path(item_id),
+        Json(UpdateItem {
+            name: None,
+            category: None,
+            unit: None,
+            inventory_role: Some("FUEL".to_string()),
+            reorder_level: None,
+            is_active: None,
+            notes: None,
+        }),
+    ).await;
+    assert!(
+        matches!(role_change, Err(AppError::Conflict(_))),
+        "item role change with stock history must conflict: {role_change:?}"
+    );
+    let current_item_role: String = sqlx::query_scalar(
+        "SELECT inventory_role FROM inventory.item WHERE company_id = $1 AND id = $2",
+    ).bind(company_id).bind(item_id).fetch_one(&pool).await.expect("read item role after rejected change");
+    assert_eq!(current_item_role, "MATERIALS");
+
     // The generic journal endpoint must not reverse a stock-linked journal:
     // only the goods-receipt source workflow can create the compensating move.
     let generic_reversal = journals::reverse_journal(
