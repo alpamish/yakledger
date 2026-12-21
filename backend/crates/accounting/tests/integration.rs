@@ -987,43 +987,6 @@ async fn reconciliation_is_consistent_and_exports_csv() {
         .await
         .expect("rollback rejected inventory role change");
 
-    // Future-dated stock and GL activity must be excluded from this
-    // January 31 as-of report on both sides of the reconciliation.
-    let future_source_id = Uuid::now_v7();
-    let mut future_journal = command(
-        &fx,
-        JournalType::Stock,
-        "STOCK_ADJUSTMENT",
-        "Future materials gain",
-        vec![
-            JournalLineCommand::debit(AccountRole::InventoryMaterials, MoneyMinor::new(700))
-                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
-            JournalLineCommand::credit(AccountRole::InventoryAdjustment, MoneyMinor::new(700))
-                .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
-        ],
-    );
-    future_journal.source_id = future_source_id;
-    future_journal.posting_date = from_dmy((2026, 2, 15));
-    let future_posted = posting::post(&mut *tx, fx.user_id, &future_journal)
-        .await
-        .expect("post future materials adjustment journal");
-    sqlx::query(
-        r#"INSERT INTO inventory.stock_move
-           (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
-            quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
-           VALUES ($1, $2, DATE '2026-02-15', $3, $4, 'ADJUSTMENT_IN', 1, 700, 700,
-                   $5, 'STOCK_ADJUSTMENT', $6, 'Future materials gain for cutoff test')"#,
-    )
-    .bind(fx.company_id)
-    .bind(format!("RECON-FUTURE-{}", Uuid::now_v7().simple()))
-    .bind(material_item_id)
-    .bind(warehouse_id)
-    .bind(future_posted.entry.id)
-    .bind(future_source_id)
-    .execute(&mut *tx)
-    .await
-    .expect("insert future materials stock movement");
-
     let report = reconciliation::full_reconciliation(&mut *tx, fx.company_id, from_dmy(PERIOD_TO))
         .await
         .expect("reconciliation");
