@@ -13,7 +13,7 @@ import { POST as POST_CONTRACTOR } from "@/app/api/contractors/route";
 import { POST as POST_CLAIM } from "@/app/api/contractor-claims/route";
 import { POST as CLAIM_ACTION } from "@/app/api/contractor-claims/[id]/route";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest } from "../helpers";
+import { seedUsers, buildRequest, grantRecordAccess } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorId: string;
@@ -35,6 +35,7 @@ beforeAll(async () => {
   const body = await res.json();
   expect(res.status).toBe(201);
   contractorId = body.data.id;
+  await grantRecordAccess("contractor", contractorId, tokens.user.id);
 });
 
 async function createContract(overrides: Record<string, unknown> = {}) {
