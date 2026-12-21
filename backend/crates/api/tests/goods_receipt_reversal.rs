@@ -455,6 +455,70 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     assert_eq!(opening_gl_value, 2_500);
     assert_eq!(opening_equity_value, -2_500);
 
+    // A different tenant must not be able to reverse this company's movement,
+    // even when it has the same operation permissions and company-wide project scope.
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, 'Foreign reversal isolation company') RETURNING id",
+    )
+    .bind(format!("FOREIGN-REV-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert foreign company");
+    let foreign_user_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.app_user (company_id, email, password_hash, full_name) VALUES ($1, $2, 'test-hash', 'Foreign Reversal Actor') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("foreign-reversal-{suffix}@test.invalid"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert foreign actor");
+    let foreign_actor = AuthUser {
+        user_id: foreign_user_id,
+        company_id: foreign_company_id,
+        email: format!("foreign-reversal-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(
+            ["inventory:adjust", "accounting:reverse"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        ),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    };
+    let foreign_reversal = inventory::reverse_stock_movement(
+        State(state.clone()),
+        CurrentUser(foreign_actor),
+        Path(opening.1.id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            reason: "Cross-company reversal attempt".to_string(),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(foreign_reversal, Err(AppError::NotFound(_))),
+        "foreign tenant must not discover or reverse another company's stock movement: {foreign_reversal:?}"
+    );
+    let still_posted_after_foreign_attempt: String = sqlx::query_scalar(
+        "SELECT status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(opening.1.journal_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read original journal after foreign reversal attempt");
+    assert_eq!(still_posted_after_foreign_attempt, "POSTED");
+    let foreign_reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'STOCK_MOVE_REVERSAL' AND source_id = $2",
+    )
+    .bind(company_id)
+    .bind(opening.1.id)
+    .fetch_one(&pool)
+    .await
+    .expect("count movements after foreign reversal attempt");
+    assert_eq!(foreign_reversal_count, 0);
+
     let opening_reversal = inventory::reverse_stock_movement(
         State(state.clone()),
         CurrentUser(actor.clone()),
