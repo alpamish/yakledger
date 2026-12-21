@@ -910,8 +910,10 @@ async fn reconciliation_is_consistent_and_exports_csv() {
             "STOCK_ADJUSTMENT",
             "Inventory materials gain",
             vec![
-                JournalLineCommand::debit(AccountRole::InventoryMaterials, MoneyMinor::new(5_000)),
-                JournalLineCommand::credit(AccountRole::InventoryAdjustment, MoneyMinor::new(5_000)),
+                JournalLineCommand::debit(AccountRole::InventoryMaterials, MoneyMinor::new(5_000))
+                    .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+                JournalLineCommand::credit(AccountRole::InventoryAdjustment, MoneyMinor::new(5_000))
+                    .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
             ],
         )
     };
