@@ -404,6 +404,27 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .execute(&mut *extra_tx).await.expect("insert second equipment issue");
     extra_tx.commit().await.expect("commit second equipment issue fixture");
 
+    // Reconcile the warehouse/item valuation (the signed stock-ledger sum)
+    // for both issues against their posted GL journals. The stock ledger must
+    // decrease by 2,400 minor units while the journals carry equal debit and
+    // credit totals; this catches a movement whose value drifts from GL.
+    let (movement_count, valuation_minor, journal_debit, journal_credit): (i64, i64, i64, i64) =
+        sqlx::query_as(
+            "SELECT COUNT(DISTINCT sm.id)::bigint, COALESCE(SUM(DISTINCT sm.value_minor), 0)::bigint, COALESCE(SUM(jl.debit_minor), 0)::bigint, COALESCE(SUM(jl.credit_minor), 0)::bigint FROM inventory.stock_move sm JOIN accounting.journal_line jl ON jl.company_id = sm.company_id AND jl.journal_id = sm.journal_id WHERE sm.company_id = $1 AND sm.item_id = $2 AND sm.warehouse_id = $3 AND sm.id IN ($4, $5)",
+        )
+        .bind(company_id)
+        .bind(item_id)
+        .bind(warehouse_id)
+        .bind(stock_move_id)
+        .bind(second_stock_move_id)
+        .fetch_one(&pool)
+        .await
+        .expect("reconcile inventory valuation to both posted issue journals");
+    assert_eq!(movement_count, 2);
+    assert_eq!(valuation_minor, -2_400);
+    assert_eq!(journal_debit, 2_400);
+    assert_eq!(journal_credit, 2_400);
+
     let report = inventory::equipment_issue_report(
         State(AppState { pool: pool.clone(), config: Config::default() }),
         CurrentUser(report_actor.0.clone()),
