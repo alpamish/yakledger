@@ -730,6 +730,7 @@ test("inventory canonical controls follow refreshed company-wide project scope",
 
   await page.getByRole("button", { name: "Inventory", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Movements", exact: true }).click();
   await expect(page.getByRole("button", { name: "Opening balance", exact: true })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Canonical ledger", exact: true })).toHaveCount(0);
 
@@ -744,6 +745,7 @@ test("inventory canonical controls follow refreshed company-wide project scope",
 
   await page.getByRole("button", { name: "Inventory", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Movements", exact: true }).click();
   await expect(page.getByRole("button", { name: "Opening balance", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Canonical ledger", exact: true })).toBeVisible();
 });
