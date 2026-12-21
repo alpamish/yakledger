@@ -816,6 +816,31 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
             .expect("release partial matched invoice reservation");
     }
 
+    // Goods receipts have their own reversal workflow; the generic
+    // stock-movement endpoint must never bypass invoice reservations or GRN state.
+    let receipt_stock_move_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT' AND source_id = $2",
+    )
+    .bind(company_id)
+    .bind(grn_id)
+    .fetch_one(&pool)
+    .await
+    .expect("find goods receipt stock movement");
+    let generic_receipt_reversal = inventory::reverse_stock_movement(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Path(receipt_stock_move_id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            reason: "Must use goods receipt reversal workflow".to_string(),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(generic_receipt_reversal, Err(AppError::Conflict(_))),
+        "goods receipt movement must be reversed through its document workflow: {generic_receipt_reversal:?}"
+    );
+
     // Race two independent requests against the same posted receipt. The row
     // lock must serialize them so exactly one reversal commits.
     let (first, second) = tokio::join!(
