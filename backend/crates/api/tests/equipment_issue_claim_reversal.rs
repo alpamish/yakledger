@@ -206,6 +206,15 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .bind(company_id).bind(first_claim_id).bind(fuel_expense.id).bind(cost_center_id).bind(issue_id)
     .execute(&mut *tx).await.expect("insert equipment deduction");
 
+    let second_claim_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.claim (company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, net_minor) VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-03-01', DATE '2026-03-31', 'DRAFT', 5000, 5000) RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-CLM2-{suffix}")).bind(contract_id)
+    .bind(contractor_id).bind(project_id).bind(cost_center_id)
+    .fetch_one(&mut *tx).await.expect("insert second claim");
+
+    tx.commit().await.expect("commit fixture");
+
     // A stock movement assigned to equipment must not be reversed while the
     // equipment issue still references it. This exercises the source-aware
     // inventory endpoint and the lower-level accounting reversal guard.
@@ -244,15 +253,6 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .expect("verify equipment stock journal remains posted");
     assert_eq!(protected_status, "POSTED");
     assert_eq!(protected_reversals, 0);
-
-    let second_claim_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.claim (company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, net_minor) VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-03-01', DATE '2026-03-31', 'DRAFT', 5000, 5000) RETURNING id",
-    )
-    .bind(company_id).bind(format!("EQ-API-CLM2-{suffix}")).bind(contract_id)
-    .bind(contractor_id).bind(project_id).bind(cost_center_id)
-    .fetch_one(&mut *tx).await.expect("insert second claim");
-
-    tx.commit().await.expect("commit fixture");
 
     let state = AppState { pool: pool.clone(), config: Config::default() };
 
