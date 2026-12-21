@@ -58,7 +58,8 @@ Existing test areas include:
 - Contractor concurrency, financials, claims/payments, compliance and reporting.
 
 Remaining acceptance gates:
-- [ ] Reconcile inventory issue value to posted stock journal debit/credit and inventory valuation.
+- [x] Reconcile equipment stock-issue movement values to their linked posted stock journals. The PostgreSQL regression selects two stock movements, verifies signed inventory movement value of -2,400 minor units, and independently verifies matching journal debit and credit totals of 2,400 minor units; Rust validation workflow #50751364070 passed on exact candidate `41477f7c90b7c96390e0fb488ddf12033912a557`.
+- [ ] Reconcile the inventory valuation subledger balance to the general-ledger inventory control account, including opening balances and reversals; the stock-movement-to-journal test above does not establish this broader balance-sheet reconciliation.
 - [ ] Reconcile equipment contractor deductions to claims, contractor balances and claim reversals.
 - [ ] Verify project/cost-center dimensions and budget actuals agree across expenses, journals and project reports.
 - [ ] Verify payroll attendance, repricing, wallet settlement and no-double-deduction across a full representative payroll cycle.
