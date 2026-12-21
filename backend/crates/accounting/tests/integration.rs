@@ -1098,6 +1098,41 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     assert_eq!(employee_loans.difference_minor, 0);
     assert!(employee_loans.reconciled);
 
+    // Prove the reconciliation catches valuation drift rather than merely
+    // returning a green result for a balanced fixture.
+    sqlx::query("SAVEPOINT inventory_valuation_drift")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint before inventory valuation drift");
+    sqlx::query(
+        "UPDATE inventory.stock_move SET value_minor = value_minor + 1 \
+         WHERE company_id = $1 AND source_type = 'STOCK_OPENING' AND source_id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(opening_source_id)
+    .execute(&mut *tx)
+    .await
+    .expect("introduce one-minor-unit inventory valuation drift");
+    let drift_report = reconciliation::full_reconciliation(
+        &mut *tx,
+        fx.company_id,
+        from_dmy(PERIOD_TO),
+    )
+    .await
+    .expect("reconcile deliberately drifted inventory valuation");
+    let drifted_materials = drift_report.lines.iter()
+        .find(|line| line.subledger == "inventory_materials")
+        .expect("drifted materials inventory reconciliation line");
+    assert_eq!(drifted_materials.subledger_balance_minor, 4_001);
+    assert_eq!(drifted_materials.gl_balance_minor, 4_000);
+    assert_eq!(drifted_materials.difference_minor, 1);
+    assert!(!drifted_materials.reconciled);
+    assert!(!drift_report.reconciled);
+    sqlx::query("ROLLBACK TO SAVEPOINT inventory_valuation_drift")
+        .execute(&mut *tx)
+        .await
+        .expect("restore balanced inventory valuation fixture");
+
     let csv = report.to_csv();
     assert!(csv.starts_with("subledger,subledger_name"), "unexpected CSV header: {csv}");
     assert_eq!(csv.lines().count(), report.lines.len() + 1, "one header + one row per subledger");
