@@ -80,6 +80,7 @@ import {
 import { ItemFormDialog } from './item-form-dialog';
 import { CategoryFormDialog } from './category-form-dialog';
 import { WarehouseFormDialog } from './warehouse-form-dialog';
+import { OpeningStockDialog } from './opening-stock-dialog';
 import { UnitFormDialog } from './unit-form-dialog';
 import { NaturePill, UseAreaPill, SectionEmpty, formatQty } from './inventory-ui';
 
@@ -96,6 +97,7 @@ export function InventoryPage() {
 
   // Page-owned movement dialog (shared by Movements tab and Item Profile).
   const [movementOpen, setMovementOpen] = useState(false);
+  const [openingStockOpen, setOpeningStockOpen] = useState(false);
   const [movementKind, setMovementKind] = useState<StockMovementKind>('RECEIPT');
   const [movementItemId, setMovementItemId] = useState<string | null>(null);
   const [dialogItems, setDialogItems] = useState<InventoryItem[]>([]);
@@ -255,6 +257,11 @@ export function InventoryPage() {
             Stock control — balances, movements, valuation, and master data
           </p>
         </div>
+        {canAdjust && (
+          <Button variant="outline" onClick={() => setOpeningStockOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" /> Opening balance
+          </Button>
+        )}
       </div>
 
       <Tabs value={activeTab} onValueChange={(v) => changeTab(v as MainTab)}>
@@ -315,6 +322,12 @@ export function InventoryPage() {
           <SetupTab canCreate={canCreate('inventory')} canEdit={canEdit('inventory')} />
         </TabsContent>
       </Tabs>
+
+      <OpeningStockDialog
+        open={openingStockOpen}
+        onClose={() => setOpeningStockOpen(false)}
+        onCreated={() => emitRefresh()}
+      />
 
       {/* Shared movement dialog for the Movements tab (profile renders its own). */}
       {!profileItemId && (
