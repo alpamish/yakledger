@@ -462,6 +462,46 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .expect("read opening stock journal balances");
     assert_eq!(opening_gl_value, 2_500);
     assert_eq!(opening_equity_value, -2_500);
+
+    let opening_reversal = inventory::reverse_stock_movement(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Path(opening.1.id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            reason: "Correct opening stock quantity".to_string(),
+        }),
+    )
+    .await
+    .expect("reverse opening stock through source-aware workflow");
+    assert_eq!(opening_reversal.1.movement_type, "ADJUSTMENT_OUT");
+    assert_eq!(opening_reversal.1.quantity, rust_decimal::Decimal::new(-10, 0));
+    assert_eq!(opening_reversal.1.value_minor, -2_500);
+    let (opening_qty, opening_value): (rust_decimal::Decimal, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(quantity), 0), COALESCE(SUM(value_minor), 0)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
+    )
+    .bind(company_id)
+    .bind(opening_item_id)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read opening stock after reversal");
+    assert_eq!(opening_qty, rust_decimal::Decimal::ZERO);
+    assert_eq!(opening_value, 0);
+    let duplicate_reversal = inventory::reverse_stock_movement(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Path(opening.1.id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            reason: "Duplicate reversal attempt".to_string(),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(duplicate_reversal, Err(AppError::Conflict(_))),
+        "a stock movement may only be reversed once: {duplicate_reversal:?}"
+    );
     // Changing an item's inventory role after a receipt would silently
     // move its historical valuation to another GL control account.
     let role_change = inventory::update_item(
