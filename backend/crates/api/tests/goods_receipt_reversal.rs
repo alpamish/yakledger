@@ -161,14 +161,6 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
     .await
     .expect("insert receipt and issue movements");
 
-    // Seed the company's chart so the opening-stock endpoint resolves the
-    // materials control account and Opening Balance Equity role.
-    let mut chart_tx = pool.begin().await.expect("begin chart seed transaction");
-    yl_accounting::accounts::seed_chart(&mut chart_tx, company_id)
-        .await
-        .expect("seed chart of accounts and role defaults");
-    chart_tx.commit().await.expect("commit chart seed");
-
     let state = AppState { pool: pool.clone(), config: Config::default() };
     let actor = AuthUser {
         user_id,
