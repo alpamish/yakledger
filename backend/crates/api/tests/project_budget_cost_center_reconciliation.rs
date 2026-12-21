@@ -162,6 +162,46 @@ async fn project_budget_cost_center_reconciles_expense_and_both_journal_lines() 
     assert_eq!(variance[0].variance_minor, 25_000);
     assert_eq!(variance[0].currency, "AFN");
 
+    // Approving a revised budget for the same period must supersede the
+    // previous version. The variance report must expose only the current
+    // approved version while retaining the same posted actuals and dimensions.
+    let (_, Json(revised_draft)) = projects::create_budget(
+        State(state.clone()), CurrentUser(auth.clone()), Path(project_id),
+        Json(projects::CreateBudget {
+            period_start: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            period_end: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+            lines: vec![projects::BudgetLineRequest {
+                account_id, cost_center_id: Some(cost_center_id), amount_minor: 150_000,
+                control_action: Some("WARN".to_string()),
+            }],
+        }),
+    ).await.expect("create revised cost-center budget");
+    assert_eq!(revised_draft.budget.version_no, draft.budget.version_no + 1);
+    projects::approve_budget(
+        State(state.clone()), CurrentUser(auth.clone()), Path((project_id, revised_draft.budget.id)),
+    ).await.expect("approve revised cost-center budget");
+
+    let old_status: String = sqlx::query_scalar(
+        "SELECT status FROM projects.project_budget WHERE company_id = $1 AND project_id = $2 AND id = $3",
+    )
+    .bind(company_id).bind(project_id).bind(draft.budget.id)
+    .fetch_one(&pool).await.expect("read superseded budget status");
+    assert_eq!(old_status, "SUPERSEDED");
+
+    let Json(revised_variance) = projects::project_budget_variance(
+        State(state.clone()), CurrentUser(auth.clone()), Path(project_id),
+    ).await.expect("read revised cost-center budget variance");
+    assert_eq!(revised_variance.len(), 1, "superseded budget versions must not appear in variance");
+    assert_eq!(revised_variance[0].budget_id, revised_draft.budget.id);
+    assert_eq!(revised_variance[0].version_no, revised_draft.budget.version_no);
+    assert_eq!(revised_variance[0].account_id, account_id);
+    assert_eq!(revised_variance[0].cost_center_id, Some(cost_center_id));
+    assert_eq!(revised_variance[0].budget_amount_minor, 150_000);
+    assert_eq!(revised_variance[0].actual_minor, 125_000);
+    assert_eq!(revised_variance[0].remaining_minor, 25_000);
+    assert_eq!(revised_variance[0].variance_minor, -25_000);
+    assert_eq!(revised_variance[0].currency, "AFN");
+
     // Keep the immutable posted journal graph in the isolated test database;
     // deleting posted journal lines is intentionally blocked by accounting guards.
 }
