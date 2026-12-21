@@ -1006,6 +1006,45 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     .await
     .expect("insert fuel stock movement");
 
+    // Opening stock is a real inventory asset: debit the matching control
+    // account, credit opening balance equity, and include the signed movement
+    // in the same valuation reconciliation as receipts, issues and adjustments.
+    let opening_source_id = Uuid::now_v7();
+    let opening_journal = JournalCommand {
+        source_id: opening_source_id,
+        ..command(
+            &fx,
+            JournalType::Stock,
+            "STOCK_OPENING",
+            "Inventory materials opening balance",
+            vec![
+                JournalLineCommand::debit(AccountRole::InventoryMaterials, MoneyMinor::new(1_000))
+                    .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+                JournalLineCommand::credit(AccountRole::OpeningBalanceEquity, MoneyMinor::new(1_000))
+                    .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+            ],
+        )
+    };
+    let opening_posted = posting::post(&mut *tx, fx.user_id, &opening_journal)
+        .await
+        .expect("post inventory opening journal");
+    sqlx::query(
+        r#"INSERT INTO inventory.stock_move
+           (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+            quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
+           VALUES ($1, $2, DATE '2026-01-01', $3, $4, 'OPENING', 1, 1000, 1000,
+                   $5, 'STOCK_OPENING', $6, 'Materials opening balance for reconciliation')"#,
+    )
+    .bind(fx.company_id)
+    .bind(format!("RECON-MAT-OPEN-{}", Uuid::now_v7().simple()))
+    .bind(material_item_id)
+    .bind(warehouse_id)
+    .bind(opening_posted.entry.id)
+    .bind(opening_source_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert materials opening stock movement");
+
     // A historical item cannot be reclassified without a dedicated GL
     // reclassification workflow. The trigger is a database-level backstop.
     sqlx::query("SAVEPOINT inventory_role_guard")
@@ -1042,8 +1081,8 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     let materials = report.lines.iter()
         .find(|line| line.subledger == "inventory_materials")
         .expect("materials inventory reconciliation line");
-    assert_eq!(materials.subledger_balance_minor, 3_000);
-    assert_eq!(materials.gl_balance_minor, 3_000);
+    assert_eq!(materials.subledger_balance_minor, 4_000);
+    assert_eq!(materials.gl_balance_minor, 4_000);
     assert_eq!(materials.difference_minor, 0);
     let fuel = report.lines.iter()
         .find(|line| line.subledger == "inventory_fuel")
