@@ -196,6 +196,10 @@ export interface User {
   createdAt: string;
   updatedAt: string;
   userPermissions?: UserPermissionInfo[];
+  /** True only when the canonical Rust session grants company-wide project scope. */
+  projectsAll?: boolean;
+  /** Explicit project memberships for project-scoped sessions. */
+  projectIds?: string[];
 }
 
 export interface Expense {

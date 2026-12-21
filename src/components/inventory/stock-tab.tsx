@@ -78,7 +78,8 @@ interface Props {
   canPost: boolean; // inventory:receive / issue / transfer holders
   canAdjust: boolean; // inventory:adjust
   canApprove: boolean; // inventory:approve
-  canReverseStock: boolean; // inventory:adjust + accounting:reverse
+  canReverseStock: boolean; // inventory:adjust + accounting:reverse + company-wide project scope
+  canViewCanonical: boolean; // canonical stock endpoints require company-wide project scope
   /** Open a movement dialog owned by the parent page instead of locally. */
   onRequestMovement?: (kind: StockMovementKind, itemId?: string | null) => void;
   /** Hide the local movement bar/dialog (parent owns them). */
@@ -87,7 +88,7 @@ interface Props {
   onOpenItem?: (itemId: string) => void;
 }
 
-export function StockTab({ canPost, canAdjust, canApprove, canReverseStock, onRequestMovement, externalMovement, onOpenItem }: Props) {
+export function StockTab({ canPost, canAdjust, canApprove, canReverseStock, canViewCanonical, onRequestMovement, externalMovement, onOpenItem }: Props) {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [movementOpen, setMovementOpen] = useState(false);
@@ -179,7 +180,7 @@ export function StockTab({ canPost, canAdjust, canApprove, canReverseStock, onRe
         <TabsList>
           <TabsTrigger value="balances">Stock Balance</TabsTrigger>
           <TabsTrigger value="ledger">Ledger</TabsTrigger>
-          <TabsTrigger value="canonical">Canonical ledger</TabsTrigger>
+          {canViewCanonical && <TabsTrigger value="canonical">Canonical ledger</TabsTrigger>}
           <TabsTrigger value="adjustments">Adjustments</TabsTrigger>
           <TabsTrigger value="card">Stock Card</TabsTrigger>
         </TabsList>
@@ -189,9 +190,11 @@ export function StockTab({ canPost, canAdjust, canApprove, canReverseStock, onRe
         <TabsContent value="ledger" className="mt-4">
           <LedgerPanel canApprove={canApprove} onOpenItem={onOpenItem} />
         </TabsContent>
-        <TabsContent value="canonical" className="mt-4">
-          <CanonicalStockMovementsPanel canReverse={canReverseStock && canAdjust} />
-        </TabsContent>
+        {canViewCanonical && (
+          <TabsContent value="canonical" className="mt-4">
+            <CanonicalStockMovementsPanel canReverse={canReverseStock && canAdjust} />
+          </TabsContent>
+        )}
         <TabsContent value="adjustments" className="mt-4">
           <AdjustmentsPanel
             canAdjust={canAdjust}

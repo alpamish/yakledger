@@ -82,6 +82,8 @@ export async function GET(request: NextRequest) {
         role: body.is_super_admin ? "ADMIN" : body.role_code ?? "USER",
         avatar: legacyUser?.avatar ?? null,
         company_id: body.company_id,
+        projectsAll: body.projects_all,
+        projectIds: body.project_ids,
         legacy_compatibility: Boolean(legacyUser),
       },
       permissions,

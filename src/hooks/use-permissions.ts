@@ -32,5 +32,7 @@ export function usePermissions() {
   const canApprove = useCallback((module: Module): boolean => can(module, "approve"), [can]);
   const canManagePermissions = useCallback((module: Module): boolean => can(module, "managePermissions"), [can]);
 
-  return { hasPermission, can, canView, canCreate, canEdit, canDelete, canApprove, canManagePermissions };
+  const hasCompanyWideProjectScope = user?.projectsAll === true;
+
+  return { hasPermission, can, canView, canCreate, canEdit, canDelete, canApprove, canManagePermissions, hasCompanyWideProjectScope };
 }

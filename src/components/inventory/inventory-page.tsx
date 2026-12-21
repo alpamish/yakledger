@@ -89,7 +89,7 @@ const ALL = '__all__';
 type MainTab = 'overview' | 'items' | 'movements' | 'supplies' | 'valuation' | 'setup';
 
 export function InventoryPage() {
-  const { canView, canCreate, canEdit, hasPermission } = usePermissions();
+  const { canView, canCreate, canEdit, hasPermission, hasCompanyWideProjectScope } = usePermissions();
   const [activeTab, setActiveTab] = useState<MainTab>('overview');
   const [profileItemId, setProfileItemId] = useState<string | null>(null);
   // Where to return when the profile closes (also used by browser Back).
@@ -114,7 +114,7 @@ export function InventoryPage() {
     hasPermission('inventory:transfer');
   const canAdjust = hasPermission('inventory:adjust');
   const canApprove = hasPermission('inventory:approve');
-  const canReverseStock = hasPermission('accounting:reverse');
+  const canReverseStock = hasPermission('accounting:reverse') && hasCompanyWideProjectScope;
 
   const openMovement = useCallback((kind: StockMovementKind, itemId?: string | null) => {
     setMovementKind(kind);
@@ -258,7 +258,7 @@ export function InventoryPage() {
             Stock control — balances, movements, valuation, and master data
           </p>
         </div>
-        {canAdjust && (
+        {canAdjust && hasCompanyWideProjectScope && (
           <Button variant="outline" onClick={() => setOpeningStockOpen(true)}>
             <Plus className="mr-2 h-4 w-4" /> Opening balance
           </Button>
@@ -293,6 +293,7 @@ export function InventoryPage() {
             canAdjust={canAdjust}
             canApprove={canApprove}
             canReverseStock={canReverseStock}
+            canViewCanonical={hasCompanyWideProjectScope}
             externalMovement
             onRequestMovement={openMovement}
             onOpenItem={openProfile}
