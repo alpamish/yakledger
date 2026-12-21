@@ -1105,6 +1105,124 @@ pub async fn adjust_stock(
 }
 
 
+#[derive(Debug, Deserialize)]
+pub struct ReverseStockMovement {
+    pub reversal_date: Option<NaiveDate>,
+    pub reason: String,
+}
+
+/// Reverse an issue, adjustment, or opening balance through its source-aware
+/// stock workflow. The GL reversal and compensating stock movement are atomic.
+pub async fn reverse_stock_movement(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(stock_move_id): Path<Uuid>,
+    Json(payload): Json<ReverseStockMovement>,
+) -> AppResult<(StatusCode, Json<StockMove>)> {
+    require(&user.0, "inventory:adjust")?;
+    require(&user.0, "accounting:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
+    if payload.reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".to_string()));
+    }
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let mut tx = state.pool.begin().await?;
+    let original = sqlx::query_as::<_, StockMove>(&format!(
+        "SELECT {MOVE_COLUMNS} FROM inventory.stock_move WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(stock_move_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("stock movement {stock_move_id}")))?;
+
+    if !matches!(original.source_type.as_str(), "STOCK_ISSUE" | "STOCK_ADJUSTMENT" | "STOCK_OPENING") {
+        return Err(AppError::Conflict(
+            "this stock movement must be reversed through its originating document workflow".to_string(),
+        ));
+    }
+    let journal_id = original.journal_id.ok_or_else(|| {
+        AppError::Conflict("stock movement has no linked journal".to_string())
+    })?;
+    let already_reversed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'STOCK_MOVE_REVERSAL' AND source_id = $2)",
+    )
+    .bind(user.0.company_id)
+    .bind(original.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if already_reversed {
+        return Err(AppError::Conflict("stock movement has already been reversed".to_string()));
+    }
+
+    lock_item(&mut tx, user.0.company_id, original.item_id).await?;
+    let journal = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
+    if journal.entry.status != "POSTED" {
+        return Err(AppError::Conflict("only stock movements with a posted journal can be reversed".to_string()));
+    }
+    for line in &journal.lines {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            line.project_id,
+            line.cost_center_id,
+        )
+        .await?;
+    }
+    let (on_hand, _) = stock_balance(
+        &mut tx,
+        user.0.company_id,
+        original.item_id,
+        original.warehouse_id,
+    )
+    .await?;
+    if original.quantity > Decimal::ZERO && on_hand < original.quantity {
+        return Err(AppError::Conflict(format!(
+            "cannot reverse this stock increase: only {} remains, but {} must be removed",
+            on_hand, original.quantity
+        )));
+    }
+
+    let reversal_journal = yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        payload.reason.trim(),
+    )
+    .await?;
+    let quantity = -original.quantity;
+    let value_minor = -original.value_minor;
+    let movement_type = if quantity > Decimal::ZERO { "ADJUSTMENT_IN" } else { "ADJUSTMENT_OUT" };
+    let description = format!("Reversal of stock movement {} — {}", original.move_no, payload.reason.trim());
+    let movement = insert_move(
+        &mut tx,
+        user.0.company_id,
+        NewStockMove {
+            move_date: reversal_date,
+            item_id: original.item_id,
+            warehouse_id: original.warehouse_id,
+            movement_type,
+            quantity,
+            unit_cost: original.unit_cost,
+            value_minor,
+            project_id: original.project_id,
+            cost_center_id: original.cost_center_id,
+            journal_id: reversal_journal.entry.id,
+            source_type: "STOCK_MOVE_REVERSAL",
+            source_id: original.id,
+            idempotency_key: None,
+            request_fingerprint: None,
+            description: &description,
+            created_by: user.0.user_id,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(movement)))
+}
+
 // ── Equipment-linked consumption ────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, FromRow)]
