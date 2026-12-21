@@ -487,6 +487,42 @@ pub async fn update_item(
     require(&user.0, "inventory:edit")?;
 
     require_company_wide_project_scope(&user.0)?;
+    let category = payload.category.map(|value| value.to_ascii_uppercase());
+    if let Some(value) = category.as_deref() {
+        if !matches!(value, "MATERIAL" | "FUEL" | "SPARE_PART" | "CONSUMABLE") {
+            return Err(AppError::Validation(format!("unknown category {value}")));
+        }
+    }
+    let inventory_role = payload.inventory_role.map(|value| value.to_ascii_uppercase());
+    if let Some(value) = inventory_role.as_deref() {
+        if !matches!(value, "MATERIALS" | "FUEL") {
+            return Err(AppError::Validation(format!("unknown inventory_role {value}")));
+        }
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let current_role = sqlx::query_scalar::<_, String>(
+        "SELECT inventory_role FROM inventory.item WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("item {id}")))?;
+    if inventory_role.as_deref().is_some_and(|next| next != current_role) {
+        let has_movements = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2)",
+        )
+        .bind(user.0.company_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if has_movements {
+            return Err(AppError::Conflict(
+                "inventory role cannot change after stock movements exist; use a controlled reclassification workflow".into(),
+            ));
+        }
+    }
     let item = sqlx::query_as::<_, Item>(&format!(
         "UPDATE inventory.item SET \
             name = COALESCE($3, name), \
@@ -502,15 +538,15 @@ pub async fn update_item(
     .bind(user.0.company_id)
     .bind(id)
     .bind(payload.name)
-    .bind(payload.category.map(|c| c.to_ascii_uppercase()))
+    .bind(category)
     .bind(payload.unit)
-    .bind(payload.inventory_role)
+    .bind(inventory_role)
     .bind(payload.reorder_level)
     .bind(payload.is_active)
     .bind(payload.notes)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("item {id}")))?;
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(Json(item))
 }
 
