@@ -92,7 +92,7 @@ async fn project_budget_cost_center_reconciles_expense_and_both_journal_lines() 
         session_id: Uuid::now_v7(),
         is_super_admin: false,
         permissions: PermissionSet([
-            "projects:view", "projects:budgets:create", "projects:approve", "expenses:create",
+            "projects:view", "projects:budgets:create", "projects:approve", "expenses:create", "expenses:reverse",
         ].into_iter().map(str::to_string).collect()),
         project_scope: ProjectScope { all: false, ids: vec![project_id] },
     };
@@ -202,6 +202,46 @@ async fn project_budget_cost_center_reconciles_expense_and_both_journal_lines() 
     assert_eq!(revised_variance[0].variance_minor, -25_000);
     assert_eq!(revised_variance[0].currency, "AFN");
 
-    // Keep the immutable posted journal graph in the isolated test database;
-    // deleting posted journal lines is intentionally blocked by accounting guards.
+    // Reversing the posted expense must release its budget consumption.
+    let Json(reversed_expense) = expenses::reverse_expense(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path(expense.id),
+        Json(expenses::ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 6, 16).unwrap()),
+            reason: Some("Project expense correction".to_string()),
+        }),
+    )
+    .await
+    .expect("reverse posted project expense");
+    assert_eq!(reversed_expense.status, "REVERSED");
+    assert_eq!(reversed_expense.journal_id, Some(journal_id));
+
+    let original_journal_status: String = sqlx::query_scalar(
+        "SELECT status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read reversed original journal status");
+    assert_eq!(original_journal_status, "REVERSED");
+
+    let Json(after_reversal) = projects::project_budget_variance(
+        State(state.clone()),
+        CurrentUser(auth.clone()),
+        Path(project_id),
+    )
+    .await
+    .expect("read project budget variance after expense reversal");
+    assert_eq!(after_reversal.len(), 1);
+    assert_eq!(after_reversal[0].budget_id, revised_draft.budget.id);
+    assert_eq!(after_reversal[0].budget_amount_minor, 150_000);
+    assert_eq!(after_reversal[0].actual_minor, 0);
+    assert_eq!(after_reversal[0].remaining_minor, 150_000);
+    assert_eq!(after_reversal[0].variance_minor, -150_000);
+    assert_eq!(after_reversal[0].cost_center_id, Some(cost_center_id));
+
+    // Keep the immutable posted/reversed journal graph in the isolated test database;
+    // deleting journal lines is intentionally blocked by accounting guards.
 }
