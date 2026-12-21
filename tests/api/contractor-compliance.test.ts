@@ -672,6 +672,7 @@ describe("Archive permission split (contractors:archive vs contractors:delete)",
       email: user.email,
       role: user.role,
     });
+    await grantRecordAccess("contractor", contractorB, user.id);
   });
 
   it("archive-only user archives a contractor that has financial history", async () => {
@@ -693,6 +694,8 @@ describe("Archive permission split (contractors:archive vs contractors:delete)",
 
   it("archive-only user cannot hard-delete a clean contractor (403)", async () => {
     const cleanId = await makeContractor("Clean Target");
+    const archiveOnlyId = "u_archive_only";
+    await grantRecordAccess("contractor", cleanId, archiveOnlyId);
     const res = await DELETE_CONTRACTOR(
       buildRequest(`/api/contractors/${cleanId}`, {
         token: archiveOnlyToken,
