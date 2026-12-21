@@ -68,6 +68,7 @@ import {
 import { fromMinor } from '@/lib/money';
 import { MovementFormDialog } from './movement-form-dialog';
 import { StockCardPanel } from './stock-card-panel';
+import { CanonicalStockMovementsPanel } from './canonical-stock-movements-panel';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { SignedQty, TxnTypePill, formatMinor, formatQty } from './inventory-ui';
 
@@ -77,6 +78,7 @@ interface Props {
   canPost: boolean; // inventory:receive / issue / transfer holders
   canAdjust: boolean; // inventory:adjust
   canApprove: boolean; // inventory:approve
+  canReverseStock: boolean; // inventory:adjust + accounting:reverse
   /** Open a movement dialog owned by the parent page instead of locally. */
   onRequestMovement?: (kind: StockMovementKind, itemId?: string | null) => void;
   /** Hide the local movement bar/dialog (parent owns them). */
@@ -85,7 +87,7 @@ interface Props {
   onOpenItem?: (itemId: string) => void;
 }
 
-export function StockTab({ canPost, canAdjust, canApprove, onRequestMovement, externalMovement, onOpenItem }: Props) {
+export function StockTab({ canPost, canAdjust, canApprove, canReverseStock, onRequestMovement, externalMovement, onOpenItem }: Props) {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [movementOpen, setMovementOpen] = useState(false);
@@ -177,6 +179,7 @@ export function StockTab({ canPost, canAdjust, canApprove, onRequestMovement, ex
         <TabsList>
           <TabsTrigger value="balances">Stock Balance</TabsTrigger>
           <TabsTrigger value="ledger">Ledger</TabsTrigger>
+          <TabsTrigger value="canonical">Canonical ledger</TabsTrigger>
           <TabsTrigger value="adjustments">Adjustments</TabsTrigger>
           <TabsTrigger value="card">Stock Card</TabsTrigger>
         </TabsList>
@@ -185,6 +188,9 @@ export function StockTab({ canPost, canAdjust, canApprove, onRequestMovement, ex
         </TabsContent>
         <TabsContent value="ledger" className="mt-4">
           <LedgerPanel canApprove={canApprove} onOpenItem={onOpenItem} />
+        </TabsContent>
+        <TabsContent value="canonical" className="mt-4">
+          <CanonicalStockMovementsPanel canReverse={canReverseStock && canAdjust} />
         </TabsContent>
         <TabsContent value="adjustments" className="mt-4">
           <AdjustmentsPanel

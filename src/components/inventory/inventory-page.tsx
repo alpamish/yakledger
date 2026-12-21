@@ -114,6 +114,7 @@ export function InventoryPage() {
     hasPermission('inventory:transfer');
   const canAdjust = hasPermission('inventory:adjust');
   const canApprove = hasPermission('inventory:approve');
+  const canReverseStock = hasPermission('accounting:reverse');
 
   const openMovement = useCallback((kind: StockMovementKind, itemId?: string | null) => {
     setMovementKind(kind);
@@ -291,6 +292,7 @@ export function InventoryPage() {
             canPost={canPost}
             canAdjust={canAdjust}
             canApprove={canApprove}
+            canReverseStock={canReverseStock}
             externalMovement
             onRequestMovement={openMovement}
             onOpenItem={openProfile}

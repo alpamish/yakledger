@@ -858,6 +858,10 @@ export const canonicalInventoryApi = {
     canonicalRequest<CanonicalWarehouse[]>("/bff/inventory/warehouses?active=true", {
       cache: "no-store",
     }),
+  getMoves: (limit = 500) =>
+    canonicalRequest<CanonicalStockMove[]>(`/bff/inventory/moves?limit=${Math.min(Math.max(limit, 1), 500)}`, {
+      cache: "no-store",
+    }),
   createOpeningStock: (payload: CreateOpeningStockPayload) =>
     canonicalRequest<CanonicalStockMove>("/bff/inventory/opening-balances", {
       method: "POST",
