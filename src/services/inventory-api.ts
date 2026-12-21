@@ -10,7 +10,7 @@ import type {
   InventoryUseArea,
   WarehouseTypeValue,
 } from "@/lib/inventory-constants";
-import { getToken, ApiError } from "./api";
+import { getToken, ApiError, request as canonicalRequest } from "./api";
 
 export type InventoryItemNature = InventoryNature;
 export type InventoryItemTrackingMethod = InventoryTrackingMethod;
@@ -786,4 +786,88 @@ export interface StockAlerts {
 
 export const inventoryAlertsApi = {
   get: () => request<ApiResponse<StockAlerts>>("/inventory/alerts"),
+};
+
+
+/** Canonical Rust inventory records exposed through the authenticated BFF. */
+export interface CanonicalInventoryItem {
+  id: string;
+  company_id: string;
+  code: string;
+  name: string;
+  category: string;
+  unit: string;
+  inventory_role: string;
+  reorder_level: string | null;
+  is_active: boolean;
+  notes: string | null;
+}
+
+export interface CanonicalWarehouse {
+  id: string;
+  company_id: string;
+  code: string;
+  name: string;
+  project_id: string | null;
+  cost_center_id: string | null;
+  is_active: boolean;
+}
+
+export interface CanonicalStockMove {
+  id: string;
+  company_id: string;
+  move_no: string;
+  move_date: string;
+  item_id: string;
+  warehouse_id: string;
+  movement_type: string;
+  quantity: string;
+  unit_cost: string | null;
+  value_minor: number;
+  project_id: string | null;
+  cost_center_id: string | null;
+  journal_id: string | null;
+  source_type: string;
+  source_id: string;
+  description: string;
+  created_at: string;
+}
+
+export interface CreateOpeningStockPayload {
+  opening_date: string;
+  item_id: string;
+  warehouse_id: string;
+  quantity: string;
+  unit_cost: string;
+  project_id?: string | null;
+  cost_center_id?: string | null;
+  description?: string | null;
+}
+
+/**
+ * Inventory lifecycle operations owned by the canonical Rust API.
+ * Do not route these through the legacy Prisma inventory services: doing so
+ * would create a second stock ledger and break stock-to-GL reconciliation.
+ */
+export const canonicalInventoryApi = {
+  getItems: () =>
+    canonicalRequest<CanonicalInventoryItem[]>("/bff/inventory/items", {
+      params: { active: true, limit: 500 },
+      cache: "no-store",
+    } as RequestInit & { params?: Record<string, string | number | boolean | undefined> }),
+  getWarehouses: () =>
+    canonicalRequest<CanonicalWarehouse[]>("/bff/inventory/warehouses", {
+      params: { active: true },
+      cache: "no-store",
+    } as RequestInit & { params?: Record<string, string | number | boolean | undefined> }),
+  createOpeningStock: (payload: CreateOpeningStockPayload) =>
+    canonicalRequest<CanonicalStockMove>("/bff/inventory/opening-balances", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  reverseMovement: (id: string, reversalDate: string, reason: string) =>
+    canonicalRequest<CanonicalStockMove>(`/bff/inventory/moves/${encodeURIComponent(id)}/reverse`, {
+      method: "POST",
+      body: JSON.stringify({ reversal_date: reversalDate, reason }),
+    }),
 };
