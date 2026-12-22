@@ -54,6 +54,25 @@ Create a domain-by-domain ownership matrix with, at minimum:
 
 Until that matrix is reviewed, schema consolidation must remain blocked. The SQLx migration set is the authoritative Rust backend migration history for its owned schemas; it is not automatically the migration history for the separate Prisma public-schema models.
 
+
+## Additional type-safety finding: the PostgreSQL client is not the source of Prisma compile-time types
+
+`src/lib/db.ts` loads the generated client through dynamic CommonJS `require()` based on the runtime URL scheme and declares its instance type as `InstanceType<typeof PrismaClient>`. Because `require()` is untyped here, this does not provide meaningful compile-time validation against the PostgreSQL generated client's model and enum contract.
+
+Meanwhile, legacy route handlers import `Prisma` types directly from `@prisma/client`, which is generated from the default SQLite `prisma/schema.prisma` by the existing `db:generate` script. The PostgreSQL client is generated separately to `.prisma/pg-client`.
+
+Consequences:
+- A successful TypeScript check does not prove that a query or enum value is valid for the PostgreSQL generated client.
+- `Prisma.*WhereInput`, enum types and other compile-time helpers can describe the SQLite schema while runtime calls use the PostgreSQL client.
+- The 54 scalar/enum type differences identified above are not necessarily caught by the current TypeScript build.
+
+Required fix before client consolidation:
+1. Establish the PostgreSQL schema as the single generated Prisma schema for the remaining Prisma-backed runtime.
+2. Generate the standard `@prisma/client` from that schema (or explicitly import generated PostgreSQL types consistently).
+3. Remove dynamic untyped provider selection.
+4. Run full app and test typechecks, then the entire test suite against PostgreSQL.
+5. Add a build-time assertion or generated-client check that prevents the default client from silently reverting to a SQLite schema.
+
 ## What this comparison does not prove
 
 Equal model and field names do not establish operational parity. This pass does not prove:
