@@ -347,8 +347,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .bind(company_id).bind(first_claim_journal.entry.id).bind(stock_journal.entry.id)
     .fetch_one(&pool).await.expect("verify journal states");
     assert_eq!(original_status, "REVERSED");
-    assert_eq!(reversal_count, 1);
-    assert_eq!(stock_status, "POSTED");
+    assert_eq!(reversal_count, 1);    assert_eq!(stock_status, "POSTED");
 
     // Reconcile the equipment issue's signed inventory movement to the
     // posted stock journal and the expense account carrying its project cost.
@@ -615,7 +614,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         State(AppState { pool: pool.clone(), config: Config::default() }),
         CurrentUser(foreign_auth_user.clone()),
         Query(inventory::MoveQuery {
-            item_id: None, warehouse_id: None, from: None, to: None, limit: Some(500),
+            item_id: None, warehouse_id: None, from: None, to: None, limit: Some(500), offset: None,
         }),
     )
     .await
@@ -697,8 +696,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
 
     let scoped_report = inventory::equipment_issue_report(
         State(AppState { pool: pool.clone(), config: Config::default() }),
-        CurrentUser(project_scoped_actor.0.clone()),
-        Query(inventory::EquipmentIssueReportQuery {
+        CurrentUser(project_scoped_actor.0.clone()),        Query(inventory::EquipmentIssueReportQuery {
             fixed_asset_id: Some(asset_id),
             contractor_id: None,
             from: None,
