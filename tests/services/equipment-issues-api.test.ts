@@ -32,10 +32,27 @@ describe("equipmentIssuesApi", () => {
     expect(requestMock).toHaveBeenCalledWith("/bff/assets?limit=500");
   });
 
-  it("loads inventory stock movements for the selector", async () => {
-    requestMock.mockResolvedValue([]);
-    await equipmentIssuesApi.listStockMoves();
-    expect(requestMock).toHaveBeenCalledWith("/bff/inventory/moves?limit=500");
+  it("loads inventory stock movements across every page for the selector", async () => {
+    requestMock
+      .mockResolvedValueOnce(Array.from({ length: 500 }, (_, index) => ({ id: `move-${index}` })))
+      .mockResolvedValueOnce([{ id: "move-500" }]);
+    const rows = await equipmentIssuesApi.listStockMoves();
+    expect(rows).toHaveLength(501);
+    expect(requestMock).toHaveBeenNthCalledWith(
+      1,
+      "/bff/inventory/moves?limit=500&offset=0",
+      { cache: "no-store" },
+    );
+    expect(requestMock).toHaveBeenNthCalledWith(
+      2,
+      "/bff/inventory/moves?limit=500&offset=500",
+      { cache: "no-store" },
+    );
+  });
+
+  it("rejects invalid stock movement page sizes", async () => {
+    await expect(equipmentIssuesApi.listStockMoves({ limit: 501 })).rejects.toThrow("between 1 and 500");
+    expect(requestMock).not.toHaveBeenCalled();
   });
 
   it("loads active contractors for deduction settlement", async () => {
