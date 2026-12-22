@@ -12,11 +12,13 @@ payroll coexist:
 | Process | Database | Connection variable | Backup mechanism |
 |---|---|---|---|
 | Next.js / Prisma legacy app | SQLite | `DATABASE_URL=file:...` in the Next.js environment | `bun scripts/backup.ts` |
+| Next.js / Prisma PostgreSQL | PostgreSQL | `PG_DATABASE_URL` / `PG_DIRECT_URL` | `scripts/prisma-pg-backup.sh` (see `docs/implementation/POSTGRES_BACKUP_RESTORE_HARDENING.md`) |
 | Rust API / SQLx | PostgreSQL | `DATABASE_URL=postgresql://...` in the backend environment | `backend/scripts/db-backup.sh` |
 
 Do not reuse one process's `DATABASE_URL` for the other. The SQLite backup
 engine deliberately rejects PostgreSQL URLs; the PostgreSQL scripts do not
-operate on SQLite files.
+operate on SQLite files. The Prisma PostgreSQL script targets
+`prisma/schema.pg.prisma`; the Rust scripts target the SQLx migration schemas.
 
 ## 2. Required host layout
 

@@ -176,16 +176,19 @@ export class SqliteBackupSource implements BackupSource {
 }
 
 /**
- * Compatibility stub only. The Next.js backup engine is SQLite-only; the Rust
- * PostgreSQL database is backed up by backend/scripts/db-backup.sh and its
- * scratch-only restore drill. The factory rejects PostgreSQL URLs explicitly.
+ * Compatibility stub only. The Next.js backup engine is SQLite-only; a
+ * PostgreSQL URL must never be routed through SQLite verification or file-swap
+ * restore. Supported PostgreSQL paths are:
+ *  - Prisma PostgreSQL (`prisma/schema.pg.prisma`): scripts/prisma-pg-backup.sh
+ *  - Rust/SQLx PostgreSQL: backend/scripts/db-backup.sh + db-restore-drill.sh
  */
 export class PostgresBackupSource implements BackupSource {
   readonly kind = "postgres" as const;
   async snapshotTo(_destPath: string): Promise<void> {
     throw new Error(
-      "Postgres backups are not implemented yet. Implement snapshotTo() via " +
-        "pg_dump and register it in getBackupSource()."
+      "The Next.js backup engine is SQLite-only and cannot snapshot PostgreSQL. " +
+        "Use scripts/prisma-pg-backup.sh for Prisma PostgreSQL or " +
+        "backend/scripts/db-backup.sh for the Rust/SQLx PostgreSQL database."
     );
   }
   close(): void {
@@ -197,7 +200,8 @@ export function getBackupSource(dbPath = resolveDbPath()): BackupSource {
   const url = process.env.DATABASE_URL ?? "";
   if (url.startsWith("postgres")) {
     throw new Error(
-      "The Next.js backup engine supports SQLite only. Use backend/scripts/db-backup.sh for the Rust PostgreSQL database."
+      "The Next.js backup engine supports SQLite only. Use scripts/prisma-pg-backup.sh for Prisma PostgreSQL " +
+        "or backend/scripts/db-backup.sh for the Rust/SQLx PostgreSQL database."
     );
   }
   return new SqliteBackupSource(dbPath);

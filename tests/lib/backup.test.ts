@@ -7,6 +7,7 @@ import {
   createBackup,
   getBackupSource,
   listBackups,
+  PostgresBackupSource,
   restoreBackup,
   verifyDatabase,
   resolveDbPath,
@@ -58,6 +59,43 @@ describe("backup engine (no data loss)", () => {
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
+    }
+  });
+
+  it("refuses postgres:// URLs and the PostgresBackupSource stub fails closed", async () => {
+    const previous = process.env.DATABASE_URL;
+    const stub = new PostgresBackupSource();
+    const target = join(workDir, "should-not-exist.sqlite");
+    process.env.DATABASE_URL = "postgres://user:password@localhost:5432/yakledger";
+    try {
+      expect(() => getBackupSource(dbPath)).toThrow(/SQLite only/);
+      await expect(stub.snapshotTo(target)).rejects.toThrow(
+        /SQLite-only.*prisma-pg-backup\.sh.*db-backup\.sh/
+      );
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  });
+
+  it("createBackup fails closed for PostgreSQL without publishing SQLite artifacts", async () => {
+    const previous = process.env.DATABASE_URL;
+    const dir = mkdtempSync(join(tmpdir(), "yakledger-pg-failclosed-"));
+    process.env.DATABASE_URL = "postgresql://user:password@localhost:5432/yakledger";
+    try {
+      await expect(createBackup({ dir, reason: "pg-must-fail" })).rejects.toThrow(
+        /SQLite only/
+      );
+      expect(existsSync(join(dir, "latest.sqlite.gz"))).toBe(false);
+      expect(existsSync(join(dir, "latest.manifest.json"))).toBe(false);
+      expect(
+        (await listBackups(dir)).filter((b) => b.name.endsWith(".sqlite.gz"))
+      ).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
