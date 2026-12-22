@@ -49,6 +49,40 @@ This is a critical distinction. The earlier route-prefix inventory was a list of
 | Settings | `/api/settings` via `settings-api.ts` | `src/app/api/settings/route.ts` imports Prisma `db`. | `core.company_setting`, company profile and settings domain. | Legacy path remains; assess company-level data ownership. |
 | Admin users / identity mapping | `/api/bff/admin/users`, `/api/bff/admin/identity-mappings` | User provisioning goes to Rust; identity mapping bridge also reads legacy Prisma. | `core.app_user`, `core.legacy_identity_map`, roles and permissions. | Rust is canonical for new identities; legacy records remain in controlled bridge. |
 
+
+## Rust route-contract coverage: prefixes are broader than endpoint parity
+
+The Rust Axum router in `backend/crates/api/src/routes/mod.rs` was inspected against the legacy frontend client paths. Even when a client is moved to `/api/bff`, a matching prefix only selects the Rust upstream; it does not guarantee the exact legacy endpoint exists or has the same request/response contract.
+
+| Legacy frontend path examples | Rust route examples observed | Migration gap |
+|---|---|---|
+| `/expenses`, `/expenses/{id}` | `/expenses`, `/expenses/{id}`, `/expenses/{id}/reverse` | Collection/detail overlap exists; compare filters, pagination, body fields, wrappers, and permissions before switching client. |
+| `/contractors`, `/contracts`, contractor subroutes | `/contractors`, `/contractors/{id}`, `/contracts`, `/contracts/{id}`, contractor compliance and advances | Some core resources overlap; many legacy contacts, documents, bank accounts, lifecycle, reports, machinery/timesheet endpoints are not in this Rust router. |
+| `/contractor-claims` | `/claims`, `/claims/{id}` and lifecycle actions | Path mismatch: the legacy client route does not match Rust's canonical path. A deliberate adapter or client migration is required. |
+| `/payroll`, `/payroll/{id}`, `/employees` | `/payroll/runs`, `/payroll/runs/{id}`, `/payroll/employees`, `/payroll/attendance`, advances, loans and payments | Resource path and response contract differ. Legacy payroll period expenses, bulk approval, adjustment and employee subroutes need individual coverage decisions. |
+| `/inventory/items`, `/categories`, `/warehouses`, `/units`, `/transactions` | `/inventory/items`, `/inventory/warehouses`, `/inventory/moves`, equipment issues, opening balances, issues, adjustments and on-hand | Items and warehouses overlap; legacy categories, units and transaction model are not shown as equivalent Rust routes. Stock transaction semantics differ from immutable Rust stock moves. |
+| `/assets`, `/fuel-transactions`, `/maintenance`, `/asset-logs` | `/assets`, categories, register, depreciation and disposal | Fixed-asset operations overlap; fuel transactions, maintenance and asset logs have no matching routes in the inspected Rust router. |
+| `/machinery`, `/timesheets`, `/fuel-usage` | No corresponding machinery/timesheet/fuel-usage resource routes in the inspected Rust router | These remain legacy unless another API surface is explicitly identified. |
+| `/wallets`, `/wallets/{id}`, transfers and transactions | Wallet CRUD, funding, adjustments, transfers, transaction list and reversal | Strong route overlap; verify payload/response and authorization parity. |
+| `/settings` | `/company`, `/company/settings`, setting domains and legacy settings import | Different route/resource contract; retain adapter or migrate caller explicitly. |
+
+The canonical Rust route set is valuable and substantial, but it is not a drop-in replacement for all legacy Next.js endpoints. In particular, never switch a whole domain to `/api/bff` merely because its prefix is listed. Build and test endpoint adapters or update each caller to the canonical Rust path and DTO.
+
+### High-risk endpoint migration examples
+
+- Payroll: old `/api/payroll` is not the same path as Rust `/api/v1/payroll/runs`. The Rust router explicitly documents new payroll attendance while leaving legacy Prisma records untouched. Do not conflate employee, payroll run, attendance, payment and adjustment records.
+- Inventory: old Prisma `StockTransaction` lifecycle (receipt/issue/return/consumption/transfer and statuses) is not automatically equivalent to Rust immutable `inventory.stock_move`. Use Rust's source-specific posting and compensating-reversal workflows; do not map arbitrary legacy edits to direct stock-move updates.
+- Claims: old `/contractor-claims` and canonical `/claims` have different routes and potentially different lifecycle semantics. Map claim status transitions, deductions, advance recovery, retention and journal posting before moving clients.
+- Assets/fuel: legacy fuel transaction and machinery usage features have separate accounting, stock and operational concerns. The Rust fixed-asset router does not by itself replace them.
+
+## Evidence-based migration order
+
+1. Keep the current Rust-owned canonical operations stable: wallets, accounting, expenses, claims, contractor core, procurement, inventory stock moves/equipment issues, fixed assets/depreciation, payroll core and reports.
+2. For each legacy endpoint, classify as (a) already Rust-backed with equivalent contract, (b) Rust-backed but requires a client/DTO adapter, (c) no Rust implementation, or (d) legacy-only reporting/utility.
+3. Move one endpoint at a time, not one prefix at a time. For writes, compare authorization, idempotency, transaction boundaries, tenant scope, journal posting/reversal and error contracts.
+4. Keep legacy Next.js handlers available until browser acceptance proves all callers use the Rust path. Add telemetry or explicit tests to prove the legacy path is no longer invoked before deletion.
+5. Only after the application runtime no longer imports the SQLite client can the SQLite provider branch be removed; the PostgreSQL Prisma client may still be needed for unconverted legacy domains during the transition.
+
 ## Implications for PostgreSQL-only consolidation
 
 1. Removing SQLite does not mean the Next.js Prisma application can be deleted. Many browser paths still depend on the Prisma model contract and service behavior.
