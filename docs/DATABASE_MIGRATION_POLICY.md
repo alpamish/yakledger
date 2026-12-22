@@ -1,48 +1,65 @@
 # Database Migration Policy
 
-## Current state
+## Architecture decision
 
-The repository contains separate Prisma schemas for SQLite and PostgreSQL:
+**PostgreSQL is the sole supported database engine for YakLedger** across development, testing, CI, staging, and production. SQLite is not a supported runtime or test database.
 
-- `prisma/schema.prisma` — SQLite application schema.
-- `prisma/schema.pg.prisma` — PostgreSQL schema used by the Rust/API deployment path.
+The repository still contains historical SQLite artifacts. Their presence describes the incomplete migration state; it does not authorize new SQLite development, tests, CI jobs, or deployments. The SQLite Prisma schema and database files are legacy migration inputs only and must not be treated as the target architecture.
 
-There is currently no checked-in `prisma/migrations/` history. PostgreSQL schema changes have been applied with `prisma db push`. This document records a safe transition policy; it does **not** claim that a production migration baseline has been created or applied.
+## Current implementation state
+
+- `prisma/schema.pg.prisma` is the PostgreSQL Prisma schema currently used by the Rust/API deployment and PostgreSQL test path.
+- `prisma/schema.prisma`, `tests/db-safety.ts`, `tests/setup.ts`, `scripts/test-db.ts`, and `better-sqlite3` are known SQLite-dependent artifacts that remain to be migrated or retired.
+- `vitest.pg.config.ts` and `tests/pg/db-safety.ts` provide an existing isolated PostgreSQL test path.
+- The application client selector in `src/lib/db.ts` still selects a client based on the URL scheme. This dual-provider selection must be removed only after PostgreSQL schema/client parity and the full test suite are established.
+- There is currently no checked-in `prisma/migrations/` history. PostgreSQL schema changes have been applied with `prisma db push`. This policy does **not** claim that a production migration baseline has been created or applied.
 
 ## Non-negotiable safety rules
 
-1. Never run `prisma migrate reset` against a shared, staging, or production database.
-2. Do not run `prisma migrate deploy` until the migration directory, schema target, and baseline procedure have been reviewed and approved.
-3. Do not treat `custom.db` or another legacy SQLite file as the PostgreSQL schema baseline.
-4. Keep SQLite and PostgreSQL schema histories and verification evidence distinct. Do not assume that a migration generated for one provider is valid for the other.
-5. Back up the target database and verify that the backup can be restored to a disposable database before any production schema transition.
-6. Never use `db push --accept-data-loss` as a routine deployment mechanism.
+1. PostgreSQL is the only database engine for all new development and tests. Do not add SQLite compatibility paths.
+2. All tests must use an isolated, disposable, loopback PostgreSQL database and fail closed if its explicit test URL is missing or unsafe.
+3. Never run destructive test setup, `prisma migrate reset`, or `db push --accept-data-loss` against a shared, staging, production, development, or legacy database.
+4. Do not run `prisma migrate deploy` until the PostgreSQL schema target, migration directory, and baseline procedure have been reviewed and approved.
+5. Do not treat `custom.db` or another legacy SQLite file as the PostgreSQL schema baseline. Any required legacy data conversion must be an explicit, separately verified import.
+6. Back up the target PostgreSQL database and verify that the backup can be restored to a disposable database before any production schema transition.
+7. Never use `db push --accept-data-loss` as a routine deployment mechanism.
 
-## Baseline procedure — planning only
+## PostgreSQL-only migration sequence
+
+1. **Inventory:** identify all SQLite-specific runtime code, tests, fixtures, scripts, package dependencies, environment variables, documentation, and CI jobs. Record each consumer and its PostgreSQL replacement or retirement.
+2. **Schema authority:** compare the PostgreSQL Prisma schema with the active application models, Rust SQLx migrations, and API contracts. Resolve field, enum, default, constraint, index, and relation differences before changing the default client.
+3. **Client consolidation:** make the PostgreSQL Prisma schema the sole generated client and remove URL-scheme-based provider selection. Update application configuration to use one explicitly validated PostgreSQL URL.
+4. **Test conversion:** move remaining SQLite-only tests to PostgreSQL, preserving assertions and concurrency semantics. Consolidate test setup and database safety around the isolated PostgreSQL guard. Do not weaken tests, serialize concurrency scenarios merely to make them pass, or silently skip unsupported coverage.
+5. **CI conversion:** make PostgreSQL the only database service in CI. Run the full application suite, PostgreSQL integration tests, TypeScript checks, Rust tests, browser acceptance, and accounting/concurrency regressions against disposable PostgreSQL databases.
+6. **Dependency retirement:** after confirming no remaining imports or scripts, remove SQLite packages, schema/configuration, setup scripts, and obsolete CI workflows. Keep legacy data import tooling only if explicitly required and separately guarded.
+7. **Release verification:** verify a clean install, client generation, fresh database setup, upgrade path, backup/restore, tenant isolation, accounting integrity, concurrency, and browser workflows. Record the exact commit and CI evidence.
+
+Do not combine this multi-stage conversion with unrelated feature work. Each stage must be reviewable and independently testable. No production data migration or deployment is authorized by this policy.
+
+## PostgreSQL baseline procedure — planning only
 
 Before creating a baseline for an existing PostgreSQL deployment:
 
 1. Identify the exact target database and record its PostgreSQL version, current schema revision, and deployment owner. Do not use a development or legacy database as a proxy.
 2. Create a verified PostgreSQL custom-format backup using `backend/scripts/db-backup.sh`; complete the disposable restore drill using `backend/scripts/db-restore-drill.sh`.
-3. Capture the live schema and compare it with `prisma/schema.pg.prisma`. Review every difference, including indexes, constraints, enums, triggers, extensions, and database objects Prisma does not model.
-4. Generate a candidate initial migration from the reviewed schema, then inspect the SQL manually. Do not apply it to the existing database.
+3. Capture the live schema and compare it with the reviewed PostgreSQL schema and Rust SQLx migrations. Review indexes, constraints, enums, triggers, extensions, and database objects Prisma does not model.
+4. Generate a candidate initial PostgreSQL migration from the reviewed schema, then inspect the SQL manually. Do not apply it to the existing database.
 5. Validate the candidate against a newly created disposable PostgreSQL database using the exact supported Prisma CLI version. Run schema parity checks and the full PostgreSQL test suite.
-6. Agree on the baseline directory/layout for each provider, and verify that the Prisma CLI resolves the intended schema and migration history without ambiguity.
-7. Only after an owner-approved review, mark the baseline as already applied to the existing database using the Prisma migration-resolution workflow. Do not execute baseline DDL against the existing database.
-8. Verify the migration history table, live schema diff, backup, restore path, and application tests. Record the database identity and evidence in the release record.
+6. Only after an owner-approved review, mark the baseline as already applied to the existing database using the Prisma migration-resolution workflow. Do not execute baseline DDL against the existing database.
+7. Verify the migration history table, live schema diff, backup, restore path, and application tests. Record the database identity and evidence in the release record.
 
 ## Future schema-change workflow
 
 For every subsequent change:
 
-1. Update the appropriate Prisma schema and the provider-specific migration SQL together.
+1. Update the authoritative PostgreSQL schema and its reviewed migration SQL together.
 2. Review generated SQL for destructive operations, lock duration, backfills, nullability, defaults, foreign keys, indexes, and rollback implications.
-3. Test both a fresh database migration and an upgrade from a copy of the previous supported schema.
-4. Run the applicable SQLite and/or PostgreSQL integration suite; do not substitute SQLite tests for PostgreSQL behavior.
+3. Test both a fresh database migration and an upgrade from a copy of the previous supported PostgreSQL schema.
+4. Run the complete PostgreSQL test suite; SQLite tests are not an acceptable substitute or parallel compatibility target.
 5. Deploy migrations as a separate, observable release step before deploying code that depends on them.
 6. Prefer forward corrective migrations over destructive rollback. A rollback plan must explain data preservation and compatibility with the prior application version.
 7. Record migration identifiers and verification evidence in release notes.
 
 ## Release gate
 
-Until the baseline has been reviewed and established, PostgreSQL schema deployment remains a controlled manual operation. The existence of this policy is not evidence that migration history is ready, and the application must not silently switch from `db push` to `migrate deploy`.
+YakLedger is not considered PostgreSQL-only complete until the application, Prisma client generation, test setup, all test suites, scripts, dependencies, and CI run without SQLite. Until the PostgreSQL baseline has been reviewed and established, PostgreSQL schema deployment remains a controlled manual operation. The existence of this policy is not evidence that migration history is ready, and the application must not silently switch from `db push` to `migrate deploy`.
