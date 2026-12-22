@@ -1045,6 +1045,42 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     .await
     .expect("insert materials opening stock movement");
 
+    // Stock movements are append-only ledger history. Even metadata edits
+    // and direct deletes must fail; corrections use compensating movements.
+    sqlx::query("SAVEPOINT stock_move_update_guard")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint before stock movement update");
+    let update_stock_move = sqlx::query(
+        "UPDATE inventory.stock_move SET description = 'tampered' WHERE company_id = $1 AND source_id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(opening_source_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(update_stock_move.is_err(), "database must reject stock movement updates");
+    sqlx::query("ROLLBACK TO SAVEPOINT stock_move_update_guard")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected stock movement update");
+
+    sqlx::query("SAVEPOINT stock_move_delete_guard")
+        .execute(&mut *tx)
+        .await
+        .expect("savepoint before stock movement delete");
+    let delete_stock_move = sqlx::query(
+        "DELETE FROM inventory.stock_move WHERE company_id = $1 AND source_id = $2",
+    )
+    .bind(fx.company_id)
+    .bind(opening_source_id)
+    .execute(&mut *tx)
+    .await;
+    assert!(delete_stock_move.is_err(), "database must reject stock movement deletes");
+    sqlx::query("ROLLBACK TO SAVEPOINT stock_move_delete_guard")
+        .execute(&mut *tx)
+        .await
+        .expect("rollback rejected stock movement delete");
+
     // A historical item cannot be reclassified without a dedicated GL
     // reclassification workflow. The trigger is a database-level backstop.
     sqlx::query("SAVEPOINT inventory_role_guard")
@@ -1098,21 +1134,30 @@ async fn reconciliation_is_consistent_and_exports_csv() {
     assert_eq!(employee_loans.difference_minor, 0);
     assert!(employee_loans.reconciled);
 
-    // Prove the reconciliation catches valuation drift rather than merely
-    // returning a green result for a balanced fixture.
+    // Prove reconciliation catches an unmatched stock-ledger movement,
+    // without mutating an existing historical row. The deliberately missing
+    // journal models a malformed legacy/imported row; production posting
+    // paths always insert the movement and its journal in one transaction.
     sqlx::query("SAVEPOINT inventory_valuation_drift")
         .execute(&mut *tx)
         .await
         .expect("savepoint before inventory valuation drift");
     sqlx::query(
-        "UPDATE inventory.stock_move SET value_minor = value_minor + 1 \
-         WHERE company_id = $1 AND source_type = 'STOCK_OPENING' AND source_id = $2",
+        r#"INSERT INTO inventory.stock_move
+           (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+            quantity, unit_cost, value_minor, source_type, source_id, description)
+           VALUES ($1, $2, DATE '2026-01-21', $3, $4, 'ADJUSTMENT_IN', 0.0001,
+                   10000, 1, 'TEST_UNPOSTED_STOCK_DRIFT', $5,
+                   'Unmatched stock movement for reconciliation regression')"#,
     )
     .bind(fx.company_id)
-    .bind(opening_source_id)
+    .bind(format!("RECON-MAT-DRIFT-{}", Uuid::now_v7().simple()))
+    .bind(material_item_id)
+    .bind(warehouse_id)
+    .bind(Uuid::now_v7())
     .execute(&mut *tx)
     .await
-    .expect("introduce one-minor-unit inventory valuation drift");
+    .expect("insert one-minor-unit unmatched stock movement");
     let drift_report = reconciliation::full_reconciliation(
         &mut *tx,
         fx.company_id,
