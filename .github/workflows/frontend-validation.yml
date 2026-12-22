@@ -135,6 +135,12 @@ jobs:
           PG_DATABASE_URL: ${{ env.TEST_PG_DATABASE_URL }}
           PG_DIRECT_URL: ${{ env.TEST_PG_DATABASE_URL }}
 
-      - name: Run PostgreSQL test suites
+      - name: Run PostgreSQL regression suites
         run: bunx vitest run -c vitest.pg.config.ts tests/pg
+
+      # Migration gate: the PostgreSQL config already includes the ordinary
+      # tests/**/*.test.ts files. Run them against PostgreSQL as well, so
+      # SQLite-only assumptions surface before the SQLite harness is retired.
+      - name: Audit full application test suite on PostgreSQL
+        run: bunx vitest run -c vitest.pg.config.ts
 
