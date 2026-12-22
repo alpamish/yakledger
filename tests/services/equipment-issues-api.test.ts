@@ -50,6 +50,20 @@ describe("equipmentIssuesApi", () => {
     );
   });
 
+  it("stops if offset pagination repeats a stock movement", async () => {
+    requestMock
+      .mockResolvedValueOnce([{ id: "move-1" }, { id: "move-2" }])
+      .mockResolvedValueOnce([{ id: "move-2" }, { id: "move-3" }]);
+    await expect(equipmentIssuesApi.listStockMoves({ limit: 2 })).rejects.toThrow(
+      "Stock movement list changed while loading",
+    );
+    expect(requestMock).toHaveBeenCalledTimes(2);
+    expect(requestMock).toHaveBeenLastCalledWith(
+      "/bff/inventory/moves?limit=2&offset=2",
+      { cache: "no-store" },
+    );
+  });
+
   it("rejects invalid stock movement page sizes", async () => {
     await expect(equipmentIssuesApi.listStockMoves({ limit: 501 })).rejects.toThrow("between 1 and 500");
     expect(requestMock).not.toHaveBeenCalled();
