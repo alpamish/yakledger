@@ -559,6 +559,7 @@ pub struct MoveQuery {
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
     pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 pub async fn list_moves(
@@ -577,7 +578,7 @@ pub async fn list_moves(
            AND ($3::uuid IS NULL OR warehouse_id = $3) \
            AND ($4::date IS NULL OR move_date >= $4) \
            AND ($5::date IS NULL OR move_date <= $5) \
-         ORDER BY move_date DESC, move_no DESC LIMIT $6"
+         ORDER BY move_date DESC, move_no DESC, id DESC LIMIT $6 OFFSET $7"
     ))
     .bind(user.0.company_id)
     .bind(query.item_id)
@@ -585,6 +586,7 @@ pub async fn list_moves(
     .bind(query.from)
     .bind(query.to)
     .bind(limit)
+    .bind(query.offset.unwrap_or(0).clamp(0, 1_000_000))
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
