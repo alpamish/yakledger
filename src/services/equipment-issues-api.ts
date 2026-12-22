@@ -108,11 +108,19 @@ export const equipmentIssuesApi = {
       throw new Error("Stock movement page size must be between 1 and 500");
     }
     const rows: EquipmentStockMoveOption[] = [];
+    const seenIds = new Set<string>();
     for (let offset = 0; ; offset += pageSize) {
       const page = await request<EquipmentStockMoveOption[]>(
         `/bff/inventory/moves${toQuery({ from: filters.from, to: filters.to, limit: pageSize, offset })}`,
         { cache: "no-store" },
       );
+      // The API clamps offsets. If a caller advances beyond that cap, the
+      // same page can be returned forever; concurrent inserts can also shift
+      // offset pages. Never silently return duplicates or loop indefinitely.
+      if (page.some((move) => seenIds.has(move.id))) {
+        throw new Error("Stock movement list changed while loading; narrow the date range and retry");
+      }
+      for (const move of page) seenIds.add(move.id);
       rows.push(...page);
       if (page.length < pageSize) return rows;
     }
