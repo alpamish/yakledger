@@ -63,7 +63,10 @@ BACKUP_DIR=/var/lib/yakledger/backups/prisma-postgres \
 - rejects an archive with a mismatched checksum or a path outside `BACKUP_DIR`;
 - creates a uniquely named scratch database (`yl_prisma_restore_*`) — it never
   restores over the source database;
-- restores with `pg_restore --exit-on-error --single-transaction`;
+- restores transactionally into the scratch database via `pg_restore --file=-`
+  piped through `psql --single-transaction --set=ON_ERROR_STOP=1`, dropping
+  only a newer-client `SET transaction_timeout = 0;` preamble statement that
+  PostgreSQL 16 servers reject (cross-version client/server safety);
 - checks the restored database contains the Prisma identity tables
   (`public."User"`, `public."Contractor"`);
 - compares the full non-system table inventory and every table row count

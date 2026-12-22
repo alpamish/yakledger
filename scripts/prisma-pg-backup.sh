@@ -268,13 +268,27 @@ if ! createdb --maintenance-db="$PGDATABASE" --template=template0 "$SCRATCH_DB";
 fi
 
 echo "== restoring verified archive into scratch database ==" >&2
+# Newer pg_dump clients (17+) emit `SET transaction_timeout = 0;` in the
+# preamble, which older servers (e.g. PostgreSQL 16) reject. Stream the
+# archive through psql and drop only that preamble statement; the first COPY
+# block and everything after it is passed through untouched.
 pg_restore \
-    --dbname="$SCRATCH_DB" \
     --no-owner \
     --no-privileges \
-    --exit-on-error \
-    --single-transaction \
-    "$BACKUP_FILE"
+    --file=- \
+    "$BACKUP_FILE" \
+    | awk '
+        BEGIN { in_data = 0 }
+        /^COPY / { in_data = 1 }
+        !in_data && $0 == "SET transaction_timeout = 0;" { next }
+        { print }
+    ' \
+    | psql \
+        --no-psqlrc \
+        --dbname="$SCRATCH_DB" \
+        --set=ON_ERROR_STOP=1 \
+        --single-transaction \
+        --quiet
 
 IDENTITY_OK="$(psql --no-psqlrc --dbname="$SCRATCH_DB" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT CASE WHEN to_regclass('public.\"User\"') IS NOT NULL AND to_regclass('public.\"Contractor\"') IS NOT NULL THEN 1 ELSE 0 END")"
 if [[ "$IDENTITY_OK" != "1" ]]; then
