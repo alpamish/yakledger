@@ -274,7 +274,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .bind(company_id).bind(format!("WH-SUCCESS-{suffix}"))
     .fetch_one(&pool).await.expect("insert warehouse");
     let item_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO inventory.item (company_id, code, name) VALUES ($1, $2, 'Reversible item') RETURNING id",
+        "INSERT INTO inventory.item (company_id, code, name, inventory_role) VALUES ($1, $2, 'Reversible item', 'MATERIALS') RETURNING id",
     )
     .bind(company_id).bind(format!("ITEM-SUCCESS-{suffix}"))
     .fetch_one(&pool).await.expect("insert item");
@@ -308,16 +308,22 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         .await
         .expect("seed chart of accounts and role defaults");
     chart_tx.commit().await.expect("commit chart seed");
+    // Use the actual chart accounts wired to InventoryMaterials and GR/IR.
+    // This makes the fixture visible to the production reconciliation query.
     let inventory_account_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.account (company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, 'Inventory', 'ASSET', 'STOCK', 'DEBIT') RETURNING id",
+        "SELECT id FROM accounting.account WHERE company_id = $1 AND code = '1200'",
     )
-    .bind(company_id).bind(format!("INV-{suffix}"))
-    .fetch_one(&pool).await.expect("insert inventory account");
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("resolve inventory materials control account");
     let grir_account_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.account (company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, 'GRIR Clearing', 'LIABILITY', 'GR_IR_CLEARING', 'CREDIT') RETURNING id",
+        "SELECT id FROM accounting.account WHERE company_id = $1 AND code = '1400'",
     )
-    .bind(company_id).bind(format!("GRIR-{suffix}"))
-    .fetch_one(&pool).await.expect("insert GRIR account");
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("resolve goods-received-not-invoiced account");
 
     let grn_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
@@ -376,6 +382,25 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     assert_eq!(opening_subledger_value, 500);
     assert_eq!(opening_gl_inventory_value, 500);
     assert_eq!(opening_subledger_value, opening_gl_inventory_value, "receipt subledger must reconcile to inventory GL before reversal");
+
+    // Exercise the actual role-based reconciliation report, not only a
+    // hand-written balance query. The receipt must appear under MATERIALS.
+    let mut reconciliation_conn = pool.acquire().await.expect("acquire reconciliation connection");
+    let receipt_reconciliation = yl_accounting::reconciliation::reconcile_inventory(
+        &mut *reconciliation_conn,
+        company_id,
+    )
+    .await
+    .expect("reconcile posted goods receipt");
+    let receipt_materials = receipt_reconciliation
+        .iter()
+        .find(|line| line.subledger == "inventory_materials")
+        .expect("materials reconciliation line");
+    assert_eq!(receipt_materials.subledger_balance_minor, 500);
+    assert_eq!(receipt_materials.gl_balance_minor, 500);
+    assert_eq!(receipt_materials.difference_minor, 0);
+    assert!(receipt_materials.reconciled);
+    drop(reconciliation_conn);
 
     let state = AppState { pool: pool.clone(), config: Config::default() };
     let actor = AuthUser {
@@ -955,6 +980,33 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         "SELECT COALESCE(SUM(jl.debit_minor - jl.credit_minor), 0)::bigint FROM accounting.journal_line jl JOIN accounting.journal_entry je ON je.id = jl.journal_id WHERE je.company_id = $1 AND jl.account_id = $2 AND je.status IN ('POSTED','REVERSED')",
     ).bind(company_id).bind(inventory_account_id).fetch_one(&pool).await.expect("read reversed inventory control balance");
     assert_eq!(value, reversed_gl_inventory_value, "reversed receipt stock subledger must reconcile to inventory GL");
+
+    // Re-run the production reconciliation after the receipt reversal and
+    // after the other movement/reversal scenarios. The receipt nets to zero;
+    // the deliberately retained low-value item remains at AFN minor 1,400.
+    let mut reconciliation_conn = pool.acquire().await.expect("acquire final reconciliation connection");
+    let final_inventory_reconciliation = yl_accounting::reconciliation::reconcile_inventory(
+        &mut *reconciliation_conn,
+        company_id,
+    )
+    .await
+    .expect("reconcile inventory after goods receipt and stock reversals");
+    let final_materials = final_inventory_reconciliation
+        .iter()
+        .find(|line| line.subledger == "inventory_materials")
+        .expect("final materials reconciliation line");
+    assert_eq!(final_materials.subledger_balance_minor, 1_400);
+    assert_eq!(final_materials.gl_balance_minor, 1_400);
+    assert_eq!(final_materials.difference_minor, 0);
+    assert!(final_materials.reconciled);
+    let final_fuel = final_inventory_reconciliation
+        .iter()
+        .find(|line| line.subledger == "inventory_fuel")
+        .expect("final fuel reconciliation line");
+    assert_eq!(final_fuel.subledger_balance_minor, 0);
+    assert_eq!(final_fuel.gl_balance_minor, 0);
+    assert!(final_fuel.reconciled);
+    drop(reconciliation_conn);
 
     // The concurrent losing request was rejected above; the persisted state
     // below proves it did not create a second journal or stock movement.
