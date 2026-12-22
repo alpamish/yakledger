@@ -9,7 +9,7 @@ import {
 } from "@/lib/business-number";
 
 /**
- * Regression guard for the first-use `Sequence` race.
+ * PostgreSQL regression guard for the first-use `Sequence` race.
  *
  * `generateBusinessNumber` used to do `findUnique` → `create`. Two callers that
  * do not share a row lock (e.g. advances for two different contractors) could
@@ -17,7 +17,7 @@ import {
  * constraint (P2002), which also aborts the surrounding PostgreSQL transaction.
  * The allocator is now a single atomic upsert.
  *
- * Portable by design: runs on SQLite and PostgreSQL.
+ * Runs against the isolated PostgreSQL test database via vitest.pg.config.ts.
  */
 
 let adminId: string;
@@ -135,7 +135,114 @@ describe("business number allocation concurrency", () => {
     expect(
       await db.contractorAdvance.count({ where: { advanceNumber: { in: numbers } } })
     ).toBe(numbers.length);
-  }, 15_000);
+  });
+
+  it("allocates unique numbers under contention on an existing sequence", async () => {
+    await resetAdvanceSequence();
+    const contractorIds = await Promise.all(
+      Array.from({ length: 6 }, () => makeContractor())
+    );
+
+    const seed = await createAdvance({
+      contractorId: contractorIds[0],
+      amount: 10,
+      date: new Date("2026-04-02"),
+      userId: adminId,
+    });
+    expect(seed.advanceNumber).toBe("ADV-00001");
+
+    const advances = await Promise.all(
+      contractorIds.slice(1).map((contractorId) =>
+        createAdvance({
+          contractorId,
+          amount: 25,
+          date: new Date("2026-04-02"),
+          userId: adminId,
+        })
+      )
+    );
+
+    const numbers = advances.map((advance) => advance.advanceNumber).sort();
+    expect(numbers).toEqual([
+      "ADV-00002",
+      "ADV-00003",
+      "ADV-00004",
+      "ADV-00005",
+      "ADV-00006",
+    ]);
+    expect(new Set(numbers).size).toBe(numbers.length);
+
+    const sequence = await db.sequence.findUnique({
+      where: { name: ADVANCE_NUMBER.sequenceName },
+    });
+    expect(sequence?.value).toBe(6);
+    expect(
+      await db.contractorAdvance.count({
+        where: { advanceNumber: { in: ["ADV-00001", ...numbers] } },
+      })
+    ).toBe(6);
+  });
+
+  it("rolls back a first-use allocation when the surrounding transaction fails", async () => {
+    await resetAdvanceSequence();
+    const contractorId = await makeContractor();
+
+    await expect(
+      db.$transaction(async (tx) => {
+        const next = await generateBusinessNumber(tx, ADVANCE_NUMBER);
+        expect(next).toBe("ADV-00001");
+        throw new Error("force rollback");
+      })
+    ).rejects.toThrow("force rollback");
+
+    expect(
+      await db.sequence.findUnique({
+        where: { name: ADVANCE_NUMBER.sequenceName },
+      })
+    ).toBeNull();
+
+    const advance = await createAdvance({
+      contractorId,
+      amount: 25,
+      date: new Date("2026-04-02"),
+      userId: adminId,
+    });
+    expect(advance.advanceNumber).toBe("ADV-00001");
+  });
+
+  it("does not consume a number when a transaction fails after the sequence exists", async () => {
+    await resetAdvanceSequence();
+    const contractorId = await makeContractor();
+
+    const first = await createAdvance({
+      contractorId,
+      amount: 10,
+      date: new Date("2026-04-02"),
+      userId: adminId,
+    });
+    expect(first.advanceNumber).toBe("ADV-00001");
+
+    await expect(
+      db.$transaction(async (tx) => {
+        const next = await generateBusinessNumber(tx, ADVANCE_NUMBER);
+        expect(next).toBe("ADV-00002");
+        throw new Error("force rollback");
+      })
+    ).rejects.toThrow("force rollback");
+
+    const sequence = await db.sequence.findUnique({
+      where: { name: ADVANCE_NUMBER.sequenceName },
+    });
+    expect(sequence?.value).toBe(1);
+
+    const second = await createAdvance({
+      contractorId,
+      amount: 25,
+      date: new Date("2026-04-02"),
+      userId: adminId,
+    });
+    expect(second.advanceNumber).toBe("ADV-00002");
+  });
 
   it("still backfills from the highest existing number on first use", async () => {
     await resetAdvanceSequence();
