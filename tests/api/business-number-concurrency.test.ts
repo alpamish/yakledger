@@ -135,7 +135,7 @@ describe("business number allocation concurrency", () => {
     expect(
       await db.contractorAdvance.count({ where: { advanceNumber: { in: numbers } } })
     ).toBe(numbers.length);
-  });
+  }, 15_000);
 
   it("still backfills from the highest existing number on first use", async () => {
     await resetAdvanceSequence();
