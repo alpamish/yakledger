@@ -102,7 +102,21 @@ function toQuery(filters: EquipmentIssueFilters = {}): string {
 
 export const equipmentIssuesApi = {
   listAssets: (): Promise<EquipmentAssetOption[]> => request<EquipmentAssetOption[]>("/bff/assets?limit=500"),
-  listStockMoves: (filters: Pick<EquipmentIssueFilters, "from" | "to" | "limit"> = {}): Promise<EquipmentStockMoveOption[]> => request<EquipmentStockMoveOption[]>(`/bff/inventory/moves${toQuery({ ...filters, limit: filters.limit ?? 500 })}`),
+  listStockMoves: async (filters: Pick<EquipmentIssueFilters, "from" | "to" | "limit"> = {}): Promise<EquipmentStockMoveOption[]> => {
+    const pageSize = filters.limit ?? 500;
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500) {
+      throw new Error("Stock movement page size must be between 1 and 500");
+    }
+    const rows: EquipmentStockMoveOption[] = [];
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await request<EquipmentStockMoveOption[]>(
+        `/bff/inventory/moves${toQuery({ from: filters.from, to: filters.to, limit: pageSize, offset })}`,
+        { cache: "no-store" },
+      );
+      rows.push(...page);
+      if (page.length < pageSize) return rows;
+    }
+  },
   listContractors: (): Promise<EquipmentContractorOption[]> => request<EquipmentContractorOption[]>("/bff/contractors?status=ACTIVE&limit=500"),
   list: (filters: EquipmentIssueFilters = {}): Promise<EquipmentIssue[]> =>
     request<EquipmentIssue[]>(`/bff/inventory/equipment-issues${toQuery(filters)}`),
