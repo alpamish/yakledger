@@ -1,15 +1,5 @@
 import { db } from "./db";
-import { checkUserPermission, type AuthUser } from "./permissions";
-
-const ENTITY_CONTENT_PERMISSION: Record<string, string> = {
-  machinery: "content:machinery",
-  employee: "content:employees",
-  contractor: "content:contractors",
-  machineryRate: "content:machinery-rates",
-  // Contracts ride along with the contractor reference-list permission:
-  // anyone who can see all contractors can see their contracts.
-  contract: "content:contractors",
-};
+import type { AuthUser } from "./permissions";
 
 export const APPROVAL_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
@@ -64,19 +54,19 @@ export function approvedOnly(): { approvalStatus: ApprovalStatus } {
 /**
  * Build a `where` clause for viewing records: the user's own records are
  * visible at any approval status, while records shared/granted to the user
- * are only visible once APPROVED. Admin/`content:` permission holders get an
- * empty scope (full visibility, including pending records of others).
+ * are only visible once APPROVED. Admin gets an empty scope (full visibility).
+ *
+ * `content:` permissions are reference-list dependencies of create/edit
+ * permissions and MUST NOT widen record visibility: a user who can create an
+ * expense does not thereby gain access to every other user's contractors,
+ * machinery or employees. Scope always derives from `createdBy` ownership and
+ * explicit `RecordAccess` grants.
  */
 export async function buildViewScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
   if (isAdmin(user)) return {};
-
-  const contentPermission = ENTITY_CONTENT_PERMISSION[entity];
-  if (contentPermission && (await checkUserPermission(user.id, user.role, contentPermission))) {
-    return {};
-  }
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -97,10 +87,11 @@ export async function buildViewScope(
  * Build a `where` clause for LIST views of an approval entity: a creator
  * always sees their own records at any status (including PENDING, so they can
  * track what is awaiting approval), while records shared/granted to the user
- * appear only once APPROVED. Admin/`content:` holders see APPROVED + REJECTED
- * (PENDING stays in the Approvals page for them).
+ * appear only once APPROVED. Admin sees APPROVED + REJECTED (PENDING stays in
+ * the Approvals page for them).
  *
  * For entities without an approval workflow this behaves like `buildAccessScope`.
+ * `content:` permissions never widen this scope (see `buildViewScope`).
  */
 export async function buildListScope(
   user: AuthUser,
@@ -113,11 +104,6 @@ export async function buildListScope(
   };
 
   if (isAdmin(user)) return approvedOrRejected;
-
-  const contentPermission = ENTITY_CONTENT_PERMISSION[entity];
-  if (contentPermission && (await checkUserPermission(user.id, user.role, contentPermission))) {
-    return approvedOrRejected;
-  }
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -137,9 +123,9 @@ export async function buildListScope(
 /**
  * Build a `where` clause for AGGREGATE queries (counts/sums/trends) of an
  * approval entity: only APPROVED records are financially "valid", so PENDING
- * and REJECTED are never counted. Admin/`content:` holders still scope to
- * APPROVED-only. For entities without an approval workflow this behaves like
- * `buildAccessScope`.
+ * and REJECTED are never counted. Admin still scopes to APPROVED-only.
+ * For entities without an approval workflow this behaves like
+ * `buildAccessScope`. `content:` permissions never widen this scope.
  */
 export async function buildAggregateScope(
   user: AuthUser,
@@ -150,11 +136,6 @@ export async function buildAggregateScope(
   const approvedOnly = { approvalStatus: APPROVED };
 
   if (isAdmin(user)) return approvedOnly;
-
-  const contentPermission = ENTITY_CONTENT_PERMISSION[entity];
-  if (contentPermission && (await checkUserPermission(user.id, user.role, contentPermission))) {
-    return approvedOnly;
-  }
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },
@@ -176,18 +157,13 @@ export async function buildAggregateScope(
 /**
  * Build a Prisma `where` clause that restricts access to records the user
  * created OR was explicitly granted access to. Admins get an empty scope
- * (i.e. unrestricted access).
+ * (i.e. unrestricted access). `content:` permissions never widen this scope.
  */
 export async function buildAccessScope(
   user: AuthUser,
   entity: string
 ): Promise<Record<string, unknown>> {
   if (isAdmin(user)) return {};
-
-  const contentPermission = ENTITY_CONTENT_PERMISSION[entity];
-  if (contentPermission && (await checkUserPermission(user.id, user.role, contentPermission))) {
-    return {};
-  }
 
   const grants = await db.recordAccess.findMany({
     where: { entity, userId: user.id },

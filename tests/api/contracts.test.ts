@@ -45,6 +45,26 @@ beforeAll(async () => {
   machineryId = machinery!.id;
 });
 
+async function grantContractAccess(
+  contractId: string,
+  userId: string,
+  accessType: "view" | "edit" = "edit"
+) {
+  await db.recordAccess.upsert({
+    where: {
+      entity_entityId_userId: { entity: "contract", entityId: contractId, userId },
+    },
+    update: { accessType },
+    create: {
+      entity: "contract",
+      entityId: contractId,
+      userId,
+      grantedBy: tokens.admin.id,
+      accessType,
+    },
+  });
+}
+
 async function createContract(
   overrides: Record<string, unknown> = {}
 ): Promise<{ id: string; contractNumber: string; contractorId: string; projectName?: string | null }> {
@@ -230,6 +250,7 @@ describe("Contract rates — effective-dated tiers", () => {
 
   it("non-approvers create pending rates that resolveRateForWork ignores", async () => {
     const contract = await createContract({ title: "Pending rate" });
+    await grantContractAccess(contract.id, tokens.user.id, "edit");
     const res = await POST_RATE(
       buildRequest(`/api/contracts/${contract.id}/rates`, {
         token: tokens.userToken, // USER has contracts:edit but not contracts:approve
@@ -267,6 +288,7 @@ describe("Contract rates — effective-dated tiers", () => {
 
   it("an approver approves a pending rate", async () => {
     const contract = await createContract({ title: "Approve rate" });
+    await grantContractAccess(contract.id, tokens.user.id, "edit");
     const created = await POST_RATE(
       buildRequest(`/api/contracts/${contract.id}/rates`, {
         token: tokens.userToken,
@@ -331,6 +353,7 @@ describe("Contract rates — effective-dated tiers", () => {
 
   it("editing a rate amount as a non-approver resets approval", async () => {
     const contract = await createContract({ title: "Re-approval" });
+    await grantContractAccess(contract.id, tokens.user.id, "edit");
     const created = await POST_RATE(
       buildRequest(`/api/contracts/${contract.id}/rates`, {
         token: tokens.adminToken,
@@ -497,6 +520,7 @@ describe("Timesheet rate snapshots", () => {
 describe("Contract variations", () => {
   it("approval applies the value change and the rate change", async () => {
     const contract = await createContract({ title: "Variation test", value: 100000 });
+    await grantContractAccess(contract.id, tokens.user.id, "edit");
     const rateRes = await POST_RATE(
       buildRequest(`/api/contracts/${contract.id}/rates`, {
         token: tokens.adminToken,
@@ -577,6 +601,7 @@ describe("Contract variations", () => {
 
   it("rejection leaves the contract untouched", async () => {
     const contract = await createContract({ title: "Reject variation", value: 50000 });
+    await grantContractAccess(contract.id, tokens.user.id, "edit");
     const varRes = await POST_VARIATION(
       buildRequest(`/api/contracts/${contract.id}/variations`, {
         token: tokens.userToken,
@@ -603,6 +628,7 @@ describe("Contract variations", () => {
 
   it("only approvers may decide variations (USER gets 403)", async () => {
     const contract = await createContract({ title: "Approve gate" });
+    await grantContractAccess(contract.id, tokens.user.id, "edit");
     const varRes = await POST_VARIATION(
       buildRequest(`/api/contracts/${contract.id}/variations`, {
         token: tokens.userToken,

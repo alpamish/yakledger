@@ -115,7 +115,10 @@ describe("access-control.buildAccessScope", () => {
     expect(scope).toEqual({ OR: [{ createdBy: "u_watcher" }] });
   });
 
-  it("a content-permission grant relaxes the scope to unrestricted for that entity", async () => {
+  it("a content-permission grant does NOT widen the record scope", async () => {
+    // content:* permissions are reference-list dependencies of create/edit
+    // permissions. Holding one must never expose another user's records:
+    // scope still derives from createdBy ownership + explicit grants.
     await db.permission.upsert({
       where: { name: "content:machinery" },
       update: {},
@@ -128,7 +131,9 @@ describe("access-control.buildAccessScope", () => {
       create: { userId: "u_watcher", permissionId: perm.id, granted: true },
     });
 
-    expect(await buildAccessScope(watcherUser, "machinery")).toEqual({});
+    expect(await buildAccessScope(watcherUser, "machinery")).toEqual({
+      OR: [{ createdBy: "u_watcher" }],
+    });
     expect(await buildAccessScope(watcherUser, "employee")).toEqual({
       OR: [{ createdBy: "u_watcher" }],
     });

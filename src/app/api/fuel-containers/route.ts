@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
+import { requireAnyPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 
 export async function GET(request: NextRequest) {
@@ -14,11 +14,13 @@ export async function GET(request: NextRequest) {
     const where: Record<string, unknown> = { category: "FUEL" };
     if (!includeInactive) where.status = "ACTIVE";
 
-    const isContentRef = await checkUserPermission(user.id, user.role, "content:fuel-containers");
-    const fuelTxnScope = isContentRef ? {} : await buildAccessScope(user, "fuelTransaction");
+    // `content:fuel-containers` gates endpoint access but must not widen record
+    // visibility. Containers and their transaction history stay scoped to the
+    // caller's ownership / explicit RecordAccess grants.
+    const fuelTxnScope = await buildAccessScope(user, "fuelTransaction");
 
     const containers = await db.asset.findMany({
-      where: (isContentRef ? where : withScope(where, await buildAccessScope(user, "asset"))) as never,
+      where: withScope(where, await buildAccessScope(user, "asset")) as never,
       select: {
         id: true,
         name: true,

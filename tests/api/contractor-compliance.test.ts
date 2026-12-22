@@ -18,13 +18,33 @@ import { POST as REVOKE_AUTH } from "@/app/api/payment-authorizations/[id]/revok
 import { POST as POST_PAYMENT } from "@/app/api/contractor-payments/route";
 import { db } from "@/lib/db";
 import { hashPassword, generateToken } from "@/lib/auth";
-import { seedUsers, buildRequest, TEST_MANAGER } from "../helpers";
+import { seedUsers, buildRequest, TEST_ADMIN, TEST_MANAGER } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorA: string; // gets authorizations + payments; used for lifecycle
 let contractorB: string; // document-expiry matrix
 
 const p = (id: string) => ({ params: Promise.resolve({ id }) });
+
+async function grantContractorAccess(
+  contractorId: string,
+  userId: string,
+  accessType: "view" | "edit" = "view"
+) {
+  await db.recordAccess.upsert({
+    where: {
+      entity_entityId_userId: { entity: "contractor", entityId: contractorId, userId },
+    },
+    update: { accessType },
+    create: {
+      entity: "contractor",
+      entityId: contractorId,
+      userId,
+      grantedBy: TEST_ADMIN.id,
+      accessType,
+    },
+  });
+}
 
 async function makeContractor(name: string): Promise<string> {
   const res = await POST_CONTRACTOR(
@@ -78,6 +98,9 @@ describe("Payment authorization enforcement", () => {
   let authNumber: string;
 
   beforeAll(async () => {
+    // MANAGER manages compliance for a contractor created by ADMIN; explicit
+    // edit grant is required now that content:contractors no longer widens scope.
+    await grantContractorAccess(contractorA, tokens.manager.id, "edit");
     const res = await POST_AUTH(
       buildRequest("/api/payment-authorizations", {
         token: tokens.managerToken,
@@ -520,6 +543,9 @@ describe("Compliance sub-resources", () => {
   });
 
   it("a USER cannot create authorizations (403) but can read compliance (200)", async () => {
+    // Explicit view grant: record scope is ownership/RecordAccess based, not
+    // content-permission based.
+    await grantContractorAccess(contractorA, tokens.user.id, "view");
     const denied = await POST_AUTH(
       buildRequest("/api/payment-authorizations", {
         token: tokens.userToken,
@@ -668,6 +694,7 @@ describe("Archive permission split (contractors:archive vs contractors:delete)",
       email: user.email,
       role: user.role,
     });
+    await grantContractorAccess(contractorB, user.id, "edit");
   });
 
   it("archive-only user archives a contractor that has financial history", async () => {
@@ -689,6 +716,7 @@ describe("Archive permission split (contractors:archive vs contractors:delete)",
 
   it("archive-only user cannot hard-delete a clean contractor (403)", async () => {
     const cleanId = await makeContractor("Clean Target");
+    await grantContractorAccess(cleanId, "u_archive_only", "edit");
     const res = await DELETE_CONTRACTOR(
       buildRequest(`/api/contractors/${cleanId}`, {
         token: archiveOnlyToken,

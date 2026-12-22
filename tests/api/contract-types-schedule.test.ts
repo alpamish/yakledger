@@ -92,6 +92,21 @@ describe("multi-type contracts", () => {
   });
 
   it("creates draft contracts without a schedule, generating it on activation", async () => {
+    // USER creates the contract for an ADMIN-owned contractor; explicit
+    // contractor access is required now that content permissions do not widen scope.
+    await db.recordAccess.upsert({
+      where: {
+        entity_entityId_userId: { entity: "contractor", entityId: contractorId, userId: tokens.user.id },
+      },
+      update: { accessType: "edit" },
+      create: {
+        entity: "contractor",
+        entityId: contractorId,
+        userId: tokens.user.id,
+        grantedBy: tokens.admin.id,
+        accessType: "edit",
+      },
+    });
     const res = await POST_CONTRACT(
       buildRequest("/api/contracts", {
         token: tokens.userToken, // USER has contracts:create but not :approve → DRAFT

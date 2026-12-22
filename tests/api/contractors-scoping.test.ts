@@ -136,23 +136,44 @@ describe("/api/contractors/bulk-action — permissions and scoping", () => {
     );
     expect(denied.status).toBe(403);
 
-    const res = await BULK_ACTION(
-      buildRequest("/api/contractors/bulk-action", {
-        token: tokens.managerToken,
-        method: "POST",
-        body: { ids: [foreignContractorId], action: "suspend" },
-      })
-    );
-    expect(res.status).toBe(200);
-    const contractor = await db.contractor.findUnique({ where: { id: foreignContractorId } });
-    expect(contractor?.status).toBe("SUSPENDED");
-    // Lifecycle audit trail stays coherent with the single-contractor route.
-    expect(contractor?.suspendedAt).not.toBeNull();
-    // Restore for later tests.
-    await db.contractor.update({
-      where: { id: foreignContractorId },
-      data: { status: "ACTIVE", suspendedAt: null },
+    // MANAGER's content:contractors dependency no longer widens record scope.
+    // Grant explicit edit access so this test isolates the permission check.
+    await db.recordAccess.create({
+      data: {
+        entity: "contractor",
+        entityId: foreignContractorId,
+        userId: tokens.manager.id,
+        grantedBy: TEST_ADMIN.id,
+        accessType: "edit",
+      },
     });
+    try {
+      const res = await BULK_ACTION(
+        buildRequest("/api/contractors/bulk-action", {
+          token: tokens.managerToken,
+          method: "POST",
+          body: { ids: [foreignContractorId], action: "suspend" },
+        })
+      );
+      expect(res.status).toBe(200);
+      const contractor = await db.contractor.findUnique({ where: { id: foreignContractorId } });
+      expect(contractor?.status).toBe("SUSPENDED");
+      // Lifecycle audit trail stays coherent with the single-contractor route.
+      expect(contractor?.suspendedAt).not.toBeNull();
+      // Restore for later tests.
+      await db.contractor.update({
+        where: { id: foreignContractorId },
+        data: { status: "ACTIVE", suspendedAt: null },
+      });
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: {
+          entity: "contractor",
+          entityId: foreignContractorId,
+          userId: tokens.manager.id,
+        },
+      });
+    }
   });
 
   it("out-of-scope IDs are filtered out, not mutated", async () => {

@@ -540,16 +540,16 @@ describe("Access control", () => {
     expect(statement.status).toBe(404);
   });
 
-  it("lets a USER with reports:view read the scoped portfolio", async () => {
+  it("does not let a USER's content:contractors dependency widen the report portfolio", async () => {
     const res = await GET_RETENTION(
       buildRequest("/api/contractors/reports/retention", { token: tokens.userToken })
     );
-    // USER holds contractors:edit, which implies content:contractors — so the
-    // full portfolio is in scope (unlike the WATCHER above).
+    // USER holds contractors:edit, which pulls in content:contractors as a
+    // reference-list dependency. That dependency must NOT expose the admin's
+    // contractor records: only owned or explicitly shared records are in scope.
     expect(res.status).toBe(200);
     const body = (await res.json()).data;
-    expect(body.rows).toHaveLength(1);
-    expect(body.rows[0].contractorId).toBe(contractorId);
+    expect(body.rows).toHaveLength(0);
   });
 });
 
