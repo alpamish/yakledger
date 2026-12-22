@@ -1,0 +1,82 @@
+# PostgreSQL-only schema parity audit
+
+**Status:** Static schema comparison; application/runtime parity is not yet proven  
+**Audited branch:** `phase-b/payroll-lock-followups`  
+**Audit scope:** `prisma/schema.prisma` versus `prisma/schema.pg.prisma`  
+**Database access:** None. No live, development, production, or legacy database was queried.
+
+## Executive finding
+
+The two Prisma schemas are structurally close in model and field naming, but they are not interchangeable generated-client schemas. A mechanical provider switch or deletion of the SQLite schema is not yet a safe migration.
+
+The static comparison found:
+
+- 75 models in each schema.
+- No model missing from either schema.
+- No model-field name missing from either schema.
+- The PostgreSQL schema defines 44 enums; the SQLite schema represents the corresponding values as strings and does not declare Prisma enums.
+- 54 fields have different Prisma scalar/enum types. These are predominantly string-to-enum conversions in PostgreSQL.
+- 24 default expressions differ syntactically because PostgreSQL uses enum literals while SQLite uses quoted strings. Their intended values appear aligned, but each should be validated against application writes and fixtures.
+- The model-level `@@` constraint/index declarations compared equal in this static pass.
+- PostgreSQL explicitly declares `onDelete: SetNull` on 29 optional relations where the SQLite schema leaves the provider default implicit. This is not automatically a behavior difference; the effective referential actions must be verified against generated SQL and PostgreSQL migrations.
+
+## Confirmed runtime split
+
+- `src/lib/db.ts` chooses `@prisma/client` when `DATABASE_URL` starts with `file:`, otherwise it loads `.prisma/pg-client`.
+- `src/lib/neon-db.ts` always loads the PostgreSQL generated client and reads `PG_DATABASE_URL`.
+- The default `vitest.config.ts` and `tests/setup.ts` remain SQLite-based; they validate a file URL, run `PRAGMA`, inspect `sqlite_master`, and clear tables.
+- `vitest.pg.config.ts` and `tests/pg/setup.ts` already provide a separate disposable PostgreSQL test harness.
+- `scripts/test-db.ts` is SQLite-specific and imports `better-sqlite3`.
+- `scripts/db-integrity-check.ts` opens `prisma/db/custom.db` read-only using `better-sqlite3`; it is a legacy-database inspection utility, not evidence that SQLite should remain an active application database.
+- `scripts/debug-db.ts` imports the default `@prisma/client` directly and contains SQLite-flavoured SQL (`CHAR(0)`). Its intended status and replacement need confirmation before removing the default generated client.
+
+## What this comparison does not prove
+
+Equal model and field names do not establish operational parity. This pass does not prove:
+
+1. Every value written by application code is valid for the PostgreSQL enums.
+2. PostgreSQL defaults, nullability, uniqueness, indexes, collations, and foreign-key actions preserve the intended business behavior.
+3. All Prisma queries and raw SQL work against PostgreSQL.
+4. Prisma model tables and the Rust SQLx schema represent the same domain entities or have matching tenant/accounting constraints.
+5. The PostgreSQL client is used by every production runtime path.
+6. Existing production data can be upgraded safely. No live database was accessed and no migration baseline was created.
+
+## Migration blockers and required checks
+
+### 1. Enum compatibility
+
+Inventory all writes, seed data, fixtures, imports, and raw SQL touching the 54 enum-typed fields. Compare actual values with each PostgreSQL enum definition. Reject unknown values explicitly and provide a reviewed mapping for any legacy values that do not fit. Do not silently coerce, drop, or rename values.
+
+### 2. Client and environment consolidation
+
+Replace provider selection in `src/lib/db.ts` with a single PostgreSQL client only after all active application paths are verified against PostgreSQL. Standardize the runtime URL contract and ensure the test URL is independently validated before importing the client. Review `neon-db.ts` for duplication and keep pooling configuration consistent.
+
+### 3. Test conversion
+
+Convert the default Vitest setup and all remaining SQLite-only tests to disposable PostgreSQL. The existing PG config currently includes ordinary `*.test.ts` tests as well as `tests/pg/**/*.pg.ts`; use that as a migration aid, but identify tests that rely on SQLite behavior and adapt their setup/assertions to PostgreSQL semantics. Preserve concurrency, transaction, accounting, and tenant-isolation assertions.
+
+### 4. Legacy scripts and dependency removal
+
+Classify each SQLite utility as:
+- replace with PostgreSQL tooling;
+- retain temporarily as a read-only legacy import/inspection tool with an explicit retirement owner; or
+- remove after confirming it has no operational consumer.
+
+Do not remove `better-sqlite3` until all remaining imports are migrated or deliberately retired. Do not use `custom.db` as the target schema baseline.
+
+### 5. Schema deployment history
+
+There is no checked-in Prisma migration history, and the repository's policy documents PostgreSQL schema application via `db push`. A reviewed PostgreSQL baseline and forward migration workflow are required before production migration automation changes. Do not switch to `prisma migrate deploy` by assumption.
+
+## Recommended next work sequence
+
+1. Audit all runtime imports and query paths to determine which modules still require SQLite-generated types or SQLite-only raw SQL.
+2. Produce a field-by-field enum compatibility report for all 54 changed fields, including all application write sources.
+3. Compare PostgreSQL Prisma models with the Rust SQLx migration tables, routes, and accounting/tenant constraints. Treat this as a separate cross-stack parity matrix; do not assume Prisma and SQLx are the same schema.
+4. Convert a representative test group to PostgreSQL and run it through the existing PG harness, then progressively migrate the remaining suite.
+5. Consolidate the client and environment contract after the test suite and runtime consumers are ready.
+6. Retire SQLite schema, setup, dependencies, and CI paths only when repository-wide checks show no remaining active consumer.
+
+## Safety
+
+This audit is documentation only. It does not authorize production data migration, schema mutation, deployment, merge, or deletion of the legacy database. All migration rehearsals must use isolated disposable PostgreSQL databases.
