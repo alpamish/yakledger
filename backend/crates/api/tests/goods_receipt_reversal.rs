@@ -980,10 +980,17 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .bind(company_id).bind(item_id).bind(warehouse_id).fetch_one(&pool).await.expect("read reversed stock");
     assert_eq!(quantity, rust_decimal::Decimal::ZERO);
     assert_eq!(value, 0);
+    let materials_stock_subledger: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(sm.value_minor), 0)::bigint FROM inventory.stock_move sm JOIN inventory.item i ON i.company_id = sm.company_id AND i.id = sm.item_id WHERE sm.company_id = $1 AND UPPER(i.inventory_role) = 'MATERIALS'",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read company-wide materials stock subledger");
     let reversed_gl_inventory_value: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(jl.debit_minor - jl.credit_minor), 0)::bigint FROM accounting.journal_line jl JOIN accounting.journal_entry je ON je.id = jl.journal_id WHERE je.company_id = $1 AND jl.account_id = $2 AND je.status IN ('POSTED','REVERSED')",
     ).bind(company_id).bind(inventory_account_id).fetch_one(&pool).await.expect("read reversed inventory control balance");
-    assert_eq!(value, reversed_gl_inventory_value, "reversed receipt stock subledger must reconcile to inventory GL");
+    assert_eq!(materials_stock_subledger, reversed_gl_inventory_value, "company-wide materials stock subledger must reconcile to inventory GL");
 
     // Re-run the production reconciliation after the receipt reversal and
     // after the other movement/reversal scenarios. The receipt nets to zero;
