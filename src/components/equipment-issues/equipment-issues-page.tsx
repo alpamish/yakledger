@@ -126,17 +126,33 @@ export function EquipmentIssuesPage() {
       hasPermission('contractors:view') ? equipmentIssuesApi.listContractors() : Promise.resolve([]),
     ]);
     if (results[0].status === 'fulfilled') {
-      const rows = (results[0].value as EquipmentAssetOption[]).filter((a) => a.status === 'ACTIVE' || a.status === 'IN_USE');
+      // The create endpoint accepts ACTIVE assets only; do not offer IN_USE
+      // assets that the server will reject.
+      const rows = (results[0].value as EquipmentAssetOption[]).filter((a) => a.status === 'ACTIVE');
       setAssets(rows);
-      if (!fixedAssetId && rows[0]) setFixedAssetId(rows[0].id);
+      setFixedAssetId((current) => rows.some((a) => a.id === current) ? current : (rows[0]?.id ?? ''));
+    } else {
+      // Never leave stale identifiers selectable after an options refresh fails.
+      setAssets([]);
+      setFixedAssetId('');
     }
     if (results[1].status === 'fulfilled') {
       const rows = (results[1].value as EquipmentStockMoveOption[]).filter((m) =>
-        m.movement_type === 'ISSUE' && Number(m.quantity) < 0 && Boolean(m.journal_id));
+        m.movement_type === 'ISSUE' && Number(m.quantity) < 0 && m.value_minor < 0 && Boolean(m.journal_id));
       setMoves(rows);
-      if (!stockMoveId && rows[0]) setStockMoveId(rows[0].id);
+      setStockMoveId((current) => rows.some((m) => m.id === current) ? current : (rows[0]?.id ?? ''));
+    } else {
+      setMoves([]);
+      setStockMoveId('');
     }
-    if (results[2].status === 'fulfilled') setContractors(results[2].value as EquipmentContractorOption[]);
+    if (results[2].status === 'fulfilled') {
+      const rows = (results[2].value as EquipmentContractorOption[]).filter((c) => c.status === 'ACTIVE');
+      setContractors(rows);
+      setContractorId((current) => rows.some((c) => c.id === current) ? current : '');
+    } else {
+      setContractors([]);
+      setContractorId('');
+    }
     setOptionsLoading(false);
   }, [hasPermission, fixedAssetId, stockMoveId, from, to]);
 
@@ -239,8 +255,19 @@ export function EquipmentIssuesPage() {
     event.preventDefault(); setFormError(''); setSuccess(false);
     const amount = Number(recoverableAfn);
     const minor = Number.isFinite(amount) ? Math.round(amount * 100) : 0;
-    if (!stockMoveId || !fixedAssetId) { setFormError(t('selectRequired')); return; }
-    if (settlementMode === 'CONTRACTOR_DEDUCTION' && (!contractorId || minor <= 0)) { setFormError(t('contractorAmountRequired')); return; }
+    if (!stockMoveId || !fixedAssetId
+      || !moves.some((move) => move.id === stockMoveId)
+      || !assets.some((asset) => asset.id === fixedAssetId)) {
+      setFormError(t('selectRequired'));
+      await loadOptions();
+      return;
+    }
+    if (settlementMode === 'CONTRACTOR_DEDUCTION'
+      && (!contractorId || !contractors.some((contractor) => contractor.id === contractorId) || minor <= 0)) {
+      setFormError(t('contractorAmountRequired'));
+      await loadOptions();
+      return;
+    }
     if (settlementMode !== 'CONTRACTOR_DEDUCTION' && minor !== 0) { setFormError(t('recoverableOnlyForContractor')); return; }
     if (usageKind !== 'NONE' && (!usageReading.trim() || !Number.isFinite(Number(usageReading)) || Number(usageReading) < 0)) { setFormError(t('usageRequired')); return; }
     setSaving(true);
@@ -254,7 +281,12 @@ export function EquipmentIssuesPage() {
       });
       setSuccess(true); setUsageReading(''); setRecoverableAfn(''); setNotes('');
       await load(); await loadOptions();
-    } catch (e) { setFormError(e instanceof Error ? e.message : t('createFailed')); }
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : t('createFailed'));
+      // A selected movement may have been consumed by another operator after
+      // the options were loaded; refresh selectors so stale choices disappear.
+      await loadOptions();
+    }
     finally { setSaving(false); }
   }
 
