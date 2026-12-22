@@ -30,6 +30,28 @@ The static comparison found:
 - `scripts/db-integrity-check.ts` opens `prisma/db/custom.db` read-only using `better-sqlite3`; it is a legacy-database inspection utility, not evidence that SQLite should remain an active application database.
 - `scripts/debug-db.ts` imports the default `@prisma/client` directly and contains SQLite-flavoured SQL (`CHAR(0)`). Its intended status and replacement need confirmation before removing the default generated client.
 
+
+## Cross-stack warning: Prisma PostgreSQL is not the Rust SQLx schema
+
+A separate static inventory of the checked-in `backend/migrations` directory found 62 SQLx migration files (numbered 0001–0062). The initial domain migrations create tables under PostgreSQL schemas such as `core`, `projects`, `accounting`, `payments`, `expenses`, `wallets`, `contractors`, `payroll`, `inventory`, `procurement`, and `assets`. Later migrations add business-partner and equipment-issue structures and strengthen tenant/accounting constraints.
+
+The Prisma PostgreSQL schema instead declares 75 Prisma models in its own generated-client schema. Its model names include `User`, `Expense`, `Contractor`, `ContractorClaim`, `Payroll`, `Asset`, `Warehouse`, and `StockTransaction`. The Rust SQLx migrations use distinct schema-qualified tables such as `core.app_user`, `expenses.expense`, `contractors.contract`, `contractors.claim`, `payroll.payroll_run`, `assets.fixed_asset`, `inventory.warehouse`, and `inventory.stock_move`.
+
+This confirms that “PostgreSQL Prisma schema” and “PostgreSQL database” are not a single unified schema today. The two PostgreSQL persistence tracks must not be conflated. The migration plan must decide which runtime owns each business domain and explicitly map or retire duplicated/overlapping Prisma models. Do not point the Prisma client at the Rust SQLx database and assume table/model compatibility; do not copy the Prisma schema over the SQLx schemas or replace SQLx migrations with Prisma migrations.
+
+### Required cross-stack deliverable
+
+Create a domain-by-domain ownership matrix with, at minimum:
+- Prisma model and table name;
+- SQLx schema-qualified table(s);
+- active API/service and write path;
+- tenant/company and project dimension;
+- source-of-truth and accounting/subledger ownership;
+- migration/import mapping, or explicit retirement decision;
+- tests proving the selected write path and cross-domain invariants.
+
+Until that matrix is reviewed, schema consolidation must remain blocked. The SQLx migration set is the authoritative Rust backend migration history for its owned schemas; it is not automatically the migration history for the separate Prisma public-schema models.
+
 ## What this comparison does not prove
 
 Equal model and field names do not establish operational parity. This pass does not prove:
