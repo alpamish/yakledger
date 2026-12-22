@@ -310,20 +310,24 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     chart_tx.commit().await.expect("commit chart seed");
     // Use the actual chart accounts wired to InventoryMaterials and GR/IR.
     // This makes the fixture visible to the production reconciliation query.
-    let inventory_account_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM accounting.account WHERE company_id = $1 AND code = '1200'",
+    let mut account_conn = pool.acquire().await.expect("acquire account resolver connection");
+    let inventory_account_id = yl_accounting::accounts::resolve_role(
+        &mut account_conn,
+        company_id,
+        yl_core::account_role::AccountRole::InventoryMaterials,
     )
-    .bind(company_id)
-    .fetch_one(&pool)
     .await
-    .expect("resolve inventory materials control account");
-    let grir_account_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM accounting.account WHERE company_id = $1 AND code = '1400'",
+    .expect("resolve inventory materials control account")
+    .id;
+    let grir_account_id = yl_accounting::accounts::resolve_role(
+        &mut account_conn,
+        company_id,
+        yl_core::account_role::AccountRole::GrIrClearing,
     )
-    .bind(company_id)
-    .fetch_one(&pool)
     .await
-    .expect("resolve goods-received-not-invoiced account");
+    .expect("resolve goods-received-not-invoiced account")
+    .id;
+    drop(account_conn);
 
     let grn_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
