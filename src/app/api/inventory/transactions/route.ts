@@ -18,7 +18,7 @@ import {
   stockTransactionFilterSchema,
 } from "@/lib/validation/stock";
 import type { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import { Prisma, StockTransactionStatus } from "@prisma/client";
 
 const MOVEMENT_KINDS = ["RECEIPT", "ISSUE", "RETURN", "CONSUMPTION", "TRANSFER"] as const;
 type MovementKind = (typeof MOVEMENT_KINDS)[number];
@@ -120,7 +120,7 @@ export async function GET(request: NextRequest) {
     if (warehouseId) where.warehouseId = warehouseId;
     if (type) where.type = type;
     if (status) where.status = status;
-    else where.status = { in: ["POSTED", "REVERSED"] }; // Requests (DRAFT/APPROVED/REJECTED) are not ledger movements.
+    else where.status = { in: [StockTransactionStatus.POSTED, StockTransactionStatus.REVERSED] }; // Requests (DRAFT/APPROVED/REJECTED) are not ledger movements.
     if (from || to) {
       where.postedAt = {
         ...(from ? { gte: new Date(from.length === 10 ? `${from}T00:00:00` : from) } : {}),
