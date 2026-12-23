@@ -273,7 +273,7 @@ export async function recordPayment(input: RecordPaymentInput) {
                 snapshotAt: new Date().toISOString(),
                 snapshottedBy: userId,
               }
-            : null,
+            : Prisma.DbNull,
           status: "COMPLETED",
           idempotencyKey,
           notes,
