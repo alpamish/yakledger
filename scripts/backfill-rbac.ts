@@ -38,7 +38,7 @@ async function backfillApprovalStatus() {
 }
 
 async function backfillExistingUserGrants() {
-  const users = await db.user.findMany({ select: { id: true, role: true } });
+  const users = await db.user.findMany({ select: { id: true, role: true, email: true } });
   const admin = users.find((u) => u.role === "ADMIN");
   const nonAdmins = users.filter((u) => u.role !== "ADMIN");
 
@@ -76,16 +76,10 @@ async function backfillExistingUserGrants() {
       const batchSize = 400;
       for (let i = 0; i < data.length; i += batchSize) {
         const batch = data.slice(i, i + batchSize);
-        const values = batch
-          .map(
-            () =>
-              `(lower(hex(randomblob(16))), '${entity}', ?, ?, 'view', ?, datetime('now'))`
-          )
-          .join(",");
-        await db.$executeRawUnsafe(
-          `INSERT OR IGNORE INTO "RecordAccess" ("id","entity","entityId","userId","accessType","grantedBy","createdAt") VALUES ${values}`,
-          ...batch.flatMap((g) => [g.entityId, g.userId, g.grantedBy])
-        );
+        await db.recordAccess.createMany({
+          data: batch,
+          skipDuplicates: true,
+        });
       }
       console.log(`  ${user.email}: ${table} (${ids.length} grants)`);
     }
