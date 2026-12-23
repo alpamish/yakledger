@@ -15,6 +15,7 @@ The Rust SQLx migration history is separate and already checked in. Prisma migra
 3. The exact deployed application commit and Prisma schema version.
 4. A schema inventory of `public`, including tables, columns, types, defaults, indexes, constraints, extensions, and the current `_prisma_migrations` state (if present).
 5. Confirmation that SQLx-owned schemas and their `_sqlx_migrations` history are unchanged by Prisma operations.
+6. Generate the candidate from a temporary copy of `prisma/schema.prisma` with the marked `SqlxMigration` mirror block removed. Keep that ignored mirror in the canonical runtime schema so `prisma db push` preserves the populated SQLx metadata table; never include the mirror in Prisma's initial baseline SQL.
 6. A rollback/recovery plan and an approved maintenance window for any production metadata operation.
 
 Do not use the development database, a legacy SQLite file, or a live production database as a scratch target.
