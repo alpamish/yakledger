@@ -132,7 +132,7 @@ describe("PostgreSQL stock balance concurrency", () => {
     expect(request.approvedAt).toBeInstanceOf(Date);
     expect(request.approvedPostingId).toBeTruthy();
     expect(await db.stockTransaction.count({
-      where: { id: request.approvedPostingId, type: "ADJUSTMENT", status: "POSTED" },
+      where: { id: request.approvedPostingId ?? undefined, type: "ADJUSTMENT", status: "POSTED" },
     })).toBe(1);
 
     const balance = await db.inventoryBalance.findUniqueOrThrow({
