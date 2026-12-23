@@ -9,6 +9,7 @@
 // Idempotency: an `Idempotency-Key` stored on the payment row makes retries
 // return the original payment instead of double-posting.
 import { isPrismaErrorCode } from "@/lib/prisma-errors";
+import { Category, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
 import { generateBusinessNumber, PAYMENT_NUMBER } from "@/lib/business-number";
@@ -43,7 +44,7 @@ export interface RecordPaymentInput {
   idempotencyKey?: string | null;
   userId: string;
   /** Expense category for the cash-out row (must be a valid Category value). */
-  category?: string;
+  category?: Category;
 }
 
 /**
@@ -149,7 +150,7 @@ export async function recordPayment(input: RecordPaymentInput) {
     idempotencyKey = null,
     userId,
     // Closest valid Category value; PG enforces the enum.
-    category = "EQUIPMENT_RENTAL",
+    category = Category.EQUIPMENT_RENTAL,
   } = input;
 
   if (amount <= 0) throw new PaymentError("Payment amount must be positive");
