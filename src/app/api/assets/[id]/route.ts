@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { AssetCategory, AssetStatus, FuelType, FuelTransactionType } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, buildListScope, withScope } from "@/lib/access-control";
 
@@ -8,7 +9,7 @@ class AssetReferenceScopeError extends Error {}
 
 const updateAssetSchema = z.object({
   name: z.string().min(1).optional(),
-  category: z.enum(["VEHICLE", "FUEL", "FURNITURE", "LAPTOP", "ELECTRONICS", "MACHINERY", "OFFICE_EQUIPMENT", "OTHER"]).optional(),
+  category: z.nativeEnum(AssetCategory).optional(),
   purchaseDate: z.string().optional(),
   purchasePrice: z.coerce.number().min(0).optional(),
   currentValue: z.coerce.number().min(0).optional(),
@@ -16,10 +17,10 @@ const updateAssetSchema = z.object({
   serialNumber: z.string().optional().nullable(),
   plateNumber: z.string().optional().nullable(),
   assignedToId: z.string().optional().nullable(),
-  status: z.enum(["ACTIVE", "IN_USE", "UNDER_REPAIR", "SOLD", "LOST"]).optional(),
+  status: z.nativeEnum(AssetStatus).optional(),
   notes: z.string().optional().nullable(),
   images: z.string().optional().nullable(),
-  fuelType: z.string().optional().nullable(),
+  fuelType: z.nativeEnum(FuelType).optional().nullable(),
   fuelCapacity: z.coerce.number().min(0).optional().nullable(),
   fuelLocation: z.string().optional().nullable(),
   isMainContainer: z.boolean().optional(),
@@ -54,7 +55,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           include: { operator: { select: { id: true, fullName: true } } },
         },
         fuelTransactions: {
-          where: withScope({ type: "ISSUE" }, fuelTransactionScope),
+          where: withScope({ type: FuelTransactionType.ISSUE }, fuelTransactionScope),
           orderBy: { date: "desc" },
           take: 20,
         },
