@@ -1,4 +1,3 @@
-import { execSync } from "node:child_process";
 import { resolvePgTestDatabaseUrl } from "./db-safety";
 
 /**
@@ -19,21 +18,6 @@ process.env.PG_DIRECT_URL = TEST_URL;
 
 const { db } = await import("@/lib/db");
 
-// Always apply the canonical schema to this explicitly validated disposable
-// database. This keeps local test databases in sync as the schema evolves.
-execSync(
-  "npx prisma db push --schema=prisma/schema.prisma --skip-generate --accept-data-loss",
-  {
-    stdio: "ignore",
-    env: {
-      ...process.env,
-      DATABASE_URL: TEST_URL,
-      PG_DATABASE_URL: TEST_URL,
-      PG_DIRECT_URL: TEST_URL,
-    },
-  }
-);
-
 // Prove we are connected to the disposable test database, not dev/Neon.
 const expected = new URL(TEST_URL);
 const expectedDatabase = decodeURIComponent(
@@ -48,7 +32,7 @@ const identityRows = await db.$queryRaw<
 const identity = identityRows[0];
 if (!identity || identity.database !== expectedDatabase) {
   throw new Error(
-    `Refusing to run: connected to "${identity.database}", expected "${expectedDatabase}".`
+    `Refusing to run: connected to "${identity?.database ?? "unknown"}", expected "${expectedDatabase}".`
   );
 }
 if (identity.port !== expectedPort) {
