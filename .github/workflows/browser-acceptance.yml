@@ -12,6 +12,7 @@ on:
       - "opencode/**"
     paths:
       - "backend/**"
+      - "prisma/**"
       - ".github/workflows/browser-acceptance.yml"
       - "src/**"
       - "tests/e2e/**"
@@ -179,15 +180,20 @@ jobs:
           bun-version: latest
 
       - name: Install frontend dependencies
-        working-directory: .
+        working-directory: ${{ github.workspace }}
         run: bun install --frozen-lockfile
 
-      - name: Generate PostgreSQL Prisma client
-        working-directory: .
+      - name: Generate canonical PostgreSQL Prisma client
+        working-directory: ${{ github.workspace }}
         env:
-          PG_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
-          PG_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
-        run: bunx prisma generate --schema=prisma/schema.pg.prisma
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
+        run: bun run db:generate
+
+      - name: Apply canonical Prisma public schema
+        working-directory: ${{ github.workspace }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
+        run: bun run db:push
 
       - name: Start Rust API against disposable PostgreSQL
         env:
