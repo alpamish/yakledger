@@ -87,7 +87,7 @@ beforeAll(async () => {
   await db.expense.create({
     data: {
       title: "User Approved Expense",
-      category: "LABOR",
+      category: "MISCELLANEOUS",
       amount: 500,
       paymentMethod: "CASH",
       paidTo: "User Contractor",
@@ -101,7 +101,7 @@ beforeAll(async () => {
   await db.expense.create({
     data: {
       title: "User Pending Expense",
-      category: "LABOR",
+      category: "MISCELLANEOUS",
       amount: 200,
       paymentMethod: "CASH",
       paidTo: "User Contractor",
