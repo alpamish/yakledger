@@ -546,7 +546,7 @@ async function employeePayrollParams(
   });
   return {
     rate: emp?.overtimeRate ?? 1.25,
-    paidDailyHours: computePaidDailyHours(emp),
+    paidDailyHours: computePaidDailyHours(emp ?? undefined),
   };
 }
 
