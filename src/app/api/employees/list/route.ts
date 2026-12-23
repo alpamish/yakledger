@@ -17,11 +17,14 @@ export async function GET(request: NextRequest) {
 
     const where: Prisma.EmployeeWhereInput = {};
     if (statusParam && statusParam !== "ALL") {
-      if (Object.values(EmployeeStatus).includes(statusParam as EmployeeStatus)) {
-        where.status = statusParam as EmployeeStatus;
-      } else {
-        return NextResponse.json({ success: false, error: "Invalid employee status filter" }, { status: 400 });
+      const validStatus = Object.values(EmployeeStatus).find((value) => value === statusParam);
+      if (!validStatus) {
+        return NextResponse.json(
+          { success: false, error: "Invalid employee status filter" },
+          { status: 400 }
+        );
       }
+      where.status = validStatus;
     }
 
     // Picker mode must enforce the same record-level access as the main employee endpoint.
