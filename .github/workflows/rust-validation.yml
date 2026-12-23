@@ -16,6 +16,7 @@ on:
       - "package.json"
       - "bun.lock"
       - ".github/workflows/rust-validation.yml"
+      - ".github/workflows/browser-acceptance.yml"
   pull_request:
     branches:
       - "main-branch"
@@ -25,6 +26,7 @@ on:
       - "package.json"
       - "bun.lock"
       - ".github/workflows/rust-validation.yml"
+      - ".github/workflows/browser-acceptance.yml"
   workflow_dispatch:
 
 permissions:
