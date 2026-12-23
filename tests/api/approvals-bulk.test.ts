@@ -11,7 +11,7 @@ beforeAll(async () => {
     data: {
       contractorName: "Bulk Test Contractor",
       fatherName: "F",
-      contractorType: "FIXED",
+      contractorType: "OTHER",
       phoneNumber: "0700000001",
       status: "ACTIVE",
       createdBy: TEST_ADMIN.id,
