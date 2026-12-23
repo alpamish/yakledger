@@ -22,7 +22,8 @@ import {
 } from "@/lib/attendance-date";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
-const isAttendanceStatus = (value: string): value is AttendanceStatus =>\n  Object.values(AttendanceStatus).includes(value as AttendanceStatus);
+const isAttendanceStatus = (value: string): value is AttendanceStatus =>
+  Object.values(AttendanceStatus).includes(value as AttendanceStatus);
 
 const MAX_RECORDS = 500;
 
