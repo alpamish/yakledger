@@ -7,21 +7,6 @@ import { buildAccessScope, withScope } from "@/lib/access-control";
 import { sanitizeSalaryFields } from "@/services/hr.service";
 import { generateEmployeeNumber } from "@/lib/employee-number";
 
-const DEPARTMENT_VALUES = [
-  "ADMINISTRATION", "FINANCE", "OPERATIONS", "ENGINEERING",
-  "LOGISTICS", "SECURITY", "MACHINERY_TEAM", "LABOR", "KITCHEN",
-  "PROCUREMENT", "SAFETY", "SITE_MANAGEMENT", "FLEET",
-  "QUALITY_CONTROL", "HOUSEKEEPING",
-] as const;
-
-const EMPLOYMENT_TYPE_VALUES = [
-  "FULL_TIME", "PART_TIME", "CONTRACT",
-] as const;
-
-const EMPLOYEE_STATUS_VALUES = [
-  "ACTIVE", "INACTIVE", "TERMINATED",
-] as const;
-
 const createEmployeeSchema = z.object({
   fullName: z.string().min(1, "Full name is required"),
   fatherName: z.string().min(1, "Father name is required"),
@@ -32,8 +17,8 @@ const createEmployeeSchema = z.object({
   address: z.string().optional().nullable(),
   nationalId: z.string().optional().nullable(),
   jobTitle: z.string().min(1, "Job title is required"),
-  department: z.enum(DEPARTMENT_VALUES),
-  employmentType: z.enum(EMPLOYMENT_TYPE_VALUES).default("FULL_TIME"),
+  department: z.nativeEnum(Department),
+  employmentType: z.nativeEnum(EmploymentType).default(EmploymentType.FULL_TIME),
   salary: z.number().min(0).default(0),
   workHoursPerDay: z.number().int().min(1).default(9),
   overtimeRate: z.number().min(1).default(1.25),
@@ -41,7 +26,7 @@ const createEmployeeSchema = z.object({
   workEndTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM").default("18:00"),
   breakMinutes: z.coerce.number().int().min(0).max(1440).default(60),
   hireDate: z.string().min(1, "Hire date is required"),
-  status: z.enum(EMPLOYEE_STATUS_VALUES).default("ACTIVE"),
+  status: z.nativeEnum(EmployeeStatus).default(EmployeeStatus.ACTIVE),
   idImageFront: z.string().optional().nullable(),
   idImageBack: z.string().optional().nullable(),
   emergencyContactName: z.string().optional().nullable(),
