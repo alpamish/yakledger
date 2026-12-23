@@ -3,6 +3,7 @@ import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { ALLOCATING_PAYROLL_STATUSES } from "@/lib/payroll-status";
 import { db } from "@/lib/db";
+import { EmployeeStatus, CashTransactionType } from "@prisma/client";
 
 export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "employees:view");
@@ -14,7 +15,7 @@ export async function GET(request: NextRequest) {
     const in30 = new Date();
     in30.setDate(in30.getDate() + 30);
 
-    const activeWhere = withScope({ status: "ACTIVE" }, scope);
+    const activeWhere = withScope({ status: EmployeeStatus.ACTIVE }, scope);
 
     const [expiringContracts, expiringDocuments, upcomingSalary, newHires, recentTerminations, overdueAdvances, totalActive, totalEmployees] =
       await Promise.all([
@@ -66,7 +67,7 @@ export async function GET(request: NextRequest) {
         }),
         db.cashTransaction.findMany({
           where: {
-            type: "ADVANCE",
+            type: CashTransactionType.ADVANCE,
             approvalStatus: "APPROVED",
             dueDate: { lt: new Date() },
             employee: activeWhere,
