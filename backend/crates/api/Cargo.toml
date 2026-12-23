@@ -16,7 +16,7 @@ yl-core = { path = "../core" }
 yl-db = { path = "../db" }
 yl-domain = { path = "../domain" }
 yl-accounting = { path = "../accounting" }
-sqlx = { workspace = true, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "macros"] }
+sqlx = { workspace = true, default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "macros"] }
 rust_decimal = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 chrono = { workspace = true, features = ["serde"] }
