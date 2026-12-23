@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { ContractorStatus } from "@prisma/client";
 import {
   requirePermission,
   requireAnyPermission,
@@ -103,7 +104,7 @@ export async function POST(request: NextRequest) {
       }
       case "activate":
       case "suspend": {
-        const status = action === "activate" ? "ACTIVE" : "SUSPENDED";
+        const status = action === "activate" ? ContractorStatus.ACTIVE : ContractorStatus.SUSPENDED;
         const outcome = await db.$transaction(async (tx) => {
           const updated = await tx.contractor.updateMany({
             where: scopedWhere,
