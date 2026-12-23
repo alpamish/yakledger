@@ -73,9 +73,14 @@ Before a release:
    database. The drill restores to a unique scratch database and never
    overwrites its source.
 4. Review SQLx migrations and the Prisma schema independently. The Rust SQLx
-   migration history does not create a Prisma migration history; no reviewed
-   Prisma baseline is currently checked in. Do not use `prisma db push
-   --accept-data-loss` or `prisma migrate deploy` against production.
+   migration history does not create a Prisma migration history. A generated
+   PostgreSQL Prisma initial-migration candidate is checked in at
+   `prisma/migrations/00000000000000_init/migration.sql` and has passed empty-
+   database deployment plus SQLx-populated baseline-resolution rehearsals in
+   CI. It is not yet a production baseline: the real-target backup/restore,
+   schema-equivalence rehearsal, and explicit production approval remain
+   outstanding. Do not use `prisma db push --accept-data-loss` or
+   `prisma migrate deploy` against production.
 5. Ensure current backup artifacts are copied to a separately protected
    location before a production migration. Offsite/encrypted replication is
    not implemented by this repository yet.
