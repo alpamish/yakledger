@@ -9,6 +9,7 @@
 //   blacklist:  ACTIVE | INACTIVE | SUSPENDED → BLACKLISTED
 //   reactivate: SUSPENDED | BLACKLISTED → ACTIVE
 import { db } from "@/lib/db";
+import { ContractorStatus } from "@prisma/client";
 
 export class LifecycleError extends Error {
   constructor(
@@ -30,16 +31,16 @@ export interface LifecycleInput {
   userId: string;
 }
 
-const ALLOWED_FROM: Record<LifecycleAction, string[]> = {
-  suspend: ["ACTIVE", "INACTIVE"],
-  blacklist: ["ACTIVE", "INACTIVE", "SUSPENDED"],
-  reactivate: ["SUSPENDED", "BLACKLISTED"],
+const ALLOWED_FROM: Record<LifecycleAction, ContractorStatus[]> = {
+  suspend: [ContractorStatus.ACTIVE, ContractorStatus.INACTIVE],
+  blacklist: [ContractorStatus.ACTIVE, ContractorStatus.INACTIVE, ContractorStatus.SUSPENDED],
+  reactivate: [ContractorStatus.SUSPENDED, ContractorStatus.BLACKLISTED],
 };
 
-const TARGET: Record<LifecycleAction, string> = {
-  suspend: "SUSPENDED",
-  blacklist: "BLACKLISTED",
-  reactivate: "ACTIVE",
+const TARGET: Record<LifecycleAction, ContractorStatus> = {
+  suspend: ContractorStatus.SUSPENDED,
+  blacklist: ContractorStatus.BLACKLISTED,
+  reactivate: ContractorStatus.ACTIVE,
 };
 
 const ACTION_LABEL: Record<LifecycleAction, string> = {
