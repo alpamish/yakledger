@@ -27,7 +27,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Database
-# Disable SQLx defaults (notably `any`); enable only the PostgreSQL driver.
+# PostgreSQL is the only enabled SQLx database driver; keep SQLx defaults disabled.
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "migrate", "uuid", "chrono", "macros", "rust_decimal"] }
 
 # Auth / crypto
