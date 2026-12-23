@@ -1,0 +1,72 @@
+# Prisma PostgreSQL Migration Baseline Plan
+
+**Status:** planned, not executed. No production database was inspected or changed.
+
+## Why a baseline is required
+
+The canonical Prisma schema is now PostgreSQL, but the repository previously applied it with `prisma db push` and has no checked-in `prisma/migrations/` history. A fresh database and an existing database therefore do not yet have a common, auditable Prisma upgrade path.
+
+The Rust SQLx migration history is separate and already checked in. Prisma migrations must own only the Prisma-managed `public` schema; SQLx migrations continue to own the named Rust schemas. Do not generate a Prisma migration that attempts to recreate or alter SQLx-owned schemas.
+
+## Required inputs before production baseline
+
+1. A verified, encrypted, restorable PostgreSQL backup from the target environment.
+2. A restore of that backup into an isolated scratch database.
+3. The exact deployed application commit and Prisma schema version.
+4. A schema inventory of `public`, including tables, columns, types, defaults, indexes, constraints, extensions, and the current `_prisma_migrations` state (if present).
+5. Confirmation that SQLx-owned schemas and their `_sqlx_migrations` history are unchanged by Prisma operations.
+6. A rollback/recovery plan and an approved maintenance window for any production metadata operation.
+
+Do not use the development database, a legacy SQLite file, or a live production database as a scratch target.
+
+## Phase A — generate and review the initial SQL
+
+On a disposable PostgreSQL database and the exact canonical schema commit:
+
+1. Generate a baseline candidate with Prisma 6's schema-diff command:
+   `bunx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script`.
+2. Review the SQL. It should create only the Prisma-owned public tables, enums, indexes, and constraints. Reject any statement that drops or modifies SQLx-owned schemas.
+3. Store the reviewed output as the initial migration under `prisma/migrations/00000000000000_init/migration.sql`.
+4. Apply the migration to a completely empty disposable PostgreSQL database with `prisma migrate deploy`.
+5. Compare the resulting public schema to `prisma/schema.prisma` using Prisma schema diff and PostgreSQL catalog checks.
+6. Apply the same initial migration after Rust SQLx migrations in a second disposable database to prove the two schema owners coexist.
+7. Run the full PostgreSQL application suite and the combined SQLx/Prisma backup/restore drill.
+
+Do not hand-edit generated SQL without recording and reviewing the change. Any required SQL adjustment must be tested on both empty and SQLx-populated disposable databases.
+
+## Phase B — verify an existing database before marking the baseline
+
+On a restored scratch copy of the real target database:
+
+1. Inspect `public._prisma_migrations`. If it exists, reconcile its history; do not overwrite or delete it.
+2. Compare the actual `public` schema against the initial migration's expected end state.
+3. Run `prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --script` with a disposable shadow database and review all output.
+4. Confirm there is no unexpected drift, missing data, enum mismatch, index mismatch, or constraint mismatch.
+5. Confirm SQLx migration history and all named schemas are unchanged.
+6. Only after exact equivalence is demonstrated may the existing database be marked as having the initial migration applied using `prisma migrate resolve --applied 00000000000000_init`.
+
+The `migrate resolve` operation is metadata-only but still changes migration state. It must never be run against production until the scratch rehearsal, backup verification, and approval are complete.
+
+## Phase C — future schema changes
+
+After the baseline is established:
+
+- Use `prisma migrate dev` only against disposable/development PostgreSQL databases to create reviewed migrations.
+- Use `prisma migrate deploy` for controlled deployments.
+- Keep `prisma db push` confined to disposable test databases; do not use it as the production upgrade mechanism.
+- Do not use `prisma migrate reset` against any shared, staging, or production database.
+- Keep SQLx migrations and Prisma migrations independent, with explicit ownership by schema.
+- For cross-domain changes, coordinate both migration systems and test them together against the same disposable PostgreSQL instance.
+
+## Release gate
+
+The migration baseline is not complete until:
+
+- the initial migration is reviewed and committed;
+- empty-database deployment passes;
+- SQLx + Prisma coexistence passes;
+- the existing-database scratch rehearsal proves exact equivalence;
+- full PostgreSQL tests and backup/restore drill pass; and
+- production baseline marking is separately approved.
+
+Until then, do not claim that Prisma migrations are production-ready. The current PostgreSQL-only test harness uses a fail-closed disposable database and may continue using `db push` there.
