@@ -6,9 +6,9 @@ type Tx = Prisma.TransactionClient;
 
 export interface CreatePurchaseExpenseInput {
   title: string;
-  category: string;
+  category: Category;
   amount: number;
-  paymentMethod: string;
+  paymentMethod: PaymentMethod;
   paidTo: string;
   paidBy: string;
   expenseDate: Date;
