@@ -7,5 +7,5 @@ edition = "2024"
 [dependencies]
 tokio = { workspace = true }
 anyhow = { workspace = true }
-sqlx = { workspace = true }
+sqlx = { workspace = true, default-features = false }
 tracing = { workspace = true }
