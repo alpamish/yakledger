@@ -92,7 +92,7 @@ The sequence can be adjusted when dependencies require it, but accounting, tenan
 ## 7. Migration-history and release safeguards
 
 - Rust SQLx has a checked-in 62-file migration history and uses SQLx migration tracking.
-- Prisma currently has no checked-in migration baseline; its PostgreSQL schema has been applied with `prisma db push`.
+- Prisma now has a committed PostgreSQL initial-migration candidate at `prisma/migrations/00000000000000_init/migration.sql` (75 tables, 44 enums, 288 indexes). CI has applied it to an empty disposable PostgreSQL database, verified schema equivalence, and rehearsed baseline resolution on a separate SQLx-populated disposable database. This remains a candidate, not a production baseline.
 - The PostgreSQL-only test harness may use `db push` only against its fail-closed disposable loopback test database.
 - Do not run Prisma `migrate deploy`, create a production baseline, or apply destructive schema changes until the current production schema/data has been inventoried and a reviewed baseline/upgrade plan exists.
 - The PostgreSQL backup/restore scripts are operations-owned; they must be validated against disposable PostgreSQL databases and must never restore over a live database.
