@@ -15,7 +15,10 @@ export async function GET(request: NextRequest) {
 
     const where: Prisma.ContractorWhereInput = {};
     if (status) {
-      if (!Object.values(ContractorStatus).includes(status as ContractorStatus)) {\n        return NextResponse.json({ success: false, error: "Invalid contractor status filter" }, { status: 400 });\n      }\n      where.status = status as ContractorStatus;
+      if (!Object.values(ContractorStatus).includes(status as ContractorStatus)) {
+        return NextResponse.json({ success: false, error: "Invalid contractor status filter" }, { status: 400 });
+      }
+      where.status = status as ContractorStatus;
     } else {
       // Dropdowns should not offer archived contractors unless explicitly asked.
       where.status = { not: ContractorStatus.ARCHIVED };
