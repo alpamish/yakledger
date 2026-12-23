@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { db } from "@/lib/db";
+import { Role, Department, EmploymentType, EmployeeStatus, AttendanceStatus } from "@prisma/client";
 import {
   getEmployeeFinancialSummary,
   generatePayroll,
@@ -10,7 +11,7 @@ import { toMinor } from "@/lib/money";
 
 const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
 
-async function makeUser(role: string, email: string) {
+async function makeUser(role: Role, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
 
@@ -21,10 +22,10 @@ async function makeEmployee(userId: string) {
       fatherName: "F",
       phoneNumber: "0700000002",
       jobTitle: "Driver",
-      department: "LABOR",
-      employmentType: "FULL_TIME",
+      department: Department.LABOR,
+      employmentType: EmploymentType.FULL_TIME,
       hireDate: new Date("2026-01-01"),
-      status: "ACTIVE",
+      status: EmployeeStatus.ACTIVE,
       createdBy: userId,
       salary: 25000,
       baseSalaryMinor: toMinor(25000),
@@ -46,7 +47,7 @@ async function addSalary(empId: string) {
   });
 }
 
-async function addAttendance(empId: string, date: string, status: string, userId: string) {
+async function addAttendance(empId: string, date: string, status: AttendanceStatus, userId: string) {
   await db.attendance.create({
     data: {
       employeeId: empId,
