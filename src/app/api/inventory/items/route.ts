@@ -33,8 +33,14 @@ export async function GET(request: NextRequest) {
       ];
     }
     if (categoryId) where.categoryId = categoryId;
-    if (nature) {\n      if (!Object.values(InventoryNature).includes(nature as InventoryNature)) return NextResponse.json({ success: false, error: "Invalid inventory nature" }, { status: 400 });\n      where.nature = nature as InventoryNature;\n    }
-    if (useArea) {\n      if (!Object.values(InventoryUseArea).includes(useArea as InventoryUseArea)) return NextResponse.json({ success: false, error: "Invalid inventory use area" }, { status: 400 });\n      where.useArea = useArea as InventoryUseArea;\n    }
+    if (nature) {
+      if (!Object.values(InventoryNature).includes(nature as InventoryNature)) return NextResponse.json({ success: false, error: "Invalid inventory nature" }, { status: 400 });
+      where.nature = nature as InventoryNature;
+    }
+    if (useArea) {
+      if (!Object.values(InventoryUseArea).includes(useArea as InventoryUseArea)) return NextResponse.json({ success: false, error: "Invalid inventory use area" }, { status: 400 });
+      where.useArea = useArea as InventoryUseArea;
+    }
     if (isActive !== undefined) where.isActive = isActive;
 
     const sortableFields: Prisma.InventoryItemScalarFieldEnum[] = [
