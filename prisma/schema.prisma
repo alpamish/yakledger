@@ -2562,3 +2562,20 @@ model InstallationRecord {
   @@index([nextDueDate])
 }
 
+
+/// SQLx owns this operational metadata table. The ignored mirror keeps Prisma
+/// db push from treating the populated migration history as an unmanaged table.
+/// Baseline generation deliberately strips this block before producing Prisma SQL.
+// BEGIN SQLX MIGRATION METADATA MIRROR
+model SqlxMigration {
+  version       BigInt   @id
+  description   String   @db.Text
+  installedOn   DateTime @default(now()) @map("installed_on") @db.Timestamptz(6)
+  success       Boolean
+  checksum      Bytes    @db.ByteA
+  executionTime BigInt   @map("execution_time")
+
+  @@ignore
+  @@map("_sqlx_migrations")
+}
+// END SQLX MIGRATION METADATA MIRROR
