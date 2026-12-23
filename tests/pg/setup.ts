@@ -3,9 +3,8 @@ import { resolvePgTestDatabaseUrl } from "./db-safety";
 /**
  * PostgreSQL-only test setup.
  *
- * The default test setup is PostgreSQL-only. This setup applies the
- * canonical Prisma schema (`prisma/schema.prisma`) to the disposable database
- * validated by `resolvePgTestDatabaseUrl()`, then wipes it between files.
+ * The suite-level global setup applies the canonical Prisma schema. This
+ * per-file setup validates the disposable target and wipes it between files.
  */
 
 const TEST_URL = resolvePgTestDatabaseUrl();
