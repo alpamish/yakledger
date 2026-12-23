@@ -105,7 +105,7 @@ export async function PATCH(
 
   let legacyPrevious: {
     name: string;
-    role: string;
+    role: Role;
     status: string;
     authVersion: number;
   } | null = null;
