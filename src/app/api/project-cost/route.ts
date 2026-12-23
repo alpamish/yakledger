@@ -210,6 +210,7 @@ export async function GET(request: NextRequest) {
       db.expense.findMany({
         where: scopedExpenses() as never,
         select: {
+          paidToId: true,
           amount: true,
           expenseDate: true,
           category: true,
