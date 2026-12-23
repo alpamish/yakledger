@@ -17,7 +17,7 @@ import {
 const createExpenseSchema = z.object({
   title: z.string().min(1, "Title is required").max(500, "Title too long"),
   description: z.string().max(10000, "Description too long").optional().nullable(),
-  category: z.enum([
+  category: z.nativeEnum(Category),
     "FUEL",
     "SALARY",
     "MAINTENANCE",
@@ -39,15 +39,7 @@ const createExpenseSchema = z.object({
     "MISCELLANEOUS",
   ]),
   amount: z.number().positive("Amount must be positive").max(999_999_999, "Amount too large"),
-  paymentMethod: z.enum([
-    "CASH",
-    "BANK_TRANSFER",
-    "CHECK",
-    "CREDIT_CARD",
-    "DEBIT_CARD",
-    "MOBILE_PAYMENT",
-    "OTHER",
-  ]),
+  paymentMethod: z.nativeEnum(PaymentMethod)
   paidTo: z.string().min(1, "Paid to is required").max(200, "Paid to too long"),
   paidBy: z.string().min(1, "Paid by is required").max(200, "Paid by too long"),
   expenseDate: z.string().min(1, "Expense date is required"),
@@ -88,18 +80,22 @@ export async function GET(request: NextRequest) {
     // Support both "category" (repeated) and "categories" (comma-separated) formats
     const categoryValues = searchParams.getAll("category");
     const categoriesParam = searchParams.get("categories");
-    const categories = categoryValues.length > 0
+    const categoryFilters = categoryValues.length > 0
       ? categoryValues
       : categoriesParam
         ? categoriesParam.split(",").filter(Boolean)
         : undefined;
+    const categories = categoryFilters?.filter((value): value is Category => Object.values(Category).includes(value as Category));
+    if (categoryFilters && categories?.length !== categoryFilters.length) return NextResponse.json({ success: false, error: "Invalid expense category filter" }, { status: 400 });
     const paymentMethodValues = searchParams.getAll("paymentMethod");
     const paymentMethodsParam = searchParams.get("paymentMethods");
-    const paymentMethods = paymentMethodValues.length > 0
+    const paymentMethodFilters = paymentMethodValues.length > 0
       ? paymentMethodValues
       : paymentMethodsParam
         ? paymentMethodsParam.split(",").filter(Boolean)
         : undefined;
+    const paymentMethods = paymentMethodFilters?.filter((value): value is PaymentMethod => Object.values(PaymentMethod).includes(value as PaymentMethod));
+    if (paymentMethodFilters && paymentMethods?.length !== paymentMethodFilters.length) return NextResponse.json({ success: false, error: "Invalid payment method filter" }, { status: 400 });
     const dateFrom = searchParams.get("dateFrom") || undefined;
     const dateTo = searchParams.get("dateTo") || undefined;
     const amountMin = searchParams.get("amountMin")
@@ -141,7 +137,7 @@ export async function GET(request: NextRequest) {
 
     if (paymentMethods && paymentMethods.length > 0) {
       where.paymentMethod = {
-        in: paymentMethods as Prisma.StringFilter["in"],
+        in: paymentMethods,
       };
     }
 
