@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
+import { EmployeeStatus } from "@prisma/client";
 import { toMinor } from "@/lib/money";
 import {
   parsePayrollQuery,
@@ -167,7 +168,7 @@ export async function POST(request: NextRequest) {
     let employeeIds: string[] = [...new Set(d.employeeIds ?? [])];
     if (employeeIds.length === 0) {
       const all = await db.employee.findMany({
-        where: withScope({ status: { not: "TERMINATED" } }, scope),
+        where: withScope({ status: { not: EmployeeStatus.TERMINATED } }, scope),
         select: { id: true },
       });
       employeeIds = all.map((e) => e.id);
