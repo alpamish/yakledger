@@ -1,6 +1,6 @@
 // Shared server-side helpers for the contractor module.
 // Kept free of request/auth concerns so routes and tests can both use it.
-import { Prisma } from "@prisma/client";
+import { Prisma, ContractorStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 
 type DbClient = Prisma.TransactionClient | typeof db;
@@ -98,7 +98,7 @@ export async function archiveOrDeleteContractor(
   if (totalHistory(history) > 0) {
     await client.contractor.update({
       where: { id: contractorId },
-      data: { status: "ARCHIVED" },
+      data: { status: ContractorStatus.ARCHIVED },
     });
     return { outcome: "ARCHIVED", history };
   }
