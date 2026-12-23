@@ -58,11 +58,19 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get("search") || undefined;
     const statusesParam = searchParams.get("statuses");
-    const statuses = statusesParam ? statusesParam.split(",").filter((value): value is MachineryStatus => Object.values(MachineryStatus).includes(value as MachineryStatus)) : undefined;
+    const statusFilters = statusesParam ? statusesParam.split(",").filter(Boolean) : undefined;
+    const statuses = statusFilters?.filter((value): value is MachineryStatus => Object.values(MachineryStatus).includes(value as MachineryStatus));
+    if (statusFilters && statuses?.length !== statusFilters.length) {
+      return NextResponse.json({ success: false, error: "Invalid machinery status filter" }, { status: 400 });
+    }
     const assignedContractorId = searchParams.get("assignedContractorId") || undefined;
     const machineryType = searchParams.get("machineryType") || undefined;
     const fuelTypesParam = searchParams.get("fuelTypes");
-    const fuelTypes = fuelTypesParam ? fuelTypesParam.split(",").filter((value): value is FuelType => Object.values(FuelType).includes(value as FuelType)) : undefined;
+    const fuelTypeFilters = fuelTypesParam ? fuelTypesParam.split(",").filter(Boolean) : undefined;
+    const fuelTypes = fuelTypeFilters?.filter((value): value is FuelType => Object.values(FuelType).includes(value as FuelType));
+    if (fuelTypeFilters && fuelTypes?.length !== fuelTypeFilters.length) {
+      return NextResponse.json({ success: false, error: "Invalid fuel type filter" }, { status: 400 });
+    }
 
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") || "desc";
