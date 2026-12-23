@@ -34,7 +34,7 @@ async function inspect() {
     throw new Error("Refusing operation: connected to an unexpected PostgreSQL database.");
   }
   const tables = await db.$queryRawUnsafe<Array<{tablename:string}>>(
-    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations' ORDER BY tablename"
+    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_prisma_migrations', '_sqlx_migrations') ORDER BY tablename"
   );
   const columns = await db.$queryRawUnsafe<Array<{column_name:string}>>(
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'User'"
