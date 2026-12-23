@@ -1,5 +1,6 @@
 import { checkUserPermission, getEffectivePermissions } from "@/lib/permissions";
 import { db } from "@/lib/db";
+import { Role } from "@prisma/client";
 
 describe("permissions (role defaults)", () => {
   it("ADMIN always resolves every permission", async () => {
@@ -87,7 +88,7 @@ describe("permissions (role defaults)", () => {
 
 describe("permissions (overrides)", () => {
   // UserPermission has a FK to User, so a real User row is required.
-  async function makeUser(id: string, role = "USER") {
+  async function makeUser(id: string, role: Role = Role.USER) {
     await db.user.create({
       data: { id, email: `${id}@test.local`, name: id, password: "hash", role },
     });
