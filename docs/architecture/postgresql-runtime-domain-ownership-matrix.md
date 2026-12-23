@@ -1,8 +1,8 @@
 # PostgreSQL runtime and domain ownership matrix
 
-**Status:** First-pass source audit; not a production migration authorization  
-**Branch:** `phase-b/payroll-lock-followups`  
-**Audit basis:** Next.js route handlers, frontend API clients, BFF routing, Prisma client selection, and Rust SQLx migration history  
+**Status:** Historical first-pass route/client audit; not a current database-provider or runtime-selection specification. The PostgreSQL-only consolidation supersedes the SQLite-client observations below. This document is not a production migration authorization.  
+**Original audit branch:** `phase-b/payroll-lock-followups`  
+**Audit basis:** Next.js route handlers, frontend API clients, BFF routing, and Rust SQLx migration history  
 **Live database access:** None
 
 ## Executive conclusion
