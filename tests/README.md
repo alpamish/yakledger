@@ -2,38 +2,30 @@
 
 ## Running the suite
 
-Use **`bun run test`** (runs `vitest run`). This is the standard command.
-
-> **Do not use `bun test`.** That is Bun's native test runner, which does **not**
-> read `vitest.config.ts`. It ignores the isolated test database configuration
-> and can connect Prisma to your development database. Only `bun run test` is
-> supported.
-
-Other useful commands:
+Use `bun run test` for the full Vitest suite. Do not use `bun test`; Bun's native runner does not load the Vitest configuration or its database safety setup.
 
 | Command | Purpose |
 |---|---|
-| `bun run test` | Run the full vitest suite against the isolated test DB |
-| `bun run test:watch` | Vitest in watch mode |
-| `bun run test:db:setup` | Create / sync the isolated test database (idempotent) |
-| `bun run test:db:check` | Read-only verification of the test DB schema |
-| `bun run test:db:reset` | **Destructive:** delete + recreate the test DB (explicit only) |
+| `bun run test` | Full Vitest suite against disposable PostgreSQL |
+| `bun run test:watch` | Vitest watch mode against disposable PostgreSQL |
+| `bun run test:coverage` | Coverage run against disposable PostgreSQL |
+| `bun run test:types` | Typecheck test sources |
+| `bun run test:db:setup` | Apply the canonical Prisma schema to the isolated PostgreSQL test database |
+| `bun run test:db:check` | Read-only verification of test database identity and schema |
+| `bun run test:db:reset` | **Destructive:** truncate and recreate only the validated disposable PostgreSQL test database |
 
-## Isolated test database
+## PostgreSQL test database
 
-Tests run against a dedicated SQLite file at `var/test/yakledger-test.db`
-(git-ignored), **never** the development database (`prisma/db/custom.db`).
+The application and integration test harness use PostgreSQL only. SQLite is not a supported runtime, development, or test database.
 
-- The location comes from `TEST_DATABASE_URL` in `.env.test`
-  (`file:./var/test/yakledger-test.db`). Relative paths are resolved to an
-  absolute path against the repo root.
-- `tests/db-safety.ts` **fails closed**: tests refuse to start if
-  `TEST_DATABASE_URL` is missing, is not a `file:` URL, resolves outside
-  `var/test/`, or resolves to the development database. There is no fallback to
-  `DATABASE_URL`.
-- `tests/setup.ts` applies the Prisma schema to the isolated DB (the project
-  uses `prisma db push` — there is no migration history) and asserts the schema
-  matches before wiping tables for each test file. It does not `db push` the
-  development database.
+- Set `TEST_PG_DATABASE_URL` in `.env.test` to a dedicated, disposable PostgreSQL database (the repository default is `127.0.0.1:55433/yakledger_pgtest`).
+- `tests/pg/db-safety.ts` fails closed unless the URL is explicit, PostgreSQL, loopback-only, and names a dedicated test database. It also rejects known development, legacy, E2E, and shared database targets.
+- The test harness never falls back to `DATABASE_URL`, `PG_DATABASE_URL`, or `PG_DIRECT_URL`; it assigns the validated test URL explicitly before importing Prisma.
+- The default `vitest.config.ts`, watch, and coverage commands all use `vitest.pg.config.ts`.
+- CI provisions disposable PostgreSQL 16 services for the application and integration suites. Rust SQLx tests use a separate isolated PostgreSQL database.
 
-If the database is missing or its schema drifted, run `bun run test:db:setup`.
+## Legacy data migration exception
+
+A narrowly scoped, read-only helper under `scripts/migration/` can inspect a sanitized historical SQLite export when a one-time legacy project-reference reconciliation is explicitly required. It does not connect to the application or PostgreSQL target. Its CI tests cover CSV and normalization helpers only and do not create or open a SQLite database.
+
+See `docs/DATABASE_MIGRATION_POLICY.md` for the controlling database policy and production migration gates.
