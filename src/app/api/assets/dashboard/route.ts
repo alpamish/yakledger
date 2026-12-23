@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { AssetStatus, FuelTransactionType } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
         db.asset.count({ where: withScope({}, assetScope) }),
         db.asset.groupBy({ where: withScope({}, assetScope), by: ["category"], _count: true }),
         db.asset.groupBy({ where: withScope({}, assetScope), by: ["status"], _count: true }),
-        db.asset.count({ where: withScope({ status: "UNDER_REPAIR" }, assetScope) }),
+        db.asset.count({ where: withScope({ status: AssetStatus.UNDER_REPAIR }, assetScope) }),
         db.maintenanceRecord.groupBy({
           by: ["serviceDate"],
           _sum: { cost: true },
@@ -29,7 +30,7 @@ export async function GET(request: NextRequest) {
           by: ["date"],
           where: withScope(
             {
-              type: "ISSUE",
+              type: FuelTransactionType.ISSUE,
               date: { gte: new Date(new Date().getFullYear(), new Date().getMonth() - 11, 1) },
             },
             fuelTxnScope
@@ -49,7 +50,7 @@ export async function GET(request: NextRequest) {
     for (const f of fuelPurchases) {
       const key = f.fuelType;
       if (!fuelStockMap[key]) fuelStockMap[key] = { purchased: 0, issued: 0 };
-      if (f.type === "PURCHASE") fuelStockMap[key].purchased += f._sum.quantity || 0;
+      if (f.type === "PURCHASE") fuelStockMap[key].purchased += f._sum?.quantity || 0;
       if (f.type === "ISSUE") fuelStockMap[key].issued += f._sum.quantity || 0;
       // TRANSFER rows are internal moves between containers — they do not
       // change the company's overall stock, so they are excluded here.
@@ -64,7 +65,7 @@ export async function GET(request: NextRequest) {
     const monthlyMaintenanceCost = monthlyMaintenance.reduce(
       (acc: Record<string, number>, r) => {
         const month = r.serviceDate.toISOString().slice(0, 7);
-        acc[month] = (acc[month] || 0) + (r._sum.cost || 0);
+        acc[month] = (acc[month] || 0) + (r._sum?.cost || 0);
         return acc;
       },
       {} as Record<string, number>
@@ -73,7 +74,7 @@ export async function GET(request: NextRequest) {
     const monthlyFuelConsumption = monthlyFuel.reduce(
       (acc: Record<string, number>, r) => {
         const month = r.date.toISOString().slice(0, 7);
-        acc[month] = (acc[month] || 0) + (r._sum.quantity || 0);
+        acc[month] = (acc[month] || 0) + (r._sum?.quantity || 0);
         return acc;
       },
       {} as Record<string, number>
