@@ -284,7 +284,7 @@ export const companyWalletService = {
           })),
         });
       }
-      return tx.wallet.findUnique({
+      return tx.wallet.findUniqueOrThrow({
         where: { id: wallet.id },
         include: walletInclude(),
       });
