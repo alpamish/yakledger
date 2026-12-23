@@ -115,8 +115,8 @@ function resolveSalary(
   // Latest SalaryHistory record effective on/before the end of this period.
   let pick: SalaryHistoryRow | undefined;
   for (const record of history) {
-    if (record.effectiveFrom <= periodEndMs) {
-      if (!pick || record.effectiveFrom >= pick.effectiveFrom) pick = record;
+    if (record.effectiveFrom.getTime() <= periodEndMs) {
+      if (!pick || record.effectiveFrom.getTime() >= pick.effectiveFrom.getTime()) pick = record;
     }
   }
   if (pick) return { amountMinor: pick.amountMinor, source: "SALARY_HISTORY" };
