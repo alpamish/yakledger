@@ -16,7 +16,7 @@ The Rust SQLx migration history is separate and already checked in. Prisma migra
 4. A schema inventory of `public`, including tables, columns, types, defaults, indexes, constraints, extensions, and the current `_prisma_migrations` state (if present).
 5. Confirmation that SQLx-owned schemas and their `_sqlx_migrations` history are unchanged by Prisma operations.
 6. Generate the candidate from a temporary copy of `prisma/schema.prisma` with the marked `SqlxMigration` mirror block removed. Keep that ignored mirror in the canonical runtime schema so `prisma db push` preserves the populated SQLx metadata table; never include the mirror in Prisma's initial baseline SQL.
-6. A rollback/recovery plan and an approved maintenance window for any production metadata operation.
+7. A rollback/recovery plan and an approved maintenance window for any production metadata operation.
 
 Do not use the development database, a legacy SQLite file, or a live production database as a scratch target.
 
@@ -24,8 +24,9 @@ Do not use the development database, a legacy SQLite file, or a live production 
 
 On a disposable PostgreSQL database and the exact canonical schema commit:
 
-1. Generate a baseline candidate with Prisma 6's schema-diff command:
-   `bunx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script`.
+1. Generate a temporary copy of `prisma/schema.prisma` with the marked `SqlxMigration` mirror block removed, then generate the candidate with Prisma 6's schema-diff command:
+   `bunx prisma migrate diff --from-empty --to-schema-datamodel "$RUNNER_TEMP/prisma-baseline-schema.prisma" --script`.
+   The mirror remains in the runtime schema so `db push` preserves SQLx migration history, but it must not be created or owned by Prisma's initial migration.
 2. Review the SQL. It should create only the Prisma-owned public tables, enums, indexes, and constraints. Reject any statement that drops or modifies SQLx-owned schemas.
 3. Store the reviewed output as the initial migration under `prisma/migrations/00000000000000_init/migration.sql`.
 4. Apply the migration to a completely empty disposable PostgreSQL database with `prisma migrate deploy`.
