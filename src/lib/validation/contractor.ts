@@ -52,7 +52,7 @@ export const inlineMachinerySchema = z.object({
   plateNumber: z.string().optional().nullable(),
   model: z.string().optional().nullable(),
   driverName: z.string().optional().nullable(),
-  status: z.nativeEnum(MachineryStatus).default(MachineryStatus.OPERATIONAL),
+  status: z.nativeEnum(MachineryStatus).refine((value) => value !== MachineryStatus.ARCHIVED, "New machinery cannot be archived").default(MachineryStatus.OPERATIONAL),
   fuelType: z.nativeEnum(FuelType).default(FuelType.DIESEL),
   hourlyConsumptionRate: z.number().min(0).default(0),
   hourlyRate: z.number().min(0).default(0),
