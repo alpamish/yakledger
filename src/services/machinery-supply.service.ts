@@ -343,7 +343,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
     });
 
     // 3. Deductable ⇒ exactly one pending settlement at the charge amount.
-    if (chargeable) {
+    if (chargeable && contractorId) {
       await tx.supplySettlement.create({
         data: {
           sourceType: "SUPPLY",
@@ -652,11 +652,13 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
     });
     if (settlement.sourceType === "FUEL") {
       // Fuel settlements do not tie a MachinerySupply row; nothing else flips.
-    } else {
+    } else if (settlement.machinerySupplyId) {
       await tx.machinerySupply.update({
         where: { id: settlement.machinerySupplyId },
         data: { settlementStatus: "APPLIED" },
       });
+    } else {
+      throw new InventoryError("Supply settlement has no linked machinery supply", 400);
     }
 
     const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
