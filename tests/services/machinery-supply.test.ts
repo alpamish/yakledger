@@ -38,7 +38,7 @@ let contractorMachineId: string;
 let claimCounter = 0;
 
 /** Create a DRAFT claim with one line worth `gross` AFN. */
-async function makeClaim(gross: number, status = "DRAFT") {
+async function makeClaim(gross: number, status: ClaimStatus = ClaimStatus.DRAFT) {
   claimCounter += 1;
   const claim = await db.contractorClaim.create({
     data: {
@@ -571,7 +571,7 @@ describe("machinery supply queries", () => {
     const detail = await getSupply(supply.id, adminActor);
     expect(detail.settlements).toHaveLength(1);
     expect(detail.installations).toHaveLength(0);
-    expect(detail.machinery.machineryName).toBe("Truck T300");
+    expect(mustExist(detail.machinery).machineryName).toBe("Truck T300");
   });
 });
 
