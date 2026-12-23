@@ -3,6 +3,7 @@ import { POST as POST_USAGE, GET as GET_USAGES } from "@/app/api/fuel-usage/rout
 import { PUT as PUT_USAGE } from "@/app/api/fuel-usage/[id]/route";
 import { POST as POST_ASSET, GET as GET_ASSETS } from "@/app/api/assets/route";
 import { db } from "@/lib/db";
+import { FuelType } from "@prisma/client";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest } from "../helpers";
 import { hashPassword, generateToken } from "@/lib/auth";
@@ -45,7 +46,7 @@ async function createMachinery(contractorId: string, name: string) {
       machineryName: name,
       machineryType: "Excavator",
       assignedContractorId: contractorId,
-      fuelType: "DIESEL",
+      fuelType: FuelType.DIESEL,
       hourlyRate: 500,
       dailyRate: 4000,
       monthlyRate: 90000,
