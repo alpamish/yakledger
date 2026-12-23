@@ -4,6 +4,9 @@
  * Requires TEST_PG_DATABASE_URL and the fail-closed loopback safety gate.
  */
 import { execSync } from "node:child_process";
+import { config } from "dotenv";
+
+config({ path: ".env.test" });
 import { resolvePgTestDatabaseUrl } from "../tests/pg/db-safety";
 
 const url = resolvePgTestDatabaseUrl();
