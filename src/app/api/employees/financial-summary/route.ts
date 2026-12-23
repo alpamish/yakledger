@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { Category, CashTransactionType } from "@prisma/client";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
 
@@ -68,15 +69,15 @@ export async function POST(request: NextRequest) {
           _sum: { amount: true },
         }),
         db.expense.aggregate({
-          where: withScope({ paidToId: emp.id, category: "SALARY" }, expenseScope),
+          where: withScope({ paidToId: emp.id, category: Category.SALARY }, expenseScope),
           _sum: { amount: true },
         }),
         db.expense.aggregate({
-          where: withScope({ paidToId: emp.id, category: { in: ["REWARD", "BONUS"] } }, expenseScope),
+          where: withScope({ paidToId: emp.id, category: { in: [Category.REWARD, Category.BONUS] } }, expenseScope),
           _sum: { amount: true },
         }),
         db.cashTransaction.aggregate({
-          where: withScope({ employeeId: emp.id, type: "ADVANCE" }, cashTransactionScope),
+          where: withScope({ employeeId: emp.id, type: CashTransactionType.ADVANCE }, cashTransactionScope),
           _sum: { amount: true },
         }),
       ]);
