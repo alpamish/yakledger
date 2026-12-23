@@ -6,13 +6,17 @@
 
 The repository still contains historical SQLite artifacts. Their presence describes the incomplete migration state; it does not authorize new SQLite development, tests, CI jobs, or deployments. The SQLite Prisma schema and database files are legacy migration inputs only and must not be treated as the target architecture.
 
-## Current implementation state
+## Current implementation state (migration branch checkpoint)
 
-- `prisma/schema.pg.prisma` is the PostgreSQL Prisma schema currently used by the Rust/API deployment and PostgreSQL test path.
-- `prisma/schema.prisma`, `tests/db-safety.ts`, `tests/setup.ts`, `scripts/test-db.ts`, and `better-sqlite3` are known SQLite-dependent artifacts that remain to be migrated or retired.
-- `vitest.pg.config.ts` and `tests/pg/db-safety.ts` provide an existing isolated PostgreSQL test path.
-- The application client selector in `src/lib/db.ts` still selects a client based on the URL scheme. This dual-provider selection must be removed only after PostgreSQL schema/client parity and the full test suite are established.
-- There is currently no checked-in `prisma/migrations/` history. PostgreSQL schema changes have been applied with `prisma db push`. This policy does **not** claim that a production migration baseline has been created or applied.
+- `prisma/schema.prisma` is the single canonical PostgreSQL Prisma schema and generates the standard `@prisma/client`. The duplicate `schema.pg.prisma` has been removed.
+- `src/lib/db.ts` creates one PostgreSQL Prisma client; it no longer selects a generated client based on a SQLite/PostgreSQL URL scheme.
+- The default, watch, and coverage Vitest commands use `vitest.pg.config.ts` and the fail-closed `tests/pg/db-safety.ts` guard. Tests require an explicit loopback `TEST_PG_DATABASE_URL` for a disposable database.
+- `scripts/test-db.ts` manages only the disposable PostgreSQL test database. The SQLite-specific test setup and `better-sqlite3` dependency have been removed.
+- The SQLite backup engine, SQLite backup systemd units, and cross-database SQLite-to-Neon sync implementation have been retired. PostgreSQL backup/restore is handled by `backend/scripts/db-backup.sh`, `db-restore.sh`, and `db-restore-drill.sh`; restore is scratch-database-only.
+- One read-only Python helper remains able to inspect a legacy SQLite export for a one-time project-reference reconciliation. It is a migration input reader, not an application, development, test, CI, or production database.
+- The Next.js Prisma models in PostgreSQL's `public` schema and the Rust/SQLx domain schemas remain distinct persistence models. Sharing PostgreSQL does not make their tables or write paths interchangeable; see `docs/architecture/postgresql-domain-ownership-map.md`.
+- Application and test TypeScript checks, canonical schema generation/push, and focused PostgreSQL regression suites have passed on the current migration work. The full PostgreSQL suite and broader operational acceptance remain validation gates until the latest CI run completes.
+- There is no checked-in `prisma/migrations/` history. The Rust SQLx migration history does not automatically migrate Prisma's `public` models. No Prisma production baseline has been created or applied; this policy does **not** authorize `db push --accept-data-loss` or `prisma migrate deploy` against production.
 
 ## Non-negotiable safety rules
 
