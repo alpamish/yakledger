@@ -12,7 +12,7 @@
  * (`amountMinor`); ContractorDeduction remains legacy Float — conversion
  * happens exactly once at claim-application time, via fromMinor + round2.
  */
-import { Prisma, SupplyType as PrismaSupplyType, SupplyPurpose as PrismaSupplyPurpose, SupplySettlementMethod, SupplySettlementState, MeterTypeEnum, IntervalUnitEnum } from "@prisma/client";
+import { Prisma, SupplyType as PrismaSupplyType, SupplyPurpose as PrismaSupplyPurpose, SupplySettlementMethod, SupplySettlementState, SupplyStatusEnum, MeterTypeEnum, IntervalUnitEnum } from "@prisma/client";
 import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
@@ -765,6 +765,10 @@ export async function recordInstallation(input: InstallationInput, user: AuthUse
       } else {
         nextDueMeter = input.meterReading + expectedIntervalValue;
       }
+    }
+
+    if (!supply.machineryId) {
+      throw new InventoryError("Installation records require a machinery-linked supply", 400);
     }
 
     const record = await tx.installationRecord.create({
