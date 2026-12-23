@@ -107,6 +107,7 @@ function sameIdempotentPayload(
  */
 function resolveIdempotentReplay(
   existing: {
+    id: string;
     contractorId: string;
     contractId: string | null;
     amount: number;
