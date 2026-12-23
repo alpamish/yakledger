@@ -14,8 +14,8 @@ The Rust SQLx migration history is separate and already checked in. Prisma migra
 
 ## Required inputs before production baseline
 
-1. A verified, encrypted, restorable PostgreSQL backup from the target environment.
-2. A restore of that backup into an isolated scratch database.
+1. A verified, encrypted, restorable PostgreSQL backup from the target environment, plus a separately protected inventory/export of cluster roles, memberships, tablespaces, object ownership, and grants. The repository dump uses `--no-owner --no-privileges` and does not capture cluster-wide roles/tablespaces.
+2. A restore of that backup into an isolated scratch database with the required roles/tablespaces provisioned, followed by explicit ownership/grant reconciliation.
 3. The exact deployed application commit and Prisma schema version.
 4. A schema inventory of `public`, including tables, columns, types, defaults, indexes, constraints, extensions, and the current `_prisma_migrations` state (if present).
 5. Confirmation that SQLx-owned schemas and their `_sqlx_migrations` history are unchanged by Prisma operations.
