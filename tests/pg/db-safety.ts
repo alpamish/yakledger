@@ -19,7 +19,7 @@ import path from "node:path";
 
 export const REPO_ROOT = process.cwd();
 
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const PROTECTED_DB_NAMES = new Set([
   "postgres",
   "template0",
