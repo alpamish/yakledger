@@ -17,15 +17,16 @@ The repository still contains historical SQLite artifacts. Their presence descri
 - The SQLite backup engine, SQLite backup systemd units, and cross-database SQLite-to-Neon sync implementation have been retired. PostgreSQL backup/restore is handled by `backend/scripts/db-backup.sh`, `db-restore.sh`, and `db-restore-drill.sh`; restore is scratch-database-only.
 - One read-only Python helper remains able to inspect a legacy SQLite export for a one-time project-reference reconciliation. It is not an application or supported database path; its CI checks exercise CSV normalization and parsing only and do not create or connect to a SQLite database.
 - The Next.js Prisma models in PostgreSQL's `public` schema and the Rust/SQLx domain schemas remain distinct persistence models. Sharing PostgreSQL does not make their tables or write paths interchangeable; see `docs/architecture/postgresql-domain-ownership-map.md`.
-- Application and test TypeScript checks, canonical schema generation/push, and focused PostgreSQL regression suites have passed on the current migration work. The full PostgreSQL suite and broader operational acceptance remain validation gates until the latest CI run completes.
-- There is no checked-in `prisma/migrations/` history. The Rust SQLx migration history does not automatically migrate Prisma's `public` models. No Prisma production baseline has been created or applied; this policy does **not** authorize `db push --accept-data-loss` or `prisma migrate deploy` against production.
+- Application and test TypeScript checks, the full Bun/Vitest suite, Rust workspace tests, PostgreSQL 16 integration audit, browser acceptance, and PostgreSQL backup/restore drill have passed on the current migration checkpoint.
+- `prisma/migrations/00000000000000_init/migration.sql` is a generated PostgreSQL initial-migration candidate. CI applied it to a genuinely empty disposable PostgreSQL database, checked schema drift, and rehearsed `migrate resolve --applied` on a separate SQLx-populated disposable database after guarded `db push`. The `_sqlx_migrations` history remained unchanged. Candidate commit: `e128499159382d7c03fb1db664b82b421883f22e`.
+- The candidate is not a production baseline. No production database was inspected, restored, or changed, and no production migration was marked applied. The real-target backup/restore and schema-equivalence rehearsal plus explicit approval remain release gates.
 
 ## Non-negotiable safety rules
 
 1. PostgreSQL is the only database engine for all new development and tests. Do not add SQLite compatibility paths.
 2. All tests must use an isolated, disposable, loopback PostgreSQL database and fail closed if its explicit test URL is missing or unsafe.
 3. Never run destructive test setup, `prisma migrate reset`, or `db push --accept-data-loss` against a shared, staging, production, development, or legacy database.
-4. Do not run `prisma migrate deploy` until the PostgreSQL schema target, migration directory, and baseline procedure have been reviewed and approved.
+4. `prisma migrate deploy` is allowed only on fresh disposable PostgreSQL databases in CI/development. Do not run it against an existing shared, staging, or production database until the real-target schema equivalence and baseline procedure have been reviewed, rehearsed on a restored scratch copy, and explicitly approved.
 5. Do not treat `custom.db` or another legacy SQLite file as the PostgreSQL schema baseline. Any required legacy data conversion must be an explicit, separately verified import.
 6. Back up the target PostgreSQL database and verify that the backup can be restored to a disposable database before any production schema transition.
 7. Never use `db push --accept-data-loss` as a routine deployment mechanism.
