@@ -462,6 +462,7 @@ export interface LedgerEntry {
     | "REIMBURSEMENT"
     | "LOAN"
     | "LOAN_REPAYMENT"
+    | "DEBIT"
     | "EXPENSE"
     | "TRANSFER";
   description: string;
