@@ -23,6 +23,8 @@ on:
       - "tsconfig.json"
       - "vitest.config.ts"
       - "vitest.pg.config.ts"
+      - ".env.test"
+      - "scripts/test-db.ts"
       - "next.config.ts"
       - "scripts/reconcile-inventory.ts"
       - ".github/workflows/frontend-validation.yml"
@@ -147,7 +149,7 @@ jobs:
         run: bun run db:generate
 
       - name: Push PostgreSQL schema to the disposable database
-        run: bun run db:push:pg
+        run: bun run db:push
         env:
           DATABASE_URL: ${{ env.TEST_PG_DATABASE_URL }}
           PG_DATABASE_URL: ${{ env.TEST_PG_DATABASE_URL }}
@@ -156,9 +158,8 @@ jobs:
       - name: Run PostgreSQL regression suites
         run: bunx vitest run -c vitest.pg.config.ts tests/pg
 
-      # Migration gate: the PostgreSQL config already includes the ordinary
-      # tests/**/*.test.ts files. Run them against PostgreSQL as well, so
-      # SQLite-only assumptions surface before the SQLite harness is retired.
+      # The sole application test harness is PostgreSQL; include all regular
+      # tests/**/*.test.ts files in the same disposable database run.
       - name: Audit full application test suite on PostgreSQL
         run: bunx vitest run -c vitest.pg.config.ts
 
