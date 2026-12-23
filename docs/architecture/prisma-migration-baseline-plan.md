@@ -74,6 +74,26 @@ Do not run `VALIDATE CONSTRAINT` until every corresponding violation count is ze
 
 The automated backup/restore drill compares the constraint catalog, including each constraint's validation state, and checks financial invariants on both source and restored databases. That proves the restore preserves the source state; it does not by itself prove that a deliberately `NOT VALID` constraint has been validated. The drill also checks the payroll-run paid-versus-net invariant independently.
 
+## Migration-integrity audit and restore-drill coverage
+
+A source audit of all 62 ordered files under `backend/migrations/` found exactly five `NOT VALID` clauses: the five financial checks listed above in migration 0029. No `VALIDATE CONSTRAINT`, `DEFERRABLE`, or `INITIALLY DEFERRED` statements were found in that migration set. This is a source-level finding; it does not establish the current validation state of any deployed database. The catalog query above remains the required target-specific evidence.
+
+The current `backend/scripts/db-restore-drill.sh` financial-invariant query checks these source-database conditions and requires every count to be zero before reporting success; it then compares the same results after restore:
+
+- posted journal header debit and credit totals balance;
+- posted journal-line debit/credit sums match their journal header totals;
+- payroll-run net equals gross less advance and loan offsets;
+- payroll-run and payroll-line paid amounts do not exceed their net amounts;
+- contractor claim payments do not exceed net claims;
+- supplier invoice payments do not exceed invoice totals;
+- contractor and employee advance recoveries remain within their original amounts;
+- employee loan balances remain between zero and principal; and
+- fixed-asset accumulated depreciation does not exceed depreciable cost.
+
+The drill also compares the source and restored constraint catalogs, including `pg_constraint.convalidated`. It intentionally verifies preservation of validation state; it does not require the five historical checks to be validated. A successful drill therefore cannot replace the explicit zero-violation preflight and `convalidated = true` evidence required above.
+
+This query is a focused restore/accounting smoke-check, not a complete domain reconciliation. In particular, it does not independently reconcile payroll payment allocations to payroll-line paid totals, employee-loan repayment/allocation history to loan balances, contractor claim deduction/recovery aggregates to claim balances, inventory stock-movement quantities and values to warehouse/item balances, or all operational subledger records to their posted journals. Those areas require their own domain integration/reconciliation coverage before a production cutover; do not infer that they are proven by the restore drill alone.
+
 ## Phase A — generate and review the initial SQL
 
 On a disposable PostgreSQL database and the exact canonical schema commit:
