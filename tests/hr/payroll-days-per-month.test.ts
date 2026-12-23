@@ -41,7 +41,7 @@ async function addAttendance(
   employeeId: string,
   date: string,
   userId: string,
-  status: string,
+  status: AttendanceStatus,
   approvalStatus = "APPROVED",
 ) {
   return db.attendance.create({
