@@ -125,7 +125,7 @@ jobs:
           count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public."_sqlx_migrations"')"
           test "$count" -gt 0
           echo "SQLX_MIGRATION_COUNT=$count" >> "$GITHUB_ENV"
-      - name: Verify Prisma baseline excludes SQLx-owned migration metadata
+      - name: Generate or verify candidate Prisma initial migration
         working-directory: ${{ github.workspace }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
@@ -149,14 +149,23 @@ jobs:
             echo "::error::Prisma baseline includes SQLx-owned migration metadata."
             exit 1
           fi
+          migration_file="prisma/migrations/00000000000000_init/migration.sql"
+          mkdir -p "$(dirname "$migration_file")"
+          if [ -f "$migration_file" ]; then
+            diff -u "$migration_file" "$RUNNER_TEMP/prisma-initial-migration.sql"
+          else
+            cp "$RUNNER_TEMP/prisma-initial-migration.sql" "$migration_file"
+          fi
 
-      - name: Apply canonical Prisma schema to the SQLx-migrated database
+      - name: Rehearse existing-database Prisma baseline resolution alongside SQLx
         working-directory: ${{ github.workspace }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
-        run: bun run db:push
+        run: |
+          bun run db:push
+          bunx prisma migrate resolve --applied 00000000000000_init --schema=prisma/schema.prisma
 
-      - name: Verify Prisma preserved SQLx migration history
+      - name: Verify Prisma baseline and SQLx migration histories
         working-directory: ${{ github.workspace }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
@@ -164,6 +173,33 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('core.company') IS NOT NULL AND to_regclass('public.\"User\"') IS NOT NULL" | grep -Fx t
           count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public."_sqlx_migrations"')"
           test "$count" -eq "$SQLX_MIGRATION_COUNT"
+
+          prisma_count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.\"_prisma_migrations\" WHERE migration_name = '00000000000000_init' AND finished_at IS NOT NULL")"
+          test "$prisma_count" -eq 1
+          bunx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/existing-prisma-schema-drift.sql"
+          if sed '/^[[:space:]]*--/d; /^[[:space:]]*$/d' "$RUNNER_TEMP/existing-prisma-schema-drift.sql" | grep -q .; then
+            cat "$RUNNER_TEMP/existing-prisma-schema-drift.sql"
+            echo "Existing Prisma schema differs from the canonical model."
+            exit 1
+          fi
+
+      - name: Rehearse Prisma initial migration on an empty PostgreSQL database
+        working-directory: ${{ github.workspace }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_prisma_fresh_test
+        run: |
+          sudo -u postgres createdb yakledger_prisma_fresh_test
+          trap 'sudo -u postgres dropdb --if-exists yakledger_prisma_fresh_test' EXIT
+          bunx prisma migrate deploy --schema=prisma/schema.prisma
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('public.\"User\"') IS NOT NULL AND to_regclass('public.\"_prisma_migrations\"') IS NOT NULL AND to_regclass('public.\"_sqlx_migrations\"') IS NULL" | grep -Fx t
+          count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.\"_prisma_migrations\" WHERE migration_name = '00000000000000_init' AND finished_at IS NOT NULL")"
+          test "$count" -eq 1
+          bunx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$RUNNER_TEMP/prisma-baseline-schema.prisma" --script > "$RUNNER_TEMP/fresh-prisma-schema-drift.sql"
+          if sed '/^[[:space:]]*--/d; /^[[:space:]]*$/d' "$RUNNER_TEMP/fresh-prisma-schema-drift.sql" | grep -q .; then
+            cat "$RUNNER_TEMP/fresh-prisma-schema-drift.sql"
+            echo "Fresh Prisma migration differs from the baseline schema."
+            exit 1
+          fi
 
       - name: Rehearse Business Partner backfill with existing profiles
         env:
@@ -287,15 +323,15 @@ jobs:
           done
           bash scripts/db-restore-drill.sh
 
-      - name: Commit generated Cargo.lock
+      - name: Commit generated PostgreSQL migration artifacts
         if: github.event_name == 'push' && (github.ref == 'refs/heads/phase1a/engineering-foundations' || github.ref == 'refs/heads/phase-b/postgresql-only-migration')
         working-directory: .
         run: |
-          if [ -n "$(git status --porcelain -- backend/Cargo.lock)" ]; then
+          if [ -n "$(git status --porcelain -- backend/Cargo.lock prisma/migrations)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add backend/Cargo.lock
-            git commit -m "build(rust): commit workspace lockfile"
+            git add backend/Cargo.lock prisma/migrations
+            git commit -m "build(db): commit PostgreSQL Prisma baseline candidate"
             git pull --rebase origin "${GITHUB_REF_NAME}"
             git push origin HEAD:${GITHUB_REF_NAME}
           fi
