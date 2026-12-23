@@ -159,6 +159,10 @@ SELECT 'payroll_run_net_formula', count(*)::bigint
 FROM payroll.payroll_run
 WHERE net_minor <> gross_minor - advance_offset_minor - loan_offset_minor
 UNION ALL
+SELECT 'payroll_run_paid_over_net', count(*)::bigint
+FROM payroll.payroll_run
+WHERE paid_minor > net_minor
+UNION ALL
 SELECT 'payroll_line_paid_over_net', count(*)::bigint
 FROM payroll.payroll_line
 WHERE paid_minor > net_payable_minor
