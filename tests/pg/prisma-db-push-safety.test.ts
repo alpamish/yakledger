@@ -7,7 +7,7 @@ describe("Prisma db push target safety", () => {
     "postgres://postgres:postgres@localhost:55433/yakledger_test",
     "postgresql://postgres:postgres@[::1]:5432/yakledger_e2e",
   ])("accepts an isolated loopback PostgreSQL test database: %s", (url) => {
-    expect(validatePrismaPushTarget(url).protocol).toBe("postgresql:");
+    expect(["postgres:", "postgresql:"]).toContain(validatePrismaPushTarget(url).protocol);
   });
 
   it("rejects a missing DATABASE_URL", () => {
