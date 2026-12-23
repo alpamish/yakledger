@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { Prisma, AssetCategory, AssetStatus, FuelType } from "@prisma/client";
 import { buildAccessScope, buildListScope, withScope } from "@/lib/access-control";
 import { createPurchaseExpense, assetCategoryToExpenseCategory } from "@/services/purchase-expense.service";
 import { PAYMENT_METHODS } from "@/types/expense";
@@ -11,7 +11,7 @@ class AssetReferenceScopeError extends Error {}
 
 const createAssetSchema = z.object({
   name: z.string().min(1, "Name is required"),
-  category: z.enum(["VEHICLE", "FUEL", "FURNITURE", "LAPTOP", "ELECTRONICS", "MACHINERY", "OFFICE_EQUIPMENT", "OTHER"]),
+  category: z.nativeEnum(AssetCategory),
   purchaseDate: z.string().min(1, "Purchase date is required"),
   purchasePrice: z.coerce.number().min(0, "Price must be non-negative"),
   currentValue: z.coerce.number().min(0, "Value must be non-negative"),
@@ -19,10 +19,10 @@ const createAssetSchema = z.object({
   serialNumber: z.string().optional().nullable(),
   plateNumber: z.string().optional().nullable(),
   assignedToId: z.string().optional().nullable(),
-  status: z.enum(["ACTIVE", "IN_USE", "UNDER_REPAIR", "SOLD", "LOST"]).default("ACTIVE"),
+  status: z.nativeEnum(AssetStatus).default(AssetStatus.ACTIVE),
   notes: z.string().optional().nullable(),
   images: z.string().optional().nullable(),
-  fuelType: z.string().optional().nullable(),
+  fuelType: z.nativeEnum(FuelType).optional().nullable(),
   fuelCapacity: z.coerce.number().min(0).optional().nullable(),
   fuelLocation: z.string().optional().nullable(),
   isMainContainer: z.boolean().optional().default(false),
@@ -47,9 +47,9 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get("search") || undefined;
     const categoriesParam = searchParams.get("categories");
-    const categories = categoriesParam ? categoriesParam.split(",").filter(Boolean) : undefined;
+    const categories = categoriesParam ? categoriesParam.split(",").filter((value): value is AssetCategory => Object.values(AssetCategory).includes(value as AssetCategory)) : undefined;
     const statusesParam = searchParams.get("statuses");
-    const statuses = statusesParam ? statusesParam.split(",").filter(Boolean) : undefined;
+    const statuses = statusesParam ? statusesParam.split(",").filter((value): value is AssetStatus => Object.values(AssetStatus).includes(value as AssetStatus)) : undefined;
     const assignedToId = searchParams.get("assignedToId") || undefined;
     const dateFrom = searchParams.get("dateFrom") || undefined;
     const dateTo = searchParams.get("dateTo") || undefined;
@@ -68,11 +68,11 @@ export async function GET(request: NextRequest) {
     }
 
     if (categories && categories.length > 0) {
-      where.category = { in: categories as Prisma.StringFilter["in"] };
+      where.category = { in: categories };
     }
 
     if (statuses && statuses.length > 0) {
-      where.status = { in: statuses as Prisma.StringFilter["in"] };
+      where.status = { in: statuses };
     }
 
     if (assignedToId) {
