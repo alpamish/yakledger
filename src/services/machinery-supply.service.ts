@@ -12,7 +12,7 @@
  * (`amountMinor`); ContractorDeduction remains legacy Float — conversion
  * happens exactly once at claim-application time, via fromMinor + round2.
  */
-import { Prisma } from "@prisma/client";
+import { Prisma, SupplyType as PrismaSupplyType, SupplyPurpose as PrismaSupplyPurpose, SupplySettlementMethod, SupplySettlementState, MeterTypeEnum, IntervalUnitEnum } from "@prisma/client";
 import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
@@ -31,13 +31,13 @@ export { InventoryError };
 type Tx = Prisma.TransactionClient;
 
 export const SUPPLY_TYPES = ["OIL", "FILTER", "SPARE_PART", "OTHER"] as const;
-export type SupplyType = (typeof SUPPLY_TYPES)[number];
+export type SupplyType = PrismaSupplyType;
 
 export const SUPPLY_PURPOSES = ["TOPUP", "SCHEDULED_REPLACEMENT", "REPAIR", "OTHER"] as const;
-export type SupplyPurpose = (typeof SUPPLY_PURPOSES)[number];
+export type SupplyPurpose = PrismaSupplyPurpose;
 
 export { SETTLEMENT_METHODS };
-export type SettlementMethod = (typeof SETTLEMENT_METHODS)[number];
+export type SettlementMethod = SupplySettlementMethod;
 
 export const METER_TYPES = ["HOURS", "KM"] as const;
 export const INTERVAL_UNITS = ["HOURS", "KM", "DAYS"] as const;
@@ -64,10 +64,10 @@ export const supplyIssueSchema = z
     machineryId: z.string().min(1).nullish(),
     contractorId: z.string().min(1).nullish(),
     quantity: z.number().positive("Quantity must be greater than zero").max(1_000_000_000),
-    supplyType: z.enum(SUPPLY_TYPES),
-    purpose: z.enum(SUPPLY_PURPOSES).default("TOPUP"),
+    supplyType: z.nativeEnum(PrismaSupplyType),
+    purpose: z.nativeEnum(PrismaSupplyPurpose).default(PrismaSupplyPurpose.TOPUP),
     // Optional: defaults to the item's configured settlement policy.
-    settlementMethod: z.enum(SETTLEMENT_METHODS).optional(),
+    settlementMethod: z.nativeEnum(SupplySettlementMethod).optional(),
     idempotencyKey: z.string().min(8).max(120).nullish(),
     issueDate: z.string().nullish(), // ISO date; defaults to now
     projectId: z.string().max(120).nullish(),
@@ -84,9 +84,9 @@ export const installationSchema = z.object({
   machinerySupplyId: z.string().min(1, "Supply is required"),
   installDate: z.string(),
   meterReading: z.number().min(0, "Meter reading cannot be negative"),
-  meterType: z.enum(METER_TYPES).default("HOURS"),
+  meterType: z.nativeEnum(MeterTypeEnum).default(MeterTypeEnum.HOURS),
   expectedIntervalValue: z.number().min(0).max(1_000_000).nullish(),
-  expectedIntervalUnit: z.enum(INTERVAL_UNITS).nullish(),
+  expectedIntervalUnit: z.nativeEnum(IntervalUnitEnum).nullish(),
   technician: z.string().max(120).nullish(),
   workOrderRef: z.string().max(120).nullish(),
   notes: z.string().max(1000).nullish(),
@@ -315,7 +315,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
     const billingAmountMinor =
       billingUnitPriceMinor != null ? Math.round(input.quantity * billingUnitPriceMinor) : null;
     const supplyNumber = await generateBusinessNumber(tx, SUPPLY_NUMBER);
-    const settlementStatus = chargeable ? "PENDING" : "NOT_APPLICABLE";
+    const settlementStatus: SupplySettlementState = chargeable ? SupplySettlementState.PENDING : SupplySettlementState.NOT_APPLICABLE;
 
     const supply = await tx.machinerySupply.create({
       data: {
