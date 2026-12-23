@@ -38,7 +38,7 @@ describe("PostgreSQL test database safety gate", () => {
 
   it("rejects names that do not identify a dedicated test database", () => {
     process.env.TEST_PG_DATABASE_URL =
-      "postgresql://tester:secret@127.0.0.1:55433/yakledger";
+      "postgresql://tester:secret@127.0.0.1:55433/yakledger_safety";
     expect(() => resolvePgTestDatabaseUrl()).toThrow(/must contain "test"/);
   });
 
