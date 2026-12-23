@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { Prisma, ContractorStatus } from "@prisma/client";
 import { requireAnyPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 
@@ -12,12 +13,12 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") || undefined;
 
-    const where: { status?: string | { not: string } } = {};
+    const where: Prisma.ContractorWhereInput = {};
     if (status) {
-      where.status = status;
+      if (!Object.values(ContractorStatus).includes(status as ContractorStatus)) {\n        return NextResponse.json({ success: false, error: "Invalid contractor status filter" }, { status: 400 });\n      }\n      where.status = status as ContractorStatus;
     } else {
       // Dropdowns should not offer archived contractors unless explicitly asked.
-      where.status = { not: "ARCHIVED" };
+      where.status = { not: ContractorStatus.ARCHIVED };
     }
 
     const contractors = await db.contractor.findMany({
