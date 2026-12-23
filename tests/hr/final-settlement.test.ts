@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import { generatePayroll } from "@/services/hr.service";
 import { POST as GENERATE } from "@/app/api/payroll/route";
