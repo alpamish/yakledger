@@ -13,7 +13,7 @@ beforeAll(async () => {
   tokens = await seedUsers();
 });
 
-async function createContainer(name: string, fuelType: string, capacity?: number) {
+async function createContainer(name: string, fuelType: FuelType, capacity?: number) {
   return db.asset.create({
     data: {
       name,
