@@ -2098,7 +2098,7 @@ export async function revertPayroll(
     await walletService.recomputeBalance(employeeId, tx);
   });
 
-  return db.payroll.findUnique({
+  return db.payroll.findUniqueOrThrow({
     where: { id: payrollId },
     include: { lines: true },
   });
