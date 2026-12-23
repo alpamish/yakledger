@@ -107,7 +107,7 @@ export async function GET(request: NextRequest) {
           },
         })
       : [];
-    const ratesByMachinery = new Map<string, (typeof rates)[]>();
+    const ratesByMachinery = new Map<string, (typeof rates)[number][]>();
     for (const r of rates) {
       const list = ratesByMachinery.get(r.machineryId) ?? [];
       list.push(r);
