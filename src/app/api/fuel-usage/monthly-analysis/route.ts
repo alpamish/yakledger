@@ -131,7 +131,7 @@ export async function GET(request: NextRequest) {
     const fuelByMachMonth = new Map<string, FuelMonthlyGroup>();
     const machDaysWithFuel = new Map<string, Set<string>>();
     const fuelTypeByMach = new Map<string, Map<string, number>>();
-    const fuelTypeByMonth = new Map<string, Map<string, number>>();
+    const fuelTypeByMonth = new Map<number, Map<string, number>>();
 
     for (const r of fuelUsageRecords) {
       if (!r.machineryId) continue;
