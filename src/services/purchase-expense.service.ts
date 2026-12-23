@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, Category, PaymentMethod, AssetCategory } from "@prisma/client";
 import { companyWalletService } from "./company-wallet.service";
 import { resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 
@@ -71,20 +71,20 @@ export async function createPurchaseExpense(
   return created;
 }
 
-export function assetCategoryToExpenseCategory(category: string): string {
+export function assetCategoryToExpenseCategory(category: AssetCategory): Category {
   switch (category) {
     case "VEHICLE":
-      return "TRANSPORTATION";
+      return Category.TRANSPORTATION;
     case "MACHINERY":
-      return "MACHINERY";
+      return Category.MACHINERY;
     case "FUEL":
-      return "FUEL";
+      return Category.FUEL;
     case "FURNITURE":
     case "LAPTOP":
     case "ELECTRONICS":
     case "OFFICE_EQUIPMENT":
-      return "OFFICE_EXPENSE";
+      return Category.OFFICE_EXPENSE;
     default:
-      return "MISCELLANEOUS";
+      return Category.MISCELLANEOUS;
   }
 }
