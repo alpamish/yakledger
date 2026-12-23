@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { db } from "@/lib/db";
 import { companyWalletService } from "@/services/company-wallet.service";
 
-async function makeUser(role: string, email: string) {
+async function makeUser(role: Role, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
 
@@ -107,7 +107,7 @@ describe("Company wallet service", () => {
       where: { walletId: wallet.id },
     });
     expect(stored.balance).toBe(3000);
-    expect(ledger._sum.amount ?? 0).toBe(3000);
+    expect(ledger._sum?.amount ?? 0).toBe(3000);
   });
 
   it("lists only active wallets in listActive", async () => {
