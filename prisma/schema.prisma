@@ -253,6 +253,7 @@ enum FuelType {
 }
 
 enum MachineryStatus {
+  ARCHIVED
   OPERATIONAL
   UNDER_MAINTENANCE
   OUT_OF_SERVICE
