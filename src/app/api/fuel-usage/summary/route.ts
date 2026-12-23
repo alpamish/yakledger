@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { FuelType, FuelTransactionType } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
 
@@ -25,7 +26,8 @@ export async function GET(request: NextRequest) {
     }
 
     if (fuelType) {
-      dateFilter.fuelType = fuelType;
+      if (!Object.values(FuelType).includes(fuelType as FuelType)) return NextResponse.json({ success: false, error: "Invalid fuel type" }, { status: 400 });
+      dateFilter.fuelType = fuelType as FuelType;
     }
 
     if (machineryId) {
@@ -74,9 +76,9 @@ export async function GET(request: NextRequest) {
       db.fuelTransaction.aggregate({
         where: withScope(
           {
-            type: "ISSUE" as const,
+            type: FuelTransactionType.ISSUE,
             ...dateFilter,
-            ...(fuelType ? { fuelType } : {}),
+            ...(fuelType ? { fuelType: fuelType as FuelType } : {}),
           },
           await buildAccessScope(user, "fuelTransaction")
         ),
@@ -129,7 +131,7 @@ export async function GET(request: NextRequest) {
         totalCost: aggregation._sum.totalCost || 0,
         avgUnitPrice: aggregation._avg.unitPrice || 0,
         recordCount: count,
-        totalIssuedFromStock: stockAgg._sum.quantity || 0,
+        totalIssuedFromStock: stockAgg._sum?.quantity || 0,
         dailyUsage,
         byMachineryType,
         byFuelType,
