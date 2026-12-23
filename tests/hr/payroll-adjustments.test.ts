@@ -13,7 +13,7 @@ import { toMinor } from "@/lib/money";
 
 const JUNE_GROSS = Math.round(toMinor(25000) * 30 / 31);
 
-async function makeUser(role: string, email: string) {
+async function makeUser(role: Role, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
 
