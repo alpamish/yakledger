@@ -1,5 +1,5 @@
 /**
- * Stock math helpers — pure functions, no Prisma dependency.
+ * Stock math helpers — pure functions, no Prisma runtime dependency.
  *
  * Quantity rule: a StockTransaction stores a POSITIVE quantity plus a
  * direction (+1 in, -1 out). Balance math uses signedQuantity.
