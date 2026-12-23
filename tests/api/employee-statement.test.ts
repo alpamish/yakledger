@@ -53,7 +53,7 @@ describe("Employee financial statement (Plan-payroll.pdf §2 action 10)", () => 
   });
 
   async function addCash(
-    type: string,
+    type: CashTransactionType,
     amount: number,
     createdAt: Date,
     extra: Record<string, unknown> = {}
