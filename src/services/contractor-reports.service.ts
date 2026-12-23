@@ -273,11 +273,11 @@ export async function getRetentionReport(
   opts: { from?: string; to?: string } = {}
 ): Promise<RetentionReport> {
   const { from, to, fromDate, toDate } = windowOf(opts.from, opts.to);
-  const claimWhere = {
+  const claimWhere: Prisma.ContractorClaimWhereInput = {
     contractor: contractorWhere,
     // Retention is snapshotted at claim time and only materialises for claims
     // that actually reached the ledger (posted or later).
-    status: { in: ["POSTED", "PARTIALLY_PAID", "PAID"] },
+    status: { in: [ClaimStatus.POSTED, ClaimStatus.PARTIALLY_PAID, ClaimStatus.PAID] },
     postedAt: { not: null },
     ...(fromDate || toDate
       ? {
