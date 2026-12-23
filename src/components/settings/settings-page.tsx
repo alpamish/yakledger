@@ -23,16 +23,6 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -45,7 +35,6 @@ import { syncApi } from "@/services/sync-api";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/hooks/use-permissions";
-import { useExpenseStore } from "@/hooks/use-expense-store";
 
 const settingsSchema = z.object({
   companyName: z.string().min(1, "Company name is required"),
@@ -514,63 +503,7 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-          {/* Restore confirmation: warns of data loss + requires password */}
-          <AlertDialog open={restoreTarget !== null} onOpenChange={(o) => !o && setRestoreTarget(null)}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Restore database?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  This will <span className="font-semibold text-destructive">replace the current database</span>.
-                  Existing live data will be overwritten. A guard backup is taken
-                  automatically first, so this can be undone — but only proceed if
-                  you intend to roll back to the selected backup.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <div className="space-y-2 py-2">
-                <Label htmlFor="restore-password" className="text-sm">
-                  Confirm with your password
-                </Label>
-                <Input
-                  id="restore-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={restorePassword}
-                  onChange={(e) => {
-                    setRestorePassword(e.target.value);
-                    setRestorePwError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") confirmRestore();
-                  }}
-                  placeholder="Your account password"
-                />
-                {restorePwError && (
-                  <p className="text-xs text-destructive">{restorePwError}</p>
-                )}
-                {restoreTarget && (
-                  <p className="truncate font-mono text-xs text-muted-foreground">
-                    Source: {restoreTarget}
-                  </p>
-                )}
-              </div>
-              <AlertDialogFooter>
-                <AlertDialogCancel disabled={!!isRestoring}>Cancel</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={(e) => {
-                    e.preventDefault();
-                    confirmRestore();
-                  }}
-                  disabled={!!isRestoring}
-                  className="bg-destructive text-white hover:bg-destructive/90"
-                >
-                  {isRestoring ? (
-                    <Loader2 className="size-4 animate-spin mr-1.5" />
-                  ) : null}
-                  {isRestoring ? "Restoring..." : "Restore"}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+
 
           {/* Save Button */}
           {canEdit('settings') && (
