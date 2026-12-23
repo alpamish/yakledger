@@ -166,13 +166,50 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   await panel.getByRole("combobox", { name: "Expense account", exact: true }).selectOption(expenseAccount!.id);
 
   const varianceUrl = `/api/bff/projects/${project!.id}/budget-variance`;
-  const initialVariance = await page.request.get(varianceUrl);
-  expect(initialVariance.status()).toBe(200);
-  const initialLines = await initialVariance.json() as Array<{
+  type VarianceLine = {
     control_action: string;
     actual_minor: number;
     remaining_minor: number;
-  }>;
+  };
+  // Use the browser's live cookie jar for reads/writes after UI actions. The
+  // standalone page.request API context can retain a pre-refresh access cookie.
+  async function browserJson<T>(url: string, method = "GET", data?: unknown) {
+    return page.evaluate(async ({ url, method, data }) => {
+      const response = await fetch(url, {
+        method,
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: data === undefined ? undefined : { "content-type": "application/json" },
+        body: data === undefined ? undefined : JSON.stringify(data),
+      });
+      return { status: response.status, body: await response.json() };
+    }, { url, method, data }) as Promise<{ status: number; body: T }>;
+  }
+  async function readVariance(): Promise<VarianceLine[]> {
+    const response = await browserJson<VarianceLine[]>(varianceUrl);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(Array.isArray(response.body), JSON.stringify(response.body)).toBe(true);
+    return response.body;
+  }
+
+  // A Playwright retry reuses the E2E database. Remove any posted records left
+  // by an earlier failed attempt so each attempt starts from a clean budget.
+  const expensesUrl = `/api/bff/expenses?project_id=${project!.id}`;
+  const existingExpenses = await browserJson<Array<{ id: string; description: string; status: string }>>(expensesUrl);
+  expect(existingExpenses.status, JSON.stringify(existingExpenses.body)).toBe(200);
+  for (const description of ["E2E WARN within budget", "E2E WARN over budget", "E2E IGNORE allowed"]) {
+    const existing = existingExpenses.body.find((row) => row.description === description && row.status === "POSTED");
+    if (!existing) continue;
+    const reversed = await browserJson<{ status: string }>(
+      `/api/bff/expenses/${existing.id}/reverse`,
+      "POST",
+      { reversal_date: "2026-12-09", reason: "E2E retry cleanup" },
+    );
+    expect(reversed.status, JSON.stringify(reversed.body)).toBe(200);
+    expect(reversed.body.status).toBe("REVERSED");
+  }
+
+  const initialLines = await readVariance();
   expect(initialLines).toHaveLength(3);
   expect(initialLines.every((line) => line.actual_minor === 0 && line.remaining_minor === 10000)).toBe(true);
 
@@ -194,12 +231,7 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(panel.getByRole("status")).toHaveCount(0);
 
-  let variance = await page.request.get(varianceUrl);
-  let lines = await variance.json() as Array<{
-    control_action: string;
-    actual_minor: number;
-    remaining_minor: number;
-  }>;
+  let lines = await readVariance();
   let warnLine = lines.find((line) => line.control_action === "WARN");
   expect(warnLine).toMatchObject({ actual_minor: 5000, remaining_minor: 5000 });
 
@@ -209,34 +241,31 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   await expect(panel.getByRole("status")).toContainText("Budget warning");
   await expect(panel.getByRole("status")).toContainText("50.00");
 
-  variance = await page.request.get(varianceUrl);
-  lines = await variance.json() as typeof lines;
+  lines = await readVariance();
   warnLine = lines.find((line) => line.control_action === "WARN");
   expect(warnLine).toMatchObject({ actual_minor: 15000, remaining_minor: -5000 });
 
   // Reverse both posted WARN expenses through the real Rust BFF endpoint.
-  const expensesResponse = await page.request.get(
-    `/api/bff/expenses?project_id=${project!.id}`,
-  );
-  expect(expensesResponse.status()).toBe(200);
-  const expenses = await expensesResponse.json() as Array<{
+  const expensesResponse = await browserJson<Array<{
     id: string;
     description: string;
     status: string;
-  }>;
+  }>>(expensesUrl);
+  expect(expensesResponse.status, JSON.stringify(expensesResponse.body)).toBe(200);
+  const expenses = expensesResponse.body;
   for (const description of ["E2E WARN within budget", "E2E WARN over budget"]) {
     const expense = expenses.find((row) => row.description === description);
     expect(expense, `posted expense ${description} should be persisted`).toBeTruthy();
-    const reversed = await page.request.post(
+    const reversed = await browserJson<{ status: string }>(
       `/api/bff/expenses/${expense!.id}/reverse`,
-      { data: { reversal_date: "2026-12-09", reason: "E2E budget reversal" } },
+      "POST",
+      { reversal_date: "2026-12-09", reason: "E2E budget reversal" },
     );
-    expect(reversed.status(), await reversed.text()).toBe(200);
-    expect((await reversed.json()).status).toBe("REVERSED");
+    expect(reversed.status, JSON.stringify(reversed.body)).toBe(200);
+    expect(reversed.body.status).toBe("REVERSED");
   }
 
-  variance = await page.request.get(varianceUrl);
-  lines = await variance.json() as typeof lines;
+  lines = await readVariance();
   warnLine = lines.find((line) => line.control_action === "WARN");
   expect(warnLine).toMatchObject({ actual_minor: 0, remaining_minor: 10000 });
 
@@ -244,10 +273,9 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   const stoppedPost = await postFromPanel("2026-11-15", "150.00", "E2E STOP rejected");
   expect(stoppedPost.status()).toBe(409);
   await expect(panel.getByRole("alert")).toBeVisible();
-  const afterStopResponse = await page.request.get(
-    `/api/bff/expenses?project_id=${project!.id}`,
-  );
-  const afterStop = await afterStopResponse.json() as Array<{ description: string }>;
+  const afterStopResponse = await browserJson<Array<{ description: string }>>(expensesUrl);
+  expect(afterStopResponse.status, JSON.stringify(afterStopResponse.body)).toBe(200);
+  const afterStop = afterStopResponse.body;
   expect(afterStop.some((row) => row.description === "E2E STOP rejected")).toBe(false);
 
   // IGNORE: over-budget posting succeeds without a warning.
@@ -255,8 +283,7 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   expect(ignorePost.status(), await ignorePost.text()).toBe(201);
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(panel.getByRole("status")).toHaveCount(0);
-  variance = await page.request.get(varianceUrl);
-  lines = await variance.json() as typeof lines;
+  lines = await readVariance();
   const ignoreLine = lines.find((line) => line.control_action === "IGNORE");
   expect(ignoreLine).toMatchObject({ actual_minor: 15000, remaining_minor: -5000 });
 });
