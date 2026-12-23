@@ -2561,3 +2561,19 @@ model InstallationRecord {
   @@index([nextDueMeter])
   @@index([nextDueDate])
 }
+
+
+/// SQLx owns this operational metadata table. The ignored mapping prevents
+/// Prisma db push from interpreting the existing SQLx migration history as an
+/// unmanaged table that should be dropped. It is not exposed in Prisma Client.
+model SqlxMigration {
+  version       BigInt   @id
+  description   String   @db.Text
+  installedOn   DateTime @default(now()) @map("installed_on") @db.Timestamptz(6)
+  success       Boolean
+  checksum      Bytes    @db.ByteA
+  executionTime BigInt   @map("execution_time")
+
+  @@ignore
+  @@map("_sqlx_migrations")
+}
