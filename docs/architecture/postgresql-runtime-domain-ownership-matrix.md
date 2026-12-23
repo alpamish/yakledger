@@ -81,7 +81,7 @@ The canonical Rust route set is valuable and substantial, but it is not a drop-i
 2. For each legacy endpoint, classify as (a) already Rust-backed with equivalent contract, (b) Rust-backed but requires a client/DTO adapter, (c) no Rust implementation, or (d) legacy-only reporting/utility.
 3. Move one endpoint at a time, not one prefix at a time. For writes, compare authorization, idempotency, transaction boundaries, tenant scope, journal posting/reversal and error contracts.
 4. Keep legacy Next.js handlers available until browser acceptance proves all callers use the Rust path. Add telemetry or explicit tests to prove the legacy path is no longer invoked before deletion.
-5. Only after the application runtime no longer imports the SQLite client can the SQLite provider branch be removed; the PostgreSQL Prisma client may still be needed for unconverted legacy domains during the transition.
+5. The SQLite provider and generated client have since been removed. The canonical Prisma client is PostgreSQL-only; the remaining transition is between Prisma-backed Next.js routes and Rust/SQLx-owned domain workflows, not between database engines.
 
 ## Implications for PostgreSQL-only consolidation
 
