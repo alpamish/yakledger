@@ -84,11 +84,11 @@ export async function POST(request: NextRequest) {
 
       return {
         id: emp.id,
-        totalExpensesPaidBy: paidBy._sum.amount ?? 0,
-        totalExpensesPaidTo: paidTo._sum.amount ?? 0,
-        totalSalaryPaid: salaryPaid._sum.amount ?? 0,
-        totalRewards: rewards._sum.amount ?? 0,
-        totalAdvanceReceived: advances._sum.amount ?? 0,
+        totalExpensesPaidBy: paidBy._sum?.amount ?? 0,
+        totalExpensesPaidTo: paidTo._sum?.amount ?? 0,
+        totalSalaryPaid: salaryPaid._sum?.amount ?? 0,
+        totalRewards: rewards._sum?.amount ?? 0,
+        totalAdvanceReceived: advances._sum?.amount ?? 0,
       };
     });
 
