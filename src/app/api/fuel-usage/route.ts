@@ -43,7 +43,11 @@ export async function GET(request: NextRequest) {
     const machineryId = searchParams.get("machineryId") || undefined;
     const machineryType = searchParams.get("machineryType") || undefined;
     const fuelTypesParam = searchParams.get("fuelTypes");
-    const fuelTypes = fuelTypesParam ? fuelTypesParam.split(",").filter((value): value is FuelType => Object.values(FuelType).includes(value as FuelType)) : undefined;
+    const fuelTypeFilters = fuelTypesParam ? fuelTypesParam.split(",").filter(Boolean) : undefined;
+    const fuelTypes = fuelTypeFilters?.filter((value): value is FuelType => Object.values(FuelType).includes(value as FuelType));
+    if (fuelTypeFilters && fuelTypes?.length !== fuelTypeFilters.length) {
+      return NextResponse.json({ success: false, error: "Invalid fuel type filter" }, { status: 400 });
+    }
     const approvalStatusParam = searchParams.get("approvalStatus");
     const approvalStatus = approvalStatusParam || undefined;
     const dateFrom = searchParams.get("dateFrom") || undefined;
