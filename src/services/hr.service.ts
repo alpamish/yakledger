@@ -964,7 +964,7 @@ export async function approvePayroll(
   const approverName = approver?.name ?? "Manager";
   const periodLabel = `${payroll.periodStart.toISOString().slice(0, 10)}–${payroll.periodEnd.toISOString().slice(0, 10)}`;
 
-  await client.$transaction(async (tx) => {
+  const applyApproval = async (tx: Prisma.TransactionClient) => {
     // Serialize with recordPayrollPayment: both paths lock the same employee
     // row, so an approval cannot race a payment's carry-forward reprice.
     const lockedEmployeeCount = await tx.$executeRaw`
@@ -1088,7 +1088,13 @@ export async function approvePayroll(
 
     // The wallet now counts the approved earnings against the employee.
     await walletService.recomputeBalance(employeeId, tx);
-  });
+  };
+
+  if ("$transaction" in client) {
+    await client.$transaction(applyApproval);
+  } else {
+    await applyApproval(client);
+  }
 
   return client.payroll.findUnique({
     where: { id: payrollId },
