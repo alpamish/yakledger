@@ -98,6 +98,14 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bun run db:generate
 
+      - name: Record SQLx migration history before Prisma schema push
+        working-directory: ${{ github.workspace }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
+        run: |
+          count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public."_sqlx_migrations"')"
+          test "$count" -gt 0
+          echo "SQLX_MIGRATION_COUNT=$count" >> "$GITHUB_ENV"
       - name: Apply canonical Prisma schema to the SQLx-migrated database
         working-directory: ${{ github.workspace }}
         env:
@@ -111,7 +119,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('core.company') IS NOT NULL AND to_regclass('public.\"User\"') IS NOT NULL" | grep -Fx t
           count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public."_sqlx_migrations"')"
-          test "$count" -gt 0
+          test "$count" -eq "$SQLX_MIGRATION_COUNT"
 
       - name: Rehearse Business Partner backfill with existing profiles
         env:
