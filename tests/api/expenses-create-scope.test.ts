@@ -80,7 +80,7 @@ beforeAll(async () => {
       contractorName: "Foreign Expense Contractor",
       fatherName: "Test",
       phoneNumber: "0704444001",
-      contractorType: "INDIVIDUAL",
+      contractorType: "OTHER",
       createdBy: TEST_ADMIN.id,
     },
   });
