@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validatePrismaPushTarget } from "../../scripts/prisma-db-push";
+import { validatePrismaPushTarget } from "../../scripts/prisma-db-push-safety";
 
 describe("Prisma db push target safety", () => {
   it.each([
