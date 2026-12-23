@@ -2,12 +2,18 @@ import { afterEach, describe, expect, it } from "vitest";
 import { resolvePgTestDatabaseUrl } from "./db-safety";
 
 const originalTestUrl = process.env.TEST_PG_DATABASE_URL;
+const originalDatabaseUrl = process.env.DATABASE_URL;
 
 afterEach(() => {
   if (originalTestUrl === undefined) {
     delete process.env.TEST_PG_DATABASE_URL;
   } else {
     process.env.TEST_PG_DATABASE_URL = originalTestUrl;
+  }
+  if (originalDatabaseUrl === undefined) {
+    delete process.env.DATABASE_URL;
+  } else {
+    process.env.DATABASE_URL = originalDatabaseUrl;
   }
 });
 
