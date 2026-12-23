@@ -264,7 +264,8 @@ function writeCsv(rows: PayrollRow[]) {
   const headers = Object.keys(rows[0] ?? {});
   const escape = (v: unknown) => {
     const s = String(v ?? "");
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    return /[",
+]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = [
     headers.map(escape).join(","),
@@ -272,7 +273,9 @@ function writeCsv(rows: PayrollRow[]) {
   ];
   // UTF-8 BOM so Excel detects the encoding for Persian text.
   const bom = String.fromCharCode(0xfeff);
-  fs.writeFileSync(OUT_CSV, bom + lines.join("\n") + "\n", "utf8");
+  fs.writeFileSync(OUT_CSV, bom + lines.join("
+") + "
+", "utf8");
 }
 
 function writeExcel(
@@ -316,4 +319,9 @@ function writeExcel(
   XLSX.writeFile(wb, OUT_XLSX);
 }
 
-main().catch(async (error) => {\n  console.error("Failed to generate payroll report:", error);\n  process.exitCode = 1;\n}).finally(async () => {\n  await db.$disconnect();\n});
+main().catch(async (error) => {
+  console.error("Failed to generate payroll report:", error);
+  process.exitCode = 1;
+}).finally(async () => {
+  await db.$disconnect();
+});
