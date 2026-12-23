@@ -2,6 +2,7 @@
 // Single source of truth used by every /api/contractors* route so that API,
 // UI (src/types/contractor.ts), and the database enums stay in sync.
 import { z } from "zod";
+import { ContractorType, ContractorStatus, FuelType, MachineryStatus } from "@prisma/client";
 
 // Canonical contractor types: must match the PG `ContractorType` enum and
 // CONTRACTOR_TYPES in src/types/contractor.ts (10 values).
@@ -51,8 +52,8 @@ export const inlineMachinerySchema = z.object({
   plateNumber: z.string().optional().nullable(),
   model: z.string().optional().nullable(),
   driverName: z.string().optional().nullable(),
-  status: z.enum(MACHINERY_STATUS_VALUES).default("OPERATIONAL"),
-  fuelType: z.enum(FUEL_TYPE_VALUES).default("DIESEL"),
+  status: z.nativeEnum(MachineryStatus).default(MachineryStatus.OPERATIONAL),
+  fuelType: z.nativeEnum(FuelType).default(FuelType.DIESEL),
   hourlyConsumptionRate: z.number().min(0).default(0),
   hourlyRate: z.number().min(0).default(0),
   dailyRate: z.number().min(0).default(0),
@@ -82,8 +83,8 @@ export const createContractorSchema = z.object({
   nationalId: z.string().optional().nullable(),
   idImageFront: z.string().optional().nullable(),
   idImageBack: z.string().optional().nullable(),
-  contractorType: z.enum(CONTRACTOR_TYPE_VALUES),
-  status: z.enum(CONTRACTOR_STATUS_VALUES).default("ACTIVE"),
+  contractorType: z.nativeEnum(ContractorType),
+  status: z.nativeEnum(ContractorStatus).default(ContractorStatus.ACTIVE),
   notes: z.string().optional().nullable(),
   machinery: z.array(inlineMachinerySchema).optional(),
 });
@@ -99,8 +100,8 @@ export const updateContractorSchema = z.object({
   nationalId: z.string().optional().nullable(),
   idImageFront: z.string().optional().nullable(),
   idImageBack: z.string().optional().nullable(),
-  contractorType: z.enum(CONTRACTOR_TYPE_VALUES).optional(),
-  status: z.enum(CONTRACTOR_STATUS_VALUES).optional(),
+  contractorType: z.nativeEnum(ContractorType).optional(),
+  status: z.nativeEnum(ContractorStatus).optional(),
   notes: z.string().optional().nullable(),
 });
 
