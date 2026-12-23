@@ -9,7 +9,7 @@ import { buildAccessScope, withScope } from "@/lib/access-control";
 const createMaintenanceSchema = z.object({
   assetId: z.string().min(1, "Asset is required"),
   serviceDate: z.string().min(1, "Service date is required"),
-  serviceType: z.enum(["ROUTINE", "REPAIR", "INSPECTION", "TIRE_REPLACEMENT", "OIL_CHANGE", "BATTERY", "OTHER"]),
+  serviceType: z.nativeEnum(MaintenanceType),
   cost: z.coerce.number().min(0, "Cost must be non-negative"),
   description: z.string().optional().nullable(),
   vendor: z.string().optional().nullable(),
