@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
+import { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import { ACCESS_COOKIE, rustApiUrl } from "@/lib/bff-auth";
 
@@ -139,7 +140,7 @@ export async function PATCH(
         where: { id: legacyUser.id },
         data: {
           ...(parsed.data.full_name !== undefined ? { name: parsed.data.full_name } : {}),
-          ...(parsed.data.role_code !== undefined ? { role: parsed.data.role_code } : {}),
+          ...(parsed.data.role_code !== undefined && Object.values(Role).includes(parsed.data.role_code as Role) ? { role: parsed.data.role_code as Role } : {}),
           ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
           ...((
             roleMismatch ||
