@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { db } from "@/lib/db";
+import { Role, Department, EmploymentType, EmployeeStatus, AttendanceStatus } from "@prisma/client";
 import { generatePayroll, refreshPayrollAttendance } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
 async function makeUser(email: string) {
-  return db.user.create({ data: { email, name: email, password: "x", role: "MANAGER" } });
+  return db.user.create({ data: { email, name: email, password: "x", role: Role.MANAGER } });
 }
 
 async function makeEmployee(userId: string) {
@@ -14,10 +15,10 @@ async function makeEmployee(userId: string) {
       fatherName: "F",
       phoneNumber: `070${String(Date.now() + Math.floor(Math.random() * 100000)).slice(-7)}`,
       jobTitle: "Driver",
-      department: "LABOR",
-      employmentType: "FULL_TIME",
+      department: Department.LABOR,
+      employmentType: EmploymentType.FULL_TIME,
       hireDate: new Date("2026-01-01"),
-      status: "ACTIVE",
+      status: EmployeeStatus.ACTIVE,
       createdBy: userId,
       baseSalaryMinor: toMinor(28000),
       workStartTime: "07:00",
