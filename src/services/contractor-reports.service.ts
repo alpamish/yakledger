@@ -205,7 +205,7 @@ export async function getPayableAgingReport(
     let row = byContractor.get(c.contractorId);
     if (!row) {
       row = {
-        name: c.contractor?.contractorName ?? "Unknown",
+        name: contractorNames.get(c.contractorId) ?? "Unknown",
         buckets: { current: 0, "0-30": 0, "31-60": 0, "61-90": 0, "90+": 0 },
         total: 0,
         claimCount: 0,
@@ -314,6 +314,18 @@ export async function getRetentionReport(
     }),
   ]);
 
+  const contractorIds = [...new Set([
+    ...perClaim.map((claim) => claim.contractorId),
+    ...releases.map((release) => release.claim.contractorId),
+  ])];
+  const contractorRows = contractorIds.length
+    ? await db.contractor.findMany({
+        where: { id: { in: contractorIds } },
+        select: { id: true, contractorName: true },
+      })
+    : [];
+  const contractorNames = new Map(contractorRows.map((contractor) => [contractor.id, contractor.contractorName]));
+
   const byContractor = new Map<string, { name: string; held: number; released: number; balance: number; claimCount: number }>();
   const ensure = (id: string, name: string) => {
     let r = byContractor.get(id);
@@ -331,7 +343,7 @@ export async function getRetentionReport(
   }
   for (const rel of releases) {
     const cid = rel.claim.contractorId;
-    const r = ensure(cid, rel.claim.contractor?.contractorName ?? "Unknown");
+    const r = ensure(cid, contractorNames.get(rel.claim.contractorId) ?? "Unknown");
     r.released = round2(r.released + rel.amount);
   }
   for (const r of byContractor.values()) {
