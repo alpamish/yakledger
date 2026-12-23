@@ -4,9 +4,8 @@ import { resolvePgTestDatabaseUrl } from "./db-safety";
 /**
  * PostgreSQL-only test setup.
  *
- * The repository's default `tests/setup.ts` is SQLite-specific (PRAGMA /
- * sqlite_master) and is intentionally left untouched. This setup applies the
- * PostgreSQL schema (`prisma/schema.pg.prisma`) to the disposable database
+ * The default test setup is PostgreSQL-only. This setup applies the
+ * canonical Prisma schema (`prisma/schema.prisma`) to the disposable database
  * validated by `resolvePgTestDatabaseUrl()`, then wipes it between files.
  */
 
@@ -27,7 +26,7 @@ const [{ userTable }] = await db.$queryRaw<{ userTable: string | null }[]>`
 `;
 if (!userTable) {
   execSync(
-    "npx prisma db push --schema=prisma/schema.pg.prisma --skip-generate --accept-data-loss",
+    "npx prisma db push --schema=prisma/schema.prisma --skip-generate --accept-data-loss",
     {
       stdio: "ignore",
       env: {
