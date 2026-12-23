@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { ContractorStatus } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
 
@@ -38,10 +39,10 @@ export async function GET(request: NextRequest) {
       topContractorsRaw,
     ] = await Promise.all([
       // Counts by status (archived contractors excluded, like the lists)
-      db.contractor.count({ where: withScope({ status: { not: "ARCHIVED" } }, contractorScope) }),
-      db.contractor.count({ where: withScope({ status: "ACTIVE" }, contractorScope) }),
-      db.contractor.count({ where: withScope({ status: "INACTIVE" }, contractorScope) }),
-      db.contractor.count({ where: withScope({ status: "SUSPENDED" }, contractorScope) }),
+      db.contractor.count({ where: withScope({ status: { not: ContractorStatus.ARCHIVED } }, contractorScope) }),
+      db.contractor.count({ where: withScope({ status: ContractorStatus.ACTIVE }, contractorScope) }),
+      db.contractor.count({ where: withScope({ status: ContractorStatus.INACTIVE }, contractorScope) }),
+      db.contractor.count({ where: withScope({ status: ContractorStatus.SUSPENDED }, contractorScope) }),
       // Total contractor expenses (sum of all linked expenses)
       db.expense.aggregate({
         where: withScope({ paidToContractorId: { not: null } }, expenseScope),
