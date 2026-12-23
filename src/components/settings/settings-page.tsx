@@ -42,13 +42,10 @@ import { settingsApi, type AppSettings } from "@/services/settings";
 import { LegacySettingsImportPanel } from "@/components/settings/legacy-settings-import-panel";
 import { SettingsCenter } from "@/components/settings/settings-center";
 import { syncApi } from "@/services/sync-api";
-import { backupApi } from "@/services/backup";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/hooks/use-permissions";
-import type { BackupManifest } from "@/lib/backup";
 import { useExpenseStore } from "@/hooks/use-expense-store";
-import { DatabaseBackup, History, RotateCcw } from "lucide-react";
 
 const settingsSchema = z.object({
   companyName: z.string().min(1, "Company name is required"),
@@ -64,7 +61,6 @@ type SettingsFormValues = z.infer<typeof settingsSchema>;
 
 export function SettingsPage() {
   const { canView, canEdit, hasPermission } = usePermissions();
-  const isAdmin = useExpenseStore((s) => s.user)?.role === "ADMIN";
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -83,14 +79,6 @@ export function SettingsPage() {
   } | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState<string | null>(null);
-
-  // Backup & Restore (admin only)
-  const [backups, setBackups] = useState<BackupManifest[]>([]);
-  const [isBackupBusy, setIsBackupBusy] = useState(false);
-  const [isRestoring, setIsRestoring] = useState<string | null>(null);
-  const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
-  const [restorePassword, setRestorePassword] = useState("");
-  const [restorePwError, setRestorePwError] = useState<string | null>(null);
 
   const form = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
@@ -145,13 +133,6 @@ export function SettingsPage() {
     } catch {}
   }, []);
 
-  const fetchBackups = useCallback(async () => {
-    try {
-      const res = await backupApi.list();
-      if (res.success && res.data) setBackups(res.data);
-    } catch {}
-  }, []);
-
   useEffect(() => {
     if (canView("settings")) {
       fetchSettings();
@@ -159,8 +140,7 @@ export function SettingsPage() {
     } else {
       setIsLoading(false);
     }
-    if (isAdmin) fetchBackups();
-  }, [canView, fetchSettings, fetchSyncStatus, fetchBackups, isAdmin]);
+  }, [canView, fetchSettings, fetchSyncStatus]);
 
   const onSubmit = async (values: SettingsFormValues) => {
     setIsSaving(true);
@@ -237,59 +217,6 @@ export function SettingsPage() {
       setIsSyncing(false);
     }
   }, []);
-
-  const handleBackup = useCallback(async () => {
-    setIsBackupBusy(true);
-    try {
-      const res = await backupApi.create("manual");
-      if (res.success) {
-        toast.success("Backup created and verified");
-        fetchBackups();
-      } else {
-        toast.error(res.error ?? "Backup failed");
-      }
-    } catch {
-      toast.error("Backup failed");
-    } finally {
-      setIsBackupBusy(false);
-    }
-  }, [fetchBackups]);
-
-  const handleRestore = useCallback((file: string) => {
-    setRestorePassword("");
-    setRestorePwError(null);
-    setRestoreTarget(file);
-  }, []);
-
-  const confirmRestore = useCallback(async () => {
-    if (!restoreTarget) return;
-    if (!restorePassword) {
-      setRestorePwError("Enter your password to confirm");
-      return;
-    }
-    setIsRestoring(restoreTarget);
-    try {
-      const res = await backupApi.restore(restoreTarget, restorePassword);
-      if (res.success) {
-        toast.success("Database restored — reloading…");
-        // The live DB was swapped; reload so React Query cache reflects it.
-        setTimeout(() => window.location.reload(), 600);
-        return;
-      }
-      if (
-        res.error?.toLowerCase().includes("password") ||
-        res.error?.toLowerCase().includes("invalid")
-      ) {
-        setRestorePwError(res.error ?? "Invalid password");
-      } else {
-        toast.error(res.error ?? "Restore failed");
-      }
-    } catch {
-      toast.error("Restore failed");
-    } finally {
-      setIsRestoring(null);
-    }
-  }, [restoreTarget, restorePassword]);
 
   const canViewSettingsCenter = [
     "company", "localization", "finance", "projects", "inventory",
@@ -586,89 +513,6 @@ export function SettingsPage() {
               </div>
             </CardContent>
           </Card>
-
-          {/* Backup & Restore (admin only) */}
-          {isAdmin && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <DatabaseBackup className="size-5 text-emerald-600" />
-                  Backup &amp; Restore
-                </CardTitle>
-                <CardDescription>
-                  Crash-consistent, verified snapshots of the live database.
-                  Restores always take a guard backup first, so no data is lost.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-center gap-3">
-                  <Button
-                    onClick={handleBackup}
-                    disabled={isBackupBusy}
-                    variant="outline"
-                    size="sm"
-                  >
-                    {isBackupBusy ? (
-                      <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                    ) : (
-                      <DatabaseBackup className="size-3.5 mr-1.5" />
-                    )}
-                    {isBackupBusy ? "Backing up..." : "Create Backup"}
-                  </Button>
-                  <span className="text-xs text-muted-foreground">
-                    Latest snapshot is kept as{" "}
-                    <code className="rounded bg-muted px-1">latest.sqlite.gz</code>{" "}
-                    with integrity checks.
-                  </span>
-                </div>
-
-                <div className="rounded-lg border">
-                  <div className="flex items-center gap-2 border-b px-3 py-2 text-sm font-medium">
-                    <History className="size-4 text-emerald-600" />
-                    Available Backups ({backups.length})
-                  </div>
-                  {backups.length === 0 ? (
-                    <p className="px-3 py-4 text-sm text-muted-foreground">
-                      No backups yet. Create one above.
-                    </p>
-                  ) : (
-                    <ul className="max-h-64 divide-y overflow-y-auto">
-                      {backups.map((b) => (
-                        <li
-                          key={b.name}
-                          className="flex items-center justify-between gap-3 px-3 py-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate font-mono text-xs">{b.name}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {format(new Date(b.createdAt), "MMM d, yyyy HH:mm")}
-                              {" · "}
-                              {b.integrity === "verified" ? "verified" : "unverified"}
-                              {" · "}
-                              {((b.compressedSize ?? 0) / 1024).toFixed(1)} KB
-                            </p>
-                          </div>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={isRestoring === b.name}
-                            onClick={() => handleRestore(b.name)}
-                          >
-                            {isRestoring === b.name ? (
-                              <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                            ) : (
-                              <RotateCcw className="size-3.5 mr-1.5" />
-                            )}
-                            Restore
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          )}
 
           {/* Restore confirmation: warns of data loss + requires password */}
           <AlertDialog open={restoreTarget !== null} onOpenChange={(o) => !o && setRestoreTarget(null)}>
