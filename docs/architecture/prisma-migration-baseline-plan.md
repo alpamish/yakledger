@@ -143,7 +143,7 @@ The production migration baseline is not complete until:
 - the candidate initial migration is reviewed and committed (completed for the candidate);
 - empty-database deployment passes (completed in CI);
 - SQLx + Prisma coexistence passes (completed in CI using the existing-schema baseline-resolution path);
-- a verified backup of the real target is restored to scratch and its exact schema/data equivalence is demonstrated;
+- a verified backup of the real target is restored to scratch, schema equivalence is demonstrated, and cutover-sensitive data is reconciled with domain-specific checks;
 - the real existing-database scratch rehearsal passes with SQLx history unchanged;
 - full PostgreSQL tests and backup/restore drill pass (completed for the current branch checkpoint); and
 - production baseline marking is separately approved.
