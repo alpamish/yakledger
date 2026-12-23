@@ -24,6 +24,56 @@ The Rust SQLx migration history is separate and already checked in. Prisma migra
 
 Do not use the development database, a legacy SQLite file, or a live production database as a scratch target.
 
+## Historical financial constraint validation
+
+SQLx migration `0029_financial_amount_bounds.sql` intentionally added five financial `CHECK` constraints as `NOT VALID`. PostgreSQL enforces these checks for new or updated rows, but the constraints remain unvalidated for pre-existing rows until explicitly validated. This is a known migration follow-up, not proof that historical data is clean.
+
+The affected invariants are:
+
+- `contractors.claim.paid_minor <= net_minor` (`ck_claim_paid_not_over_net`);
+- `procurement.supplier_invoice.paid_minor <= total_minor` (`ck_supplier_invoice_paid_not_over_total`);
+- `payroll.payroll_run.paid_minor <= net_minor` (`ck_payroll_run_paid_not_over_net`);
+- `payroll.payroll_line.paid_minor <= net_payable_minor` (`ck_payroll_line_paid_not_over_net_payable`); and
+- `assets.fixed_asset.accumulated_depreciation_minor <= cost_minor - salvage_minor` (`ck_fixed_asset_depreciation_not_over_depreciable`).
+
+Before any production baseline or release decision, run the following read-only preflight against a restored, isolated copy of the target database and retain the results:
+
+```sql
+SELECT 'claim' AS invariant, count(*) AS violations
+FROM contractors.claim WHERE paid_minor > net_minor
+UNION ALL
+SELECT 'supplier_invoice', count(*)
+FROM procurement.supplier_invoice WHERE paid_minor > total_minor
+UNION ALL
+SELECT 'payroll_run', count(*)
+FROM payroll.payroll_run WHERE paid_minor > net_minor
+UNION ALL
+SELECT 'payroll_line', count(*)
+FROM payroll.payroll_line WHERE paid_minor > net_payable_minor
+UNION ALL
+SELECT 'fixed_asset_depreciation', count(*)
+FROM assets.fixed_asset
+WHERE accumulated_depreciation_minor > cost_minor - salvage_minor;
+
+SELECT n.nspname AS schema_name, r.relname AS table_name,
+       c.conname, c.convalidated, pg_get_constraintdef(c.oid) AS definition
+FROM pg_constraint c
+JOIN pg_class r ON r.oid = c.conrelid
+JOIN pg_namespace n ON n.oid = r.relnamespace
+WHERE c.conname IN (
+  'ck_claim_paid_not_over_net',
+  'ck_supplier_invoice_paid_not_over_total',
+  'ck_payroll_run_paid_not_over_net',
+  'ck_payroll_line_paid_not_over_net_payable',
+  'ck_fixed_asset_depreciation_not_over_depreciable'
+)
+ORDER BY n.nspname, r.relname, c.conname;
+```
+
+Do not run `VALIDATE CONSTRAINT` until every corresponding violation count is zero and any historical discrepancies have been reconciled through approved, auditable business corrections. Then validate each constraint in a controlled database operation, confirm `pg_constraint.convalidated = true` for all five, and retain the query output as release evidence. Do not silently rewrite historical financial records or mark the constraints validated without checking the actual target data.
+
+The automated backup/restore drill compares the constraint catalog, including each constraint's validation state, and checks financial invariants on both source and restored databases. That proves the restore preserves the source state; it does not by itself prove that a deliberately `NOT VALID` constraint has been validated. The drill also checks the payroll-run paid-versus-net invariant independently.
+
 ## Phase A — generate and review the initial SQL
 
 On a disposable PostgreSQL database and the exact canonical schema commit:
