@@ -226,3 +226,18 @@ The repository migration branch has since moved beyond the original dual-schema 
 The canonical-schema TypeScript check exposed incompatibilities previously hidden because compile-time types came from the SQLite-generated client while runtime tests used the separate PostgreSQL client. The first PostgreSQL-client application typecheck reported 117 errors across legacy API routes, services, and seed scripts. These include enum validation, relation selection, aggregate nullability, stale field assumptions, and SQLite-specific SQL. They are being corrected by domain, not bypassed with `any`, blanket casts, or disabled checks.
 
 **Still blocked:** full application typecheck, complete PostgreSQL test suite after consolidation, remaining SQLite-only utility audit, dependency/lockfile cleanup, Prisma schema deployment baseline, and Prisma/Rust SQLx domain ownership mapping. No production database has been accessed or changed. No merge or deployment is authorized by this work.
+
+
+## Migration update — test harness and enum alignment
+
+The canonical PostgreSQL client exposed type mismatches that were previously hidden by the SQLite-generated compile-time client. The migration work now also:
+
+- Makes inventory, stock movement, contractor, employee, asset, fuel, machinery, maintenance, payroll, and payment validation use generated PostgreSQL enum types at their API/service boundaries.
+- Fixes affected nullable aggregate handling, machinery/rate collection typing, contractor document expiry narrowing, optional timesheet machinery links, and nullable machinery-supply settlement references.
+- Uses one Vitest PostgreSQL configuration for default, watch, and coverage commands.
+- Adds a suite-level global setup that applies the canonical schema once to the fail-closed disposable PostgreSQL test target; per-file setup verifies the actual connected database and resets public application tables without truncating `_prisma_migrations`.
+- Removes the obsolete SQLite safety/setup harness and SQLite package dependency from the manifest and Bun lockfile.
+- Updates CI to use `bun run db:push` against the canonical schema.
+- Replaces the SQLite-backed Python test fixture for the legacy project-string import helper with pure CSV/normalization tests. The helper itself remains a read-only, one-time legacy-source reader; it is not used as an application, development, or test database.
+
+The remaining validation gate is the first complete CI run on the consolidated schema/client and the latest enum/service changes. The original full PostgreSQL regression suite passed before consolidation, but this newer branch state has not yet earned a green full validation run. The Prisma migration-history baseline and Prisma/Rust SQLx domain ownership plan remain separate release blockers.
