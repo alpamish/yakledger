@@ -23,7 +23,7 @@ ownership or deploying schema changes.
 ## 1. Design principles
 
 1. **PostgreSQL only.** No SQLite in development or CI. SQLite hides locking, `NUMERIC`, partial index, and constraint behavior.
-2. **Migrations are the only schema authority.** No `db push`, no manual DDL, no drift.
+2. **Reviewed migrations are the production schema authority.** `prisma db push` is restricted to isolated disposable PostgreSQL tests while the Prisma baseline remains pending; no ad hoc production DDL or unreviewed drift.
 3. **Module-owned schemas.** Each module owns its tables and exposes views/functions, not cross-module writes.
 4. **Company-scoped by default.** Every business table has `company_id`, even when v1 exposes one company.
 5. **Immutable financial facts.** Posted journals and stock movements are append-only.
