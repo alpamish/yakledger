@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
+import { ClaimStatus } from "@prisma/client";
 import { seedUsers, buildRequest, TEST_USER } from "../helpers";
 import { GET as LIST_SUPPLIES, POST as CREATE_SUPPLY } from "@/app/api/machinery-supplies/route";
 import { GET as GET_SUPPLY } from "@/app/api/machinery-supplies/[id]/route";
@@ -27,7 +28,7 @@ let contractorMachineId: string;
 let claimCounter = 0;
 
 /** Create a DRAFT claim (with one line) directly so routes can be exercised. */
-async function makeClaim(gross: number, status = "DRAFT") {
+async function makeClaim(gross: number, status: ClaimStatus = ClaimStatus.DRAFT) {
   claimCounter += 1;
   const claim = await db.contractorClaim.create({
     data: {
