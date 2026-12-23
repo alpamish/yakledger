@@ -13,6 +13,8 @@ PostgreSQL is the only supported database engine for YakLedger application runti
 - Disposable, loopback-only PostgreSQL databases are required for tests. Test setup must fail closed and must never fall back to development, production, shared, or legacy database URLs.
 - SQLite adapters, generated clients, packages, test configurations, services, or runtime fallbacks must not be reintroduced.
 
+Cargo may retain optional SQLx driver package records (including SQLite/MySQL) in `backend/Cargo.lock` because SQLx declares those drivers as optional dependencies. Their presence in the lockfile does not enable them. CI inspects the resolved feature graph and fails if either non-PostgreSQL driver is active; the application dependency graph must remain PostgreSQL-only.
+
 ## Legacy SQLite is not an application database
 
 The old SQLite database is a historical migration source only. It is not a supported YakLedger runtime, development, or test database and must never be selected by `DATABASE_URL`.
