@@ -1,10 +1,10 @@
 # Prisma PostgreSQL Migration Baseline Plan
 
-**Status:** planned, not executed. No production database was inspected or changed.
+**Status:** candidate generated, committed, and rehearsed on disposable PostgreSQL databases. Production baseline marking remains pending; no production database was inspected or changed. Candidate commit: `e128499159382d7c03fb1db664b82b421883f22e`.
 
 ## Why a baseline is required
 
-The canonical Prisma schema is now PostgreSQL, but the repository previously applied it with `prisma db push` and has no checked-in `prisma/migrations/` history. A fresh database and an existing database therefore do not yet have a common, auditable Prisma upgrade path.
+The canonical Prisma schema is PostgreSQL and the repository now has a candidate initial migration at `prisma/migrations/00000000000000_init/migration.sql`. CI applies it to an empty PostgreSQL database and checks schema equivalence. A separate existing-database baseline rehearsal uses `db push` followed by `migrate resolve --applied` on a disposable SQLx-populated database.
 
 The Rust SQLx migration history is separate and already checked in. Prisma migrations must own only the Prisma-managed `public` schema; SQLx migrations continue to own the named Rust schemas. Do not generate a Prisma migration that attempts to recreate or alter SQLx-owned schemas.
 
@@ -33,8 +33,8 @@ On a disposable PostgreSQL database and the exact canonical schema commit:
 3. Store the reviewed output as the initial migration under `prisma/migrations/00000000000000_init/migration.sql`.
 4. Apply the migration to a completely empty disposable PostgreSQL database with `prisma migrate deploy`.
 5. Compare the resulting public schema to `prisma/schema.prisma` using Prisma schema diff and PostgreSQL catalog checks.
-6. Apply the same initial migration after Rust SQLx migrations in a second disposable database to prove the two schema owners coexist.
-7. Run the full PostgreSQL application suite and the combined SQLx/Prisma backup/restore drill.
+6. On a SQLx-populated disposable database, apply the canonical Prisma schema with the guarded `db:push`, verify exact schema equivalence and unchanged `_sqlx_migrations` history, then rehearse `migrate resolve --applied`. Do not run `migrate deploy` over the SQLx-owned `_sqlx_migrations` table before baseline resolution; Prisma treats that database as non-empty.
+7. Run the full PostgreSQL application suite and the combined SQLx/Prisma backup/restore drill. This CI rehearsal has passed.
 
 Do not hand-edit generated SQL without recording and reviewing the change. Any required SQL adjustment must be tested on both empty and SQLx-populated disposable databases.
 
@@ -64,13 +64,14 @@ After the baseline is established:
 
 ## Release gate
 
-The migration baseline is not complete until:
+The production migration baseline is not complete until:
 
-- the initial migration is reviewed and committed;
-- empty-database deployment passes;
-- SQLx + Prisma coexistence passes;
-- the existing-database scratch rehearsal proves exact equivalence;
-- full PostgreSQL tests and backup/restore drill pass; and
+- the candidate initial migration is reviewed and committed (completed for the candidate);
+- empty-database deployment passes (completed in CI);
+- SQLx + Prisma coexistence passes (completed in CI using the existing-schema baseline-resolution path);
+- a verified backup of the real target is restored to scratch and its exact schema/data equivalence is demonstrated;
+- the real existing-database scratch rehearsal passes with SQLx history unchanged;
+- full PostgreSQL tests and backup/restore drill pass (completed for the current branch checkpoint); and
 - production baseline marking is separately approved.
 
 Until then, do not claim that Prisma migrations are production-ready. The current PostgreSQL-only test harness uses a fail-closed disposable database and may continue using `db push` there.
