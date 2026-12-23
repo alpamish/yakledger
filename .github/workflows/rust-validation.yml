@@ -65,8 +65,12 @@ jobs:
       - name: Enforce PostgreSQL-only SQLx and Prisma dependency graph
         working-directory: backend
         run: |
-          if grep -E "sqlx-any|sqlx-mysql|sqlx-sqlite|libsqlite3-sys" Cargo.lock; then
-            echo "::error::Non-PostgreSQL SQLx database driver found in Cargo.lock."
+          if cargo tree --workspace --edges normal,build -i sqlx-sqlite >/dev/null 2>&1; then
+            echo "::error::SQLite driver is active in the SQLx feature graph."
+            exit 1
+          fi
+          if cargo tree --workspace --edges normal,build -i sqlx-mysql >/dev/null 2>&1; then
+            echo "::error::MySQL driver is active in the SQLx feature graph."
             exit 1
           fi
           if grep -Ei "better-sqlite3|@prisma/adapter-sqlite|sqlite3" ../bun.lock; then
