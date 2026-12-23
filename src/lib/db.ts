@@ -1,18 +1,10 @@
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 
 const dbUrl = process.env.DATABASE_URL ?? "";
 
-/**
- * Build Prisma client options.
- *
- * PostgreSQL deployments may opt into connection pooling by setting
- * PRISMA_CONNECTION_LIMIT (e.g. "10"). The URL is bounded when the caller
- * has not already supplied a connection_limit.
- */
-function buildPrismaOptions(baseUrl: string): Record<string, unknown> {
-  const options: Record<string, unknown> = {
-    log:
-      process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+function buildPrismaOptions(baseUrl: string): Prisma.PrismaClientOptions {
+  const options: Prisma.PrismaClientOptions = {
+    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
   };
 
   const limit = Number(process.env.PRISMA_CONNECTION_LIMIT ?? "");
@@ -27,7 +19,7 @@ function buildPrismaOptions(baseUrl: string): Record<string, unknown> {
       }
       options.datasourceUrl = url.toString();
     } catch {
-      // Invalid or missing URL: Prisma reports the configuration error.
+      // Prisma reports invalid or missing DATABASE_URL during connection.
     }
   }
 
