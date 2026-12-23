@@ -74,6 +74,8 @@ Do not run `VALIDATE CONSTRAINT` until every corresponding violation count is ze
 
 The automated backup/restore drill compares the constraint catalog, including each constraint's validation state, and checks financial invariants on both source and restored databases. That proves the restore preserves the source state; it does not by itself prove that a deliberately `NOT VALID` constraint has been validated. The drill also checks the payroll-run paid-versus-net invariant independently.
 
+The drill's table-data comparison is limited to per-table row counts; it does not compute row-by-row or canonical table-content checksums. Equal row counts plus matching aggregate invariants are useful restore smoke checks, but they are not proof that every restored row value matches the source. Treat the drill as structural and selected-accounting verification, and require domain-specific reconciliation on the restored target copy for cutover-sensitive records. Do not describe the current drill as exact data equivalence.
+
 ## Migration-integrity audit and restore-drill coverage
 
 A source audit of all 62 ordered files under `backend/migrations/` found exactly five `NOT VALID` clauses: the five financial checks listed above in migration 0029. No `VALIDATE CONSTRAINT`, `DEFERRABLE`, or `INITIALLY DEFERRED` statements were found in that migration set. This is a source-level finding; it does not establish the current validation state of any deployed database. The catalog query above remains the required target-specific evidence.
