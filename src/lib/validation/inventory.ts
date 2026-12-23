@@ -5,14 +5,6 @@
  */
 import { z } from "zod";
 import { InventoryNature, InventoryTrackingMethod, InventoryAccountingTreatment, InventoryUseArea, WarehouseType, SupplySettlementMethod } from "@prisma/client";
-import {
-  INVENTORY_NATURES,
-  INVENTORY_TRACKING_METHODS,
-  ACCOUNTING_TREATMENTS,
-  INVENTORY_USE_AREAS,
-  WAREHOUSE_TYPES,
-  SETTLEMENT_METHODS,
-} from "@/lib/inventory-constants";
 
 export const unitOfMeasureSchema = z.object({
   // Optional: when omitted the service auto-generates UOM-#####.
