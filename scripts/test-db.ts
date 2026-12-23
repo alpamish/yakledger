@@ -1,90 +1,72 @@
 /**
- * Isolated test database management.
- *
- *   tsx scripts/test-db.ts setup   # create/migrate the test DB (idempotent)
- *   tsx scripts/test-db.ts check   # verify the test DB schema (read-only)
- *   tsx scripts/test-db.ts reset   # DESTRUCTIVE: delete + recreate the test DB
- *
- * Every path is validated by tests/db-safety.ts: the target must be
- * TEST_DATABASE_URL, a SQLite file URL, under <repo>/var/test/, and must not be
- * the development database. Nothing here ever touches the dev database.
+ * Isolated PostgreSQL test database management.
+ * setup applies schema; check verifies identity/schema; reset truncates test tables.
+ * Requires TEST_PG_DATABASE_URL and the fail-closed loopback safety gate.
  */
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
-import Database from "better-sqlite3";
-import { loadTestEnvFile, resolveTestDatabaseUrl } from "../tests/db-safety";
+import { resolvePgTestDatabaseUrl } from "../tests/pg/db-safety";
 
-loadTestEnvFile();
-const { url, filePath } = resolveTestDatabaseUrl();
+const url = resolvePgTestDatabaseUrl();
+process.env.DATABASE_URL = url;
+process.env.PG_DATABASE_URL = url;
+process.env.PG_DIRECT_URL = url;
 
 function pushSchema(): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  execSync(
-    "npx prisma db push --schema=prisma/schema.prisma --skip-generate --accept-data-loss",
-    { stdio: "inherit", env: { ...process.env, DATABASE_URL: url } }
+  execSync("npx prisma db push --schema=prisma/schema.prisma --skip-generate", {
+    stdio: "inherit",
+    env: { ...process.env, DATABASE_URL: url, PG_DATABASE_URL: url, PG_DIRECT_URL: url },
+  });
+}
+
+async function inspect() {
+  const { db } = await import("../src/lib/db");
+  const expected = new URL(url);
+  const expectedDatabase = decodeURIComponent(expected.pathname.replace(/^\//, ""));
+  const expectedPort = expected.port || "5432";
+  const identity = await db.$queryRawUnsafe<Array<{database:string;port:string}>>(
+    'SELECT current_database() AS "database", current_setting(\\'port\\') AS "port"'
   );
+  if (identity[0].database !== expectedDatabase || identity[0].port !== expectedPort) {
+    throw new Error("Refusing operation: connected to an unexpected PostgreSQL database.");
+  }
+  const tables = await db.$queryRawUnsafe<Array<{tablename:string}>>(
+    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT LIKE '\\\\_prisma%' ORDER BY tablename"
+  );
+  const columns = await db.$queryRawUnsafe<Array<{column_name:string}>>(
+    "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'User'"
+  );
+  if (!columns.some((column) => column.column_name === "status")) {
+    throw new Error("PostgreSQL test schema mismatch: User.status is missing.");
+  }
+  console.log("PostgreSQL test database:", identity[0].database, "port:", identity[0].port);
+  console.log("Tables:", tables.length, "| User.status: present");
+  return { db, tables };
 }
 
-function check(): boolean {
-  if (!existsSync(filePath)) {
-    console.log(`✗ Test database not found: ${filePath}`);
-    console.log("  Run: bun run test:db:setup");
-    return false;
+async function main() {
+  const command = process.argv[2];
+  if (command === "setup") {
+    pushSchema();
+    await inspect();
+    console.log("PostgreSQL test database ready.");
+    return;
   }
-  const client = new Database(filePath, { readonly: true });
-  try {
-    const tables = (
-      client
-        .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
-        .all() as Array<{ name: string }>
-    ).map((row) => row.name);
-    const userColumns = (
-      client.prepare('PRAGMA table_info("User")').all() as Array<{ name: string }>
-    ).map((column) => column.name);
-
-    const hasStatus = userColumns.includes("status");
-    console.log(`Test database: ${filePath}`);
-    console.log(`Tables:        ${tables.length}`);
-    console.log(`User columns:  ${userColumns.join(", ")}`);
-    console.log(`User.status:   ${hasStatus ? "present" : "MISSING"}`);
-
-    if (!hasStatus) {
-      console.log("✗ Schema mismatch — run: bun run test:db:setup");
-      return false;
+  if (command === "check") {
+    await inspect();
+    return;
+  }
+  if (command === "reset") {
+    const { db, tables } = await inspect();
+    if (tables.length) {
+      const quoted = tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(", ");
+      await db.$executeRawUnsafe("TRUNCATE TABLE " + quoted + " RESTART IDENTITY CASCADE");
     }
-    return true;
-  } finally {
-    client.close();
+    pushSchema();
+    await inspect();
+    console.log("PostgreSQL test database reset.");
+    return;
   }
+  throw new Error("Usage: bun run test:db:setup|check|reset");
 }
 
-const command = process.argv[2];
-
-switch (command) {
-  case "setup": {
-    pushSchema();
-    if (!check()) process.exit(1);
-    console.log("✓ Isolated test database ready.");
-    break;
-  }
-  case "check": {
-    if (!check()) process.exit(1);
-    break;
-  }
-  case "reset": {
-    // Path already validated by resolveTestDatabaseUrl() above.
-    console.warn(
-      `WARNING: deleting and recreating the test database at:\n  ${filePath}`
-    );
-    if (existsSync(filePath)) rmSync(filePath);
-    pushSchema();
-    if (!check()) process.exit(1);
-    console.log("✓ Isolated test database reset.");
-    break;
-  }
-  default: {
-    console.error("Usage: tsx scripts/test-db.ts <setup|check|reset>");
-    process.exit(2);
-  }
-}
+await main();
