@@ -4,8 +4,7 @@ import path from "node:path";
 /**
  * Fail-closed safety gate for the disposable PostgreSQL test database.
  *
- * This is deliberately separate from tests/db-safety.ts (which is SQLite-only)
- * so the existing SQLite suite is never converted. Rules:
+ * This is the sole test database safety gate. Rules:
  *
  *  - `TEST_PG_DATABASE_URL` is REQUIRED. We never fall back to DATABASE_URL,
  *    PG_DATABASE_URL or any other ambient variable.
@@ -32,7 +31,7 @@ const PROTECTED_DB_NAMES = new Set([
   "yakledger_e2e",
 ]);
 
-/** Minimal .env parser (same shape as tests/db-safety.ts). */
+/** Minimal parser for protected database URLs. */
 function parseEnvFile(file: string): Record<string, string> {
   const out: Record<string, string> = {};
   if (!fs.existsSync(file)) return out;
