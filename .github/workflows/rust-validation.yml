@@ -65,7 +65,15 @@ jobs:
       - name: Enforce PostgreSQL-only SQLx and Prisma dependency graph
         working-directory: backend
         run: |
-          if grep -Eq '^name = "(sqlx-any|sqlx-mysql|sqlx-sqlite|libsqlite3-sys)"
+          if grep -E "sqlx-any|sqlx-mysql|sqlx-sqlite|libsqlite3-sys" Cargo.lock; then
+            echo "::error::Non-PostgreSQL SQLx database driver found in Cargo.lock."
+            exit 1
+          fi
+          if grep -Ei "better-sqlite3|@prisma/adapter-sqlite|sqlite3" ../bun.lock; then
+            echo "::error::SQLite database package found in Bun lockfile."
+            exit 1
+          fi
+
       - name: Validate workspace metadata
         run: cargo metadata --format-version 1 --locked --no-deps
 
