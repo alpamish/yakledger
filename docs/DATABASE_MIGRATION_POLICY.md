@@ -66,4 +66,4 @@ For every subsequent change:
 
 ## Release gate
 
-YakLedger is not considered PostgreSQL-only complete until the application, Prisma client generation, test setup, all test suites, scripts, dependencies, and CI run without SQLite. Until the PostgreSQL baseline has been reviewed and established, PostgreSQL schema deployment remains a controlled manual operation. The existence of this policy is not evidence that migration history is ready, and the application must not silently switch from `db push` to `migrate deploy`.
+YakLedger is not considered PostgreSQL-only complete until the application, Prisma client generation, test setup, all test suites, active runtime/deployment scripts, dependencies, and CI run without SQLite. The one-time read-only legacy SQLite export reader is an explicitly bounded migration-input exception, not a supported database path. Until the Prisma PostgreSQL baseline has been reviewed and established, PostgreSQL schema deployment remains a controlled manual operation. The existence of this policy is not evidence that migration history is ready, and the application must not silently switch from `db push` to `migrate deploy`.
