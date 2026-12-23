@@ -4,6 +4,7 @@
  * (src/components/inventory), and the DB values.
  */
 import { z } from "zod";
+import { InventoryNature, InventoryTrackingMethod, InventoryAccountingTreatment, InventoryUseArea, WarehouseType, SupplySettlementMethod } from "@prisma/client";
 import {
   INVENTORY_NATURES,
   INVENTORY_TRACKING_METHODS,
@@ -28,16 +29,16 @@ export const unitOfMeasureSchema = z.object({
 export const inventoryCategorySchema = z.object({
   name: z.string().min(1, "Name is required").max(120),
   parentId: z.string().nullish(),
-  defaultNature: z.enum(INVENTORY_NATURES).nullish(),
-  defaultTrackingMethod: z.enum(INVENTORY_TRACKING_METHODS).nullish(),
-  defaultAccountingTreatment: z.enum(ACCOUNTING_TREATMENTS).nullish(),
+  defaultNature: z.nativeEnum(InventoryNature).nullish(),
+  defaultTrackingMethod: z.nativeEnum(InventoryTrackingMethod).nullish(),
+  defaultAccountingTreatment: z.nativeEnum(InventoryAccountingTreatment).nullish(),
   sortOrder: z.coerce.number().int().min(0).default(0),
   isActive: z.boolean().default(true),
 });
 
 export const warehouseSchema = z.object({
   name: z.string().min(1, "Name is required").max(120),
-  warehouseType: z.enum(WAREHOUSE_TYPES).default("MAIN"),
+  warehouseType: z.nativeEnum(WarehouseType).default("MAIN"),
   location: z.string().max(200).nullish(),
   projectName: z.string().max(120).nullish(),
   isActive: z.boolean().default(true),
@@ -51,7 +52,7 @@ export const inventoryItemFieldsSchema = z.object({
   trackingMethod: z.enum(INVENTORY_TRACKING_METHODS),
   accountingTreatment: z.enum(ACCOUNTING_TREATMENTS),
   baseUomId: z.string().min(1, "Unit of measure is required"),
-  useArea: z.enum(INVENTORY_USE_AREAS).nullish(),
+  useArea: z.nativeEnum(InventoryUseArea).nullish(),
   brand: z.string().max(80).nullish(),
   partNumber: z.string().max(80).nullish(),
   oilSpec: z.string().max(80).nullish(),
@@ -61,7 +62,7 @@ export const inventoryItemFieldsSchema = z.object({
   isBillable: z.boolean().default(false),
   purchasePriceMinor: z.coerce.number().int().min(0).nullish(),
   salePriceMinor: z.coerce.number().int().min(0).nullish(),
-  defaultSettlementMethod: z.enum(SETTLEMENT_METHODS).default("FREE_COMPANY_SUPPLIED"),
+  defaultSettlementMethod: z.nativeEnum(SupplySettlementMethod).default("FREE_COMPANY_SUPPLIED"),
   isActive: z.boolean().default(true),
 });
 
