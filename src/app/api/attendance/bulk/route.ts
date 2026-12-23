@@ -22,7 +22,7 @@ import {
 } from "@/lib/attendance-date";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
-const VALID_STATUSES = new Set<string>(ATTENDANCE_STATUSES);
+const isAttendanceStatus = (value: string): value is AttendanceStatus =>\n  Object.values(AttendanceStatus).includes(value as AttendanceStatus);
 
 const MAX_RECORDS = 500;
 
@@ -101,7 +101,7 @@ export async function POST(request: NextRequest) {
         errors.push({ index, error: "date must be a valid YYYY-MM-DD day" });
         return;
       }
-      if (!VALID_STATUSES.has(status)) {
+      if (!isAttendanceStatus(status)) {
         errors.push({
           index,
           error: `status must be one of: ${ATTENDANCE_STATUSES.join(", ")}`,
