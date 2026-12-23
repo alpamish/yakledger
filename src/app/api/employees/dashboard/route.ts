@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { EmployeeStatus } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 
@@ -15,9 +16,9 @@ export async function GET(request: NextRequest) {
     const [totalEmployees, activeEmployees, inactiveEmployees, terminatedEmployees] =
       await Promise.all([
         db.employee.count({ where: employeeScope }),
-        db.employee.count({ where: withScope({ status: "ACTIVE" }, employeeScope) }),
-        db.employee.count({ where: withScope({ status: "INACTIVE" }, employeeScope) }),
-        db.employee.count({ where: withScope({ status: "TERMINATED" }, employeeScope) }),
+        db.employee.count({ where: withScope({ status: EmployeeStatus.ACTIVE }, employeeScope) }),
+        db.employee.count({ where: withScope({ status: EmployeeStatus.INACTIVE }, employeeScope) }),
+        db.employee.count({ where: withScope({ status: EmployeeStatus.TERMINATED }, employeeScope) }),
       ]);
 
     // Get employees grouped by department
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
 
     // Get recent hires (last 5 by hireDate desc)
     const recentHires = await db.employee.findMany({
-      where: withScope({ status: "ACTIVE" }, employeeScope),
+      where: withScope({ status: EmployeeStatus.ACTIVE }, employeeScope),
       include: {
         creator: {
           select: { id: true, email: true, name: true, role: true, avatar: true },
@@ -47,7 +48,7 @@ export async function GET(request: NextRequest) {
 
     // Calculate payroll stats (active employees only)
     const payrollStats = await db.employee.aggregate({
-      where: withScope({ status: "ACTIVE" }, employeeScope),
+      where: withScope({ status: EmployeeStatus.ACTIVE }, employeeScope),
       _sum: { salary: true },
       _avg: { salary: true },
     });
