@@ -5,7 +5,7 @@ import { POST as GENERATE } from "@/app/api/payroll/route";
 import { seedUsers, buildRequest, TEST_ADMIN, type SeedResult } from "../helpers";
 import { toMinor } from "@/lib/money";
 
-async function makeUser(role: string, email: string) {
+async function makeUser(role: Role, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
 
