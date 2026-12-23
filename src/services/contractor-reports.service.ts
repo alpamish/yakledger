@@ -296,7 +296,6 @@ export async function getRetentionReport(
       select: {
         contractorId: true,
         retentionAmount: true,
-        contractor: { select: { contractorName: true } },
       },
     }),
     db.retentionRelease.findMany({
@@ -311,7 +310,7 @@ export async function getRetentionReport(
             }
           : {}),
       },
-      select: { amount: true, claim: { select: { contractorId: true, contractor: { select: { contractorName: true } } } } },
+      select: { amount: true, claim: { select: { contractorId: true } } },
     }),
   ]);
 
