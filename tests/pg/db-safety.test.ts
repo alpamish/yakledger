@@ -48,4 +48,10 @@ describe("PostgreSQL test database safety gate", () => {
     process.env.TEST_PG_DATABASE_URL = url;
     expect(resolvePgTestDatabaseUrl()).toBe(url);
   });
+  it("accepts IPv6 loopback when explicitly configured", () => {
+    const url =
+      "postgresql://tester:secret@[::1]:55433/yakledger_ipv6_safety_test";
+    process.env.TEST_PG_DATABASE_URL = url;
+    expect(resolvePgTestDatabaseUrl()).toBe(url);
+  });
 });
