@@ -175,6 +175,12 @@ jobs:
           test "$count" -eq "$SQLX_MIGRATION_COUNT"
           prisma_count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.\"_prisma_migrations\" WHERE migration_name = '00000000000000_init' AND finished_at IS NOT NULL")"
           test "$prisma_count" -eq 1
+          bunx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/existing-prisma-schema-drift.sql"
+          if [ -s "$RUNNER_TEMP/existing-prisma-schema-drift.sql" ]; then
+            cat "$RUNNER_TEMP/existing-prisma-schema-drift.sql"
+            echo "Existing Prisma schema differs from the canonical model."
+            exit 1
+          fi
 
       - name: Rehearse Prisma initial migration on an empty PostgreSQL database
         working-directory: ${{ github.workspace }}
@@ -187,6 +193,12 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('public.\"User\"') IS NOT NULL AND to_regclass('public.\"_prisma_migrations\"') IS NOT NULL AND to_regclass('public.\"_sqlx_migrations\"') IS NULL" | grep -Fx t
           count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.\"_prisma_migrations\" WHERE migration_name = '00000000000000_init' AND finished_at IS NOT NULL")"
           test "$count" -eq 1
+          bunx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$RUNNER_TEMP/prisma-baseline-schema.prisma" --script > "$RUNNER_TEMP/fresh-prisma-schema-drift.sql"
+          if [ -s "$RUNNER_TEMP/fresh-prisma-schema-drift.sql" ]; then
+            cat "$RUNNER_TEMP/fresh-prisma-schema-drift.sql"
+            echo "Fresh Prisma migration differs from the baseline schema."
+            exit 1
+          fi
 
       - name: Rehearse Business Partner backfill with existing profiles
         env:
