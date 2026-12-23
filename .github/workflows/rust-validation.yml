@@ -296,7 +296,7 @@ jobs:
           done
           bash scripts/db-restore-drill.sh
 
-      - name: Commit generated Cargo.lock
+      - name: Commit generated PostgreSQL migration artifacts
         if: github.event_name == 'push' && (github.ref == 'refs/heads/phase1a/engineering-foundations' || github.ref == 'refs/heads/phase-b/postgresql-only-migration')
         working-directory: .
         run: |
