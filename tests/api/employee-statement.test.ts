@@ -15,6 +15,7 @@ import {
 import { recordReimbursement } from "@/services/reimbursement.service";
 import { walletService } from "@/services/wallet.service";
 import { db } from "@/lib/db";
+import { CashTransactionType } from "@prisma/client";
 import { toMinor } from "@/lib/money";
 
 const EMP_PARAMS = (id: string) => ({ params: Promise.resolve({ id }) });
