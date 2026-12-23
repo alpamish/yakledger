@@ -5,11 +5,12 @@ import { GET as GET_CATEGORIES, POST as POST_CATEGORY } from "@/app/api/inventor
 import { GET as GET_WAREHOUSES, POST as POST_WAREHOUSE } from "@/app/api/inventory/warehouses/route";
 import { GET as GET_UNITS, POST as POST_UNIT } from "@/app/api/inventory/units/route";
 import { db } from "@/lib/db";
+import { Role } from "@prisma/client";
 import { generateToken } from "@/lib/auth";
 import { seedUsers, buildRequest } from "../helpers";
 
 let adminToken: string;
-const watcher = { id: "u_inv_watcher", email: "inv-watcher@api.test", role: "WATCHER", name: "Inventory Watcher" };
+const watcher = { id: "u_inv_watcher", email: "inv-watcher@api.test", role: Role.WATCHER, name: "Inventory Watcher" };
 let watcherToken: string;
 
 beforeAll(async () => {
