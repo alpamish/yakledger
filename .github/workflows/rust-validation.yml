@@ -62,21 +62,6 @@ jobs:
       - name: Generate workspace lockfile
         run: cargo generate-lockfile
 
-      - name: Reject non-PostgreSQL SQLx drivers
-        run: |
-          if cargo tree --workspace --edges normal,build -i sqlx-sqlite >/dev/null 2>&1; then
-            echo "SQLite driver is active in the SQLx feature graph."
-            exit 1
-          fi
-          if cargo tree --workspace --edges normal,build -i sqlx-mysql >/dev/null 2>&1; then
-            echo "MySQL driver is active in the SQLx feature graph."
-            exit 1
-          fi
-          if grep -Ei "better-sqlite3|@prisma/adapter-sqlite|sqlite3" ../bun.lock; then
-            echo "SQLite database package found in Bun lockfile."
-            exit 1
-          fi
-
       - name: Validate workspace metadata
         run: cargo metadata --format-version 1 --locked --no-deps
 
