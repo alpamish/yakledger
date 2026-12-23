@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { ContractorDocumentType } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { CONTRACTOR_DOCUMENT_TYPES } from "@/lib/validation/contractor";
 
 const createDocumentSchema = z.object({
-  docType: z.enum(CONTRACTOR_DOCUMENT_TYPES, { message: "Document type is required" }),
+  docType: z.nativeEnum(ContractorDocumentType, { message: "Document type is required" }),
   title: z.string().min(1, "Title is required").max(200),
   documentNumber: z.string().max(200).optional().nullable(),
   issueDate: z.string().optional().nullable(),
