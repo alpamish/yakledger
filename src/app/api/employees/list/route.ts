@@ -19,7 +19,8 @@ export async function GET(request: NextRequest) {
     if (statusParam && statusParam !== "ALL") {
       if (Object.values(EmployeeStatus).includes(statusParam as EmployeeStatus)) {
         where.status = statusParam as EmployeeStatus;
-      } else {\n        return NextResponse.json({ success: false, error: "Invalid employee status filter" }, { status: 400 });
+      } else {
+        return NextResponse.json({ success: false, error: "Invalid employee status filter" }, { status: 400 });
       }
     }
 
