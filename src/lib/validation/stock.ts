@@ -6,6 +6,7 @@
  * may let adjustments carry it: inbound vs outbound types are fixed per schema.
  */
 import { z } from "zod";
+import { StockTransactionType, StockTransactionStatus } from "@prisma/client";
 
 const baseMovement = {
   itemId: z.string().min(1, "Item is required"),
@@ -66,8 +67,8 @@ export type AdjustmentInput = z.infer<typeof adjustmentSchema>;
 export const stockTransactionFilterSchema = z.object({
   itemId: z.string().optional(),
   warehouseId: z.string().optional(),
-  type: z.string().optional(),
-  status: z.string().optional(),
+  type: z.nativeEnum(StockTransactionType).optional(),
+  status: z.nativeEnum(StockTransactionStatus).optional(),
   search: z.string().optional(),
   /** ISO date range on postedAt (inclusive), for the ledger date filter. */
   from: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
