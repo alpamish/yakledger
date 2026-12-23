@@ -6,7 +6,7 @@
  * button in the UI reports drift. Filters are optional; run scoped when you
  * suspect one item/warehouse, run unscoped for a full pass.
  *
- *   DATABASE_URL="file:./db/custom.db" bunx tsx scripts/reconcile-inventory.ts [--item=ITM-00001] [--warehouse=WH-00001] [--apply --actor=USER_ID]
+ *   DATABASE_URL="postgresql://..." bunx tsx scripts/reconcile-inventory.ts [--item=ITM-00001] [--warehouse=WH-00001] [--apply --actor=USER_ID]
  *
  * Read-only unless you pass --apply; by default it DRY-RUNs, comparing the
  * ledger-derived balances against the stored derived rows and printing diffs.
