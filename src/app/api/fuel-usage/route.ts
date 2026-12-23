@@ -8,10 +8,6 @@ import { ensureSufficientStock, ensureContainerFuelTypeMatches, InsufficientStoc
 import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor } from "@/lib/money";
 
-const FUEL_TYPE_VALUES = [
-  "DIESEL", "GASOLINE", "LPG", "CNG", "OTHER",
-] as const;
-
 const createFuelUsageSchema = z.object({
   contractorId: z.string().min(1, "Contractor is required"),
   machineryId: z.string().min(1, "Machinery is required"),
