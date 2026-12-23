@@ -1096,10 +1096,12 @@ export async function approvePayroll(
     await applyApproval(client);
   }
 
-  return client.payroll.findUnique({
+  const approvedPayroll = await client.payroll.findUnique({
     where: { id: payrollId },
     include: { lines: true },
   });
+  if (!approvedPayroll) throw new Error("Payroll disappeared during approval");
+  return approvedPayroll;
 }
 
 /**
