@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
-import { Save, Loader2, Upload, Image as ImageIcon, Building, Cloud, CloudOff, RefreshCw, UserPlus } from "lucide-react";
+import { Save, Loader2, Upload, Image as ImageIcon, Building, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -31,8 +31,6 @@ import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { settingsApi, type AppSettings } from "@/services/settings";
 import { LegacySettingsImportPanel } from "@/components/settings/legacy-settings-import-panel";
 import { SettingsCenter } from "@/components/settings/settings-center";
-import { syncApi } from "@/services/sync-api";
-import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/hooks/use-permissions";
 
@@ -55,19 +53,6 @@ export function SettingsPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [logoPath, setLogoPath] = useState<string | null>(null);
-
-  const [isLocalDb, setIsLocalDb] = useState(true);
-  const [syncInProgress, setSyncInProgress] = useState(false);
-  const [lastSync, setLastSync] = useState<{
-    finishedAt: string;
-    totalSynced: number;
-    totalSkipped: number;
-    totalErrors: number;
-    success: boolean;
-    error?: string;
-  } | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncProgress, setSyncProgress] = useState<string | null>(null);
 
   const form = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
@@ -109,27 +94,13 @@ export function SettingsPage() {
     }
   }, [form]);
 
-  const fetchSyncStatus = useCallback(async () => {
-    try {
-      const res = await syncApi.getStatus();
-      if (res.data) {
-        setIsLocalDb(res.data.isLocalDb);
-        setSyncInProgress(res.data.syncInProgress);
-        if (res.data.lastSync) {
-          setLastSync(res.data.lastSync);
-        }
-      }
-    } catch {}
-  }, []);
-
   useEffect(() => {
     if (canView("settings")) {
       fetchSettings();
-      fetchSyncStatus();
     } else {
       setIsLoading(false);
     }
-  }, [canView, fetchSettings, fetchSyncStatus]);
+  }, [canView, fetchSettings]);
 
   const onSubmit = async (values: SettingsFormValues) => {
     setIsSaving(true);
@@ -177,35 +148,6 @@ export function SettingsPage() {
       setIsUploading(false);
     }
   };
-
-  const handleSync = useCallback(async () => {
-    setIsSyncing(true);
-    setSyncProgress("Starting sync...");
-    try {
-      const res = await syncApi.triggerSync();
-      if (res.success && res.data) {
-        const d = res.data;
-        if ((d as any).skipped) {
-          toast.info("Already using NeonDB — no sync needed");
-          setSyncProgress(null);
-        } else {
-          setLastSync(d);
-          setSyncProgress(null);
-          const parts = [`${d.totalSynced} synced`, `${d.totalSkipped} skipped`];
-          if (d.totalErrors > 0) parts.push(`${d.totalErrors} errors`);
-          toast.success(`Sync complete: ${parts.join(", ")}`);
-        }
-      } else {
-        toast.error(res.error ?? "Sync failed");
-        setSyncProgress(null);
-      }
-    } catch {
-      toast.error("Failed to sync data");
-      setSyncProgress(null);
-    } finally {
-      setIsSyncing(false);
-    }
-  }, []);
 
   const canViewSettingsCenter = [
     "company", "localization", "finance", "projects", "inventory",
@@ -434,76 +376,6 @@ export function SettingsPage() {
               </div>
             </CardContent>
           </Card>
-
-          {/* Data Sync */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                {isLocalDb ? (
-                  <CloudOff className="size-5 text-amber-600" />
-                ) : (
-                  <Cloud className="size-5 text-emerald-600" />
-                )}
-                Data Sync
-              </CardTitle>
-              <CardDescription>
-                {isLocalDb
-                  ? "Running on SQLite locally. Sync your data to NeonDB cloud backup."
-                  : "Running on NeonDB directly. No sync needed."}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-3">
-                  <Badge variant="outline" className={cn(
-                    "px-2 py-0.5 text-xs",
-                    isLocalDb
-                      ? "border-amber-300 text-amber-700 bg-amber-50"
-                      : "border-emerald-300 text-emerald-700 bg-emerald-50"
-                  )}>
-                    {isLocalDb ? "Local SQLite" : "Cloud NeonDB"}
-                  </Badge>
-                  {lastSync && (
-                    <span className="text-xs text-muted-foreground">
-                      Last sync: {format(new Date(lastSync.finishedAt), "MMM d, yyyy HH:mm")}
-                      {lastSync.success
-                        ? ` — ${lastSync.totalSynced} synced, ${lastSync.totalSkipped} skipped${lastSync.totalErrors > 0 ? `, ${lastSync.totalErrors} errors` : ""}`
-                        : " — Failed"}
-                    </span>
-                  )}
-                  {syncInProgress && (
-                    <span className="text-xs text-amber-600 font-medium">Sync in progress...</span>
-                  )}
-                </div>
-
-                {syncProgress && (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    {syncProgress}
-                  </div>
-                )}
-
-                {isLocalDb && (
-                  <Button
-                    onClick={handleSync}
-                    disabled={isSyncing || syncInProgress}
-                    variant="outline"
-                    size="sm"
-                    className="self-start"
-                  >
-                    {isSyncing ? (
-                      <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                    ) : (
-                      <RefreshCw className="size-3.5 mr-1.5" />
-                    )}
-                    {isSyncing ? "Syncing..." : "Sync to Cloud"}
-                  </Button>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-
 
           {/* Save Button */}
           {canEdit('settings') && (
