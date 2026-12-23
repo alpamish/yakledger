@@ -15,7 +15,7 @@ rand = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
-sqlx = { workspace = true, features = ["postgres", "uuid", "chrono", "macros"] }
+sqlx = { workspace = true, default-features = false, features = ["postgres", "uuid", "chrono", "macros"] }
 axum = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
