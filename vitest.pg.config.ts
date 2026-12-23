@@ -25,6 +25,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "node",
       globals: true,
+      globalSetup: ["./tests/pg/global-setup.ts"],
       setupFiles: ["./tests/pg/setup.ts"],
       env: {
         DATABASE_URL: url,
