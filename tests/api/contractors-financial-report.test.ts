@@ -144,7 +144,7 @@ describe("POST /api/contractors/financial-report — AFN receivable threshold", 
         await db.expense.create({
           data: {
             title: `Receivable withdrawal ${testCase.label}`,
-            category: "OTHER",
+            category: "MISCELLANEOUS",
             amount: testCase.withdrawal,
             paymentMethod: "CASH",
             paidTo: contractor.contractorName,
