@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
+import { Prisma, EmployeeStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import { sanitizeSalaryFields } from "@/services/hr.service";
@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
 
     const where: Prisma.EmployeeWhereInput = {};
     if (statusParam && statusParam !== "ALL") {
-      where.status = statusParam;
+      if (Object.values(EmployeeStatus).includes(statusParam as EmployeeStatus)) {\n        where.status = statusParam as EmployeeStatus;\n      } else {\n        return NextResponse.json({ success: false, error: "Invalid employee status filter" }, { status: 400 });\n      }
     }
 
     // Picker mode must enforce the same record-level access as the main employee endpoint.
