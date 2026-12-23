@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { AttendanceStatus } from "@prisma/client";
 import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import {
   buildAccessScope,
@@ -40,7 +41,7 @@ interface ParsedRecord {
   employeeId: string;
   date: string;
   day: Date;
-  status: string;
+  status: AttendanceStatus;
   notes: string | null;
   overtimeHours: number | null;
   checkIn: Date | null;
