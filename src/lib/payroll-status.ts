@@ -2,10 +2,8 @@
 // Plan-payroll.pdf ("Finalized Decisions & Immediate Actions").
 // Shared by server services, API routes and UI components.
 //
-// Schema note: `Payroll.status` / `Payroll.type` are plain String columns in
-// both prisma/schema.prisma (SQLite) and prisma/schema.pg.prisma, exactly as
-// they were before this module existed — the allowed values are enforced here
-// so that client and server agree on the lifecycle.
+// Schema note: `Payroll.status` / `Payroll.type` remain PostgreSQL String
+// columns; the allowed values are enforced here so client and server agree.
 
 export const PAYROLL_STATUSES = [
   "DRAFT",
