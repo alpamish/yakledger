@@ -6,14 +6,6 @@ import { Prisma, MachineryStatus, FuelType } from "@prisma/client";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { createInitialAssignment } from "@/services/machinery-assignment.service";
 
-const FUEL_TYPE_VALUES = [
-  "DIESEL", "GASOLINE", "LPG", "CNG", "OTHER",
-] as const;
-
-const MACHINERY_STATUS_VALUES = [
-  "OPERATIONAL", "UNDER_MAINTENANCE", "OUT_OF_SERVICE",
-] as const;
-
 const createMachinerySchema = z.object({
   machineryName: z.string().min(1, "Machinery name is required"),
   machineryType: z.string().min(1, "Machinery type is required"),
