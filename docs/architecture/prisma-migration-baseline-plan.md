@@ -2,6 +2,8 @@
 
 **Status:** candidate generated, committed, and rehearsed on disposable PostgreSQL databases. Production baseline marking remains pending; no production database was inspected or changed. Candidate commit: `e128499159382d7c03fb1db664b82b421883f22e`.
 
+The committed candidate contains 75 tables, 44 enums, and 288 indexes; it contains no `DROP` statements and no `_sqlx_migrations` reference. CI generated it from the canonical schema with the SQLx mirror block removed, applied it to an empty database, and verified no schema drift.
+
 ## Why a baseline is required
 
 The canonical Prisma schema is PostgreSQL and the repository now has a candidate initial migration at `prisma/migrations/00000000000000_init/migration.sql`. CI applies it to an empty PostgreSQL database and checks schema equivalence. A separate existing-database baseline rehearsal uses `db push` followed by `migrate resolve --applied` on a disposable SQLx-populated database.
