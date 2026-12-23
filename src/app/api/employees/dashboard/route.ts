@@ -53,8 +53,8 @@ export async function GET(request: NextRequest) {
       _avg: { salary: true },
     });
 
-    const totalPayroll = payrollStats._sum.salary ?? 0;
-    const averageSalary = payrollStats._avg.salary ?? 0;
+    const totalPayroll = payrollStats._sum?.salary ?? 0;
+    const averageSalary = payrollStats._avg?.salary ?? 0;
 
     return NextResponse.json({
       success: true,
