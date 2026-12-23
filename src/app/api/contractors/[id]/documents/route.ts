@@ -4,7 +4,6 @@ import { db } from "@/lib/db";
 import { ContractorDocumentType } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
-import { CONTRACTOR_DOCUMENT_TYPES } from "@/lib/validation/contractor";
 
 const createDocumentSchema = z.object({
   docType: z.nativeEnum(ContractorDocumentType, { message: "Document type is required" }),
