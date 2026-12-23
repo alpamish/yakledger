@@ -102,7 +102,7 @@ beforeAll(async () => {
     db.expense.create({
       data: {
         title: "Contractor payment",
-        category: "GENERAL",
+        category: "MISCELLANEOUS",
         amount,
         paymentMethod: "CASH",
         paidTo: "contractor",
