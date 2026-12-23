@@ -264,7 +264,7 @@ function writeCsv(rows: PayrollRow[]) {
   const headers = Object.keys(rows[0] ?? {});
   const escape = (v: unknown) => {
     const s = String(v ?? "");
-    return /[",\n]/.test(s) ? \`"\${s.replace(/"/g, '""')}"\` : s;
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   const lines = [
     headers.map(escape).join(","),
