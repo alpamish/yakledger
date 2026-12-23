@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Target database | PostgreSQL 16+ |
-| Migration tool | SQLx migrations for Rust-owned schemas; Prisma `public` schema still has no checked-in migration baseline |
+| Migration tool | SQLx migrations for Rust-owned schemas; checked-in Prisma initial migration candidate for `public`; production baseline marking pending |
 | Access layer | Rust `sqlx` plus Next.js Prisma client (PostgreSQL) |
 | Money | `BIGINT` minor units for posted amounts; `NUMERIC(18,6)` for rates/quantities/FX |
 | Tenancy | `company_id` from day one; database-per-tenant or RLS later |
@@ -23,7 +23,7 @@ ownership or deploying schema changes.
 ## 1. Design principles
 
 1. **PostgreSQL only.** No SQLite in development or CI. SQLite hides locking, `NUMERIC`, partial index, and constraint behavior.
-2. **Reviewed migrations are the production schema authority.** `prisma db push` is restricted to isolated disposable PostgreSQL tests while the Prisma baseline remains pending; no ad hoc production DDL or unreviewed drift.
+2. **Reviewed migrations are the production schema authority.** The candidate Prisma initial migration is checked in and `migrate deploy` is tested on empty disposable PostgreSQL databases. `prisma db push` remains restricted to isolated disposable tests and the existing-schema baseline rehearsal until the real production baseline is approved; no ad hoc production DDL or unreviewed drift.
 3. **Module-owned schemas.** Each module owns its tables and exposes views/functions, not cross-module writes.
 4. **Company-scoped by default.** Every business table has `company_id`, even when v1 exposes one company.
 5. **Immutable financial facts.** Posted journals and stock movements are append-only.
