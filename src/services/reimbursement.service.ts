@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, PaymentMethod } from "@prisma/client";
 import { db } from "@/lib/db";
 import { companyWalletService } from "./company-wallet.service";
 import { walletService } from "./wallet.service";
@@ -115,7 +115,7 @@ export async function listReimbursements(
 export interface ReimbursementPaymentInput {
   employeeId: string;
   expenseIds: string[];
-  paymentMethod: string;
+  paymentMethod: PaymentMethod;
   walletId?: string | null;
   paidById: string;
   note?: string | null;
