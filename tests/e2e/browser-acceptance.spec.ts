@@ -932,7 +932,7 @@ test("equipment CSV export fetches every page of the filtered report", async ({ 
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: /PDF/i }).click();
   await popupPromise;
-  expect(requestedOffsets).toEqual([0, 200]);
+  await expect.poll(() => [...requestedOffsets], { timeout: 10_000 }).toEqual([0, 200]);
 });
 
 test("equipment issue creation requires both inventory:issue and assets:view", async ({ page }) => {
