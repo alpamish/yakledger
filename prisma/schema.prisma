@@ -2178,8 +2178,8 @@ model AssetLog {
 
 // ── Assets & Resource Management — inventory master data (Phase 1) ──────────
 //
-// Mirrors prisma/schema.prisma (SQLite). `createdBy` is a plain string without
-// a User FK so deleting a user can never cascade financial/stock history away.
+// Canonical PostgreSQL Prisma model. `createdBy` is a plain string without a
+// User FK so deleting a user can never cascade financial/stock history away.
 
 model UnitOfMeasure {
   id        String   @id @default(cuid())
