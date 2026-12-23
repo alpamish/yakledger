@@ -5,14 +5,15 @@
  *   - payroll.csv    (header + one row per employee-month)
  *   - payroll.xlsx   (Payroll sheet + Summary sheet)
  *
- * Read-only against the SQLite DB. No Payroll rows are created.
+ * Read-only against the PostgreSQL database. No Payroll rows are created.
  *
  * Run with TZ=UTC so Shamsi month boundaries land on UTC midnight, matching
  * how the app stores/prints dates (toISOString().slice(0, 10)):
  *
  *   TZ=UTC npx tsx scripts/generate-payroll.ts
  */
-import Database from "better-sqlite3";
+import "dotenv/config";
+import { db } from "../src/lib/db";
 import path from "node:path";
 import fs from "node:fs";
 import * as XLSX from "xlsx";
@@ -47,9 +48,9 @@ interface EmployeeRow {
   jobTitle: string;
   status: string;
   currency: string;
-  hireDate: number;
-  quitingDate: number | null;
-  terminationDate: number | null;
+  hireDate: Date;
+  quitingDate: Date | null;
+  terminationDate: Date | null;
   baseSalaryMinor: number;
   salary: number;
 }
@@ -58,7 +59,7 @@ interface SalaryHistoryRow {
   employeeId: string;
   amountMinor: number;
   currency: string;
-  effectiveFrom: number;
+  effectiveFrom: Date;
 }
 
 interface PayrollRow {
@@ -128,34 +129,42 @@ function resolveSalary(
   return { amountMinor: 0, source: "MISSING" };
 }
 
-function main() {
-  const db = new Database(path.join(process.cwd(), "prisma/db/custom.db"), {
-    readonly: true,
-  });
-
-  const employees = db
-    .prepare(
-      `SELECT id, employeeNumber, fullName, department, jobTitle, status, currency,
-              hireDate, quitingDate, terminationDate, baseSalaryMinor, salary
-         FROM Employee
-        ORDER BY hireDate`
-    )
-    .all() as EmployeeRow[];
+async function main() {
+  const [employees, historyRows] = await Promise.all([
+    db.employee.findMany({
+      select: {
+        id: true,
+        employeeNumber: true,
+        fullName: true,
+        department: true,
+        jobTitle: true,
+        status: true,
+        currency: true,
+        hireDate: true,
+        quitingDate: true,
+        terminationDate: true,
+        baseSalaryMinor: true,
+        salary: true,
+      },
+      orderBy: { hireDate: "asc" },
+    }),
+    db.salaryHistory.findMany({
+      select: {
+        employeeId: true,
+        amountMinor: true,
+        currency: true,
+        effectiveFrom: true,
+      },
+      orderBy: [{ employeeId: "asc" }, { effectiveFrom: "asc" }],
+    }),
+  ]);
 
   const historyByEmployee = new Map<string, SalaryHistoryRow[]>();
-  const historyRows = db
-    .prepare(
-      `SELECT employeeId, amountMinor, currency, effectiveFrom
-         FROM SalaryHistory
-        ORDER BY employeeId, effectiveFrom`
-    )
-    .all() as SalaryHistoryRow[];
   for (const row of historyRows) {
     const list = historyByEmployee.get(row.employeeId);
     if (list) list.push(row);
     else historyByEmployee.set(row.employeeId, [row]);
   }
-  db.close();
 
   const rows: PayrollRow[] = [];
   const missing = new Map<string, number>();
@@ -307,4 +316,4 @@ function writeExcel(
   XLSX.writeFile(wb, OUT_XLSX);
 }
 
-main();
+main().catch(async (error) => {\n  console.error("Failed to generate payroll report:", error);\n  process.exitCode = 1;\n}).finally(async () => {\n  await db.$disconnect();\n});
