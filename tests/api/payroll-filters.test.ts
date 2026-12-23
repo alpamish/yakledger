@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { GET } from "@/app/api/payroll/route";
 import { db } from "@/lib/db";
+import { Department } from "@prisma/client";
 import { seedUsers, buildRequest, TEST_ADMIN } from "../helpers";
 import { toMinor } from "@/lib/money";
 
@@ -10,7 +11,7 @@ let empFinance: string;
 let empLabor: string;
 let empFleet: string;
 
-async function makeEmployee(dept: string, name: string, phone: string) {
+async function makeEmployee(dept: Department, name: string, phone: string) {
   const e = await db.employee.create({
     data: {
       fullName: name,
