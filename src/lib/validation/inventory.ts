@@ -82,7 +82,7 @@ export const inventoryItemSchema = inventoryItemFieldsSchema.superRefine((value,
 // them here so an omitted field really means "leave unchanged".
 export const updateInventoryItemSchema = inventoryItemFieldsSchema.partial().extend({
   isBillable: z.boolean().optional(),
-  defaultSettlementMethod: z.enum(SETTLEMENT_METHODS).optional(),
+  defaultSettlementMethod: z.nativeEnum(SupplySettlementMethod).optional(),
   isActive: z.boolean().optional(),
 });
 
