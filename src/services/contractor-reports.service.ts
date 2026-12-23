@@ -10,6 +10,7 @@
 // route via buildAccessScope(user, "contractor"), so an out-of-scope
 // contractor is never aggregated (its rows are filtered out at the query).
 import { db } from "@/lib/db";
+import { ClaimStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import { round2 } from "@/lib/money";
 import { recomputeBalance } from "@/services/contractor-ledger.service";
@@ -167,7 +168,7 @@ export async function getPayableAgingReport(
   const claims = await db.contractorClaim.findMany({
     where: {
       contractor: contractorWhere,
-      status: { in: ["POSTED", "PARTIALLY_PAID", "PAID"] },
+      status: { in: [ClaimStatus.POSTED, ClaimStatus.PARTIALLY_PAID, ClaimStatus.PAID] },
       postedAt: { not: null },
     },
     select: {
