@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { Category, CashTransactionType } from "@prisma/client";
+import { Category, CashTransactionType, AttendanceStatus } from "@prisma/client";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
 
@@ -125,7 +125,7 @@ export async function POST(request: NextRequest) {
                 gte: hireDateObj,
                 lte: endDate,
               },
-              status: { in: ["PRESENT", "HALF_DAY"] },
+              status: { in: [AttendanceStatus.PRESENT, AttendanceStatus.HALF_DAY] },
             },
             attendanceScope
           ),
