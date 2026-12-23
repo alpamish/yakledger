@@ -79,7 +79,6 @@ function sameIdempotentPayload(
     method: string;
     paymentDate: Date;
     walletId: string | null;
-    expenseId: string | null;
   },
   candidate: {
     contractorId: string;
@@ -115,6 +114,7 @@ function resolveIdempotentReplay(
     method: string;
     paymentDate: Date;
     walletId: string | null;
+    expenseId: string | null;
   },
   candidate: {
     contractorId: string;
