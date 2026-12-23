@@ -25,7 +25,7 @@ async function authHeaders(json = false): Promise<Record<string, string>> {
 
 async function rollbackLegacyUser(
   legacyUserId: string,
-  previous: { name: string; role: string; status: string; authVersion: number },
+  previous: { name: string; role: Role; status: string; authVersion: number },
 ): Promise<boolean> {
   try {
     await db.user.update({
