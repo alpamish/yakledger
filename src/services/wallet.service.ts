@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import type { AuthUser } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { Prisma, PaymentMethod } from "@prisma/client";
 import { companyWalletService } from "@/services/company-wallet.service";
 import type { LedgerEntry } from "@/types/expense";
 import {
@@ -166,7 +166,7 @@ async function recalculateBalance(employeeId: string, client: Prisma.Transaction
 async function markAdvancePaid(
   txnId: string,
   userId: string,
-  opts?: { paymentMethod?: string | null; walletId?: string | null },
+  opts?: { paymentMethod?: PaymentMethod | null; walletId?: string | null },
   client: Prisma.TransactionClient | typeof db = db
 ) {
   const txn = await client.cashTransaction.findUnique({ where: { id: txnId } });
@@ -237,7 +237,7 @@ export const walletService = {
       note?: string;
       referenceNumber?: string;
       dueDate?: Date | null;
-      paymentMethod?: string | null;
+      paymentMethod?: PaymentMethod | null;
       walletId?: string | null;
     }
   ) {
@@ -324,7 +324,7 @@ export const walletService = {
       note?: string | null;
       referenceNumber?: string | null;
       dueDate?: Date | null;
-      paymentMethod?: string | null;
+      paymentMethod?: PaymentMethod | null;
       walletId?: string | null;
     }
   ) {
