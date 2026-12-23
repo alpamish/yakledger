@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/permissions";
+import { InventoryUseArea } from "@prisma/client";
 import { getValuation } from "@/services/inventory-valuation.service";
 
 /**
@@ -15,10 +16,14 @@ export async function GET(request: NextRequest) {
     if ("status" in result) return result;
 
     const { searchParams } = new URL(request.url);
+    const useAreaParam = searchParams.get("useArea") || undefined;
+    if (useAreaParam && !Object.values(InventoryUseArea).includes(useAreaParam as InventoryUseArea)) {
+      return NextResponse.json({ success: false, error: "Invalid inventory use area" }, { status: 400 });
+    }
     const params = {
       warehouseId: searchParams.get("warehouseId") || undefined,
       categoryId: searchParams.get("categoryId") || undefined,
-      useArea: searchParams.get("useArea") || undefined,
+      useArea: useAreaParam as InventoryUseArea | undefined,
       asOf: searchParams.get("asOf") || undefined,
     };
 
