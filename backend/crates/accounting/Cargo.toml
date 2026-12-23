@@ -7,7 +7,7 @@ edition = "2024"
 [dependencies]
 yl-core = { path = "../core" }
 yl-domain = { path = "../domain" }
-sqlx = { workspace = true, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "macros"] }
+sqlx = { workspace = true, default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "macros"] }
 uuid = { workspace = true, features = ["v4", "v7"] }
 chrono = { workspace = true, features = ["serde"] }
 rust_decimal = { workspace = true, features = ["serde"] }
