@@ -209,3 +209,20 @@ The supported operational path remains:
 - `backend/deploy/systemd/yakledger-postgres-backup.service` and `yakledger-postgres-backup.timer` for scheduled backups
 
 No live-database restore endpoint is exposed by the application. Operational restore drills intentionally do not overwrite the source database. The PostgreSQL backup/restore scripts still require dedicated integration execution against an isolated disposable PostgreSQL database before this migration can be considered validated. The general Vitest suite is also not yet fully PostgreSQL-native; the remaining SQLite test harness and Prisma schema/provider cleanup are separate outstanding migration work.
+
+
+## Migration update — 2026-12-23
+
+The repository migration branch has since moved beyond the original dual-schema state described above. The original audit remains historical evidence; the following changes supersede its runtime/schema observations:
+
+- `prisma/schema.prisma` is now the canonical PostgreSQL schema and generates the standard `@prisma/client`.
+- `src/lib/db.ts` no longer selects a client by URL scheme.
+- `vitest.config.ts` delegates to the disposable PostgreSQL harness in `vitest.pg.config.ts`.
+- The duplicate `prisma/schema.pg.prisma` and SQLite-only `tests/setup.ts` / `tests/db-safety.ts` have been removed.
+- The legacy SQLite-to-Neon row-copy endpoint is retired with HTTP 410; its cross-database sync implementation has been removed.
+- The PostgreSQL test database safety gate requires an explicit loopback `TEST_PG_DATABASE_URL` and rejects protected/shared targets.
+- The RBAC backfill now uses Prisma `createMany({ skipDuplicates: true })` rather than SQLite-only `randomblob` and `INSERT OR IGNORE`.
+
+The canonical-schema TypeScript check exposed incompatibilities previously hidden because compile-time types came from the SQLite-generated client while runtime tests used the separate PostgreSQL client. The first PostgreSQL-client application typecheck reported 117 errors across legacy API routes, services, and seed scripts. These include enum validation, relation selection, aggregate nullability, stale field assumptions, and SQLite-specific SQL. They are being corrected by domain, not bypassed with `any`, blanket casts, or disabled checks.
+
+**Still blocked:** full application typecheck, complete PostgreSQL test suite after consolidation, remaining SQLite-only utility audit, dependency/lockfile cleanup, Prisma schema deployment baseline, and Prisma/Rust SQLx domain ownership mapping. No production database has been accessed or changed. No merge or deployment is authorized by this work.
