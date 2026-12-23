@@ -190,3 +190,22 @@ Updated test files:
 - `tests/hr/payroll-figures.test.ts`
 
 No production enum was widened and no production business logic was changed. This fixture cleanup preserves the intent of those tests, but is not considered validated until the PostgreSQL CI run for the latest branch head completes. Other legitimate legacy data values, if any exist in deployed databases, still require a separate data inventory and reviewed migration mapping; test fixtures are not evidence that such production rows exist.
+
+
+## PostgreSQL-only backup ownership cleanup
+
+The application-level SQLite backup path has been retired from the settings UI and API. The settings page no longer offers SQLite-to-Neon sync or in-app backup/restore controls. The legacy `/api/backup` route remains temporarily as an authenticated compatibility response (HTTP 410 for admins; 403 for non-admins), and does not access the database or filesystem.
+
+Removed from the application:
+- `src/lib/backup.ts` and `src/services/backup.ts`
+- `scripts/backup.ts` and the SQLite backup test suite
+- SQLite backup systemd service and timer
+- package scripts for SQLite backup/list/restore
+
+The supported operational path remains:
+- `backend/scripts/db-backup.sh` for verified PostgreSQL custom-format backups and SHA-256 manifests
+- `backend/scripts/db-restore.sh` for checksum-validated restore into a new scratch database only
+- `backend/scripts/db-restore-drill.sh` for scratch restore, schema/constraint/index/row-count/migration-history comparisons, and financial invariant checks
+- `backend/deploy/systemd/yakledger-postgres-backup.service` and `yakledger-postgres-backup.timer` for scheduled backups
+
+No live-database restore endpoint is exposed by the application. Operational restore drills intentionally do not overwrite the source database. The PostgreSQL backup/restore scripts still require dedicated integration execution against an isolated disposable PostgreSQL database before this migration can be considered validated. The general Vitest suite is also not yet fully PostgreSQL-native; the remaining SQLite test harness and Prisma schema/provider cleanup are separate outstanding migration work.
