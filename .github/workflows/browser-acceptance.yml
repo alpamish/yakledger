@@ -23,6 +23,7 @@ on:
       - "main-branch"
     paths:
       - "backend/**"
+      - "prisma/**"
       - ".github/workflows/browser-acceptance.yml"
       - "src/**"
       - "tests/e2e/**"
