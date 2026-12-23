@@ -1,3 +1,13 @@
+import type {
+  InventoryNature as PrismaInventoryNature,
+  InventoryTrackingMethod as PrismaInventoryTrackingMethod,
+  InventoryAccountingTreatment as PrismaInventoryAccountingTreatment,
+  InventoryUseArea as PrismaInventoryUseArea,
+  WarehouseType as PrismaWarehouseType,
+  StockTransactionType as PrismaStockTransactionType,
+  SupplySettlementMethod as PrismaSupplySettlementMethod,
+} from "@prisma/client";
+
 /**
  * Assets & Resource Management — shared classification constants.
  *
@@ -19,7 +29,7 @@ export const INVENTORY_NATURES = [
   "DURABLE_ASSET",
   "ISSUED_ITEM",
 ] as const;
-export type InventoryNature = (typeof INVENTORY_NATURES)[number];
+export type InventoryNature = PrismaInventoryNature;
 
 export const INVENTORY_NATURE_LABELS: Record<InventoryNature, string> = {
   CONSUMABLE: "Consumable",
@@ -36,7 +46,7 @@ export const INVENTORY_TRACKING_METHODS = [
   "INDIVIDUAL",
   "METER_BASED",
 ] as const;
-export type InventoryTrackingMethod = (typeof INVENTORY_TRACKING_METHODS)[number];
+export type InventoryTrackingMethod = PrismaInventoryTrackingMethod;
 
 export const TRACKING_METHOD_LABELS: Record<InventoryTrackingMethod, string> = {
   QUANTITY: "Quantity",
@@ -52,7 +62,7 @@ export const ACCOUNTING_TREATMENTS = [
   "FIXED_ASSET",
   "POLICY_CONTROLLED",
 ] as const;
-export type InventoryAccountingTreatment = (typeof ACCOUNTING_TREATMENTS)[number];
+export type InventoryAccountingTreatment = PrismaInventoryAccountingTreatment;
 
 export const ACCOUNTING_TREATMENT_LABELS: Record<InventoryAccountingTreatment, string> = {
   INVENTORY: "Inventory",
@@ -72,7 +82,7 @@ export const INVENTORY_USE_AREAS = [
   "FUEL",
   "GENERAL",
 ] as const;
-export type InventoryUseArea = (typeof INVENTORY_USE_AREAS)[number];
+export type InventoryUseArea = PrismaInventoryUseArea;
 
 export const USE_AREA_LABELS: Record<InventoryUseArea, string> = {
   MACHINERY: "Machinery",
@@ -91,7 +101,7 @@ export const WAREHOUSE_TYPES = [
   "ACCOMMODATION",
   "FUEL",
 ] as const;
-export type WarehouseTypeValue = (typeof WAREHOUSE_TYPES)[number];
+export type WarehouseTypeValue = PrismaWarehouseType;
 
 export const WAREHOUSE_TYPE_LABELS: Record<WarehouseTypeValue, string> = {
   MAIN: "Main Store",
@@ -130,7 +140,7 @@ export const SETTLEMENT_METHODS = [
   "DEDUCT_FROM_CONTRACTOR",
   "FREE_COMPANY_SUPPLIED",
 ] as const;
-export type SettlementMethodValue = (typeof SETTLEMENT_METHODS)[number];
+export type SettlementMethodValue = PrismaSupplySettlementMethod;
 
 export const SETTLEMENT_METHOD_LABELS: Record<SettlementMethodValue, string> = {
   DEDUCT_FROM_CONTRACTOR: "Deduct from contractor",
@@ -158,7 +168,7 @@ export const STOCK_TRANSACTION_TYPES = [
   "CONSUMPTION",
   "REVERSAL",
 ] as const;
-export type StockTransactionTypeValue = (typeof STOCK_TRANSACTION_TYPES)[number];
+export type StockTransactionTypeValue = PrismaStockTransactionType;
 
 export const TRANSACTION_TYPE_LABELS: Record<StockTransactionTypeValue, string> = {
   RECEIPT: "Receipt",
