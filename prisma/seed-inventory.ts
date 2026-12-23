@@ -11,6 +11,7 @@
  * This script never deletes anything.
  */
 import "dotenv/config";
+import { InventoryNature, InventoryTrackingMethod, InventoryAccountingTreatment, InventoryUseArea, WarehouseType } from "@prisma/client";
 import { db } from "../src/lib/db";
 
 const UNITS = [
@@ -25,12 +26,12 @@ const UNITS = [
 ];
 
 const WAREHOUSES = [
-  { code: "WH-MAIN", name: "Main Store", warehouseType: "MAIN", location: "Company HQ", projectName: null },
-  { code: "WH-KITCHEN", name: "Kitchen Store", warehouseType: "KITCHEN", location: "Company HQ", projectName: null },
+  { code: "WH-MAIN", name: "Main Store", warehouseType: WarehouseType.MAIN, location: "Company HQ", projectName: null },
+  { code: "WH-KITCHEN", name: "Kitchen Store", warehouseType: WarehouseType.KITCHEN, location: "Company HQ", projectName: null },
 ];
 
 /** [code, name, parentCode, defaultNature, defaultTracking, defaultTreatment] */
-const CATEGORIES: [string, string, string | null, string | null, string, string][] = [
+const CATEGORIES: [string, string, string | null, InventoryNature | null, InventoryTrackingMethod, InventoryAccountingTreatment][] = [
   ["CAT-OILS", "Oils & Lubricants", null, "CONSUMABLE", "QUANTITY", "INVENTORY"],
   ["CAT-OILS-ENG", "Engine Oil", "CAT-OILS", "CONSUMABLE", "QUANTITY", "INVENTORY"],
   ["CAT-OILS-HYD", "Hydraulic Oil", "CAT-OILS", "CONSUMABLE", "QUANTITY", "INVENTORY"],
@@ -56,7 +57,7 @@ const CATEGORIES: [string, string, string | null, string | null, string, string]
 interface ItemSeed {
   name: string;
   categoryCode: string;
-  useArea: string | null;
+  useArea: InventoryUseArea | null;
   oilSpec?: string;
   filterType?: string;
   brand?: string;
@@ -64,31 +65,31 @@ interface ItemSeed {
 }
 
 const ITEMS: ItemSeed[] = [
-  { name: "Engine Oil 15W-40", categoryCode: "CAT-OILS-ENG", useArea: "MACHINERY", oilSpec: "15W-40", brand: "Shell", reorderLevel: 60 },
-  { name: "Hydraulic Oil ISO 68", categoryCode: "CAT-OILS-HYD", useArea: "MACHINERY", oilSpec: "ISO 68", brand: "Shell", reorderLevel: 40 },
-  { name: "Gear Oil 80W-90", categoryCode: "CAT-OILS-GEAR", useArea: "MACHINERY", oilSpec: "80W-90", reorderLevel: 20 },
-  { name: "Grease EP2", categoryCode: "CAT-OILS-GREASE", useArea: "MACHINERY", reorderLevel: 10 },
-  { name: "Coolant", categoryCode: "CAT-OILS-COOLANT", useArea: "MACHINERY", reorderLevel: 20 },
-  { name: "Oil Filter (Excavator)", categoryCode: "CAT-FILTERS-OIL", useArea: "MACHINERY", filterType: "OIL", brand: "Donaldson", reorderLevel: 6 },
-  { name: "Fuel Filter (Excavator)", categoryCode: "CAT-FILTERS-FUEL", useArea: "MACHINERY", filterType: "FUEL", brand: "Donaldson", reorderLevel: 6 },
-  { name: "Air Filter (Outer)", categoryCode: "CAT-FILTERS-AIR", useArea: "MACHINERY", filterType: "AIR", brand: "Donaldson", reorderLevel: 4 },
-  { name: "Hydraulic Return Filter", categoryCode: "CAT-FILTERS-HYD", useArea: "MACHINERY", filterType: "HYDRAULIC", reorderLevel: 4 },
-  { name: "Diesel", categoryCode: "CAT-FUEL", useArea: "FUEL", reorderLevel: 200 },
-  { name: "Cement", categoryCode: "CAT-CONSTRUCTION", useArea: "CONSTRUCTION", reorderLevel: 50 },
-  { name: "Steel Rebar 12mm", categoryCode: "CAT-CONSTRUCTION", useArea: "CONSTRUCTION" },
-  { name: "Rice", categoryCode: "CAT-KITCHEN", useArea: "KITCHEN", reorderLevel: 5 },
-  { name: "Cooking Oil", categoryCode: "CAT-KITCHEN", useArea: "KITCHEN", reorderLevel: 4 },
-  { name: "Tea", categoryCode: "CAT-KITCHEN", useArea: "KITCHEN", reorderLevel: 2 },
-  { name: "Sugar", categoryCode: "CAT-KITCHEN", useArea: "KITCHEN", reorderLevel: 10 },
-  { name: "Drinking Water (0.5L)", categoryCode: "CAT-KITCHEN", useArea: "KITCHEN", reorderLevel: 20 },
-  { name: "Gas Cylinder Refill", categoryCode: "CAT-KITCHEN", useArea: "KITCHEN" },
-  { name: "Printer Paper", categoryCode: "CAT-OFFICE", useArea: "OFFICE", reorderLevel: 2 },
-  { name: "Safety Helmet", categoryCode: "CAT-SAFETY", useArea: "SAFETY", reorderLevel: 10 },
-  { name: "Work Boots", categoryCode: "CAT-SAFETY", useArea: "SAFETY", reorderLevel: 6 },
-  { name: "Safety Gloves", categoryCode: "CAT-SAFETY", useArea: "SAFETY", reorderLevel: 20 },
-  { name: "Hammer", categoryCode: "CAT-TOOLS", useArea: "GENERAL" },
-  { name: "Shovel", categoryCode: "CAT-TOOLS", useArea: "GENERAL" },
-  { name: "Angle Grinder", categoryCode: "CAT-TOOLS", useArea: "GENERAL" },
+  { name: "Engine Oil 15W-40", categoryCode: "CAT-OILS-ENG", useArea: InventoryUseArea.MACHINERY, oilSpec: "15W-40", brand: "Shell", reorderLevel: 60 },
+  { name: "Hydraulic Oil ISO 68", categoryCode: "CAT-OILS-HYD", useArea: InventoryUseArea.MACHINERY, oilSpec: "ISO 68", brand: "Shell", reorderLevel: 40 },
+  { name: "Gear Oil 80W-90", categoryCode: "CAT-OILS-GEAR", useArea: InventoryUseArea.MACHINERY, oilSpec: "80W-90", reorderLevel: 20 },
+  { name: "Grease EP2", categoryCode: "CAT-OILS-GREASE", useArea: InventoryUseArea.MACHINERY, reorderLevel: 10 },
+  { name: "Coolant", categoryCode: "CAT-OILS-COOLANT", useArea: InventoryUseArea.MACHINERY, reorderLevel: 20 },
+  { name: "Oil Filter (Excavator)", categoryCode: "CAT-FILTERS-OIL", useArea: InventoryUseArea.MACHINERY, filterType: "OIL", brand: "Donaldson", reorderLevel: 6 },
+  { name: "Fuel Filter (Excavator)", categoryCode: "CAT-FILTERS-FUEL", useArea: InventoryUseArea.MACHINERY, filterType: "FUEL", brand: "Donaldson", reorderLevel: 6 },
+  { name: "Air Filter (Outer)", categoryCode: "CAT-FILTERS-AIR", useArea: InventoryUseArea.MACHINERY, filterType: "AIR", brand: "Donaldson", reorderLevel: 4 },
+  { name: "Hydraulic Return Filter", categoryCode: "CAT-FILTERS-HYD", useArea: InventoryUseArea.MACHINERY, filterType: "HYDRAULIC", reorderLevel: 4 },
+  { name: "Diesel", categoryCode: "CAT-FUEL", useArea: InventoryUseArea.FUEL, reorderLevel: 200 },
+  { name: "Cement", categoryCode: "CAT-CONSTRUCTION", useArea: InventoryUseArea.CONSTRUCTION, reorderLevel: 50 },
+  { name: "Steel Rebar 12mm", categoryCode: "CAT-CONSTRUCTION", useArea: InventoryUseArea.CONSTRUCTION },
+  { name: "Rice", categoryCode: "CAT-KITCHEN", useArea: InventoryUseArea.KITCHEN, reorderLevel: 5 },
+  { name: "Cooking Oil", categoryCode: "CAT-KITCHEN", useArea: InventoryUseArea.KITCHEN, reorderLevel: 4 },
+  { name: "Tea", categoryCode: "CAT-KITCHEN", useArea: InventoryUseArea.KITCHEN, reorderLevel: 2 },
+  { name: "Sugar", categoryCode: "CAT-KITCHEN", useArea: InventoryUseArea.KITCHEN, reorderLevel: 10 },
+  { name: "Drinking Water (0.5L)", categoryCode: "CAT-KITCHEN", useArea: InventoryUseArea.KITCHEN, reorderLevel: 20 },
+  { name: "Gas Cylinder Refill", categoryCode: "CAT-KITCHEN", useArea: InventoryUseArea.KITCHEN },
+  { name: "Printer Paper", categoryCode: "CAT-OFFICE", useArea: InventoryUseArea.OFFICE, reorderLevel: 2 },
+  { name: "Safety Helmet", categoryCode: "CAT-SAFETY", useArea: InventoryUseArea.SAFETY, reorderLevel: 10 },
+  { name: "Work Boots", categoryCode: "CAT-SAFETY", useArea: InventoryUseArea.SAFETY, reorderLevel: 6 },
+  { name: "Safety Gloves", categoryCode: "CAT-SAFETY", useArea: InventoryUseArea.SAFETY, reorderLevel: 20 },
+  { name: "Hammer", categoryCode: "CAT-TOOLS", useArea: InventoryUseArea.GENERAL },
+  { name: "Shovel", categoryCode: "CAT-TOOLS", useArea: InventoryUseArea.GENERAL },
+  { name: "Angle Grinder", categoryCode: "CAT-TOOLS", useArea: InventoryUseArea.GENERAL },
 ];
 
 /** Which UOM each seeded item uses (otherwise pieces). */
