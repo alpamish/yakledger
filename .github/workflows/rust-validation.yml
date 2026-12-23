@@ -281,7 +281,7 @@ jobs:
           bash scripts/db-restore-drill.sh
 
       - name: Commit generated Cargo.lock
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/phase1a/engineering-foundations' || github.ref == 'refs/heads/phase-b/postgresql-only-migration')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/phase1a/engineering-foundations'
         working-directory: .
         run: |
           if [ -n "$(git status --porcelain -- backend/Cargo.lock)" ]; then
