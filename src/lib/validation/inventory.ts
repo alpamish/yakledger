@@ -30,7 +30,7 @@ export const inventoryCategorySchema = z.object({
 
 export const warehouseSchema = z.object({
   name: z.string().min(1, "Name is required").max(120),
-  warehouseType: z.nativeEnum(WarehouseType).default("MAIN"),
+  warehouseType: z.nativeEnum(WarehouseType).default(WarehouseType.MAIN),
   location: z.string().max(200).nullish(),
   projectName: z.string().max(120).nullish(),
   isActive: z.boolean().default(true),
@@ -40,9 +40,9 @@ export const inventoryItemFieldsSchema = z.object({
   name: z.string().min(1, "Item name is required").max(200),
   description: z.string().max(2000).nullish(),
   categoryId: z.string().min(1, "Category is required"),
-  nature: z.enum(INVENTORY_NATURES),
-  trackingMethod: z.enum(INVENTORY_TRACKING_METHODS),
-  accountingTreatment: z.enum(ACCOUNTING_TREATMENTS),
+  nature: z.nativeEnum(InventoryNature),
+  trackingMethod: z.nativeEnum(InventoryTrackingMethod),
+  accountingTreatment: z.nativeEnum(InventoryAccountingTreatment),
   baseUomId: z.string().min(1, "Unit of measure is required"),
   useArea: z.nativeEnum(InventoryUseArea).nullish(),
   brand: z.string().max(80).nullish(),
