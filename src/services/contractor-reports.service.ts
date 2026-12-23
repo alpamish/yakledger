@@ -337,7 +337,7 @@ export async function getRetentionReport(
   };
 
   for (const c of perClaim) {
-    const r = ensure(c.contractorId, c.contractor?.contractorName ?? "Unknown");
+    const r = ensure(c.contractorId, contractorNames.get(c.contractorId) ?? "Unknown");
     r.held = round2(r.held + c.retentionAmount);
     r.claimCount += 1;
   }
