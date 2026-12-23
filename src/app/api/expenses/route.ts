@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { Prisma, Category, PaymentMethod } from "@prisma/client";
 import { walletService } from "@/services/wallet.service";
 import { companyWalletService } from "@/services/company-wallet.service";
 import {
@@ -136,7 +136,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (categories && categories.length > 0) {
-      where.category = { in: categories as Prisma.StringFilter["in"] };
+      where.category = { in: categories };
     }
 
     if (paymentMethods && paymentMethods.length > 0) {
