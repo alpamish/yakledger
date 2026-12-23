@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { EmployeeStatus } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 
@@ -44,13 +45,13 @@ export async function POST(request: NextRequest) {
       } else if (action === "activate") {
         const updated = await tx.employee.updateMany({
           where,
-          data: { status: "ACTIVE", quitingDate: null },
+          data: { status: EmployeeStatus.ACTIVE, quitingDate: null },
         });
         count = updated.count;
       } else {
         const updated = await tx.employee.updateMany({
           where,
-          data: { status: "INACTIVE" },
+          data: { status: EmployeeStatus.INACTIVE },
         });
         await tx.employee.updateMany({
           where: withScope({ id: { in: ids }, quitingDate: null }, employeeScope),
