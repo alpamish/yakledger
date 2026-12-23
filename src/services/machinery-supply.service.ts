@@ -823,9 +823,24 @@ export async function listSupplies(filters: SupplyFilters, user: AuthUser) {
   const where: Prisma.MachinerySupplyWhereInput = {};
   if (filters.machineryId) where.machineryId = filters.machineryId;
   if (filters.contractorId) where.contractorId = filters.contractorId;
-  if (filters.supplyType) where.supplyType = filters.supplyType;
-  if (filters.settlementStatus) where.settlementStatus = filters.settlementStatus;
-  if (filters.status) where.status = filters.status;
+  if (filters.supplyType) {
+    if (!Object.values(PrismaSupplyType).includes(filters.supplyType as PrismaSupplyType)) {
+      throw new InventoryError("Invalid supply type filter", 400);
+    }
+    where.supplyType = filters.supplyType as PrismaSupplyType;
+  }
+  if (filters.settlementStatus) {
+    if (!Object.values(SupplySettlementState).includes(filters.settlementStatus as SupplySettlementState)) {
+      throw new InventoryError("Invalid settlement status filter", 400);
+    }
+    where.settlementStatus = filters.settlementStatus as SupplySettlementState;
+  }
+  if (filters.status) {
+    if (!Object.values(SupplyStatusEnum).includes(filters.status as SupplyStatusEnum)) {
+      throw new InventoryError("Invalid supply status filter", 400);
+    }
+    where.status = filters.status as SupplyStatusEnum;
+  }
   if (filters.from || filters.to) {
     where.issueDate = {
       ...(filters.from ? { gte: new Date(filters.from) } : {}),
