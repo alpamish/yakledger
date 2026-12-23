@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import { loanService } from "@/services/loan.service";
 import {
