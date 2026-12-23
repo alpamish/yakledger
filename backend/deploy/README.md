@@ -19,7 +19,13 @@ Keep process environment files and credentials separate, even when both
 processes target the same PostgreSQL database. Do not assume similarly named
 Prisma and SQLx tables, routes, or accounting workflows are interchangeable.
 The PostgreSQL backup scripts capture the database, including its application
-schemas; restore verification is performed only in a scratch database. See
+schemas; restore verification is performed only in a scratch database. The
+custom-format dump intentionally uses `--no-owner --no-privileges`: it does not
+preserve object owners or grants, and `pg_dump` does not capture cluster-wide
+roles, tablespaces, or server configuration. Those must be provisioned and
+reconciled separately from a protected infrastructure/role inventory before
+production recovery. A successful scratch restore proves database-content
+recoverability, not full cluster or host recoverability. See
 `docs/architecture/postgresql-domain-ownership-map.md` for the ownership
 boundary.
 
