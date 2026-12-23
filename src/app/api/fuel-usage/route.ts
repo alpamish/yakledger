@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { Prisma, FuelType } from "@prisma/client";
 import { buildAccessScope, buildListScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 import { ensureSufficientStock, ensureContainerFuelTypeMatches, InsufficientStockError, lockFuelContainers } from "@/lib/fuel-stock";
 import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
     const machineryId = searchParams.get("machineryId") || undefined;
     const machineryType = searchParams.get("machineryType") || undefined;
     const fuelTypesParam = searchParams.get("fuelTypes");
-    const fuelTypes = fuelTypesParam ? fuelTypesParam.split(",").filter(Boolean) : undefined;
+    const fuelTypes = fuelTypesParam ? fuelTypesParam.split(",").filter((value): value is FuelType => Object.values(FuelType).includes(value as FuelType)) : undefined;
     const approvalStatusParam = searchParams.get("approvalStatus");
     const approvalStatus = approvalStatusParam || undefined;
     const dateFrom = searchParams.get("dateFrom") || undefined;
@@ -82,7 +82,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (fuelTypes && fuelTypes.length > 0) {
-      where.fuelType = { in: fuelTypes as Prisma.StringFilter["in"] };
+      where.fuelType = { in: fuelTypes };
     }
 
     if (approvalStatus) {
