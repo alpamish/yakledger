@@ -123,3 +123,43 @@ There is no checked-in Prisma migration history, and the repository's policy doc
 ## Safety
 
 This audit is documentation only. It does not authorize production data migration, schema mutation, deployment, merge, or deletion of the legacy database. All migration rehearsals must use isolated disposable PostgreSQL databases.
+
+
+## Full-suite PostgreSQL CI experiment (2026-12-22)
+
+The migration branch added a full-suite audit step to the existing PostgreSQL 16 job. Workflow run [51168184353](https://github.com/alpamish/yakledger/actions/runs/51168184353) completed with these results:
+
+- PostgreSQL schema push: passed.
+- Dedicated PostgreSQL regression suites: passed.
+- Full application suite: 127 of 139 test files passed; 18 of 1,162 tests failed; 41 were skipped.
+- The independent Bun/TypeScript/native Vitest job passed, including application and test typechecks and the existing native test suite.
+
+The first full-suite result identifies concrete conversion blockers; it does not establish a PostgreSQL concurrency defect.
+
+### Confirmed enum incompatibilities
+
+The PostgreSQL generated client rejects several string values that the ordinary test fixtures currently write. Examples observed in CI:
+
+- `Category`: fixtures use `OTHER`, `GENERAL`, and `LABOR`, but the PostgreSQL enum currently contains `FUEL`, `SALARY`, `MAINTENANCE`, `REPAIR`, `TRANSPORTATION`, `MACHINERY`, `MACHINERY_TRANSPORTATION`, `FOOD`, `MATERIALS`, `EQUIPMENT_RENTAL`, `OFFICE_EXPENSE`, `REWARD`, `BONUS`, `MEDICATION`, `LOG`, `RENT`, `UTILITIES`, `TRAVEL`, and `MISCELLANEOUS`.
+- `ContractorType`: fixtures use `FIXED` and `INDIVIDUAL`, neither of which is in the current PostgreSQL enum. The enum instead contains explicit contractor/supplier categories such as `MACHINERY_CONTRACTOR`, `LABOR_CONTRACTOR`, `MATERIAL_SUPPLIER`, `SUBCONTRACTOR`, and `OTHER`.
+- `AssetCategory`: a fixture uses `EQUIPMENT`, which is not in the current PostgreSQL enum; the enum contains `OFFICE_EQUIPMENT`, `MACHINERY`, `VEHICLE`, `FURNITURE`, `LAPTOP`, `ELECTRONICS`, `FUEL`, and `OTHER`.
+
+These are not merely test isolation or concurrency failures. The SQLite schema's string columns accepted legacy values that the PostgreSQL enum contract rejects. Before changing fixtures or expanding enums, the domain meaning and production write paths must be audited. Add an explicit, reviewed compatibility mapping (or revise the enum model) and regression tests; do not blindly translate values based on similar names.
+
+The affected setup failures include `tests/api/access.test.ts`, `tests/api/approvals-bulk.test.ts`, `tests/api/approvals-list.test.ts`, `tests/api/asset-logs-scope.test.ts`, `tests/api/expenses-create-scope.test.ts`, `tests/api/expenses-related-person-scope.test.ts`, `tests/api/project-cost.test.ts`, and `tests/api/visibility-scoping.test.ts`. Additional enum validation failures occur in `tests/api/contractors-financial-report.test.ts` and `tests/hr/payroll-figures.test.ts`.
+
+### Backup tests are intentionally SQLite-specific
+
+- `tests/lib/backup.test.ts` directly imports `better-sqlite3`, creates SQLite files, and tests SQLite online backup/restore semantics. Its current six failures are expected under the PostgreSQL test harness because `src/lib/backup.ts` deliberately rejects PostgreSQL URLs.
+- `tests/api/backup.test.ts` includes a PostgreSQL-rejection test, but four subsequent tests still expect the old SQLite backup/create/restore behavior. Those assertions are incompatible with the PostgreSQL-only target and need replacement with PostgreSQL backup API contract tests and isolated `pg_dump`/restore-drill coverage. Do not make the SQLite backup engine pass by routing PostgreSQL through SQLite code.
+
+### Correction to initial interpretation
+
+The CI log contains duplicate-key and foreign-key errors emitted by tests that intentionally exercise constraint failures. These log entries alone do not demonstrate cross-test concurrency collisions. The confirmed failed assertions above are explained by PostgreSQL enum validation and SQLite-only backup expectations. Do not change Vitest parallelism or weaken uniqueness constraints based on those log messages without a separate reproducible failing test.
+
+### Next migration tasks
+
+1. Produce a field-by-field compatibility map for PostgreSQL enums, beginning with `Category`, `ContractorType`, and `AssetCategory`; include production code, API DTOs, import/export paths, and test fixtures.
+2. Update the domain enum definitions or map legacy values only after the business meaning is confirmed. Then migrate fixtures and add tests that prove accepted/rejected values.
+3. Replace SQLite backup unit tests with PostgreSQL-native backup/restore verification using a disposable database only. Keep the existing Rust backup/restore drill as a reference, but verify whether the Next.js API is expected to own PostgreSQL backups or delegate to the Rust backend.
+4. Re-run the full suite on PostgreSQL and classify any remaining failures from actual assertion output, not incidental database log entries.
