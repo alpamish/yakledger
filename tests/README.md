@@ -13,6 +13,8 @@ Use `bun run test` for the full Vitest suite. Do not use `bun test`; Bun's nativ
 | `bun run test:db:setup` | Apply the canonical Prisma schema to the isolated PostgreSQL test database |
 | `bun run test:db:check` | Read-only verification of test database identity and schema |
 | `bun run test:db:reset` | **Destructive:** truncate and recreate only the validated disposable PostgreSQL test database |
+| `bun run db:push` | Apply Prisma schema only to loopback `yakledger_pgtest`, `yakledger_test`, or `yakledger_e2e` databases |
+| `bun run db:reset` | Safe alias for `bun run test:db:reset`; never resets a development or production database |
 
 ## PostgreSQL test database
 
