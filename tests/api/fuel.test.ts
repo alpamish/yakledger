@@ -4,6 +4,7 @@ import { PUT as PUT_TRANSACTION } from "@/app/api/fuel-transactions/[id]/route";
 import { POST as POST_USAGE } from "@/app/api/fuel-usage/route";
 import { GET as GET_USAGE, PUT as PUT_USAGE } from "@/app/api/fuel-usage/[id]/route";
 import { db } from "@/lib/db";
+import { FuelType } from "@prisma/client";
 import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
@@ -45,7 +46,7 @@ async function createMachinery(contractorId: string, name: string) {
       machineryName: name,
       machineryType: "Excavator",
       assignedContractorId: contractorId,
-      fuelType: "DIESEL",
+      fuelType: FuelType.DIESEL,
       hourlyRate: 500,
       dailyRate: 4000,
       monthlyRate: 90000,
