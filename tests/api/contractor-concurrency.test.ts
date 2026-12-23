@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
+import { ContractType, ClaimStatus, ContractorLedgerEntryType } from "@prisma/client";
 import { seedUsers, buildRequest } from "../helpers";
 import { PUT as PUT_TIMESHEET, DELETE as DELETE_TIMESHEET } from "@/app/api/timesheets/[id]/route";
 import {
@@ -37,7 +38,7 @@ async function makeContractor(): Promise<string> {
   return contractor.id;
 }
 
-async function makeContract(contractorId: string, contractType = "MACHINERY_HIRE"): Promise<string> {
+async function makeContract(contractorId: string, contractType: ContractType = ContractType.MACHINERY_HIRE): Promise<string> {
   const contract = await db.contractorContract.create({
     data: {
       contractNumber: `CNT-${uniq()}`,
@@ -61,7 +62,7 @@ async function makeClaim(opts: {
   retention?: number;
   net?: number;
   paid?: number;
-  status?: string;
+  status?: ClaimStatus;
   postedAt?: Date | null;
 }) {
   return db.contractorClaim.create({
@@ -77,7 +78,7 @@ async function makeClaim(opts: {
       retentionAmount: opts.retention ?? 100,
       netAmount: opts.net ?? 900,
       paidAmount: opts.paid ?? 0,
-      status: opts.status ?? "SUBMITTED",
+      status: opts.status ?? ClaimStatus.SUBMITTED,
       approvalStatus: "PENDING",
       postedAt: opts.postedAt ?? null,
       createdBy: users.admin.id,
@@ -85,12 +86,12 @@ async function makeClaim(opts: {
   });
 }
 
-async function ledgerSum(contractorId: string, type?: string): Promise<number> {
+async function ledgerSum(contractorId: string, type?: ContractorLedgerEntryType): Promise<number> {
   const agg = await db.contractorLedgerEntry.aggregate({
     _sum: { amount: true },
     where: { contractorId, ...(type ? { type } : {}) },
   });
-  return Math.round((agg._sum.amount ?? 0) * 100) / 100;
+  return Math.round((agg._sum?.amount ?? 0) * 100) / 100;
 }
 
 async function makeWallet(funding: number): Promise<string> {
