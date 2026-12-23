@@ -228,7 +228,7 @@ export async function GET(request: NextRequest) {
     ]);
 
     // ── 1. Expenses ──────────────────────────────────────────────
-    const totalExpensesAmount = totalExpAgg._sum.amount ?? 0;
+    const totalExpensesAmount = totalExpAgg._sum?.amount ?? 0;
 
     // ── 2. Machinery Cost ────────────────────────────────────────
     let machineryPaid = 0;
@@ -237,7 +237,7 @@ export async function GET(request: NextRequest) {
         where: scopedExpenses({ paidToContractorId: { in: machineryContractorIds } }) as never,
         _sum: { amount: true },
       });
-      machineryPaid = paidResult._sum.amount ?? 0;
+      machineryPaid = paidResult._sum?.amount ?? 0;
     }
 
     // Canonical linked-tier pricing (same as Work Hours / Machinery Summary /
@@ -297,7 +297,7 @@ export async function GET(request: NextRequest) {
     const machineryTotal = machineryPaid + machineryUnpaid;
 
     // ── 3. Employee Salaries ─────────────────────────────────────
-    const salaryPaid = salaryAgg._sum.amount ?? 0;
+    const salaryPaid = salaryAgg._sum?.amount ?? 0;
     const attendanceCount: Record<string, { present: number; halfDay: number }> = {};
     for (const rec of attendanceRecs) {
       if (!attendanceCount[rec.employeeId]) {
@@ -324,7 +324,7 @@ export async function GET(request: NextRequest) {
     // ── 4. Contractor Payments (non-machinery only) ──────────────
     // Machinery contractors' payments/earnings are counted in section 2 —
     // including them here used to double-count them in the pie chart.
-    const contractorPaid = contractorAgg._sum.amount ?? 0;
+    const contractorPaid = contractorAgg._sum?.amount ?? 0;
     const contractorComputedCost = pricedTimesheets
       .filter((ts) => !ts.machineryId)
       .reduce((sum, ts) => sum + ts.cost, 0);
@@ -332,10 +332,10 @@ export async function GET(request: NextRequest) {
     const contractorTotal = contractorPaid + contractorRemaining;
 
     // ── 5. Fuel Cost ─────────────────────────────────────────────
-    const fuelTotal = fuelPurchaseAgg._sum.totalCost ?? 0;
+    const fuelTotal = fuelPurchaseAgg._sum?.totalCost ?? 0;
     const fuelByTypeList = fuelByTypeAgg.map((f) => ({
       fuelType: f.fuelType,
-      total: f._sum.totalCost ?? 0,
+      total: f._sum?.totalCost ?? 0,
     }));
 
     // ── Expense Breakdown ──────────────────────────────────────────
@@ -356,15 +356,15 @@ export async function GET(request: NextRequest) {
       .sort((a, b) => b.amount - a.amount);
 
     // ── 6. Asset Purchases ───────────────────────────────────────
-    const assetPurchaseTotal = assetAgg._sum.purchasePrice ?? 0;
+    const assetPurchaseTotal = assetAgg._sum?.purchasePrice ?? 0;
 
     // ── 7. Cash Advances ─────────────────────────────────────────
-    const advanceTotal = advanceAgg._sum.amount ?? 0;
-    const returnTotal = returnAgg._sum.amount ?? 0;
+    const advanceTotal = advanceAgg._sum?.amount ?? 0;
+    const returnTotal = returnAgg._sum?.amount ?? 0;
     const advanceRemaining = Math.max(0, advanceTotal - returnTotal);
 
     // ── 8. Wallet Transfers ──────────────────────────────────────
-    const transferTotal = transferAgg._sum.amount ?? 0;
+    const transferTotal = transferAgg._sum?.amount ?? 0;
 
     // ── Per-Entity Details ───────────────────────────────────────
     const employeeSalaryDetails: ProjectCostDetail[] = activeEmps
