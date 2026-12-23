@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
 
     const machineryIds = machineryList.map((m) => m.id);
     const contractorIds = [
-      ...new Set(machineryList.map((m) => m.assignedContractorId)),
+      ...new Set(machineryList.map((m) => m.assignedContractorId).filter((id): id is string => id !== null)),
     ];
 
     // Build date filter for timesheets and expenses
@@ -126,6 +126,7 @@ export async function POST(request: NextRequest) {
     // Map machineryId -> its timesheets
     const timesheetsByMachinery = new Map<string, typeof timesheets>();
     for (const ts of timesheets) {
+      if (!ts.machineryId) continue;
       const existing = timesheetsByMachinery.get(ts.machineryId) ?? [];
       existing.push(ts);
       timesheetsByMachinery.set(ts.machineryId, existing);
