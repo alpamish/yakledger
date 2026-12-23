@@ -207,19 +207,21 @@ export async function getComplianceStatus(
   const expiredBlockingDocs = docs.filter(
     (d: { expiryDate: Date | null }) => d.expiryDate != null && new Date(d.expiryDate) < today
   );
-  const expiringBlockingDocs = docs
-    .filter(
-      (d: { expiryDate: Date | null }) =>
-        d.expiryDate != null &&
-        new Date(d.expiryDate) >= today &&
-        new Date(d.expiryDate) <= horizon
-    )
-    .map((d: { expiryDate: Date } & Record<string, unknown>) => ({
-      ...(d as object),
+  const expiringBlockingDocs = docs.flatMap((d) => {
+    if (
+      d.expiryDate == null ||
+      new Date(d.expiryDate) < today ||
+      new Date(d.expiryDate) > horizon
+    ) {
+      return [];
+    }
+    return [{
+      ...d,
       daysUntilExpiry: Math.round(
         (new Date(d.expiryDate).getTime() - today.getTime()) / MS_PER_DAY
       ),
-    }));
+    }];
+  });
 
   // Mirror the payment gate so the tab banner shows the same verdict.
   let blockedReason: string | null = null;
