@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
       const key = f.fuelType;
       if (!fuelStockMap[key]) fuelStockMap[key] = { purchased: 0, issued: 0 };
       if (f.type === "PURCHASE") fuelStockMap[key].purchased += f._sum?.quantity || 0;
-      if (f.type === "ISSUE") fuelStockMap[key].issued += f._sum.quantity || 0;
+      if (f.type === "ISSUE") fuelStockMap[key].issued += f._sum?.quantity || 0;
       // TRANSFER rows are internal moves between containers — they do not
       // change the company's overall stock, so they are excluded here.
     }
@@ -98,7 +98,7 @@ export async function GET(request: NextRequest) {
         underMaintenanceCount,
         monthlyMaintenanceCost: months.map((m) => ({ month: m, cost: monthlyMaintenanceCost[m] || 0 })),
         monthlyFuelConsumption: months.map((m) => ({ month: m, quantity: monthlyFuelConsumption[m] || 0 })),
-        totalAssetValue: totalValue._sum.currentValue || 0,
+        totalAssetValue: totalValue._sum?.currentValue || 0,
       },
     });
   } catch (error) {
