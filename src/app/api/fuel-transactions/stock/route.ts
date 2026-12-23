@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { AssetCategory, AssetStatus } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest) {
     for (const f of fuelPurchases) {
       const key = f.fuelType;
       if (!stockMap[key]) stockMap[key] = { purchased: 0, issued: 0 };
-      if (f.type === "PURCHASE") stockMap[key].purchased += f._sum.quantity || 0;
+      if (f.type === "PURCHASE") stockMap[key].purchased += f._sum?.quantity || 0;
       if (f.type === "ISSUE") stockMap[key].issued += f._sum.quantity || 0;
       // TRANSFER rows are internal moves between containers — they do not
       // change the company's overall stock, so they are excluded here.
@@ -100,7 +101,7 @@ export async function GET(request: NextRequest) {
     }));
 
     const containers = await db.asset.findMany({
-      where: withScope({ category: "FUEL", status: "ACTIVE" }, await buildAccessScope(user, "asset")),
+      where: withScope({ category: AssetCategory.FUEL, status: AssetStatus.ACTIVE }, await buildAccessScope(user, "asset")),
       select: { id: true, name: true, fuelType: true, fuelCapacity: true, fuelLocation: true, isMainContainer: true },
     });
 
