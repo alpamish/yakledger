@@ -86,10 +86,40 @@ index_inventory() {
 
 enum_inventory() {
     local database="$1"
-    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
-        --tuples-only --no-align --field-separator=    local database="$1"
-    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 \
-        --tuples-only --no-align --field-separator=$'\t' <<'SQL'
+    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 --tuples-only --no-align --field-separator=$'\t' --command="
+        SELECT n.nspname, t.typname, e.enumsortorder, e.enumlabel
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        JOIN pg_enum e ON e.enumtypid = t.oid
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg_toast%'
+        ORDER BY 1, 2, 3"
+}
+
+trigger_inventory() {
+    local database="$1"
+    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 --tuples-only --no-align --field-separator=$'\t' --command="
+        SELECT trigger_schema, event_object_schema, event_object_table,
+               trigger_name, event_manipulation, action_timing,
+               action_orientation, action_statement
+        FROM information_schema.triggers
+        WHERE trigger_schema NOT IN ('pg_catalog', 'information_schema')
+          AND trigger_schema NOT LIKE 'pg_toast%'
+        ORDER BY 1, 2, 3, 4, 5"
+}
+
+extension_inventory() {
+    local database="$1"
+    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 --tuples-only --no-align --field-separator=$'\t' --command="
+        SELECT e.extname, e.extversion, n.nspname
+        FROM pg_extension e
+        JOIN pg_namespace n ON n.oid = e.extnamespace
+        ORDER BY 1"
+}
+
+table_counts() {
+    local database="$1"
+    psql --no-psqlrc --dbname="$database" --set=ON_ERROR_STOP=1 --tuples-only --no-align --field-separator=$'\t' <<'SQL'
 SELECT format(
     'SELECT %L, %L, count(*)::bigint FROM %I.%I',
     table_schema, table_name, table_schema, table_name
