@@ -11,7 +11,7 @@ beforeAll(async () => {
   const asset = await db.asset.create({
     data: {
       name: "Scoped Asset Log Test",
-      category: "EQUIPMENT",
+      category: "OTHER",
       purchaseDate: new Date(),
       purchasePrice: 100,
       currentValue: 100,
