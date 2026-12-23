@@ -12,6 +12,7 @@ on:
       - "opencode/**"
     paths:
       - "src/**"
+      - "scripts/**"
       - "app/**"
       - "pages/**"
       - "components/**"
