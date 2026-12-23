@@ -16,6 +16,10 @@ Use `bun run test` for the full Vitest suite. Do not use `bun test`; Bun's nativ
 | `bun run db:push` | Apply Prisma schema only to loopback `yakledger_pgtest`, `yakledger_test`, or `yakledger_e2e` databases |
 | `bun run db:reset` | Safe alias for `bun run test:db:reset`; never resets a development or production database |
 
+## Prisma migration baseline
+
+The checked-in candidate at `prisma/migrations/00000000000000_init/migration.sql` is tested in CI with `migrate deploy` on an empty PostgreSQL database and with a separate `migrate resolve --applied` rehearsal on a SQLx-populated disposable database. The regular Prisma test harness continues to use guarded `db:push` only against isolated loopback test databases; this is not the production schema rollout path.
+
 ## PostgreSQL test database
 
 The application and integration test harness use PostgreSQL only. SQLite is not a supported runtime, development, or test database.
