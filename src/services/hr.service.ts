@@ -39,7 +39,7 @@ import type {
   PayrollAdjustmentDirection,
   PayrollAdjustmentKind,
 } from "../lib/payroll-status";
-import { Prisma } from "@prisma/client";
+import { Prisma, PaymentMethod } from "@prisma/client";
 import { walletService } from "./wallet.service";
 import { companyWalletService } from "./company-wallet.service";
 import { loanService } from "./loan.service";
@@ -1109,7 +1109,7 @@ export async function recordPayrollPayment(
   paidById: string,
   opts: {
     amountMinor?: number;
-    paymentMethod: string;
+    paymentMethod: PaymentMethod;
     walletId?: string;
     note?: string;
     reference?: string;
