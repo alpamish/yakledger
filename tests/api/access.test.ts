@@ -25,7 +25,7 @@ beforeAll(async () => {
   const expense = await db.expense.create({
     data: {
       title: "Record access security test",
-      category: "GENERAL",
+      category: "MISCELLANEOUS",
       amount: 100,
       paymentMethod: "CASH",
       paidBy: TEST_ADMIN.id,
