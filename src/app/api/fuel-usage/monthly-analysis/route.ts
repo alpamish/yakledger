@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { FuelType } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
 
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     const dateFromParam = searchParams.get("dateFrom") || undefined;
     const dateToParam = searchParams.get("dateTo") || undefined;
 
-    const currentYear = year;
+    if (fuelTypeParam && !Object.values(FuelType).includes(fuelTypeParam as FuelType)) {\n      return NextResponse.json({ success: false, error: "Invalid fuel type" }, { status: 400 });\n    }\n\n    const currentYear = year;
 
     let startDate: Date;
     let endDate: Date;
