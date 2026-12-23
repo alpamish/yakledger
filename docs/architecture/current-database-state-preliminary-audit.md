@@ -4,6 +4,8 @@
 **Branch:** `phase1c/financial-data-integrity`  
 **Audit basis:** Repository files fetched from this branch; no live database was queried.
 
+> **Historical snapshot — not current branch state.** This preliminary audit records the earlier `phase1c/financial-data-integrity` architecture, when Prisma still used SQLite. On `phase-b/postgresql-only-migration`, the canonical Prisma schema and application/test harness target PostgreSQL only. Retain the sections below as historical migration evidence; use `docs/DATABASE_MIGRATION_POLICY.md` and `docs/architecture/06_DATABASE_ARCHITECTURE.md` for current policy.
+
 ## 1. Important separation
 
 The repository contains two distinct persistence tracks:
