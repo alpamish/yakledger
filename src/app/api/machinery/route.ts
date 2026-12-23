@@ -15,7 +15,7 @@ const createMachinerySchema = z.object({
   driverFatherName: z.string().optional().nullable(),
   driverPhoneNumber: z.string().optional().nullable(),
   driverNationalId: z.string().optional().nullable(),
-  status: z.nativeEnum(MachineryStatus).default(MachineryStatus.OPERATIONAL),
+  status: z.nativeEnum(MachineryStatus).refine((value) => value !== MachineryStatus.ARCHIVED, "New machinery cannot be archived").default(MachineryStatus.OPERATIONAL),
   assignedContractorId: z.string().min(1, "Contractor is required"),
   fuelType: z.nativeEnum(FuelType).default(FuelType.DIESEL),
   hourlyConsumptionRate: z.number().min(0).default(0),
