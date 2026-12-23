@@ -88,8 +88,8 @@ export async function GET(request: NextRequest) {
 
     const dailyUsage = dailyGroup.map((d) => ({
       date: d.date.toISOString().split("T")[0],
-      quantity: d._sum.quantity || 0,
-      cost: d._sum.totalCost || 0,
+      quantity: d._sum?.quantity || 0,
+      cost: d._sum?.totalCost || 0,
     }));
 
     const machineryIds = typeGroup.map((t) => t.machineryId).filter(Boolean) as string[];
@@ -109,8 +109,8 @@ export async function GET(request: NextRequest) {
       if (!t.machineryId) continue;
       const type = machineryMap[t.machineryId] || "Unknown";
       if (!byMachineryTypeMap[type]) byMachineryTypeMap[type] = { quantity: 0, cost: 0 };
-      byMachineryTypeMap[type].quantity += t._sum.quantity || 0;
-      byMachineryTypeMap[type].cost += t._sum.totalCost || 0;
+      byMachineryTypeMap[type].quantity += t._sum?.quantity || 0;
+      byMachineryTypeMap[type].cost += t._sum?.totalCost || 0;
     }
     const byMachineryType = Object.entries(byMachineryTypeMap)
       .map(([machineryType, v]) => ({ machineryType, quantity: v.quantity, cost: v.cost }))
@@ -119,17 +119,17 @@ export async function GET(request: NextRequest) {
     const byFuelType = fuelGroup
       .map((f) => ({
         fuelType: f.fuelType,
-        quantity: f._sum.quantity || 0,
-        cost: f._sum.totalCost || 0,
+        quantity: f._sum?.quantity || 0,
+        cost: f._sum?.totalCost || 0,
       }))
       .sort((a, b) => b.quantity - a.quantity);
 
     return NextResponse.json({
       success: true,
       data: {
-        totalQuantity: aggregation._sum.quantity || 0,
-        totalCost: aggregation._sum.totalCost || 0,
-        avgUnitPrice: aggregation._avg.unitPrice || 0,
+        totalQuantity: aggregation._sum?.quantity || 0,
+        totalCost: aggregation._sum?.totalCost || 0,
+        avgUnitPrice: aggregation._avg?.unitPrice || 0,
         recordCount: count,
         totalIssuedFromStock: stockAgg._sum?.quantity || 0,
         dailyUsage,
