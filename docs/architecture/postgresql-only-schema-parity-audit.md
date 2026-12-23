@@ -163,3 +163,30 @@ The CI log contains duplicate-key and foreign-key errors emitted by tests that i
 2. Update the domain enum definitions or map legacy values only after the business meaning is confirmed. Then migrate fixtures and add tests that prove accepted/rejected values.
 3. Replace SQLite backup unit tests with PostgreSQL-native backup/restore verification using a disposable database only. Keep the existing Rust backup/restore drill as a reference, but verify whether the Next.js API is expected to own PostgreSQL backups or delegate to the Rust backend.
 4. Re-run the full suite on PostgreSQL and classify any remaining failures from actual assertion output, not incidental database log entries.
+
+
+## Canonical enum fixture cleanup (2026-12-23)
+
+The first migration response is to correct invalid test fixtures, not to widen PostgreSQL enums to accommodate stale values. The following test fixtures were changed to values already declared by the PostgreSQL schema:
+
+| Legacy fixture value | Canonical fixture value | Context |
+| --- | --- | --- |
+| Expense category `GENERAL` | `MISCELLANEOUS` | Generic record-access and project-cost test expenses; category is not under test. |
+| Expense category `LABOR` | `MISCELLANEOUS` | Contractor visibility fixtures; these tests assert visibility and totals, not category semantics. |
+| Expense category `OTHER` | `MISCELLANEOUS` | Contractor financial-report and payroll figure fixtures; generic expense category. |
+| Contractor type `FIXED` / `INDIVIDUAL` | `OTHER` | Generic contractor fixtures in approval and expense-scope tests; contractor subtype is not under test. |
+| Asset category `EQUIPMENT` | `OTHER` | Generic asset fixture in asset-log visibility test; no equipment subtype behavior is under test. |
+
+Updated test files:
+- `tests/api/access.test.ts`
+- `tests/api/approvals-bulk.test.ts`
+- `tests/api/approvals-list.test.ts`
+- `tests/api/asset-logs-scope.test.ts`
+- `tests/api/expenses-create-scope.test.ts`
+- `tests/api/expenses-related-person-scope.test.ts`
+- `tests/api/project-cost.test.ts`
+- `tests/api/visibility-scoping.test.ts`
+- `tests/api/contractors-financial-report.test.ts`
+- `tests/hr/payroll-figures.test.ts`
+
+No production enum was widened and no production business logic was changed. This fixture cleanup preserves the intent of those tests, but is not considered validated until the PostgreSQL CI run for the latest branch head completes. Other legitimate legacy data values, if any exist in deployed databases, still require a separate data inventory and reviewed migration mapping; test fixtures are not evidence that such production rows exist.
