@@ -14,7 +14,7 @@ SPEC.loader.exec_module(MODULE)
 
 
 class LegacyProjectReconciliationHelperTests(unittest.TestCase):
-    """Test pure CSV/normalization helpers without creating a SQLite test DB."""
+    """Test pure CSV/normalization helpers without opening any database."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
