@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { Prisma, FuelType, FuelTransactionType } from "@prisma/client";
 import { buildAccessScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 import { ensureSufficientStock, InsufficientStockError, lockFuelContainers } from "@/lib/fuel-stock";
 import { computeFuelCharge, createFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
@@ -11,8 +11,8 @@ import { PAYMENT_METHODS } from "@/types/expense";
 import { fromMinor } from "@/lib/money";
 
 const createFuelTransactionSchema = z.object({
-  type: z.enum(["PURCHASE", "TRANSFER", "ISSUE"]),
-  fuelType: z.string().min(1, "Fuel type is required"),
+  type: z.nativeEnum(FuelTransactionType),
+  fuelType: z.nativeEnum(FuelType),
   quantity: z.coerce.number().positive("Quantity must be positive"),
   unitPrice: z.coerce.number().min(0).optional().nullable(),
   totalCost: z.coerce.number().min(0).optional().nullable(),
@@ -66,8 +66,8 @@ export async function GET(request: NextRequest) {
     const sortOrder = searchParams.get("sortOrder") || "desc";
 
     const where: Prisma.FuelTransactionWhereInput = {};
-    if (type) where.type = type as "PURCHASE" | "TRANSFER" | "ISSUE";
-    if (fuelType) where.fuelType = fuelType;
+    if (type && Object.values(FuelTransactionType).includes(type as FuelTransactionType)) where.type = type as FuelTransactionType;
+    if (fuelType && Object.values(FuelType).includes(fuelType as FuelType)) where.fuelType = fuelType as FuelType;
     if (assetId) where.assetId = assetId;
     if (containerId) where.containerId = containerId;
     if (contractorId) where.contractorId = contractorId;
