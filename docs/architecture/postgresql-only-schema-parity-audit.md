@@ -241,3 +241,27 @@ The canonical PostgreSQL client exposed type mismatches that were previously hid
 - Replaces the SQLite-backed Python test fixture for the legacy project-string import helper with pure CSV/normalization tests. The helper itself remains a read-only, one-time legacy-source reader; it is not used as an application, development, or test database.
 
 The remaining validation gate is the first complete CI run on the consolidated schema/client and the latest enum/service changes. The original full PostgreSQL regression suite passed before consolidation, but this newer branch state has not yet earned a green full validation run. The Prisma migration-history baseline and Prisma/Rust SQLx domain ownership plan remain separate release blockers.
+
+
+## PostgreSQL-only validation checkpoint — 2026-12-23
+
+The first complete frontend validation on the canonical PostgreSQL schema/client is now green.
+
+- Workflow run: [51366047535](https://github.com/alpamish/yakledger/actions/runs/51366047535)
+- Tested commit: `59a671a8bcc905167f72df4b503b8fb56273eead`
+- Prisma client generation: passed.
+- Disposable PostgreSQL 16 schema push: passed.
+- Dedicated PostgreSQL regression suites: passed.
+- Application TypeScript check: passed.
+- Test TypeScript check: passed.
+- Full PostgreSQL Vitest suite: **138 test files passed; 1,146 tests passed; 0 failures**.
+
+The previous 18 full-suite failures were addressed without broadening production enums: stale generic fixtures were changed to canonical enum values, SQLite-only backup tests were retired and replaced with the authenticated HTTP 410 contract test, and the remaining test/client type mismatches were corrected.
+
+### Additional CI workflow repairs and remaining gates
+
+- The browser acceptance workflow was updated to generate and apply `prisma/schema.prisma`, rather than the deleted `prisma/schema.pg.prisma`. The first attempt on the old workflow failed at that stale path; the corrected browser acceptance run is in progress.
+- The Rust validation workflow now uses Bun 1.5.0 to match the committed Bun lockfile. Its prior attempt stopped because Bun 1.3.3 rejected the lockfile under `--frozen-lockfile`; a rerun is queued.
+- The Rust validation workflow must still complete its SQLx migration, Prisma public-schema push, Rust test, and combined PostgreSQL backup/restore drill steps.
+- No Prisma migration history or production baseline has been created. This remains a release blocker, independent of the green test suite.
+- No production database has been accessed, modified, backed up, or restored. No merge or deployment is authorized.
