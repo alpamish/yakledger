@@ -15,7 +15,7 @@ const FUEL_TYPE_VALUES = [
 const createFuelUsageSchema = z.object({
   contractorId: z.string().min(1, "Contractor is required"),
   machineryId: z.string().min(1, "Machinery is required"),
-  fuelType: z.enum(FUEL_TYPE_VALUES),
+  fuelType: z.nativeEnum(FuelType),
   quantity: z.number().positive("Quantity must be positive"),
   unitPrice: z.number().min(0, "Unit price must be non-negative"),
   totalCost: z.number().min(0).optional(),
