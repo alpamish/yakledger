@@ -111,7 +111,21 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
         run: |
-          bunx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/prisma-initial-migration.sql"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          source = Path("prisma/schema.prisma").read_text()
+          start_marker = "// BEGIN SQLX MIGRATION METADATA MIRROR"
+          end_marker = "// END SQLX MIGRATION METADATA MIRROR"
+          if source.count(start_marker) != 1 or source.count(end_marker) != 1:
+              raise SystemExit("Expected exactly one SQLx metadata mirror block")
+          start = source.index(start_marker)
+          end = source.index(end_marker, start) + len(end_marker)
+          baseline_schema = source[:start] + source[end:]
+          Path(os.environ["RUNNER_TEMP"], "prisma-baseline-schema.prisma").write_text(baseline_schema)
+          PY
+          bunx prisma migrate diff --from-empty --to-schema-datamodel "$RUNNER_TEMP/prisma-baseline-schema.prisma" --script > "$RUNNER_TEMP/prisma-initial-migration.sql"
           if grep -Fq '_sqlx_migrations' "$RUNNER_TEMP/prisma-initial-migration.sql"; then
             echo "::error::Prisma baseline includes SQLx-owned migration metadata."
             exit 1
