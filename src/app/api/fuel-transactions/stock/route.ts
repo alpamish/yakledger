@@ -88,7 +88,7 @@ export async function GET(request: NextRequest) {
       const key = f.fuelType;
       if (!stockMap[key]) stockMap[key] = { purchased: 0, issued: 0 };
       if (f.type === "PURCHASE") stockMap[key].purchased += f._sum?.quantity || 0;
-      if (f.type === "ISSUE") stockMap[key].issued += f._sum.quantity || 0;
+      if (f.type === "ISSUE") stockMap[key].issued += f._sum?.quantity || 0;
       // TRANSFER rows are internal moves between containers — they do not
       // change the company's overall stock, so they are excluded here.
     }
