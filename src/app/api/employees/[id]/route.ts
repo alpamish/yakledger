@@ -1,24 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { Department, EmploymentType, EmployeeStatus } from "@prisma/client";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, buildListScope, buildAggregateScope, withScope } from "@/lib/access-control";
 import { sanitizeSalaryFields } from "@/services/hr.service";
-
-const DEPARTMENT_VALUES = [
-  "ADMINISTRATION", "FINANCE", "OPERATIONS", "ENGINEERING",
-  "LOGISTICS", "SECURITY", "MACHINERY_TEAM", "LABOR", "KITCHEN",
-  "PROCUREMENT", "SAFETY", "SITE_MANAGEMENT", "FLEET",
-  "QUALITY_CONTROL", "HOUSEKEEPING",
-] as const;
-
-const EMPLOYMENT_TYPE_VALUES = [
-  "FULL_TIME", "PART_TIME", "CONTRACT",
-] as const;
-
-const EMPLOYEE_STATUS_VALUES = [
-  "ACTIVE", "INACTIVE", "TERMINATED",
-] as const;
 
 const updateEmployeeSchema = z.object({
   fullName: z.string().min(1).optional(),
@@ -30,8 +16,8 @@ const updateEmployeeSchema = z.object({
   address: z.string().optional().nullable(),
   nationalId: z.string().optional().nullable(),
   jobTitle: z.string().min(1).optional(),
-  department: z.enum(DEPARTMENT_VALUES).optional(),
-  employmentType: z.enum(EMPLOYMENT_TYPE_VALUES).optional(),
+  department: z.nativeEnum(Department).optional(),
+  employmentType: z.nativeEnum(EmploymentType).optional(),
   salary: z.number().min(0).optional(),
   workHoursPerDay: z.number().int().min(1).optional(),
   overtimeRate: z.number().min(1).optional(),
@@ -39,7 +25,7 @@ const updateEmployeeSchema = z.object({
   workEndTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM").optional(),
   breakMinutes: z.coerce.number().int().min(0).max(1440).optional(),
   hireDate: z.string().min(1).optional(),
-  status: z.enum(EMPLOYEE_STATUS_VALUES).optional(),
+  status: z.nativeEnum(EmployeeStatus).optional(),
   quitingDate: z.string().optional().nullable(),
   idImageFront: z.string().optional().nullable(),
   idImageBack: z.string().optional().nullable(),
