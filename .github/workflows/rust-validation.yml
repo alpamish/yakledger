@@ -62,6 +62,11 @@ jobs:
       - name: Generate workspace lockfile
         run: cargo generate-lockfile
 
+      - name: Inspect SQLx database driver feature graph
+        run: |
+          cargo tree --workspace --edges normal,build -e features -i sqlx-sqlite || true
+          cargo tree --workspace --edges normal,build -e features -i sqlx-mysql || true
+
       - name: Validate workspace metadata
         run: cargo metadata --format-version 1 --locked --no-deps
 
