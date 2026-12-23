@@ -157,11 +157,13 @@ jobs:
             cp "$RUNNER_TEMP/prisma-initial-migration.sql" "$migration_file"
           fi
 
-      - name: Apply Prisma initial migration to the SQLx-migrated database
+      - name: Rehearse existing-database Prisma baseline resolution alongside SQLx
         working-directory: ${{ github.workspace }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
-        run: bunx prisma migrate deploy --schema=prisma/schema.prisma
+        run: |
+          bun run db:push
+          bunx prisma migrate resolve --applied 00000000000000_init --schema=prisma/schema.prisma
 
       - name: Verify Prisma preserved SQLx migration history
         working-directory: ${{ github.workspace }}
