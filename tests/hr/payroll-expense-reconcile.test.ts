@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
+import { Category, PaymentMethod } from "@prisma/client";
 import { seedUsers, type SeedResult } from "../helpers";
 import { reconcilePayrollPaymentsFromExpenses } from "@/services/payroll-reconcile.service";
 
@@ -62,17 +63,17 @@ describe("reconcilePayrollPaymentsFromExpenses", () => {
     payrollId: string,
     amount: number,
     overrides: Partial<{
-      category: string;
+      category: Category;
       approvalStatus: string;
-      paymentMethod: string;
+      paymentMethod: PaymentMethod;
     }> = {}
   ) {
     return db.expense.create({
       data: {
         title: "Salary payment test",
-        category: overrides.category ?? "SALARY",
+        category: overrides.category ?? Category.SALARY,
         amount,
-        paymentMethod: overrides.paymentMethod ?? "CASH",
+        paymentMethod: overrides.paymentMethod ?? PaymentMethod.CASH,
         paidTo: "Employee",
         paidBy: "Admin",
         expenseDate: new Date("2026-09-30"),
