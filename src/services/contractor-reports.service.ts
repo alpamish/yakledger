@@ -205,7 +205,7 @@ export async function getPayableAgingReport(
     let row = byContractor.get(c.contractorId);
     if (!row) {
       row = {
-        name: contractorNames.get(c.contractorId) ?? "Unknown",
+        name: c.contractor?.contractorName ?? "Unknown",
         buckets: { current: 0, "0-30": 0, "31-60": 0, "61-90": 0, "90+": 0 },
         total: 0,
         claimCount: 0,
