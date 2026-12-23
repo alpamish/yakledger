@@ -92,6 +92,17 @@ export async function PATCH(
     );
   }
 
+  if (
+    target.legacy_user_id &&
+    parsed.data.role_code !== undefined &&
+    !Object.values(Role).includes(parsed.data.role_code as Role)
+  ) {
+    return NextResponse.json(
+      { success: false, error: "This role cannot be represented in the legacy compatibility account" },
+      { status: 409 },
+    );
+  }
+
   let legacyPrevious: {
     name: string;
     role: string;
