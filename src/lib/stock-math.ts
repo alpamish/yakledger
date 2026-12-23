@@ -7,6 +7,7 @@
  */
 
 import { MINOR_PER_UNIT } from "@/lib/money";
+import type { StockTransactionType as PrismaStockTransactionType } from "@prisma/client";
 import {
   STOCK_TRANSACTION_TYPES,
   type StockTransactionTypeValue,
@@ -15,7 +16,7 @@ import {
 
 // Single source of truth for stock transaction types lives in
 // inventory-constants.ts — re-exported here for server-side callers.
-export type StockTransactionType = StockTransactionTypeValue;
+export type StockTransactionType = PrismaStockTransactionType;
 export { STOCK_TRANSACTION_TYPES, TRANSACTION_TYPE_LABELS };
 
 /** +1 increases stock, -1 decreases stock. */
