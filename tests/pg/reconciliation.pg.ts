@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
+import { ContractorLedgerEntryType } from "@prisma/client";
 import { seedUsers } from "../helpers";
 import {
   approveAndPostClaim,
@@ -30,9 +31,9 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 async function ledgerSum(contractorId: string, type?: string): Promise<number> {
   const agg = await db.contractorLedgerEntry.aggregate({
     _sum: { amount: true },
-    where: { contractorId, ...(type ? { type } : {}) },
+    where: { contractorId, ...(type ? { type: type as ContractorLedgerEntryType } : {}) },
   });
-  return r2(agg._sum.amount ?? 0);
+  return r2(agg._sum?.amount ?? 0);
 }
 
 async function makeContractor(adminId: string): Promise<string> {
