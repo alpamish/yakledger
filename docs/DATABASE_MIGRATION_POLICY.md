@@ -4,7 +4,7 @@
 
 **PostgreSQL is the sole supported database engine for YakLedger** across development, testing, CI, staging, and production. SQLite is not a supported runtime or test database.
 
-The repository still contains historical SQLite artifacts. Their presence describes the incomplete migration state; it does not authorize new SQLite development, tests, CI jobs, or deployments. The SQLite Prisma schema and database files are legacy migration inputs only and must not be treated as the target architecture.
+The repository may retain narrowly scoped historical SQLite references or read-only legacy-export reconciliation tooling. These are migration-history artifacts only; they do not authorize a SQLite Prisma schema, application client, runtime, development database, test database, CI service, or deployment. The only supported schema and database target is PostgreSQL.
 
 ## Current implementation state (migration branch checkpoint)
 
