@@ -39,8 +39,6 @@ export type SupplyPurpose = PrismaSupplyPurpose;
 export { SETTLEMENT_METHODS };
 export type SettlementMethod = SupplySettlementMethod;
 
-export const METER_TYPES = ["HOURS", "KM"] as const;
-export const INTERVAL_UNITS = ["HOURS", "KM", "DAYS"] as const;
 
 function audit(
   tx: Tx,
