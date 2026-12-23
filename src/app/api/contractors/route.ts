@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get("search") || undefined;
     const contractorTypesParam = searchParams.get("contractorTypes");
-    const contractorTypes = contractorTypesParam ? contractorTypesParam.split(",").filter(Boolean) : undefined;
+    const contractorTypes = contractorTypesParam ? contractorTypesParam.split(",").filter((value): value is ContractorType => Object.values(ContractorType).includes(value as ContractorType)) : undefined;
     const statusesParam = searchParams.get("statuses");
     const statuses = statusesParam ? statusesParam.split(",").filter((value): value is ContractorStatus => Object.values(ContractorStatus).includes(value as ContractorStatus)) : undefined;
 
@@ -43,7 +43,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (contractorTypes && contractorTypes.length > 0) {
-      where.contractorType = { in: contractorTypes as Prisma.StringFilter["in"] };
+      where.contractorType = { in: contractorTypes };
     }
 
     if (statuses && statuses.length > 0) {
@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
     } else {
       // Archived contractors are hidden from the default list; they remain
       // reachable via the explicit status filter (and in reports/history).
-      where.status = { not: "ARCHIVED" };
+      where.status = { not: ContractorStatus.ARCHIVED };
     }
 
     // Validate sort field against real Contractor columns only. Rate columns
