@@ -144,10 +144,12 @@ export async function PUT(
         contractId = current.contractId;
       }
 
-      const machinery = await db.machinery.findUnique({
-        where: { id: machineryId },
-        select: { id: true, hourlyRate: true, dailyRate: true, monthlyRate: true, workHoursPerDay: true, contractDaysPerMonth: true },
-      });
+      const machinery = machineryId
+        ? await db.machinery.findUnique({
+            where: { id: machineryId },
+            select: { id: true, hourlyRate: true, dailyRate: true, monthlyRate: true, workHoursPerDay: true, contractDaysPerMonth: true },
+          })
+        : null;
       const resolved = await resolveRateForWork({
         client: db,
         contractId,
