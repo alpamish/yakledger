@@ -106,6 +106,17 @@ jobs:
           count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public."_sqlx_migrations"')"
           test "$count" -gt 0
           echo "SQLX_MIGRATION_COUNT=$count" >> "$GITHUB_ENV"
+      - name: Verify Prisma baseline excludes SQLx-owned migration metadata
+        working-directory: ${{ github.workspace }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
+        run: |
+          bunx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/prisma-initial-migration.sql"
+          if grep -Fq '_sqlx_migrations' "$RUNNER_TEMP/prisma-initial-migration.sql"; then
+            echo "::error::Prisma baseline includes SQLx-owned migration metadata."
+            exit 1
+          fi
+
       - name: Apply canonical Prisma schema to the SQLx-migrated database
         working-directory: ${{ github.workspace }}
         env:
