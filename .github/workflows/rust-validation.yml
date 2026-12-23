@@ -62,10 +62,24 @@ jobs:
       - name: Generate workspace lockfile
         run: cargo generate-lockfile
 
-      - name: Inspect SQLx database driver feature graph
+      - name: Enforce PostgreSQL-only SQLx and Prisma dependency graph
         run: |
-          cargo tree --workspace --edges normal,build -e features -i sqlx-sqlite || true
-          cargo tree --workspace --edges normal,build -e features -i sqlx-mysql || true
+          sqlite_tree="$(cargo tree --workspace --edges normal,build -e features -i sqlx-sqlite 2>&1 || true)"
+          if printf '%s\n' "$sqlite_tree" | grep -q 'sqlx-sqlite v'; then
+            echo "SQLite driver is active in the SQLx feature graph."
+            printf '%s\n' "$sqlite_tree"
+            exit 1
+          fi
+          mysql_tree="$(cargo tree --workspace --edges normal,build -e features -i sqlx-mysql 2>&1 || true)"
+          if printf '%s\n' "$mysql_tree" | grep -q 'sqlx-mysql v'; then
+            echo "MySQL driver is active in the SQLx feature graph."
+            printf '%s\n' "$mysql_tree"
+            exit 1
+          fi
+          if grep -Ei "better-sqlite3|@prisma/adapter-sqlite|sqlite3" bun.lock; then
+            echo "SQLite database package found in Bun lockfile."
+            exit 1
+          fi
 
       - name: Validate workspace metadata
         run: cargo metadata --format-version 1 --locked --no-deps
