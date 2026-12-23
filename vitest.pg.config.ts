@@ -6,9 +6,8 @@ import { resolvePgTestDatabaseUrl } from "./tests/pg/db-safety";
 /**
  * PostgreSQL-only regression harness.
  *
- * The default `vitest.config.ts` targets an isolated SQLite file and is
- * intentionally left unchanged. This config runs the same portable test files
- * against a disposable PostgreSQL database supplied through
+ * The default `vitest.config.ts` re-exports this PostgreSQL-only
+ * configuration. All tests run against a disposable PostgreSQL database supplied through
  * `TEST_PG_DATABASE_URL`. It never reads DATABASE_URL/PG_DATABASE_URL from the
  * environment as a source; those are assigned explicitly from the validated
  * test URL below.
