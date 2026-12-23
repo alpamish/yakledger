@@ -13,13 +13,13 @@
  *   billedCostMinor   = the cost backing those charges, so the margin is real
  */
 import { db } from "@/lib/db";
-import { Prisma } from "@prisma/client";
+import { Prisma, InventoryUseArea } from "@prisma/client";
 import { movingAverageUnitCost, movingAverageUnitCostAfterRemoval } from "@/lib/stock-math";
 
 export interface ValuationGroupBy {
   warehouseId?: string;
   categoryId?: string;
-  useArea?: string;
+  useArea?: InventoryUseArea;
   /** YYYY-MM-DD; snapshot includes movements posted through the end of this day. */
   asOf?: string;
 }
