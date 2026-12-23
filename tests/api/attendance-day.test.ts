@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { db } from "@/lib/db";
+import { EmployeeStatus, Department } from "@prisma/client";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
 import { GET as getDay } from "@/app/api/attendance/day/route";
 import { POST as createAttendance } from "@/app/api/attendance/route";
@@ -7,7 +8,7 @@ import { POST as createAttendance } from "@/app/api/attendance/route";
 async function makeEmployee(
   userId: string,
   name: string,
-  status = "ACTIVE"
+  status: EmployeeStatus = EmployeeStatus.ACTIVE
 ) {
   return db.employee.create({
     data: {
@@ -15,7 +16,7 @@ async function makeEmployee(
       fatherName: "F",
       phoneNumber: "0700000000",
       jobTitle: "Operator",
-      department: "OPERATIONS",
+      department: Department.OPERATIONS,
       hireDate: new Date("2026-01-01"),
       status,
       createdBy: userId,
