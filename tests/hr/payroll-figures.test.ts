@@ -86,7 +86,7 @@ async function addEmployeeExpense(
     data: {
       title: "Employee paid expense",
       amount: amountMajor,
-      category: "OTHER",
+      category: "MISCELLANEOUS",
       paymentMethod: "CASH",
       paidTo: "Company",
       paidBy: "Employee",
