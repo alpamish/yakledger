@@ -2,11 +2,11 @@
 
 | Field | Value |
 |---|---|
-| Current suite | 884 tests, 100 files, Vitest, SQLite |
-| Current strengths | Payroll, contractor claims, stock, fuel, permissions, reports |
-| Current gaps | No GL invariants, no Postgres concurrency, no E2E, no load, no contract tests |
+| Current suite | Vitest suite on disposable PostgreSQL 16 |
+| Current strengths | PostgreSQL-backed app and integration tests, payroll, contractor, stock, fuel, permissions, reports, TypeScript checks |
+| Current gaps | Prisma migration baseline and production cutover remain pending controlled review |
 | Target | Test pyramid over PostgreSQL, property-based financial invariants, reconciliation gates |
-| Status | Target plan |
+| Status | PostgreSQL-only CI validation; production migration is a separate release gate |
 
 ---
 
@@ -41,33 +41,28 @@ flowchart TB
 
 ---
 
-## 2. Current test baseline
+## 2. Current test baseline (2026-12-23)
 
-Verified:
+Verified on the PostgreSQL-only migration branch:
 
-- `tests/` contains 100 files and 884 `it/test` cases.
-- `tests/setup.ts` runs `prisma db push` and wipes tables.
-- Tests run against SQLite, single fork.
-- Route tests call handlers with `new Request`.
-- Service tests use real Prisma.
-- `tests/lib/schema-parity.test.ts` keeps SQLite and Postgres schemas aligned.
+- `prisma/schema.prisma` is the canonical PostgreSQL schema and generates the standard `@prisma/client`.
+- `bun run test`, `test:watch`, and `test:coverage` all use `vitest.pg.config.ts`; the default `vitest.config.ts` re-exports that configuration.
+- `TEST_PG_DATABASE_URL` is mandatory. `tests/pg/db-safety.ts` fails closed unless the target is a dedicated loopback PostgreSQL test database.
+- Tests run single-fork against real PostgreSQL, not SQLite or a mocked database.
+- CI provisions PostgreSQL 16 and runs application/test TypeScript checks, the full Vitest suite, focused PostgreSQL regression suites, Rust/SQLx migrations and tests, Prisma/SQLx coexistence checks, backup/restore rehearsal, and browser acceptance.
+- The legacy project-reference helper's CI tests exercise CSV and normalization functions only; they do not open a SQLite database.
+
+The most recent complete frontend/PostgreSQL CI run passed both jobs, including application and test typechecks and the full Vitest audit. Rust/SQLx and browser acceptance checks are run separately and must be verified against the latest commit before release.
+
+Remaining release gate:
+
+- The Prisma PostgreSQL migration baseline has not been established for an existing deployment. It requires a verified backup, isolated restore, exact schema comparison, SQLx metadata preservation, and separate production approval. Do not treat successful disposable-database tests as production migration approval.
 
 Strengths:
 
-- Broad domain coverage.
-- Real database, not mocks.
-- Good contractor, payroll, stock, fuel, permission coverage.
-
-Gaps:
-
-- SQLite does not enforce Postgres locking, `NUMERIC`, partial indexes, or deferred constraints.
-- No test for journal balance because no journal exists.
-- No concurrent double-post test that exercises row locks.
-- No migration test.
-- No browser E2E.
-- No load test.
-- No OpenAPI contract test.
-- Build ignores TypeScript errors (`next.config.ts`).
+- Real PostgreSQL semantics for locking, numeric types, indexes, constraints, and transactions.
+- Broad contractor, payroll, inventory, fuel, permission, and reporting coverage.
+- Dedicated safety gates that prevent tests from silently falling back to development or shared databases.
 
 ---
 
