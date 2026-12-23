@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { Prisma, ContractorType, ContractorStatus } from "@prisma/client";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
 import { generateContractorNumber } from "@/lib/contractor-number";
 import { createContractorSchema } from "@/lib/validation/contractor";
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     const contractorTypesParam = searchParams.get("contractorTypes");
     const contractorTypes = contractorTypesParam ? contractorTypesParam.split(",").filter(Boolean) : undefined;
     const statusesParam = searchParams.get("statuses");
-    const statuses = statusesParam ? statusesParam.split(",").filter(Boolean) : undefined;
+    const statuses = statusesParam ? statusesParam.split(",").filter((value): value is ContractorStatus => Object.values(ContractorStatus).includes(value as ContractorStatus)) : undefined;
 
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") || "desc";
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (statuses && statuses.length > 0) {
-      where.status = { in: statuses as Prisma.StringFilter["in"] };
+      where.status = { in: statuses };
     } else {
       // Archived contractors are hidden from the default list; they remain
       // reachable via the explicit status filter (and in reports/history).
