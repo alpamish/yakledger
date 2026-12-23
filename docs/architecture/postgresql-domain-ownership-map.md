@@ -98,3 +98,23 @@ The sequence can be adjusted when dependencies require it, but accounting, tenan
 - The PostgreSQL backup/restore scripts are operations-owned; they must be validated against disposable PostgreSQL databases and must never restore over a live database.
 
 **Current conclusion:** PostgreSQL is the sole database engine, but the application is not yet a single-schema or single-owner architecture. The next architecture deliverable is a reviewed endpoint/DTO/data mapping per domain, not a blind copy of one schema over the other.
+
+
+## 8. Current BFF routing and client migration snapshot
+
+The BFF's Rust-known prefixes are currently:
+
+`/wallets`, `/auth`, `/ai`, `/accounts`, `/assets`, `/claims`, `/company`, `/contracts`, `/cost-centers`, `/contractors`, `/expenses`, `/goods-receipts`, `/inventory`, `/journals`, `/payments`, `/payroll`, `/projects`, `/purchase-orders`, `/reports`, `/supplier-invoices`, and `/suppliers`.
+
+These prefixes are routing capability, not proof that every screen uses Rust. The catch-all falls back to Next.js routes for paths not matched by Rust. The current client split includes:
+
+| Client | Current routing evidence | Migration implication |
+|---|---|---|
+| `src/services/api.ts` | Uses `/api/bff` for Rust admin, identity mappings, cost centres, projects, accounts, and selected expense/report calls. | Continue adding endpoint-level DTO and permission parity tests. |
+| `src/services/wallet-api.ts` | Uses `/api/bff` and cookie-based Rust auth. | Rust wallet path is already a canonical-client candidate; keep legacy wallet routes read-only/retired only after all callers are migrated. |
+| `src/services/equipment-issues-api.ts` | Uses BFF assets, inventory moves, contractors, and equipment-issue endpoints. | Equipment issue vertical slice is Rust-backed; reconcile asset/contractor lookups and financial/stock effects. |
+| `src/services/inventory-api.ts` | Mixes canonical BFF calls with legacy `/api/inventory/*` calls. | Do not mark inventory migrated until every exported method and caller has been classified. |
+| `src/services/contractor-api.ts` | `API_BASE = "/api"`; requests go to legacy Next.js handlers. | Contractor UI is not migrated merely because `/contractors` is a Rust-known BFF prefix. |
+| `src/services/payroll-api.ts` | `API_BASE = "/api"`; requests go to legacy Next.js handlers. | Payroll UI is not migrated merely because `/payroll` is a Rust-known BFF prefix. |
+
+This is a source-level snapshot. Before a domain cutover, enumerate every exported client method and its call sites, including reports, uploads, PDFs, background jobs, and admin tools. A prefix being present in `RUST_ROUTE_PREFIXES` does not establish payload, permission, or workflow equivalence.
