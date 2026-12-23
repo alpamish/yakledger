@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
 
     const where: Prisma.MaintenanceRecordWhereInput = {};
     if (assetId) where.assetId = assetId;
-    if (serviceType) where.serviceType = serviceType;
+    if (serviceType) {\n      if (!Object.values(MaintenanceType).includes(serviceType as MaintenanceType)) return NextResponse.json({ success: false, error: "Invalid maintenance type" }, { status: 400 });\n      where.serviceType = serviceType as MaintenanceType;\n    }
     if (upcoming) {
       const thirtyDaysFromNow = new Date();
       thirtyDaysFromNow.setDate(thirtyDaysFromNow.getDate() + 30);
