@@ -174,6 +174,18 @@ jobs:
           prisma_count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.\"_prisma_migrations\" WHERE migration_name = '00000000000000_init' AND finished_at IS NOT NULL")"
           test "$prisma_count" -eq 1
 
+      - name: Rehearse Prisma initial migration on an empty PostgreSQL database
+        working-directory: ${{ github.workspace }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_prisma_fresh_test
+        run: |
+          sudo -u postgres createdb yakledger_prisma_fresh_test
+          trap 'sudo -u postgres dropdb --if-exists yakledger_prisma_fresh_test' EXIT
+          bunx prisma migrate deploy --schema=prisma/schema.prisma
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('public.\"User\"') IS NOT NULL AND to_regclass('public.\"_prisma_migrations\"') IS NOT NULL AND to_regclass('public.\"_sqlx_migrations\"') IS NULL" | grep -Fx t
+          count="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public."_prisma_migrations" WHERE migration_name = \'00000000000000_init\' AND finished_at IS NOT NULL')"
+          test "$count" -eq 1
+
       - name: Rehearse Business Partner backfill with existing profiles
         env:
           MIGRATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_partner_migration_test
