@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { FuelType, FuelTransactionType } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 
@@ -18,9 +19,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const aggregation = await db.fuelTransaction.aggregate({
+    if (!Object.values(FuelType).includes(fuelType as FuelType)) {\n      return NextResponse.json({ success: false, error: "Invalid fuel type" }, { status: 400 });\n    }\n\n    const aggregation = await db.fuelTransaction.aggregate({
       where: withScope(
-        { type: "PURCHASE", fuelType },
+        { type: FuelTransactionType.PURCHASE, fuelType: fuelType as FuelType },
         await buildAccessScope(user, "fuelTransaction")
       ),
       _sum: { quantity: true, totalCost: true },
