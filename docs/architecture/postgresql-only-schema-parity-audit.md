@@ -265,3 +265,17 @@ The previous 18 full-suite failures were addressed without broadening production
 - The Rust validation workflow must still complete its SQLx migration, Prisma public-schema push, Rust test, and combined PostgreSQL backup/restore drill steps.
 - No Prisma migration history or production baseline has been created. This remains a release blocker, independent of the green test suite.
 - No production database has been accessed, modified, backed up, or restored. No merge or deployment is authorized.
+
+
+## Combined Prisma / SQLx migration rehearsal — 2026-12-23
+
+- Workflow run: [51371442295](https://github.com/alpamish/yakledger/actions/runs/51371442295)
+- Tested commit: `cec9446a60066f8ba7000892baa9987ef9feea26`
+- Rust SQLx migrations applied to a disposable PostgreSQL 16 database: passed; 62 migration-history rows recorded.
+- Candidate Prisma baseline generated from a temporary copy of the canonical schema with the marked SQLx metadata mirror removed: passed; generated SQL contains no `_sqlx_migrations` table.
+- Canonical Prisma schema generation and `prisma db push` against the SQLx-migrated database: passed.
+- SQLx migration-history count before and after Prisma schema push: remained **62**.
+- Existing Business Partner profiles/backfill rehearsal: passed.
+- Rust workspace tests and the expanded PostgreSQL backup/restore drill were still running at this checkpoint.
+
+The ignored `SqlxMigration` mirror remains in the canonical runtime schema because Prisma `db push` otherwise proposes dropping the populated SQLx history table. It is not part of the Prisma initial baseline candidate; the baseline workflow strips the marked mirror block only in a temporary schema copy.
