@@ -72,4 +72,7 @@ async function main() {
   throw new Error("Usage: bun run test:db:setup|check|reset");
 }
 
-await main();
+await main().finally(async () => {
+  const { db } = await import("../src/lib/db");
+  await db.$disconnect();
+});
