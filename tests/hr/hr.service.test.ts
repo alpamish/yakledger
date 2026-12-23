@@ -10,7 +10,7 @@ import {
 import { checkUserPermission } from "@/lib/permissions";
 import { toMinor } from "@/lib/money";
 
-async function makeUser(role: string, email: string) {
+async function makeUser(role: Role, email: string) {
   return db.user.create({
     data: { email, name: email, password: "x", role },
   });
