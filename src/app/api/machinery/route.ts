@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireAnyPermission, requirePermission } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { Prisma, MachineryStatus, FuelType } from "@prisma/client";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { createInitialAssignment } from "@/services/machinery-assignment.service";
 
@@ -66,11 +66,11 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get("search") || undefined;
     const statusesParam = searchParams.get("statuses");
-    const statuses = statusesParam ? statusesParam.split(",").filter(Boolean) : undefined;
+    const statuses = statusesParam ? statusesParam.split(",").filter((value): value is MachineryStatus => Object.values(MachineryStatus).includes(value as MachineryStatus)) : undefined;
     const assignedContractorId = searchParams.get("assignedContractorId") || undefined;
     const machineryType = searchParams.get("machineryType") || undefined;
     const fuelTypesParam = searchParams.get("fuelTypes");
-    const fuelTypes = fuelTypesParam ? fuelTypesParam.split(",").filter(Boolean) : undefined;
+    const fuelTypes = fuelTypesParam ? fuelTypesParam.split(",").filter((value): value is FuelType => Object.values(FuelType).includes(value as FuelType)) : undefined;
 
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") || "desc";
