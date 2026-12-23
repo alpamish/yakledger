@@ -3,13 +3,22 @@
 | Field | Value |
 |---|---|
 | Target database | PostgreSQL 16+ |
-| Migration tool | SQLx migrations |
-| Access layer | Rust `sqlx` with compile-time checked queries |
+| Migration tool | SQLx migrations for Rust-owned schemas; Prisma `public` schema still has no checked-in migration baseline |
+| Access layer | Rust `sqlx` plus Next.js Prisma client (PostgreSQL) |
 | Money | `BIGINT` minor units for posted amounts; `NUMERIC(18,6)` for rates/quantities/FX |
 | Tenancy | `company_id` from day one; database-per-tenant or RLS later |
-| Status | Target design; current database is SQLite/Prisma with no migrations |
+| Status | PostgreSQL-only runtime target; Rust SQLx schemas and Prisma `public` models are distinct and require explicit ownership/cutover mapping |
 
 ---
+
+**Current implementation distinction:** PostgreSQL is the only supported engine.
+The Rust backend's SQLx migrations own the domain schemas. The Next.js
+application currently uses a separate Prisma model in the PostgreSQL
+`public` schema. These models are not interchangeable merely because they
+share a PostgreSQL database. There is no checked-in Prisma migration baseline;
+the SQLx migration history does not establish one. See
+`docs/architecture/postgresql-domain-ownership-map.md` before changing
+ownership or deploying schema changes.
 
 ## 1. Design principles
 
