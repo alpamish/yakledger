@@ -6,17 +6,22 @@ and recovery targets before installation. No Docker/container service is used.
 
 ## 1. Database ownership
 
-YakLedger has two separate stores while the Rust backend and legacy Prisma
-payroll coexist:
+YakLedger uses PostgreSQL as its only database engine. The current combined
+deployment has two distinct persistence models in the same PostgreSQL
+database:
 
-| Process | Database | Connection variable | Backup mechanism |
+| Process | PostgreSQL model | Connection variable | Backup mechanism |
 |---|---|---|---|
-| Next.js / Prisma legacy app | SQLite | `DATABASE_URL=file:...` in the Next.js environment | `bun scripts/backup.ts` |
-| Rust API / SQLx | PostgreSQL | `DATABASE_URL=postgresql://...` in the backend environment | `backend/scripts/db-backup.sh` |
+| Next.js / Prisma | Prisma models in the `public` schema | `DATABASE_URL` in the Next.js environment | `backend/scripts/db-backup.sh` |
+| Rust API / SQLx | Domain schemas such as `core`, `accounting`, `contractors`, `payroll`, and `inventory` | `DATABASE_URL` in the backend environment | `backend/scripts/db-backup.sh` |
 
-Do not reuse one process's `DATABASE_URL` for the other. The SQLite backup
-engine deliberately rejects PostgreSQL URLs; the PostgreSQL scripts do not
-operate on SQLite files.
+Keep process environment files and credentials separate, even when both
+processes target the same PostgreSQL database. Do not assume similarly named
+Prisma and SQLx tables, routes, or accounting workflows are interchangeable.
+The PostgreSQL backup scripts capture the database, including its application
+schemas; restore verification is performed only in a scratch database. See
+`docs/architecture/postgresql-domain-ownership-map.md` for the ownership
+boundary.
 
 ## 2. Required host layout
 
@@ -26,11 +31,11 @@ Example paths (adapt to the actual host):
 - Rust backend: `/opt/yakledger/backend`
 - Secret environment files: `/etc/yakledger/backend.env` and
   `/etc/yakledger/next.env`, owned by the service account and mode 0600
-- Backup state: `/var/lib/yakledger/backups/{postgres,sqlite}`
+- Backup state: `/var/lib/yakledger/backups/postgres`
 - Service account: `yakledger` (no interactive login)
 
 Install native runtime dependencies: PostgreSQL client tools, Python 3, Bun
-for the Next.js backup CLI, and the Rust release binary. Provision PostgreSQL
+for the Next.js application, and the Rust release binary. Provision PostgreSQL
 separately. No container runtime is required.
 
 ## 3. Environment files
@@ -51,10 +56,11 @@ the URL is not PostgreSQL, or when production HTTPS/cookie/CORS requirements
 are not met. Do not place real credentials in `.env.example`, shell arguments,
 unit files, repository files, or logs.
 
-The Next.js environment file must contain its own SQLite `DATABASE_URL` and
-any required Next.js secrets. It must not point at the Rust PostgreSQL URL
-unless the Prisma PostgreSQL migration/cutover has been explicitly planned
-and parity has been demonstrated.
+The Next.js environment file must contain a PostgreSQL `DATABASE_URL` for
+the intended YakLedger database and the required Next.js secrets. Use a
+separately scoped database role where practical. The Rust and Prisma models
+remain distinct; do not point either process at a different database and
+assume their data is synchronized.
 
 ## 4. Build and migration gate
 
@@ -63,11 +69,14 @@ Before a release:
 1. Confirm the exact commit and branch to deploy.
 2. Require green Rust/PostgreSQL and frontend CI.
 3. Create a verified PostgreSQL backup and run
-   `backend/scripts/db-restore-drill.sh` against an isolated source database.
-4. Create and verify a SQLite backup with `bun scripts/backup.ts`.
-5. Review pending SQLx and Prisma migrations. Do not assume a code rollback
-   implies a safe schema rollback.
-6. Ensure the current backup artifacts are copied to a separately protected
+   `backend/scripts/db-restore-drill.sh` against an isolated disposable source
+   database. The drill restores to a unique scratch database and never
+   overwrites its source.
+4. Review SQLx migrations and the Prisma schema independently. The Rust SQLx
+   migration history does not create a Prisma migration history; no reviewed
+   Prisma baseline is currently checked in. Do not use `prisma db push
+   --accept-data-loss` or `prisma migrate deploy` against production.
+5. Ensure current backup artifacts are copied to a separately protected
    location before a production migration. Offsite/encrypted replication is
    not implemented by this repository yet.
 
@@ -84,7 +93,6 @@ Templates live in `backend/deploy/systemd/`:
 
 - `yakledger-api.service`
 - `yakledger-postgres-backup.service` and `.timer`
-- `yakledger-sqlite-backup.service` and `.timer`
 
 They are examples only. Review the service user, install paths, Bun path,
 environment files, filesystem permissions, and backup destinations before
@@ -95,11 +103,10 @@ After installing approved units, an operator may run `systemctl daemon-reload`,
 enable the API service, and enable the backup timers. This audit has not
 installed or enabled any service or timer.
 
-The backup timers are daily examples (SQLite at 01:00 host local time
-as interpreted by systemd; PostgreSQL at 02:00 host local time). They are not an agreed RPO.
-The PostgreSQL script retains 30 days by default; SQLite uses daily/weekly/
-monthly tiers. Neither path currently encrypts or uploads backups off-host.
-Do not treat local-only backups as a complete disaster-recovery strategy.
+The PostgreSQL backup timer is a daily example at 02:00 host local time. It
+is not an agreed RPO. The PostgreSQL script retains 30 days by default. The
+current scripts do not encrypt or upload backups off-host. Do not treat
+local-only backups as a complete disaster-recovery strategy.
 
 ## 6. Health checks and release
 
@@ -136,14 +143,6 @@ verify the dump and manifest, perform a scratch restore, compare financial
 invariants, stop application writers, take a final guard backup, and follow a
 separately approved production restore procedure. This repository intentionally
 does not automate the final destructive production-target step.
-
-### SQLite recovery
-
-The SQLite API/CLI restore validates the manifest and database before swap,
-requires administrator re-authentication, takes a guard backup, reconnects,
-and attempts guard rollback if post-swap verification/reconnect fails. The
-operator must still stop writers and verify the selected backup before a
-planned production restore.
 
 ## 8. Outstanding operational decisions
 
