@@ -10,7 +10,6 @@ import { MINOR_PER_UNIT } from "@/lib/money";
 import type { StockTransactionType as PrismaStockTransactionType } from "@prisma/client";
 import {
   STOCK_TRANSACTION_TYPES,
-  type StockTransactionTypeValue,
   TRANSACTION_TYPE_LABELS,
 } from "@/lib/inventory-constants";
 
