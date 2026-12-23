@@ -87,15 +87,15 @@ jobs:
           bun-version: 1.3.3
 
       - name: Install app dependencies
-        working-directory: .
+        working-directory: ${{ github.workspace }}
         run: bun install --frozen-lockfile
 
       - name: Generate canonical Prisma client
-        working-directory: .
+        working-directory: ${{ github.workspace }}
         run: bun run db:generate
 
       - name: Apply canonical Prisma schema to the SQLx-migrated database
-        working-directory: .
+        working-directory: ${{ github.workspace }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_test
         run: bun run db:push
