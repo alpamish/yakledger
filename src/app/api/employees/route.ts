@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
-import { Prisma } from "@prisma/client";
+import { Prisma, Department, EmployeeStatus, EmploymentType } from "@prisma/client";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { sanitizeSalaryFields } from "@/services/hr.service";
 import { generateEmployeeNumber } from "@/lib/employee-number";
@@ -63,11 +63,11 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get("search") || undefined;
     const searchField = searchParams.get("searchField") || "all";
     const departmentsParam = searchParams.get("departments");
-    const departments = departmentsParam ? departmentsParam.split(",").filter(Boolean) : undefined;
+    const departments = departmentsParam ? departmentsParam.split(",").filter((value): value is Department => Object.values(Department).includes(value as Department)) : undefined;
     const statusesParam = searchParams.get("statuses");
-    const statuses = statusesParam ? statusesParam.split(",").filter(Boolean) : undefined;
+    const statuses = statusesParam ? statusesParam.split(",").filter((value): value is EmployeeStatus => Object.values(EmployeeStatus).includes(value as EmployeeStatus)) : undefined;
     const employmentTypesParam = searchParams.get("employmentTypes");
-    const employmentTypes = employmentTypesParam ? employmentTypesParam.split(",").filter(Boolean) : undefined;
+    const employmentTypes = employmentTypesParam ? employmentTypesParam.split(",").filter((value): value is EmploymentType => Object.values(EmploymentType).includes(value as EmploymentType)) : undefined;
 
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") || "desc";
@@ -97,15 +97,15 @@ export async function GET(request: NextRequest) {
     }
 
     if (departments && departments.length > 0) {
-      where.department = { in: departments as Prisma.StringFilter["in"] };
+      where.department = { in: departments };
     }
 
     if (statuses && statuses.length > 0) {
-      where.status = { in: statuses as Prisma.StringFilter["in"] };
+      where.status = { in: statuses };
     }
 
     if (employmentTypes && employmentTypes.length > 0) {
-      where.employmentType = { in: employmentTypes as Prisma.StringFilter["in"] };
+      where.employmentType = { in: employmentTypes };
     }
 
     // Validate sort field
