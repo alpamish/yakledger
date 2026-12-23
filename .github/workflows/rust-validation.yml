@@ -64,13 +64,13 @@ jobs:
 
       - name: Enforce PostgreSQL-only SQLx and Prisma dependency graph
         run: |
-          sqlite_tree="$(cargo tree --workspace --edges normal,build -e features -i sqlx-sqlite 2>/dev/null || true)"
+          sqlite_tree="$(cargo tree --workspace --edges normal,build,dev -e features -i sqlx-sqlite 2>/dev/null || true)"
           if printf '%s\n' "$sqlite_tree" | grep -q 'sqlx-sqlite v'; then
             echo "SQLite driver is active in the SQLx feature graph."
             printf '%s\n' "$sqlite_tree"
             exit 1
           fi
-          mysql_tree="$(cargo tree --workspace --edges normal,build -e features -i sqlx-mysql 2>/dev/null || true)"
+          mysql_tree="$(cargo tree --workspace --edges normal,build,dev -e features -i sqlx-mysql 2>/dev/null || true)"
           if printf '%s\n' "$mysql_tree" | grep -q 'sqlx-mysql v'; then
             echo "MySQL driver is active in the SQLx feature graph."
             printf '%s\n' "$mysql_tree"
