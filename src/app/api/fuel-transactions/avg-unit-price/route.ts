@@ -19,7 +19,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    if (!Object.values(FuelType).includes(fuelType as FuelType)) {\n      return NextResponse.json({ success: false, error: "Invalid fuel type" }, { status: 400 });\n    }\n\n    const aggregation = await db.fuelTransaction.aggregate({
+    if (!Object.values(FuelType).includes(fuelType as FuelType)) {
+      return NextResponse.json({ success: false, error: "Invalid fuel type" }, { status: 400 });
+    }
+
+    const aggregation = await db.fuelTransaction.aggregate({
       where: withScope(
         { type: FuelTransactionType.PURCHASE, fuelType: fuelType as FuelType },
         await buildAccessScope(user, "fuelTransaction")
