@@ -19,25 +19,20 @@ process.env.PG_DIRECT_URL = TEST_URL;
 
 const { db } = await import("@/lib/db");
 
-// Apply the schema once per fresh database. `db push` is idempotent, but it is
-// skipped when the User table already exists to keep per-file setup cheap.
-const [{ userTable }] = await db.$queryRaw<{ userTable: string | null }[]>`
-  SELECT to_regclass('public."User"')::text AS "userTable"
-`;
-if (!userTable) {
-  execSync(
-    "npx prisma db push --schema=prisma/schema.prisma --skip-generate --accept-data-loss",
-    {
-      stdio: "ignore",
-      env: {
-        ...process.env,
-        DATABASE_URL: TEST_URL,
-        PG_DATABASE_URL: TEST_URL,
-        PG_DIRECT_URL: TEST_URL,
-      },
-    }
-  );
-}
+// Always apply the canonical schema to this explicitly validated disposable
+// database. This keeps local test databases in sync as the schema evolves.
+execSync(
+  "npx prisma db push --schema=prisma/schema.prisma --skip-generate --accept-data-loss",
+  {
+    stdio: "ignore",
+    env: {
+      ...process.env,
+      DATABASE_URL: TEST_URL,
+      PG_DATABASE_URL: TEST_URL,
+      PG_DIRECT_URL: TEST_URL,
+    },
+  }
+);
 
 // Prove we are connected to the disposable test database, not dev/Neon.
 const expected = new URL(TEST_URL);
@@ -45,12 +40,13 @@ const expectedDatabase = decodeURIComponent(
   expected.pathname.replace(/^\//, "")
 );
 const expectedPort = expected.port || "5432";
-const [identity] = await db.$queryRaw<
+const identityRows = await db.$queryRaw<
   { database: string; port: string }[]
 >`
   SELECT current_database() AS "database", current_setting('port') AS "port"
 `;
-if (identity.database !== expectedDatabase) {
+const identity = identityRows[0];
+if (!identity || identity.database !== expectedDatabase) {
   throw new Error(
     `Refusing to run: connected to "${identity.database}", expected "${expectedDatabase}".`
   );
@@ -61,7 +57,7 @@ if (identity.port !== expectedPort) {
   );
 }
 
-// Schema assertion (mirrors the SQLite setup's User.status check).
+// Assert the canonical PostgreSQL User schema.
 const statusColumns = await db.$queryRaw<{ column_name: string }[]>`
   SELECT column_name
   FROM information_schema.columns
@@ -78,7 +74,7 @@ if (!statusColumns.some((column) => column.column_name === "status")) {
 const tables = await db.$queryRaw<{ tablename: string }[]>`
   SELECT tablename
   FROM pg_tables
-  WHERE schemaname = 'public' AND tablename NOT LIKE '\\_prisma%'
+  WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
 `;
 if (tables.length > 0) {
   const list = tables.map((t) => `"${t.tablename}"`).join(", ");
