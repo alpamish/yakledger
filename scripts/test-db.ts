@@ -29,7 +29,8 @@ async function inspect() {
   const identity = await db.$queryRawUnsafe<Array<{database:string;port:string}>>(
     "SELECT current_database() AS \"database\", current_setting('port') AS \"port\""
   );
-  if (identity[0].database !== expectedDatabase || identity[0].port !== expectedPort) {
+  const connected = identity[0];
+  if (!connected || connected.database !== expectedDatabase || connected.port !== expectedPort) {
     throw new Error("Refusing operation: connected to an unexpected PostgreSQL database.");
   }
   const tables = await db.$queryRawUnsafe<Array<{tablename:string}>>(
@@ -41,7 +42,7 @@ async function inspect() {
   if (!columns.some((column) => column.column_name === "status")) {
     throw new Error("PostgreSQL test schema mismatch: User.status is missing.");
   }
-  console.log("PostgreSQL test database:", identity[0].database, "port:", identity[0].port);
+  console.log("PostgreSQL test database:", connected.database, "port:", connected.port);
   console.log("Tables:", tables.length, "| User.status: present");
   return { db, tables };
 }
