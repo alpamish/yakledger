@@ -25,9 +25,15 @@ async function postgresEnumValues(enumName: string): Promise<string[]> {
 }
 
 describe("PostgreSQL enum parity with the canonical Prisma schema", () => {
-  it("discovers every enum declared by the canonical schema", () => {
-    expect(prismaEnums).toHaveLength(44);
-    expect(new Set(prismaEnums.map((item) => item.name)).size).toBe(prismaEnums.length);
+  it("covers every PostgreSQL enum in the Prisma-owned public schema", async () => {
+    const rows = await db.$queryRawUnsafe<{ name: string }[]>(
+      "SELECT t.typname AS name FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype = $2 ORDER BY t.typname",
+      "public",
+      "e"
+    );
+    const schemaNames = prismaEnums.map((item) => item.name).sort();
+    expect(new Set(schemaNames).size).toBe(schemaNames.length);
+    expect(rows.map((row) => row.name)).toEqual(schemaNames);
   });
 
   it.each(prismaEnums)("$name matches its canonical PostgreSQL values", async ({ name, values }) => {
