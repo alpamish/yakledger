@@ -6,7 +6,7 @@
 
 YakLedger is PostgreSQL-only. The current repository nevertheless contains two distinct application data models in the same PostgreSQL instance:
 
-- **Prisma / Next.js legacy model:** 75 application Prisma models in the default `public` schema, declared in `prisma/schema.prisma`. SQLx's `_sqlx_migrations` table is deliberately outside the Prisma data model and remains owned exclusively by SQLx.
+- **Prisma / Next.js legacy model:** 75 application Prisma models in the default `public` schema, plus one ignored operational mirror for SQLx's `_sqlx_migrations` table. The mirror is only present so Prisma `db push` preserves SQLx migration history; it is stripped from the candidate Prisma baseline SQL and is not an application model.
 - **Rust / SQLx model:** 62 ordered SQLx migrations creating domain schemas including `core`, `projects`, `accounting`, `payments`, `expenses`, `wallets`, `contractors`, `payroll`, `inventory`, `procurement`, `assets`, and `ai`.
 
 These are not schema-parity copies. Similar names and business concepts do not prove identical keys, constraints, lifecycle semantics, money representation, or tenant scope. In particular, do not assume that `public.Contractor` is interchangeable with `contractors.contractor`, `public.Payroll` with `payroll.payroll_run`, or `public.StockTransaction` with `inventory.stock_move`.
