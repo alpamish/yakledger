@@ -24,13 +24,13 @@ async function inspect() {
   const expectedDatabase = decodeURIComponent(expected.pathname.replace(/^\//, ""));
   const expectedPort = expected.port || "5432";
   const identity = await db.$queryRawUnsafe<Array<{database:string;port:string}>>(
-    'SELECT current_database() AS "database", current_setting(\\'port\\') AS "port"'
+    "SELECT current_database() AS \"database\", current_setting('port') AS \"port\""
   );
   if (identity[0].database !== expectedDatabase || identity[0].port !== expectedPort) {
     throw new Error("Refusing operation: connected to an unexpected PostgreSQL database.");
   }
   const tables = await db.$queryRawUnsafe<Array<{tablename:string}>>(
-    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT LIKE '\\\\_prisma%' ORDER BY tablename"
+    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations' ORDER BY tablename"
   );
   const columns = await db.$queryRawUnsafe<Array<{column_name:string}>>(
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'User'"
