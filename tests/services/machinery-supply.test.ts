@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
+import { ClaimStatus } from "@prisma/client";
+import { mustExist } from "../helpers";
 import { seedUsers } from "../helpers";
 import {
   issueMachinerySupply,
@@ -350,7 +352,7 @@ describe("machinery supply settlement → claim", () => {
     const claim = await makeClaim(500);
 
     await applySettlementToClaim(settlement.id, claim.id, adminActor);
-    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: "SUBMITTED" } });
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: ClaimStatus.SUBMITTED } });
 
     await expect(applySettlementToClaim(settlement.id, claim.id, adminActor)).rejects.toMatchObject({
       status: 409,
