@@ -1,9 +1,12 @@
-# PostgreSQL-only schema parity audit
+# PostgreSQL-only schema parity audit — historical record
 
-**Status:** Static schema comparison; application/runtime parity is not yet proven  
-**Audited branch:** `phase-b/payroll-lock-followups`  
-**Audit scope:** `prisma/schema.prisma` versus `prisma/schema.pg.prisma`  
-**Database access:** None. No live, development, production, or legacy database was queried.
+**Status:** Historical static comparison; the original dual-schema findings below are superseded by the dated migration updates and validation checkpoints later in this document. Do not use the original findings as a description of the current runtime.  
+**Original audited branch:** `phase-b/payroll-lock-followups`  
+**Current migration branch:** `phase-b/postgresql-only-migration`  
+**Original audit scope:** `prisma/schema.prisma` versus the former `prisma/schema.pg.prisma`  
+**Database access for the original audit:** None. No live, development, production, or legacy database was queried.
+
+> Historical note: the former SQLite/PostgreSQL dual-client architecture has since been consolidated. The canonical `prisma/schema.prisma` is PostgreSQL-only, `schema.pg.prisma` has been removed, and the default test harness uses disposable PostgreSQL. Retain the earlier sections for migration history and rationale; use the latest dated checkpoints for current status.
 
 ## Executive finding
 
