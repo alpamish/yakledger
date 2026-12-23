@@ -8,6 +8,8 @@ The canonical Prisma schema is now PostgreSQL, but the repository previously app
 
 The Rust SQLx migration history is separate and already checked in. Prisma migrations must own only the Prisma-managed `public` schema; SQLx migrations continue to own the named Rust schemas. Do not generate a Prisma migration that attempts to recreate or alter SQLx-owned schemas.
 
+**Important coexistence detail:** the SQLx migration runner stores its history in `public._sqlx_migrations`. That makes a SQLx-initialized database non-empty from Prisma Migrate's perspective, even before Prisma tables exist. On that existing-schema path, rehearse `db push` on a disposable copy, verify exact Prisma schema equivalence and unchanged SQLx history, then use `migrate resolve --applied` to mark the baseline. Use `migrate deploy` to apply the initial migration on a genuinely empty database. Never try to replay the initial migration over the SQLx metadata table.
+
 ## Required inputs before production baseline
 
 1. A verified, encrypted, restorable PostgreSQL backup from the target environment.
