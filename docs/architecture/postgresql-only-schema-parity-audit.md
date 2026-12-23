@@ -279,3 +279,17 @@ The previous 18 full-suite failures were addressed without broadening production
 - Rust workspace tests and the expanded PostgreSQL backup/restore drill were still running at this checkpoint.
 
 The ignored `SqlxMigration` mirror remains in the canonical runtime schema because Prisma `db push` otherwise proposes dropping the populated SQLx history table. It is not part of the Prisma initial baseline candidate; the baseline workflow strips the marked mirror block only in a temporary schema copy.
+
+
+## Expanded PostgreSQL test validation — 2026-12-23
+
+- Workflow run: [51371390085](https://github.com/alpamish/yakledger/actions/runs/51371390085)
+- Tested commit: `2f336798506680c2666e8f08af099e222471b28c`
+- Both frontend validation jobs passed.
+- Application and test TypeScript checks: passed.
+- Focused PostgreSQL regression suites: passed.
+- Full Vitest suite: **139 test files and 1,191 tests passed**.
+- The enum parity suite compares all Prisma enum names and values with PostgreSQL's `public` enum catalog.
+- The test database safety suite verifies explicit URL requirements, rejects protected/non-loopback targets, and covers IPv4 and IPv6 loopback.
+
+This run includes the SQLx metadata mirror in the canonical Prisma schema. The Rust validation workflow separately verifies the mirror is excluded from the initial Prisma baseline candidate and that `db push` preserves the existing SQLx migration-history row count.
