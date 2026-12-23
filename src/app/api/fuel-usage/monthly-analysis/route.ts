@@ -47,7 +47,11 @@ export async function GET(request: NextRequest) {
     const dateFromParam = searchParams.get("dateFrom") || undefined;
     const dateToParam = searchParams.get("dateTo") || undefined;
 
-    if (fuelTypeParam && !Object.values(FuelType).includes(fuelTypeParam as FuelType)) {\n      return NextResponse.json({ success: false, error: "Invalid fuel type" }, { status: 400 });\n    }\n\n    const currentYear = year;
+    if (fuelTypeParam && !Object.values(FuelType).includes(fuelTypeParam as FuelType)) {
+      return NextResponse.json({ success: false, error: "Invalid fuel type" }, { status: 400 });
+    }
+
+    const currentYear = year;
 
     let startDate: Date;
     let endDate: Date;
