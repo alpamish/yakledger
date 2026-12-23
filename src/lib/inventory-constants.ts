@@ -17,9 +17,8 @@ import type {
  * equipment; a generator is a fixed asset; a filter is inventory until
  * installed.
  *
- * SQLite stores these as String; the Postgres schema declares the same values
- * as real enums (InventoryNature, InventoryTrackingMethod, ...). The
- * schema-parity test keeps both files in lockstep.
+ * PostgreSQL enums are the canonical persisted types; these arrays provide
+ * labels and UI options while their TypeScript aliases come from Prisma.
  */
 
 export const INVENTORY_NATURES = [
