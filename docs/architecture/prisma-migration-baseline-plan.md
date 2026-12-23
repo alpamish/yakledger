@@ -40,10 +40,10 @@ On a restored scratch copy of the real target database:
 
 1. Inspect `public._prisma_migrations`. If it exists, reconcile its history; do not overwrite or delete it.
 2. Compare the actual `public` schema against the initial migration's expected end state.
-3. Run `prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --script` with a disposable shadow database and review all output.
+3. Run `bunx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url "$SHADOW_DATABASE_URL" --script` with a disposable shadow database and review all output.
 4. Confirm there is no unexpected drift, missing data, enum mismatch, index mismatch, or constraint mismatch.
 5. Confirm SQLx migration history and all named schemas are unchanged.
-6. Only after exact equivalence is demonstrated may the existing database be marked as having the initial migration applied using `prisma migrate resolve --applied 00000000000000_init`.
+6. Only after exact equivalence is demonstrated may the existing database be marked as having the initial migration applied using `bunx prisma migrate resolve --applied 00000000000000_init --schema=prisma/schema.prisma`.
 
 The `migrate resolve` operation is metadata-only but still changes migration state. It must never be run against production until the scratch rehearsal, backup verification, and approval are complete.
 
@@ -51,8 +51,8 @@ The `migrate resolve` operation is metadata-only but still changes migration sta
 
 After the baseline is established:
 
-- Use `prisma migrate dev` only against disposable/development PostgreSQL databases to create reviewed migrations.
-- Use `prisma migrate deploy` for controlled deployments.
+- Use `bunx prisma migrate dev --schema=prisma/schema.prisma` only against disposable/development PostgreSQL databases to create reviewed migrations.
+- Use `bunx prisma migrate deploy --schema=prisma/schema.prisma` for controlled deployments.
 - Keep `prisma db push` confined to disposable test databases; do not use it as the production upgrade mechanism.
 - Do not use `prisma migrate reset` against any shared, staging, or production database.
 - Keep SQLx migrations and Prisma migrations independent, with explicit ownership by schema.
