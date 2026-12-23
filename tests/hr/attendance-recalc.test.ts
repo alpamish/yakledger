@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { db } from "@/lib/db";
+import { Role, Department, EmploymentType, EmployeeStatus, AttendanceStatus } from "@prisma/client";
 import {
   generatePayroll,
   approvePayroll,
@@ -14,7 +15,7 @@ import { toMinor } from "@/lib/money";
 const HOURLY_MINOR = Math.round(toMinor(25000) / 31 / 10);
 const OVERTIME_4H_MINOR = Math.round(HOURLY_MINOR * 1.25 * 4);
 
-async function makeUser(role: string, email: string) {
+async function makeUser(role: Role, email: string) {
   return db.user.create({ data: { email, name: email, password: "x", role } });
 }
 
@@ -25,10 +26,10 @@ async function makeEmployee(userId: string) {
       fatherName: "F",
       phoneNumber: "0700000000",
       jobTitle: "Driver",
-      department: "LABOR",
-      employmentType: "FULL_TIME",
+      department: Department.LABOR,
+      employmentType: EmploymentType.FULL_TIME,
       hireDate: new Date("2026-01-01"),
-      status: "ACTIVE",
+      status: EmployeeStatus.ACTIVE,
       createdBy: userId,
       baseSalaryMinor: toMinor(25000),
       workStartTime: "07:00",
@@ -53,7 +54,7 @@ async function addAttendance(
   empId: string,
   date: string,
   opts: {
-    status?: string;
+    status?: AttendanceStatus;
     overtimeHours?: number;
     approvalStatus?: string;
     userId: string;
@@ -63,7 +64,7 @@ async function addAttendance(
     data: {
       employeeId: empId,
       date: new Date(date),
-      status: opts.status ?? "PRESENT",
+      status: opts.status ?? AttendanceStatus.PRESENT,
       overtimeHours: opts.overtimeHours ?? 0,
       createdBy: opts.userId,
       approvalStatus: opts.approvalStatus ?? "APPROVED",
