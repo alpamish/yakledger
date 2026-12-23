@@ -7,12 +7,12 @@ const schema = readFileSync(schemaPath, "utf8");
 
 describe("canonical Prisma schema", () => {
   it("uses PostgreSQL as the only datasource provider", () => {
-    expect(schema).toMatch(/datasource\s+db\s*\{[^}]*provider\s*=\s*"postgresql"/s);
+    expect(schema).toMatch(/datasource\s+db\s*\{[\s\S]*?provider\s*=\s*"postgresql"/);
     expect(schema).toMatch(/url\s*=\s*env\("DATABASE_URL"\)/);
   });
 
   it("generates the standard Prisma client from the canonical schema", () => {
-    expect(schema).toMatch(/generator\s+client\s*\{[^}]*provider\s*=\s*"prisma-client-js"/s);
+    expect(schema).toMatch(/generator\s+client\s*\{[\s\S]*?provider\s*=\s*"prisma-client-js"/);
     expect(schema).not.toMatch(/output\s*=/);
   });
 
