@@ -162,7 +162,8 @@ jobs:
           READ_ONLY_DATABASE_URL: postgresql://yakledger_reconcile_reader:ci-read-only-pass@127.0.0.1:5432/yakledger_pgtest?schema=public
         run: |
           set -euo pipefail
-          psql "$TEST_PG_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          export PGPASSWORD=postgres
+          psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 <<'SQL'
           CREATE ROLE yakledger_reconcile_reader
             LOGIN PASSWORD 'ci-read-only-pass'
             NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
@@ -171,12 +172,26 @@ jobs:
           GRANT SELECT ON ALL TABLES IN SCHEMA public TO yakledger_reconcile_reader;
           SQL
 
+          cleanup() {
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
+              -c 'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
+              -c 'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
+              -c 'REVOKE ALL ON SCHEMA public FROM yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
+              -c 'REVOKE CONNECT ON DATABASE yakledger_pgtest FROM yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
+              -c 'DROP ROLE IF EXISTS yakledger_reconcile_reader' || true
+          }
+          trap cleanup EXIT
+
           output="$(bun run db:reconcile:readonly)"
           echo "$output"
           grep -q '"findingCount": 0' <<< "$output"
 
           # A SELECT-only account must fail closed if even one write privilege is added.
-          psql "$TEST_PG_DATABASE_URL" -v ON_ERROR_STOP=1 \\
+          psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
             -c 'GRANT UPDATE ON TABLE "Loan" TO yakledger_reconcile_reader'
           if bun run db:reconcile:readonly > /tmp/reconcile-writer.out 2>&1; then
             cat /tmp/reconcile-writer.out
@@ -185,10 +200,6 @@ jobs:
           fi
           grep -q 'has UPDATE privilege on public.Loan' /tmp/reconcile-writer.out
           cat /tmp/reconcile-writer.out
-          psql "$TEST_PG_DATABASE_URL" -v ON_ERROR_STOP=1 \\
-            -c 'REVOKE UPDATE ON TABLE "Loan" FROM yakledger_reconcile_reader'
-          psql "$TEST_PG_DATABASE_URL" -v ON_ERROR_STOP=1 \\
-            -c 'DROP ROLE yakledger_reconcile_reader'
 
       - name: Run PostgreSQL regression suites
         run: bunx vitest run -c vitest.pg.config.ts tests/pg
