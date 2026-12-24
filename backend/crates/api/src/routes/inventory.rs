@@ -682,11 +682,13 @@ pub async fn issue_stock(
         }
     }
 
+    // Lock before reading item attributes so a concurrent role update
+    // either finishes first or observes this movement after it commits.
+    lock_item(&mut tx, user.0.company_id, payload.item_id).await?;
     let item = item_by_id(&mut tx, user.0.company_id, payload.item_id).await?;
     if !item.is_active {
         return Err(AppError::Conflict("item is not active".to_string()));
     }
-    lock_item(&mut tx, user.0.company_id, payload.item_id).await?;
     let warehouse = warehouse_by_id(&mut tx, user.0.company_id, payload.warehouse_id).await?;
 
     let (on_hand, on_value) = stock_balance(
@@ -872,11 +874,13 @@ pub async fn create_opening_stock(
     }
 
     let mut tx = state.pool.begin().await?;
+    // Lock before reading item attributes so a concurrent role update
+    // either finishes first or observes this movement after it commits.
+    lock_item(&mut tx, user.0.company_id, payload.item_id).await?;
     let item = item_by_id(&mut tx, user.0.company_id, payload.item_id).await?;
     if !item.is_active {
         return Err(AppError::Conflict("item is not active".to_string()));
     }
-    lock_item(&mut tx, user.0.company_id, payload.item_id).await?;
     let warehouse = warehouse_by_id(&mut tx, user.0.company_id, payload.warehouse_id).await?;
     if !warehouse.is_active {
         return Err(AppError::Conflict("warehouse is not active".to_string()));
@@ -989,8 +993,10 @@ pub async fn adjust_stock(
     let adjustment_date = payload.adjustment_date.unwrap_or_else(|| Utc::now().date_naive());
 
     let mut tx = state.pool.begin().await?;
-    let item = item_by_id(&mut tx, user.0.company_id, payload.item_id).await?;
+    // Read the item's posting role only after acquiring the movement lock,
+    // so a concurrent role update cannot leave this journal stale.
     lock_item(&mut tx, user.0.company_id, payload.item_id).await?;
+    let item = item_by_id(&mut tx, user.0.company_id, payload.item_id).await?;
     let warehouse = warehouse_by_id(&mut tx, user.0.company_id, payload.warehouse_id).await?;
 
     let (on_hand, on_value) = stock_balance(
