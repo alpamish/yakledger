@@ -68,7 +68,7 @@ async fn fixture(disposed: bool, accumulated: i64) -> Option<Fixture> {
     .bind(format!("AST-FA-{suffix}"))
     .fetch_one(&pool).await.unwrap();
     let accum_account: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Asset Test Accum Dep','ASSET','FIXED_ASSET','CREDIT') RETURNING id",
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Asset Test Accum Dep','ASSET','ACCUMULATED_DEPRECIATION','CREDIT') RETURNING id",
     )
     .bind(company)
     .bind(format!("AST-ACCUM-{suffix}"))
