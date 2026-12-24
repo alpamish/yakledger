@@ -403,6 +403,17 @@ export async function reconcileOperationalSubledgers(
       }
     }
     for (const recovery of advance.recoveries) {
+      if (!Number.isFinite(recovery.amount) || recovery.amount <= 0) {
+        add({
+          code: "CONTRACTOR_ADVANCE_RECOVERY_INVALID_AMOUNT",
+          entity: "ContractorAdvance",
+          entityId: advance.id,
+          reference: advance.advanceNumber,
+          expected: 0.01,
+          actual: recovery.amount,
+          message: "Each advance recovery source row must have a positive finite amount.",
+        });
+      }
       const recoveryMarkers = advanceEntries.filter(
         (entry) => entry.type === "ADVANCE_RECOVERY" && entry.claimId === recovery.claimId
       );
@@ -569,6 +580,38 @@ export async function reconcileOperationalSubledgers(
       });
     }
 
+    const totalRetentionReleased = round2(sum(claim.retentionReleases.map((release) => release.amount)));
+    if (claim.retentionReleases.some((release) => !Number.isFinite(release.amount) || release.amount <= 0)) {
+      add({
+        code: "CONTRACTOR_RETENTION_RELEASE_INVALID_AMOUNT",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: 0.01,
+        actual: totalRetentionReleased,
+        message: "Each retention-release source row must have a positive finite amount.",
+      });
+    }
+    if (totalRetentionReleased > claim.retentionAmount + 0.009) {
+      add({
+        code: "CONTRACTOR_RETENTION_RELEASE_EXCEEDS_HELD",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: claim.retentionAmount,
+        actual: totalRetentionReleased,
+        message: "Retention releases exceed the amount originally held for this claim.",
+      });
+    }
+    if (claim.retentionReleases.length > 0 && (!claim.postedAt || claim.status === "VOID")) {
+      add({
+        code: "CONTRACTOR_RETENTION_RELEASE_INVALID_LIFECYCLE",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        message: "A retention release exists for a claim that is not currently posted and active.",
+      });
+    }
     for (const release of claim.retentionReleases) {
       const releaseEntries = claimEntries.filter(
         (entry) => entry.type === "RETENTION_RELEASED" && entry.retentionReleaseId === release.id
