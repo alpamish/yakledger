@@ -191,3 +191,28 @@ Therefore the reconciliation programme must be split into two explicitly named t
 The current restore drill runs against the database containing both schema families, but its listed financial invariant SQL primarily checks SQLx-owned named schemas. It does not thereby prove the Prisma operational subledgers. Before production cutover, the runbook must identify which service family owns each live workflow and run the corresponding reconciliation track. Where both families contain overlapping business records, a separate migration/cutover mapping and cross-family reconciliation is required; do not sum or compare records across families without a documented identity and ownership mapping.
 
 No SQL reconciliation script should be committed until its table family, lifecycle filters, reversal treatment, historical backfill exceptions, and amount precision are confirmed from the owning service code. Diagnostics must remain read-only and must never repair counters or rewrite posted history automatically.
+
+
+### Read-only operational subledger diagnostic
+
+The Prisma application now has a separate read-only diagnostic entry point for the operational counters that are not covered by the SQLx restore drill:
+
+```bash
+READ_ONLY_DATABASE_URL="postgresql://<select-only-role>@<host>/<database>" bun run db:reconcile:readonly
+READ_ONLY_DATABASE_URL="postgresql://<select-only-role>@<host>/<database>" bun run db:reconcile:readonly -- --employee=<employee-id>
+READ_ONLY_DATABASE_URL="postgresql://<select-only-role>@<host>/<database>" bun run db:reconcile:readonly -- --contractor=<contractor-id>
+```
+
+The diagnostic requires a PostgreSQL URL under `READ_ONLY_DATABASE_URL`, verifies that the connected role has no table-write, schema-create, or database-create privileges, and executes all checks inside a PostgreSQL `READ ONLY` transaction. It does not accept an apply/repair mode. A non-zero exit code means findings need human investigation; it never changes balances, counters, or posted history.
+
+Checks include:
+- Loan balance against principal less approved manual repayments and posted payroll loan allocations.
+- Payroll paid counter against payment rows and approved salary expenses, retaining the application's `max(payment rows, legacy salary expenses)` rule and explicitly flagging disagreement between both representations.
+- Payroll line loan deductions against payroll loan-allocation rows.
+- Contractor advance recovered counters against active recovery rows and recovery status.
+- Contractor claim paid and advance-recovery counters against active payment/recovery rows, plus claim/payment ownership and over-allocation checks.
+- Contractor payment allocation bounds and non-completed payment allocations.
+
+Inventory quantity and moving-average valuation replay remain covered by the existing `scripts/reconcile-inventory.ts` dry-run path and its separate tests. The new diagnostic does not replace that replay.
+
+PostgreSQL regression fixtures prove clean lifecycle states produce no findings and deliberately corrupted loan/advance counters are detected without the diagnostic repairing them. Run against a restored disposable copy first; no production database was accessed or changed during this work.

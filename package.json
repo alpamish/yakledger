@@ -12,6 +12,7 @@
     "db:generate": "prisma generate --schema=prisma/schema.prisma",
     "db:migrate": "prisma migrate dev --schema=prisma/schema.prisma",
     "db:reset": "tsx scripts/test-db.ts reset",
+    "db:reconcile:readonly": "tsx scripts/reconcile-operational-subledgers.ts",
     "test": "vitest run -c vitest.pg.config.ts",
     "test:watch": "vitest -c vitest.pg.config.ts",
     "test:coverage": "vitest run -c vitest.pg.config.ts --coverage",

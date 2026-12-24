@@ -4,6 +4,7 @@ import { ContractorLedgerEntryType } from "@prisma/client";
 import { toMinor } from "@/lib/money";
 import { loanService } from "@/services/loan.service";
 import { generatePayroll, approvePayroll, recordPayrollPayment } from "@/services/hr.service";
+import { reconcileOperationalSubledgers } from "@/services/operational-reconciliation.service";
 import { seedUsers } from "../helpers";
 import {
   approveAndPostClaim,
@@ -295,6 +296,18 @@ describe("PostgreSQL financial reconciliation", () => {
     expect(
       await db.contractorLedgerEntry.count({ where: { contractorId, type: "PAYMENT", paymentId: payment1.payment.id } })
     ).toBe(1);
+
+    expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { recoveredAmount: 91 },
+    });
+    const recoveryDrift = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(recoveryDrift.some((finding) => finding.code === "CONTRACTOR_ADVANCE_RECOVERY_MISMATCH")).toBe(true);
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { recoveredAmount: 90 },
+    });
   });
 
   it("reconciles payroll payment rows, salary expenses, loan deductions and allocations", async () => {
@@ -377,5 +390,11 @@ describe("PostgreSQL financial reconciliation", () => {
     expect(paymentRows._sum.amountMinor).toBe(settled.totalPaidMinor);
     expect(Math.round((salaryExpenses._sum.amount ?? 0) * 100)).toBe(settled.totalPaidMinor);
     expect(settled.status).toBe("PARTIALLY_PAID");
+
+    expect(await reconcileOperationalSubledgers(db, { employeeId: employee.id })).toEqual([]);
+    await db.loan.update({ where: { id: loan.id }, data: { balanceMinor: toMinor(1999) } });
+    const loanDrift = await reconcileOperationalSubledgers(db, { employeeId: employee.id });
+    expect(loanDrift.some((finding) => finding.code === "LOAN_BALANCE_MISMATCH")).toBe(true);
+    await db.loan.update({ where: { id: loan.id }, data: { balanceMinor: toMinor(2000) } });
   });
 });
