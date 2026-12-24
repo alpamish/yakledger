@@ -7,7 +7,7 @@ export type OperationalReconciliationOptions = {
 
 export type OperationalReconciliationFinding = {
   code: string;
-  entity: "Loan" | "Payroll" | "ContractorAdvance" | "ContractorClaim" | "ContractorPayment";
+  entity: "Loan" | "Payroll" | "ContractorAdvance" | "ContractorClaim" | "ContractorPayment" | "ContractorLedgerEntry";
   entityId: string;
   reference: string;
   message: string;
@@ -362,15 +362,6 @@ export async function reconcileOperationalSubledgers(
         message: "Advance recovery ledger entries must be zero-value reclassification markers.",
       });
     }
-    if (advanceEntries.some((entry) => entry.contractorId !== advance.contractorId)) {
-      add({
-        code: "CONTRACTOR_ADVANCE_LEDGER_OWNER_MISMATCH",
-        entity: "ContractorAdvance",
-        entityId: advance.id,
-        reference: advance.advanceNumber,
-        message: "Advance ledger entry belongs to a different contractor.",
-      });
-    }
     if (differs(actualRecovered, expectedRecovered)) {
       add({
         code: "CONTRACTOR_ADVANCE_RECOVERY_MISMATCH",
@@ -435,7 +426,7 @@ export async function reconcileOperationalSubledgers(
       retentionAmount: true,
       paidAmount: true,
       advanceRecoveryTotal: true,
-      retentionReleases: { select: { amount: true } },
+      retentionReleases: { select: { id: true, amount: true } },
       advanceRecoveries: {
         select: {
           amount: true,
@@ -604,15 +595,6 @@ export async function reconcileOperationalSubledgers(
         message: "An active claim advance recovery is missing its zero-value ledger marker.",
       });
     }
-    if (claimEntries.some((entry) => entry.contractorId !== claim.contractorId)) {
-      add({
-        code: "CONTRACTOR_CLAIM_LEDGER_OWNER_MISMATCH",
-        entity: "ContractorClaim",
-        entityId: claim.id,
-        reference: claim.claimNumber,
-        message: "Claim ledger entry belongs to a different contractor.",
-      });
-    }
 
     if (differs(actualRecovered, expectedRecovered)) {
       add({
@@ -732,6 +714,128 @@ export async function reconcileOperationalSubledgers(
     paymentLedgerById.set(entry.paymentId, rows);
   }
 
+  // Ledger source IDs are scalar audit references rather than Prisma relations.
+  // Validate them explicitly so orphaned or cross-contractor entries are not
+  // silently omitted by the per-source aggregate queries above.
+  const ledgerScope: Prisma.ContractorLedgerEntryWhereInput[] = [];
+  if (options.contractorId) ledgerScope.push({ contractorId: options.contractorId });
+  if (claims.length) ledgerScope.push({ claimId: { in: claims.map((claim) => claim.id) } });
+  if (advances.length) ledgerScope.push({ advanceId: { in: advances.map((advance) => advance.id) } });
+  if (payments.length) ledgerScope.push({ paymentId: { in: payments.map((payment) => payment.id) } });
+  const allLedgerEntries = await client.contractorLedgerEntry.findMany({
+    where: ledgerScope.length ? { OR: ledgerScope } : {},
+    select: {
+      id: true,
+      contractorId: true,
+      type: true,
+      claimId: true,
+      advanceId: true,
+      paymentId: true,
+      retentionReleaseId: true,
+    },
+  });
+  const claimsById = new Map(claims.map((claim) => [claim.id, claim]));
+  const advancesById = new Map(advances.map((advance) => [advance.id, advance]));
+  const paymentsById = new Map(payments.map((payment) => [payment.id, payment]));
+  const retentionReleaseToClaim = new Map<string, string>();
+  for (const claim of claims) {
+    for (const release of claim.retentionReleases) {
+      retentionReleaseToClaim.set(release.id, claim.id);
+    }
+  }
+
+  const requiredSourceByType: Record<string, "claimId" | "advanceId" | "paymentId"> = {
+    CLAIM_POSTED: "claimId",
+    CLAIM_REVERSAL: "claimId",
+    RETENTION_HELD: "claimId",
+    RETENTION_RELEASED: "claimId",
+    ADVANCE_RECOVERY: "claimId",
+    ADVANCE_DISBURSED: "advanceId",
+    WRITE_OFF: "advanceId",
+    PAYMENT: "paymentId",
+    PAYMENT_REVERSAL: "paymentId",
+  };
+
+  for (const entry of allLedgerEntries) {
+    const requiredSource = requiredSourceByType[entry.type];
+    const requiredId = requiredSource ? entry[requiredSource] : null;
+    if (!requiredSource || !requiredId) {
+      add({
+        code: "CONTRACTOR_LEDGER_SOURCE_REFERENCE_MISSING",
+        entity: "ContractorLedgerEntry",
+        entityId: entry.id,
+        reference: entry.type,
+        expected: 1,
+        actual: 0,
+        message: "Contractor ledger entry is missing the source record reference required by its type.",
+      });
+    }
+
+    const sourceFields = [
+      ["claimId", entry.claimId, claimsById],
+      ["advanceId", entry.advanceId, advancesById],
+      ["paymentId", entry.paymentId, paymentsById],
+    ] as const;
+    for (const [field, sourceId, sourceMap] of sourceFields) {
+      if (!sourceId) continue;
+      const source = sourceMap.get(sourceId);
+      if (!source) {
+        add({
+          code: "CONTRACTOR_LEDGER_SOURCE_REFERENCE_ORPHAN",
+          entity: "ContractorLedgerEntry",
+          entityId: entry.id,
+          reference: entry.type,
+          expected: 1,
+          actual: 0,
+          message: `Contractor ledger ${field} points to a missing or out-of-scope source record.`,
+        });
+      } else if (source.contractorId !== entry.contractorId) {
+        add({
+          code: "CONTRACTOR_LEDGER_SOURCE_OWNER_MISMATCH",
+          entity: "ContractorLedgerEntry",
+          entityId: entry.id,
+          reference: entry.type,
+          expected: 1,
+          actual: 0,
+          message: `Contractor ledger ${field} belongs to a different contractor than the ledger entry.`,
+        });
+      }
+    }
+
+    const allowedSourceFields = entry.type === "ADVANCE_RECOVERY"
+      ? ["claimId", "advanceId"]
+      : requiredSource ? [requiredSource] : [];
+    const unexpectedSource = sourceFields.some(
+      ([field, sourceId]) => !!sourceId && !allowedSourceFields.includes(field)
+    );
+    if (unexpectedSource) {
+      add({
+        code: "CONTRACTOR_LEDGER_SOURCE_REFERENCE_INVALID",
+        entity: "ContractorLedgerEntry",
+        entityId: entry.id,
+        reference: entry.type,
+        expected: 0,
+        actual: 1,
+        message: "Contractor ledger entry contains a source reference that does not match its entry type.",
+      });
+    }
+
+    if (entry.retentionReleaseId) {
+      const releaseClaimId = retentionReleaseToClaim.get(entry.retentionReleaseId);
+      if (!releaseClaimId || releaseClaimId !== entry.claimId) {
+        add({
+          code: "CONTRACTOR_LEDGER_RETENTION_RELEASE_REFERENCE_INVALID",
+          entity: "ContractorLedgerEntry",
+          entityId: entry.id,
+          reference: entry.type,
+          expected: 1,
+          actual: 0,
+          message: "Retention-release ledger entry does not reference the matching source retention-release record.",
+        });
+      }
+    }
+  }
+
   for (const payment of payments) {
     const paymentEntries = paymentLedgerById.get(payment.id) ?? [];
     const hasPostedPayment = ["COMPLETED", "REVERSED", "BOUNCED"].includes(payment.status);
@@ -786,16 +890,6 @@ export async function reconcileOperationalSubledgers(
         message: "Payment reversal ledger entry count differs from the payment status.",
       });
     }
-    if (paymentEntries.some((entry) => entry.contractorId !== payment.contractorId)) {
-      add({
-        code: "CONTRACTOR_PAYMENT_LEDGER_OWNER_MISMATCH",
-        entity: "ContractorPayment",
-        entityId: payment.id,
-        reference: payment.paymentNumber,
-        message: "Payment ledger entry belongs to a different contractor.",
-      });
-    }
-
     const allocated = round2(sum(payment.allocations.map((row) => row.amount)));
     if (allocated > payment.amount + 0.009) {
       add({
