@@ -175,13 +175,27 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
   // standalone page.request API context can retain a pre-refresh access cookie.
   async function browserJson<T>(url: string, method = "GET", data?: unknown) {
     return page.evaluate(async ({ url, method, data }) => {
-      const response = await fetch(url, {
-        method,
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: data === undefined ? undefined : { "content-type": "application/json" },
-        body: data === undefined ? undefined : JSON.stringify(data),
-      });
+      const send = () =>
+        fetch(url, {
+          method,
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: data === undefined ? undefined : { "content-type": "application/json" },
+          body: data === undefined ? undefined : JSON.stringify(data),
+        });
+
+      let response = await send();
+      if (response.status === 401) {
+        // E2E access tokens are short-lived. Refresh the live browser cookie jar
+        // and retry once; the initial 401 is returned before the write handler runs.
+        const refreshed = await fetch("/api/bff/auth/refresh", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (refreshed.ok) response = await send();
+      }
+
       return { status: response.status, body: await response.json() };
     }, { url, method, data }) as Promise<{ status: number; body: T }>;
   }
