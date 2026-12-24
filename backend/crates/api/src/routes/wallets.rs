@@ -805,8 +805,9 @@ pub async fn reverse_wallet_transaction(
     let _wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
 
     let trx = sqlx::query_as::<_, WalletTransaction>(
-        "SELECT * FROM wallets.wallet_transaction WHERE id = $1 AND wallet_id = $2",
+        "SELECT * FROM wallets.wallet_transaction WHERE company_id = $1 AND id = $2 AND wallet_id = $3",
     )
+    .bind(user.0.company_id)
     .bind(transaction_id)
     .bind(wallet_id)
     .fetch_optional(&mut *tx)
@@ -832,6 +833,20 @@ pub async fn reverse_wallet_transaction(
     let journal_id = trx
         .journal_id
         .ok_or_else(|| AppError::Conflict("wallet transaction has no journal".into()))?;
+    let journal_identity = sqlx::query_as::<_, (String, Uuid, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+        source_type == trx.source_type && source_id == trx.source_id && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(
+            "wallet transaction journal identity is missing or inconsistent; manual reconciliation required".into(),
+        ));
+    }
 
     let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
