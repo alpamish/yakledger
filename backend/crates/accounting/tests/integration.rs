@@ -254,6 +254,53 @@ async fn unbalanced_journal_is_rejected() {
 }
 
 #[tokio::test]
+async fn source_posting_advisory_lock_is_transaction_scoped() {
+    let Some(mut first_conn) = maybe_connect().await else { return };
+    let url = database_url().expect("database URL was checked by maybe_connect");
+    let mut second_conn = PgConnection::connect(&url)
+        .await
+        .expect("open independent PostgreSQL connection");
+
+    let company_id = Uuid::new_v4();
+    let source_type = "CONCURRENCY_LOCK_TEST";
+    let source_id = Uuid::new_v4();
+    let lock_key = format!(
+        "yakledger:journal-source:{company_id}:{source_type}:{source_id}"
+    );
+
+    let mut first_tx = first_conn.begin().await.expect("begin first transaction");
+    let mut second_tx = second_conn.begin().await.expect("begin second transaction");
+
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(&lock_key)
+        .execute(&mut *first_tx)
+        .await
+        .expect("first transaction acquires source lock");
+
+    let acquired_while_held: bool = sqlx::query_scalar(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))"
+    )
+    .bind(&lock_key)
+    .fetch_one(&mut *second_tx)
+    .await
+    .expect("second transaction probes source lock");
+    assert!(!acquired_while_held, "concurrent source post must wait for the first transaction");
+
+    first_tx.rollback().await.expect("release first transaction lock");
+
+    let acquired_after_release: bool = sqlx::query_scalar(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))"
+    )
+    .bind(&lock_key)
+    .fetch_one(&mut *second_tx)
+    .await
+    .expect("second transaction retries source lock");
+    assert!(acquired_after_release, "source lock must release at transaction end");
+
+    second_tx.rollback().await.expect("release second transaction lock");
+}
+
+#[tokio::test]
 async fn source_document_posts_exactly_once() {
     let Some(mut conn) = maybe_connect().await else { return };
     let mut tx = conn.begin().await.expect("begin");
