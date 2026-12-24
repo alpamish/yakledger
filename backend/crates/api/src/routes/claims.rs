@@ -1249,6 +1249,15 @@ pub async fn reverse_claim(
     .bind(claim.id)
     .fetch_all(&mut *tx)
     .await?;
+    let recovered_total = checked_sum_minor(
+        recoveries.iter().map(|recovery| recovery.amount_minor),
+        "claim advance recovery total",
+    )?;
+    if recovered_total != claim.advance_recovery_minor {
+        return Err(AppError::Conflict(
+            "claim advance recovery records do not reconcile with the claim balance".into(),
+        ));
+    }
     for recovery in &recoveries {
         let updated = sqlx::query(
             r#"
