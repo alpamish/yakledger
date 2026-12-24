@@ -148,6 +148,14 @@ describe("/api/attendance/day", () => {
     );
     expect(employeeIds).toContain(owned.id);
     expect(employeeIds).not.toContain(unrelated.id);
+    await db.userPermission.delete({
+      where: {
+        userId_permissionId: {
+          userId: s.user.id,
+          permissionId: permission!.id,
+        },
+      },
+    });
   });
 
   it("preserves the shared roster for users with attendance management", async () => {
