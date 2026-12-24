@@ -3977,9 +3977,9 @@ pub async fn reverse_payroll_payment(
     }
 
     if let Some(wallet_id) = payment.wallet_id {
-        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
             r#"
-            SELECT amount_minor, project_id, cost_center_id, description
+            SELECT amount_minor, journal_id, project_id, cost_center_id, description
             FROM wallets.wallet_transaction
             WHERE company_id = $1 AND wallet_id = $2
               AND source_type = 'PAYROLL_PAYMENT' AND source_id = $3
@@ -3992,12 +3992,20 @@ pub async fn reverse_payroll_payment(
         .bind(payment.id)
         .fetch_all(&mut *tx)
         .await?;
-        if wallet_rows.len() != allocations.len() {
+        let wallet_total = wallet_rows.iter().try_fold(0_i64, |total, row| {
+            total.checked_add(row.0.checked_abs()?)
+        });
+        if wallet_rows.len() != allocations.len()
+            || wallet_rows.iter().any(|row| row.1 != Some(journal_id))
+            || wallet_total != Some(payment.amount_minor)
+        {
             return Err(AppError::Conflict(
-                "wallet ledger entries do not match payroll payment allocations".into(),
+                "wallet ledger entries do not reconcile to the payroll payment journal and allocations".into(),
             ));
         }
-        for (amount_minor, project_id, cost_center_id, description) in wallet_rows {
+        for (amount_minor, _journal_id, project_id, cost_center_id, description) in wallet_rows {
+            let reversal_amount = amount_minor.checked_neg()
+                .ok_or_else(|| AppError::Validation("payroll payment wallet reversal amount overflow".into()))?;
             sqlx::query(
                 r#"
                 INSERT INTO wallets.wallet_transaction
@@ -4008,7 +4016,7 @@ pub async fn reverse_payroll_payment(
             )
             .bind(user.0.company_id)
             .bind(wallet_id)
-            .bind(-amount_minor)
+            .bind(reversal_amount)
             .bind(reversal.entry.id)
             .bind(project_id)
             .bind(cost_center_id)
