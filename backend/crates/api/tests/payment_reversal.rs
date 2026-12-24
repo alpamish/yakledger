@@ -1234,11 +1234,11 @@ async fn contractor_advance_reversal_rejects_wrong_journal_source_identity() {
     let Some(f) = claim_fixture(0).await else { return };
     let advance = create_contractor_advance_fixture(&f, false).await;
     sqlx::query(
-        "UPDATE accounting.journal_entry SET source_id=$1 WHERE company_id=$2 AND id=$3",
+        "UPDATE contractors.contractor_advance SET journal_source_id=$1 WHERE company_id=$2 AND id=$3",
     )
     .bind(Uuid::now_v7())
     .bind(f.company)
-    .bind(advance.journal_id)
+    .bind(advance.advance_id)
     .execute(&f.pool)
     .await
     .unwrap();
