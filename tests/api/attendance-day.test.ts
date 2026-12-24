@@ -117,8 +117,6 @@ describe("/api/attendance/day", () => {
     const res = await getDay(buildRequest("/api/attendance/day?date=2026-10-19"));
     expect(res.status).toBe(401);
   });
-});
-
 
   it("limits read-only attendance viewers to employees they own or are granted", async () => {
     const owned = await makeEmployee(s.user.id, "Roster Owned By Viewer");
@@ -163,3 +161,4 @@ describe("/api/attendance/day", () => {
       )
     ).toBe(true);
   });
+});
