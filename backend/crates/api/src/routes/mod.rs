@@ -360,6 +360,8 @@ pub fn router() -> Router<AppState> {
             post(assets::reverse_depreciation_run),
         )
         .route("/assets/{id}/dispose", post(assets::dispose_asset))
+        .route("/assets/{id}/reverse-acquisition", post(assets::reverse_asset_acquisition))
+        .route("/assets/{id}/reverse-disposal", post(assets::reverse_asset_disposal))
         // Reports
         .route("/reports/trial-balance", get(reports::trial_balance))
         .route("/reports/income-statement", get(reports::income_statement))
