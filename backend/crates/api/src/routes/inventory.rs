@@ -1937,6 +1937,17 @@ pub async fn reverse_equipment_issue(
         .await?;
     }
 
+    // Mark the issue reversed first so the database's journal-protection
+    // trigger permits this source-owned reversal. The whole sequence is one
+    // transaction, so any later error rolls this marker back.
+    sqlx::query(
+        "UPDATE inventory.equipment_issue SET reversed_at = now(), version = version + 1 WHERE company_id = $1 AND id = $2 AND reversed_at IS NULL",
+    )
+    .bind(user.0.company_id)
+    .bind(issue_id)
+    .execute(&mut *tx)
+    .await?;
+
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -1977,14 +1988,14 @@ pub async fn reverse_equipment_issue(
     let _ = reversal_move;
 
     let updated = sqlx::query_as::<_, EquipmentIssue>(&format!(
-        "UPDATE inventory.equipment_issue SET reversed_at = now(), reversal_journal_id = $3, version = version + 1 WHERE company_id = $1 AND id = $2 AND reversed_at IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
+        "UPDATE inventory.equipment_issue SET reversal_journal_id = $3 WHERE company_id = $1 AND id = $2 AND reversed_at IS NOT NULL AND reversal_journal_id IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(issue_id)
     .bind(reversal.entry.id)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| AppError::Conflict("equipment issue changed while reversal was being posted".into()))?;
+    .ok_or_else(|| AppError::Conflict("equipment issue reversal marker changed while posting".into()))?;
 
     sqlx::query(
         r#"
