@@ -458,22 +458,22 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         &mut extra_tx,
         user_id,
         &journal_command(
-            company_id, project_id, cost_center_id, "EQUIPMENT_API_STOCK",
+            company_id, project_id, cost_center_id, "STOCK_ISSUE",
             second_stock_source_id, JournalType::Stock,
             AccountRole::ConstructionCostFuel, AccountRole::InventoryFuel,
         ),
     ).await.expect("post second equipment stock issue journal");
     let second_stock_move_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description) VALUES ($1, $2, DATE '2026-02-05', $3, $4, 'ISSUE', -2, -1200, $5, $6, $7, 'EQUIPMENT_API_STOCK', $8, 'Second diesel issue for pagination') RETURNING id",
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description) VALUES ($1, $2, DATE '2026-02-05', $3, $4, 'ISSUE', -2, -1200, $5, $6, $7, 'STOCK_ISSUE', $8, 'Second diesel issue for pagination') RETURNING id",
     )
     .bind(company_id).bind(format!("EQ-API-SM2-{suffix}")).bind(item_id).bind(warehouse_id)
     .bind(project_id).bind(cost_center_id).bind(second_stock_journal.entry.id).bind(second_stock_source_id)
     .fetch_one(&mut *extra_tx).await.expect("insert second stock movement");
-    sqlx::query(
-        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', NULL, 'PROJECT_COST', 0, 'NONE', $4)",
+    let second_issue_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', NULL, 'PROJECT_COST', 0, 'NONE', $4) RETURNING id",
     )
     .bind(company_id).bind(second_stock_move_id).bind(asset_id).bind(user_id)
-    .execute(&mut *extra_tx).await.expect("insert second equipment issue");
+    .fetch_one(&mut *extra_tx).await.expect("insert second equipment issue");
     extra_tx.commit().await.expect("commit second equipment issue fixture");
 
     // Reconcile the warehouse/item valuation (the signed stock-ledger sum)
@@ -516,6 +516,54 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert_eq!(report.0.totals.project_cost_minor, 2_400);
     assert_eq!(report.0.totals.recoverable_minor, 1_200);
     assert_eq!(report.0.totals.recovered_minor, 0);
+
+    // The un-settled second issue can be reversed only through its own source
+    // workflow; this restores stock and marks the equipment consumption history.
+    let issue_reversal_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-api-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec![
+            "inventory:adjust".to_string(),
+            "accounting:reverse".to_string(),
+        ]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let reversed_issue = inventory::reverse_equipment_issue(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        issue_reversal_actor,
+        Path(second_issue_id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 25).unwrap()),
+            reason: "correct un-settled equipment issue".into(),
+        }),
+    ).await.expect("reverse equipment issue through its source workflow");
+    assert!(reversed_issue.0.reversed_at.is_some());
+    assert!(reversed_issue.0.reversal_journal_id.is_some());
+    let (original_status, reversal_moves, stock_value): (String, i64, i64) = sqlx::query_as(
+        "SELECT je.status, (SELECT COUNT(*)::bigint FROM inventory.stock_move r WHERE r.company_id=$1 AND r.source_type='STOCK_MOVE_REVERSAL' AND r.source_id=$2), (SELECT COALESCE(SUM(value_minor),0)::bigint FROM inventory.stock_move WHERE company_id=$1 AND item_id=$3 AND warehouse_id=$4)",
+    )
+    .bind(company_id).bind(second_stock_move_id).bind(item_id).bind(warehouse_id)
+    .fetch_one(&pool).await.expect("verify equipment stock compensation");
+    assert_eq!(original_status, "REVERSED");
+    assert_eq!(reversal_moves, 1);
+    assert_eq!(stock_value, -1_200);
+    let active_report = inventory::equipment_issue_report(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(report_actor.0.clone()),
+        Query(inventory::EquipmentIssueReportQuery {
+            fixed_asset_id: Some(asset_id),
+            contractor_id: None,
+            from: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
+            to: Some(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()),
+            limit: Some(10),
+            offset: Some(0),
+        }),
+    ).await.expect("exclude reversed equipment issue from active report");
+    assert_eq!(active_report.0.total_count, 1);
+
     let second_report_page = inventory::equipment_issue_report(
         State(AppState { pool: pool.clone(), config: Config::default() }),
         CurrentUser(report_actor.0.clone()),
