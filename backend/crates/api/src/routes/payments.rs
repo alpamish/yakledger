@@ -888,31 +888,40 @@ pub async fn reverse_payment(
         #[derive(sqlx::FromRow)]
         struct WalletTx {
             amount_minor: i64,
+            journal_id: Option<Uuid>,
             project_id: Option<Uuid>,
             cost_center_id: Option<Uuid>,
             description: String,
             source_id: Uuid,
         }
 
-        let original = sqlx::query_as::<_, WalletTx>(
-            "SELECT amount_minor, project_id, cost_center_id, description, source_id \
+        let originals = sqlx::query_as::<_, WalletTx>(
+            "SELECT amount_minor, journal_id, project_id, cost_center_id, description, source_id \
              FROM wallets.wallet_transaction \
              WHERE company_id = $1 AND wallet_id = $2 AND transaction_type = 'PAYMENT' \
-               AND source_id = $3 \
-             ORDER BY occurred_at DESC LIMIT 1",
+               AND source_type = 'PAYMENT' AND source_id = $3 \
+             FOR UPDATE",
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(payment.id)
-        .fetch_optional(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
 
-        let original = original.ok_or_else(|| {
-            AppError::Conflict(format!(
-                "payment {} references wallet {} but has no original wallet transaction",
-                payment.payment_no, wallet_id
-            ))
+        if originals.len() != 1
+            || originals[0].journal_id != Some(journal_id)
+            || originals[0].amount_minor.checked_abs() != Some(payment.amount_minor)
+        {
+            return Err(AppError::Conflict(format!(
+                "payment {} wallet ledger does not contain exactly one matching original entry",
+                payment.payment_no
+            )));
+        }
+        let original = originals.into_iter().next().ok_or_else(|| {
+            AppError::Conflict("payment wallet transaction is missing".into())
         })?;
+        let reversal_amount = original.amount_minor.checked_neg()
+            .ok_or_else(|| AppError::Validation("payment wallet reversal amount overflow".into()))?;
 
         sqlx::query(
             r#"
@@ -925,7 +934,7 @@ pub async fn reverse_payment(
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
-        .bind(-original.amount_minor)
+        .bind(reversal_amount)
         .bind(reversal_journal.entry.id)
         .bind(original.project_id)
         .bind(original.cost_center_id)
