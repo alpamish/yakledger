@@ -286,9 +286,39 @@ async fn direct_wallet_reversal_links_to_the_reversal_journal() {
         .bind(f.company).bind(format!("WALLET-REV-ACCT-{suffix}")).fetch_one(&f.pool).await.unwrap();
     let wallet: Uuid = sqlx::query_scalar("INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Direct Reversal Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id")
         .bind(f.company).bind(format!("WALLET-REV-{suffix}")).bind(wallet_account).fetch_one(&f.pool).await.unwrap();
-    let source_id = Uuid::now_v7();
+    let offset_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Wallet Adjustment Offset','EXPENSE','GENERAL','DEBIT') RETURNING id"
+    )
+    .bind(f.company)
+    .bind(format!("WALLET-REV-OFFSET-{suffix}"))
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let journal: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'POSTED','WALLET_ADJUSTMENT',$4,'Original wallet adjustment','AFN',500,500,now(),$5) RETURNING id"
+    )
+    .bind(f.company)
+    .bind(format!("WALLET-REV-JE-{suffix}"))
+    .bind(f.journal)
+    .bind(wallet)
+    .bind(f.user)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,500,0,$5,'Wallet adjustment','AFN'),($1,$2,2,$4,0,500,$5,'Adjustment offset','AFN')"
+    )
+    .bind(f.company)
+    .bind(journal)
+    .bind(wallet_account)
+    .bind(offset_account)
+    .bind(f.cost_center)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let source_id = wallet;
     let transaction: Uuid = sqlx::query_scalar("INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'ADJUSTMENT',500,$3,$4,'Original wallet adjustment','WALLET_ADJUSTMENT',$5,$6) RETURNING id")
-        .bind(f.company).bind(wallet).bind(f.journal).bind(f.cost_center).bind(source_id).bind(f.user).fetch_one(&f.pool).await.unwrap();
+        .bind(f.company).bind(wallet).bind(journal).bind(f.cost_center).bind(source_id).bind(f.user).fetch_one(&f.pool).await.unwrap();
 
     let wallet_actor = CurrentUser(AuthUser {
         user_id: f.user, company_id: f.company, email: "wallet-test@test.invalid".into(),
