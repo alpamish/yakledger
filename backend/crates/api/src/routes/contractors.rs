@@ -593,7 +593,7 @@ pub async fn create_advance(
     if payload.amount_minor <= 0 {
         return Err(AppError::Validation("amount_minor must be positive".into()));
     }
-    if payload.cash_account_code.is_none() && payload.wallet_id.is_none() {
+    if payload.cash_account_code.is_some() == payload.wallet_id.is_some() {
         return Err(AppError::Validation(
             "provide exactly one of cash_account_code or wallet_id".into(),
         ));
@@ -609,8 +609,17 @@ pub async fn create_advance(
     let mut tx = state.pool.begin().await?;
     require_project_dimensions(&mut tx, &user.0, Some(payload.project_id), payload.cost_center_id).await?;
 
-    // Idempotent replay.
+    // Serialize same-key retries before reading the unique idempotency row.
     if let Some(key) = payload.idempotency_key.as_deref() {
+        let lock_key = format!(
+            "yakledger:contractor-advance-idempotency:{}:{key}",
+            user.0.company_id
+        );
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(lock_key)
+            .execute(&mut *tx)
+            .await?;
+
         if let Some(existing) = sqlx::query_as::<_, ContractorAdvance>(
             "SELECT * FROM contractors.contractor_advance \
              WHERE company_id = $1 AND idempotency_key = $2",
@@ -620,8 +629,31 @@ pub async fn create_advance(
         .fetch_optional(&mut *tx)
         .await?
         {
-            if existing.project_id != payload.project_id {
-                return Err(AppError::Conflict("idempotency key was already used for another project".into()));
+            let existing_cash_code = if payload.wallet_id.is_none() {
+                Some(sqlx::query_scalar::<_, String>(
+                    "SELECT code FROM accounting.account WHERE company_id = $1 AND id = $2",
+                )
+                .bind(user.0.company_id)
+                .bind(existing.cash_account_id)
+                .fetch_one(&mut *tx)
+                .await?)
+            } else {
+                None
+            };
+            let requested_cash_code = payload.cash_account_code.as_deref().unwrap_or("1001");
+            if existing.contractor_id != payload.contractor_id
+                || existing.contract_id != payload.contract_id
+                || existing.project_id != payload.project_id
+                || existing.cost_center_id != payload.cost_center_id
+                || existing.amount_minor != payload.amount_minor
+                || payload.advance_date.is_some_and(|requested| existing.advance_date != requested)
+                || existing.wallet_id != payload.wallet_id
+                || existing.reference != payload.reference
+                || existing_cash_code.as_deref().is_some_and(|value| value != requested_cash_code)
+            {
+                return Err(AppError::Conflict(
+                    "idempotency key was already used for a different contractor advance".into(),
+                ));
             }
             require_project_in_company(&mut tx, &user.0, existing.project_id).await?;
             tx.commit().await?;
