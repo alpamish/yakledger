@@ -3,7 +3,7 @@ use axum::{extract::{Path, State}, Json};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
-use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals::{self, ReverseJournal}, payments, wallets}};
+use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{contractors, journals::{self, ReverseJournal}, payments, wallets}};
 use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSet, ProjectScope}};
 
 struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid, cost_center: Uuid }
@@ -833,5 +833,288 @@ async fn direct_wallet_reversal_cannot_reverse_only_one_leg_of_a_transfer() {
     .await
     .unwrap();
     assert_eq!(reversal_count, 0);
+    f.pool.close().await;
+}
+
+
+struct ContractorAdvanceTestFixture {
+    advance_id: Uuid,
+    journal_id: Uuid,
+    wallet_id: Option<Uuid>,
+}
+
+async fn create_contractor_advance_fixture(
+    f: &ClaimFixture,
+    with_wallet: bool,
+) -> ContractorAdvanceTestFixture {
+    let (contractor_id, contract_id, project_id, cash_account_id, period_id): (Uuid, Uuid, Uuid, Uuid, Uuid) =
+        sqlx::query_as(
+            r#"
+            SELECT c.contractor_id, c.contract_id, c.project_id, p.cash_account_id, je.period_id
+            FROM contractors.claim c
+            JOIN payments.payment p ON p.company_id = c.company_id AND p.id = $2
+            JOIN accounting.journal_entry je ON je.company_id = p.company_id AND je.id = p.journal_id
+            WHERE c.company_id = $1 AND c.id = $3
+            "#,
+        )
+        .bind(f.company)
+        .bind(f.payment)
+        .bind(f.claim)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    let advance_id = Uuid::now_v7();
+    let suffix = Uuid::now_v7().simple().to_string();
+    let wallet_id = if with_wallet {
+        let wallet_account: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Contractor Advance Wallet','ASSET','CASH','DEBIT') RETURNING id",
+        )
+        .bind(f.company)
+        .bind(format!("CTR-ADV-WALLET-ACCT-{suffix}"))
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        Some(sqlx::query_scalar(
+            "INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Contractor Advance Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id",
+        )
+        .bind(f.company)
+        .bind(format!("CTR-ADV-WALLET-{suffix}"))
+        .bind(wallet_account)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap())
+    } else {
+        None
+    };
+    let funding_account = if let Some(wallet_id) = wallet_id {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT account_id FROM wallets.wallet WHERE company_id=$1 AND id=$2",
+        )
+        .bind(f.company)
+        .bind(wallet_id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap()
+    } else {
+        cash_account_id
+    };
+    let advance_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Contractor Advance Receivable','ASSET','RECEIVABLE','DEBIT') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("CTR-ADV-RECV-{suffix}"))
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let journal_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
+             description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
+        VALUES ($1,$2,'ADVANCE',DATE '2026-01-16',$3,'POSTED','CONTRACTOR_ADVANCE',$4,
+                'Contractor advance test','AFN',1000,1000,now(),$5)
+        RETURNING id
+        "#,
+    )
+    .bind(f.company)
+    .bind(format!("CTR-ADV-JE-{suffix}"))
+    .bind(period_id)
+    .bind(advance_id)
+    .bind(f.user)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"
+        INSERT INTO accounting.journal_line
+            (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,description,currency)
+        VALUES ($1,$2,1,$3,1000,0,$5,'Contractor advance receivable','AFN'),
+               ($1,$2,2,$4,0,1000,$5,'Advance funding source','AFN')
+        "#,
+    )
+    .bind(f.company)
+    .bind(journal_id)
+    .bind(advance_account)
+    .bind(funding_account)
+    .bind(project_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"
+        INSERT INTO contractors.contractor_advance
+            (id,company_id,contractor_id,contract_id,project_id,advance_no,advance_date,
+             amount_minor,recovered_minor,status,cash_account_id,wallet_id,journal_id,created_by,posted_at)
+        VALUES ($1,$2,$3,$4,$5,$6,DATE '2026-01-16',1000,0,'OPEN',$7,$8,$9,$10,now())
+        "#,
+    )
+    .bind(advance_id)
+    .bind(f.company)
+    .bind(contractor_id)
+    .bind(contract_id)
+    .bind(project_id)
+    .bind(format!("ADV-{suffix}"))
+    .bind(cash_account_id)
+    .bind(wallet_id)
+    .bind(journal_id)
+    .bind(f.user)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    if let Some(wallet_id) = wallet_id {
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id,wallet_id,transaction_type,amount_minor,journal_id,project_id,
+                 description,source_type,source_id,created_by)
+            VALUES ($1,$2,'ADVANCE',-1000,$3,$4,'Original contractor advance',
+                    'CONTRACTOR_ADVANCE',$5,$6)
+            "#,
+        )
+        .bind(f.company)
+        .bind(wallet_id)
+        .bind(journal_id)
+        .bind(project_id)
+        .bind(advance_id)
+        .bind(f.user)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    }
+    ContractorAdvanceTestFixture { advance_id, journal_id, wallet_id }
+}
+
+fn contractor_advance_actor(user: Uuid, company: Uuid) -> CurrentUser {
+    CurrentUser(AuthUser {
+        user_id: user,
+        company_id: company,
+        email: "contractor-advance-test@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["contractors:advances:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    })
+}
+
+#[tokio::test]
+async fn contractor_advance_reversal_compensates_wallet_and_is_exactly_once() {
+    let Some(f) = claim_fixture(0).await else { return };
+    let advance = create_contractor_advance_fixture(&f, true).await;
+    let (first, second) = tokio::join!(
+        contractors::reverse_advance(
+            state(f.pool.clone()),
+            contractor_advance_actor(f.user, f.company),
+            Path(advance.advance_id),
+            payload(),
+        ),
+        contractors::reverse_advance(
+            state(f.pool.clone()),
+            contractor_advance_actor(f.user, f.company),
+            Path(advance.advance_id),
+            payload(),
+        ),
+    );
+    assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1,
+        "only one concurrent reversal may succeed: {first:?}; {second:?}");
+    assert_eq!(usize::from(matches!(first, Err(AppError::Conflict(_)))) +
+               usize::from(matches!(second, Err(AppError::Conflict(_)))), 1);
+
+    let (status, recovered, version): (String, i64, i32) = sqlx::query_as(
+        "SELECT status,recovered_minor,version FROM contractors.contractor_advance WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company)
+    .bind(advance.advance_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!((status.as_str(), recovered, version), ("REVERSED", 0, 2));
+
+    let (journal_status, reversal_count): (String, i64) = sqlx::query_as(
+        "SELECT status,(SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id=je.company_id AND r.reversal_of_id=je.id) FROM accounting.journal_entry je WHERE je.company_id=$1 AND je.id=$2",
+    )
+    .bind(f.company)
+    .bind(advance.journal_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(journal_status, "REVERSED");
+    assert_eq!(reversal_count, 1);
+
+    let wallet_rows: Vec<(String, i64, Uuid)> = sqlx::query_as(
+        "SELECT transaction_type,amount_minor,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND source_id=$3 ORDER BY created_at,id",
+    )
+    .bind(f.company)
+    .bind(advance.wallet_id.unwrap())
+    .bind(advance.advance_id)
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(wallet_rows.len(), 2);
+    assert_eq!(wallet_rows.iter().map(|row| row.1).sum::<i64>(), 0);
+    assert_eq!(wallet_rows[1].0, "REVERSAL");
+    assert_ne!(wallet_rows[1].2, advance.journal_id);
+    let reversal_of: Option<Uuid> = sqlx::query_scalar(
+        "SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company)
+    .bind(wallet_rows[1].2)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(reversal_of, Some(advance.journal_id));
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn contractor_advance_with_active_claim_recovery_cannot_be_reversed() {
+    let Some(f) = claim_fixture(0).await else { return };
+    let advance = create_contractor_advance_fixture(&f, true).await;
+    sqlx::query(
+        "UPDATE contractors.contractor_advance SET recovered_minor=100,status='PARTIALLY_RECOVERED' WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company)
+    .bind(advance.advance_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO contractors.claim_advance_recovery (company_id,claim_id,advance_id,amount_minor) VALUES ($1,$2,$3,100)",
+    )
+    .bind(f.company)
+    .bind(f.claim)
+    .bind(advance.advance_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    let result = contractors::reverse_advance(
+        state(f.pool.clone()),
+        contractor_advance_actor(f.user, f.company),
+        Path(advance.advance_id),
+        payload(),
+    )
+    .await;
+    assert!(matches!(result, Err(AppError::Conflict(_))),
+        "advance with active claim recovery must be blocked: {result:?}");
+    let (status, journal_status): (String, String) = sqlx::query_as(
+        "SELECT a.status,je.status FROM contractors.contractor_advance a JOIN accounting.journal_entry je ON je.company_id=a.company_id AND je.id=a.journal_id WHERE a.company_id=$1 AND a.id=$2",
+    )
+    .bind(f.company)
+    .bind(advance.advance_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "PARTIALLY_RECOVERED");
+    assert_eq!(journal_status, "POSTED");
+    let reversal_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL' AND source_id=$3",
+    )
+    .bind(f.company)
+    .bind(advance.wallet_id.unwrap())
+    .bind(advance.advance_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(reversal_rows, 0);
     f.pool.close().await;
 }
