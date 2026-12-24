@@ -1801,6 +1801,24 @@ pub async fn reverse_supplier_invoice(
             invoice.invoice_no, invoice.status
         )));
     }
+    let posted_payment_allocations: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint
+        FROM payments.payment_allocation pa
+        JOIN payments.payment p
+          ON p.company_id = $1 AND p.id = pa.payment_id AND p.status = 'POSTED'
+        WHERE pa.target_type = 'INVOICE' AND pa.target_id = $2
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(invoice.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if posted_payment_allocations != invoice.paid_minor {
+        return Err(AppError::Conflict(
+            "supplier invoice paid balance does not reconcile with posted payment allocations; manual reconciliation required".into(),
+        ));
+    }
     if invoice.paid_minor > 0 {
         return Err(AppError::Conflict(
             "reverse supplier payments before reversing a paid invoice".to_string(),
