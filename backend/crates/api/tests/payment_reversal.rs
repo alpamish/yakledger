@@ -994,9 +994,9 @@ async fn create_contractor_advance_fixture(
     sqlx::query(
         r#"
         INSERT INTO accounting.journal_line
-            (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,description,currency)
-        VALUES ($1,$2,1,$3,1000,0,$5,'Contractor advance receivable','AFN'),
-               ($1,$2,2,$4,0,1000,$5,'Advance funding source','AFN')
+            (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,cost_center_id,description,currency)
+        VALUES ($1,$2,1,$3,1000,0,$5,$6,'Contractor advance receivable','AFN'),
+               ($1,$2,2,$4,0,1000,$5,$6,'Advance funding source','AFN')
         "#,
     )
     .bind(f.company)
@@ -1004,6 +1004,7 @@ async fn create_contractor_advance_fixture(
     .bind(advance_account)
     .bind(funding_account)
     .bind(project_id)
+    .bind(cost_center_id)
     .execute(&f.pool)
     .await
     .unwrap();
