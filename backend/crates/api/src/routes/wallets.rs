@@ -813,6 +813,22 @@ pub async fn reverse_wallet_transaction(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("wallet transaction {transaction_id}")))?;
 
+    // Only wallet-owned operations may use this single-wallet reversal path.
+    // Source-document transactions (payments, advances, payroll, etc.) must use
+    // their own reversal workflow so their subledgers are updated atomically.
+    // Transfers are paired across two wallets and cannot be reversed one leg at a time.
+    let wallet_managed = matches!(
+        (trx.transaction_type.as_str(), trx.source_type.as_str()),
+        ("ADJUSTMENT", "WALLET_ADJUSTMENT")
+            | ("FUNDING", "WALLET_FUNDING")
+            | ("REIMBURSEMENT", "WALLET_REIMBURSEMENT")
+    );
+    if !wallet_managed {
+        return Err(AppError::Conflict(
+            "source-linked and paired wallet transactions must be reversed through their source-document workflow".into(),
+        ));
+    }
+
     let journal_id = trx
         .journal_id
         .ok_or_else(|| AppError::Conflict("wallet transaction has no journal".into()))?;
