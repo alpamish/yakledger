@@ -761,8 +761,8 @@ pub async fn reverse_employee_advance(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("employee advance {id}")))?;
 
-    if advance.status == "REVERSED" {
-        return Err(AppError::Conflict("employee advance is already reversed".into()));
+    if advance.status != "OPEN" {
+        return Err(AppError::Conflict("only an open employee advance can be reversed".into()));
     }
     if advance.recovered_minor != 0 {
         return Err(AppError::Conflict(
@@ -794,21 +794,34 @@ pub async fn reverse_employee_advance(
     .await?;
 
     if let Some(wallet_id) = advance.wallet_id {
-        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
             r#"
-            SELECT amount_minor, project_id, cost_center_id, description
+            SELECT amount_minor, journal_id, project_id, cost_center_id, description
             FROM wallets.wallet_transaction
             WHERE company_id = $1 AND wallet_id = $2
               AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $3
               AND transaction_type = 'ADVANCE'
+            FOR UPDATE
             "#,
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Conflict("employee advance wallet transaction is missing".into()))?;
+        .fetch_all(&mut *tx)
+        .await?;
+        if originals.len() != 1
+            || originals[0].1 != Some(journal_id)
+            || originals[0].0.checked_abs() != Some(advance.amount_minor)
+        {
+            return Err(AppError::Conflict(
+                "employee advance wallet ledger does not contain exactly one matching original entry".into(),
+            ));
+        }
+        let original = originals.into_iter().next().ok_or_else(|| {
+            AppError::Conflict("employee advance wallet transaction is missing".into())
+        })?;
+        let reversal_amount = original.0.checked_neg()
+            .ok_or_else(|| AppError::Validation("employee advance wallet reversal amount overflow".into()))?;
         sqlx::query(
             r#"
             INSERT INTO wallets.wallet_transaction
@@ -819,11 +832,11 @@ pub async fn reverse_employee_advance(
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
-        .bind(-original.0)
+        .bind(reversal_amount)
         .bind(reversal.entry.id)
-        .bind(original.1)
         .bind(original.2)
-        .bind(format!("Reversal of employee advance {} — {}", advance.advance_no, original.3))
+        .bind(original.3)
+        .bind(format!("Reversal of employee advance {} — {}", advance.advance_no, original.4))
         .bind(id)
         .bind(user.0.user_id)
         .execute(&mut *tx)
@@ -1161,21 +1174,34 @@ pub async fn reverse_employee_loan(
         reversal_date, &reason,
     ).await?;
     if let Some(wallet_id) = loan.wallet_id {
-        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
             r#"
-            SELECT amount_minor, project_id, cost_center_id, description
+            SELECT amount_minor, journal_id, project_id, cost_center_id, description
             FROM wallets.wallet_transaction
             WHERE company_id = $1 AND wallet_id = $2
               AND source_type = 'EMPLOYEE_LOAN' AND source_id = $3
               AND transaction_type = 'EMPLOYEE_LOAN'
+            FOR UPDATE
             "#,
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Conflict("employee loan wallet transaction is missing".into()))?;
+        .fetch_all(&mut *tx)
+        .await?;
+        if originals.len() != 1
+            || originals[0].1 != Some(original_journal_id)
+            || originals[0].0.checked_abs() != Some(loan.principal_minor)
+        {
+            return Err(AppError::Conflict(
+                "employee loan wallet ledger does not contain exactly one matching original entry".into(),
+            ));
+        }
+        let original = originals.into_iter().next().ok_or_else(|| {
+            AppError::Conflict("employee loan wallet transaction is missing".into())
+        })?;
+        let reversal_amount = original.0.checked_neg()
+            .ok_or_else(|| AppError::Validation("employee loan wallet reversal amount overflow".into()))?;
         sqlx::query(
             r#"
             INSERT INTO wallets.wallet_transaction
@@ -1186,11 +1212,11 @@ pub async fn reverse_employee_loan(
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
-        .bind(-original.0)
+        .bind(reversal_amount)
         .bind(reversal.entry.id)
-        .bind(original.1)
         .bind(original.2)
-        .bind(format!("Reversal of employee loan {} — {}", loan.loan_no, original.3))
+        .bind(original.3)
+        .bind(format!("Reversal of employee loan {} — {}", loan.loan_no, original.4))
         .bind(id)
         .bind(user.0.user_id)
         .execute(&mut *tx)
@@ -1494,21 +1520,34 @@ pub async fn reverse_employee_loan_repayment(
         reversal_date, &reason,
     ).await?;
     if let Some(wallet_id) = repayment.wallet_id {
-        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
             r#"
-            SELECT amount_minor, project_id, cost_center_id, description
+            SELECT amount_minor, journal_id, project_id, cost_center_id, description
             FROM wallets.wallet_transaction
             WHERE company_id = $1 AND wallet_id = $2
               AND source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $3
               AND transaction_type = 'EMPLOYEE_LOAN_REPAYMENT'
+            FOR UPDATE
             "#,
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(repayment_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Conflict("employee loan repayment wallet transaction is missing".into()))?;
+        .fetch_all(&mut *tx)
+        .await?;
+        if originals.len() != 1
+            || originals[0].1 != Some(original_journal_id)
+            || originals[0].0.checked_abs() != Some(repayment.amount_minor)
+        {
+            return Err(AppError::Conflict(
+                "employee loan repayment wallet ledger does not contain exactly one matching original entry".into(),
+            ));
+        }
+        let original = originals.into_iter().next().ok_or_else(|| {
+            AppError::Conflict("employee loan repayment wallet transaction is missing".into())
+        })?;
+        let reversal_amount = original.0.checked_neg()
+            .ok_or_else(|| AppError::Validation("employee loan repayment wallet reversal amount overflow".into()))?;
         sqlx::query(
             r#"
             INSERT INTO wallets.wallet_transaction
@@ -1519,11 +1558,11 @@ pub async fn reverse_employee_loan_repayment(
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
-        .bind(-original.0)
+        .bind(reversal_amount)
         .bind(reversal.entry.id)
-        .bind(original.1)
         .bind(original.2)
-        .bind(format!("Reversal of repayment {} — {}", repayment.repayment_no, original.3))
+        .bind(original.3)
+        .bind(format!("Reversal of repayment {} — {}", repayment.repayment_no, original.4))
         .bind(repayment_id)
         .bind(user.0.user_id)
         .execute(&mut *tx)
