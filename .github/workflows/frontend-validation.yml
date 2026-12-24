@@ -173,16 +173,11 @@ jobs:
           SQL
 
           cleanup() {
-            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
-              -c 'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM yakledger_reconcile_reader' || true
-            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
-              -c 'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM yakledger_reconcile_reader' || true
-            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
-              -c 'REVOKE ALL ON SCHEMA public FROM yakledger_reconcile_reader' || true
-            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
-              -c 'REVOKE CONNECT ON DATABASE yakledger_pgtest FROM yakledger_reconcile_reader' || true
-            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
-              -c 'DROP ROLE IF EXISTS yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 -c 'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 -c 'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 -c 'REVOKE ALL ON SCHEMA public FROM yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 -c 'REVOKE CONNECT ON DATABASE yakledger_pgtest FROM yakledger_reconcile_reader' || true
+            psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 -c 'DROP ROLE IF EXISTS yakledger_reconcile_reader' || true
           }
           trap cleanup EXIT
 
@@ -191,8 +186,7 @@ jobs:
           grep -q '"findingCount": 0' <<< "$output"
 
           # A SELECT-only account must fail closed if even one write privilege is added.
-          psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 \\
-            -c 'GRANT UPDATE ON TABLE "Loan" TO yakledger_reconcile_reader'
+          psql -h 127.0.0.1 -U postgres -d yakledger_pgtest -v ON_ERROR_STOP=1 -c 'GRANT UPDATE ON TABLE "Loan" TO yakledger_reconcile_reader'
           if bun run db:reconcile:readonly > /tmp/reconcile-writer.out 2>&1; then
             cat /tmp/reconcile-writer.out
             echo "Expected the reconciliation CLI to reject a write-capable role." >&2
