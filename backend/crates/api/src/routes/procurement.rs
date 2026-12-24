@@ -1257,6 +1257,22 @@ pub async fn reverse_goods_receipt(
     let journal_id = grn
         .journal_id
         .ok_or_else(|| AppError::Conflict("goods receipt has no journal".to_string()))?;
+    let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+        source_type.as_deref() == Some("GOODS_RECEIPT")
+            && source_id == Some(grn.id)
+            && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(
+            "goods receipt journal identity is missing or inconsistent; manual reconciliation required".into(),
+        ));
+    }
 
     if let Some(po_id) = grn.po_id {
         ensure_po_invoice_coverage_after_receipt_reversal(
