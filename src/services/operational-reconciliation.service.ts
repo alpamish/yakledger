@@ -275,6 +275,7 @@ export async function reconcileOperationalSubledgers(
       recoveries: {
         select: {
           amount: true,
+          claimId: true,
           claim: { select: { contractorId: true } },
         },
       },
@@ -284,7 +285,7 @@ export async function reconcileOperationalSubledgers(
   const advanceLedgerRows = advances.length
     ? await client.contractorLedgerEntry.findMany({
         where: { advanceId: { in: advances.map((advance) => advance.id) } },
-        select: { advanceId: true, contractorId: true, type: true, amount: true },
+        select: { advanceId: true, claimId: true, contractorId: true, type: true, amount: true },
       })
     : [];
   const advanceLedgerById = new Map<string, typeof advanceLedgerRows>();
@@ -402,6 +403,31 @@ export async function reconcileOperationalSubledgers(
       }
     }
     for (const recovery of advance.recoveries) {
+      const recoveryMarkers = advanceEntries.filter(
+        (entry) => entry.type === "ADVANCE_RECOVERY" && entry.claimId === recovery.claimId
+      );
+      if (recoveryMarkers.length !== 1) {
+        add({
+          code: "CONTRACTOR_ADVANCE_RECOVERY_LEDGER_COUNT_MISMATCH",
+          entity: "ContractorAdvance",
+          entityId: advance.id,
+          reference: advance.advanceNumber,
+          expected: 1,
+          actual: recoveryMarkers.length,
+          message: "Each active advance recovery must have exactly one ledger marker for its claim.",
+        });
+      }
+      if (recoveryMarkers.some((entry) => differs(entry.amount, 0))) {
+        add({
+          code: "CONTRACTOR_ADVANCE_RECOVERY_LEDGER_AMOUNT_MISMATCH",
+          entity: "ContractorAdvance",
+          entityId: advance.id,
+          reference: advance.advanceNumber,
+          expected: 0,
+          actual: round2(sum(recoveryMarkers.map((entry) => entry.amount))),
+          message: "Each active advance recovery marker must be zero-value.",
+        });
+      }
       if (recovery.claim.contractorId !== advance.contractorId) {
         add({
           code: "CONTRACTOR_ADVANCE_RECOVERY_OWNER_MISMATCH",
@@ -430,6 +456,7 @@ export async function reconcileOperationalSubledgers(
       advanceRecoveries: {
         select: {
           amount: true,
+          advanceId: true,
           advance: { select: { contractorId: true } },
         },
       },
@@ -445,7 +472,7 @@ export async function reconcileOperationalSubledgers(
   const claimLedgerRows = claims.length
     ? await client.contractorLedgerEntry.findMany({
         where: { claimId: { in: claims.map((claim) => claim.id) } },
-        select: { claimId: true, contractorId: true, type: true, amount: true },
+        select: { claimId: true, advanceId: true, retentionReleaseId: true, contractorId: true, type: true, amount: true },
       })
     : [];
   const claimLedgerById = new Map<string, typeof claimLedgerRows>();
@@ -539,6 +566,49 @@ export async function reconcileOperationalSubledgers(
         expected: expectedRetentionHeldCount,
         actual: ledgerCount(claimEntries, "RETENTION_HELD"),
         message: "Retention-held ledger entry count differs from the source claim.",
+      });
+    }
+
+    for (const release of claim.retentionReleases) {
+      const releaseEntries = claimEntries.filter(
+        (entry) => entry.type === "RETENTION_RELEASED" && entry.retentionReleaseId === release.id
+      );
+      if (releaseEntries.length !== 1) {
+        add({
+          code: "CONTRACTOR_RETENTION_RELEASE_LEDGER_COUNT_MISMATCH",
+          entity: "ContractorClaim",
+          entityId: claim.id,
+          reference: claim.claimNumber,
+          expected: 1,
+          actual: releaseEntries.length,
+          message: "Each retention release must have exactly one linked ledger entry.",
+        });
+      }
+      const expectedReleaseAmount = round2(-release.amount);
+      const actualReleaseAmount = round2(sum(releaseEntries.map((entry) => entry.amount)));
+      if (differs(actualReleaseAmount, expectedReleaseAmount)) {
+        add({
+          code: "CONTRACTOR_RETENTION_RELEASE_LEDGER_MISMATCH",
+          entity: "ContractorClaim",
+          entityId: claim.id,
+          reference: claim.claimNumber,
+          expected: expectedReleaseAmount,
+          actual: actualReleaseAmount,
+          message: "Linked retention-release ledger amount differs from its source release record.",
+        });
+      }
+    }
+    const sourceRetentionReleaseIds = new Set(claim.retentionReleases.map((release) => release.id));
+    if (claimEntries.some(
+      (entry) => entry.type === "RETENTION_RELEASED" && entry.retentionReleaseId &&
+        !sourceRetentionReleaseIds.has(entry.retentionReleaseId)
+    )) {
+      add({
+        code: "CONTRACTOR_RETENTION_RELEASE_LEDGER_SOURCE_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        message: "Retention-release ledger entry references a release record outside this claim.",
       });
     }
 
@@ -660,6 +730,31 @@ export async function reconcileOperationalSubledgers(
       });
     }
     for (const recovery of claim.advanceRecoveries) {
+      const recoveryMarkers = claimEntries.filter(
+        (entry) => entry.type === "ADVANCE_RECOVERY" && entry.advanceId === recovery.advanceId
+      );
+      if (recoveryMarkers.length !== 1) {
+        add({
+          code: "CONTRACTOR_CLAIM_ADVANCE_RECOVERY_LEDGER_COUNT_MISMATCH",
+          entity: "ContractorClaim",
+          entityId: claim.id,
+          reference: claim.claimNumber,
+          expected: 1,
+          actual: recoveryMarkers.length,
+          message: "Each active claim advance recovery must have exactly one linked ledger marker.",
+        });
+      }
+      if (recoveryMarkers.some((entry) => differs(entry.amount, 0))) {
+        add({
+          code: "CONTRACTOR_CLAIM_ADVANCE_RECOVERY_LEDGER_AMOUNT_MISMATCH",
+          entity: "ContractorClaim",
+          entityId: claim.id,
+          reference: claim.claimNumber,
+          expected: 0,
+          actual: round2(sum(recoveryMarkers.map((entry) => entry.amount))),
+          message: "Each active claim advance recovery marker must be zero-value.",
+        });
+      }
       if (recovery.advance.contractorId !== claim.contractorId) {
         add({
           code: "CONTRACTOR_CLAIM_RECOVERY_OWNER_MISMATCH",
