@@ -812,7 +812,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .await;
     assert!(re_settlement.is_err(), "a reversed equipment issue must not be re-settled");
     let (original_status, reversal_moves, stock_value): (String, i64, i64) = sqlx::query_as(
-        "SELECT je.status, (SELECT COUNT(*)::bigint FROM inventory.stock_move r WHERE r.company_id=$1 AND r.source_type='STOCK_MOVE_REVERSAL' AND r.source_id=$2), (SELECT COALESCE(SUM(value_minor),0)::bigint FROM inventory.stock_move WHERE company_id=$1 AND item_id=$3 AND warehouse_id=$4)",
+        "SELECT je.status, (SELECT COUNT(*)::bigint FROM inventory.stock_move r WHERE r.company_id=$1 AND r.source_type='STOCK_MOVE_REVERSAL' AND r.source_id=$2), (SELECT COALESCE(SUM(value_minor),0)::bigint FROM inventory.stock_move WHERE company_id=$1 AND item_id=$3 AND warehouse_id=$4) FROM inventory.stock_move sm JOIN accounting.journal_entry je ON je.company_id=sm.company_id AND je.id=sm.journal_id WHERE sm.company_id=$1 AND sm.id=$2",
     )
     .bind(company_id).bind(second_stock_move_id).bind(item_id).bind(warehouse_id)
     .fetch_one(&pool).await.expect("verify equipment stock compensation");
