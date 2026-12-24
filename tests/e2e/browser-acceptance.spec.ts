@@ -186,14 +186,33 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
 
       let response = await send();
       if (response.status === 401) {
-        // E2E access tokens are short-lived. Refresh the live browser cookie jar
-        // and retry once; the initial 401 is returned before the write handler runs.
-        const refreshed = await fetch("/api/bff/auth/refresh", {
-          method: "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (refreshed.ok) response = await send();
+        // Coordinate with the application's refreshSession() Web Lock. A
+        // background API request may already be rotating the one-use refresh
+        // token; after waiting, retry with the browser's current cookie first.
+        type LockManagerLike = {
+          request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+        };
+        const lockManager = (navigator as Navigator & { locks?: LockManagerLike }).locks;
+        if (lockManager?.request) {
+          response = await lockManager.request("yakledger-session-refresh", async () => {
+            const afterWait = await send();
+            if (afterWait.status !== 401) return afterWait;
+
+            const refreshed = await fetch("/api/bff/auth/refresh", {
+              method: "POST",
+              credentials: "same-origin",
+              cache: "no-store",
+            });
+            return refreshed.ok ? send() : afterWait;
+          });
+        } else {
+          const refreshed = await fetch("/api/bff/auth/refresh", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          if (refreshed.ok) response = await send();
+        }
       }
 
       return { status: response.status, body: await response.json() };
