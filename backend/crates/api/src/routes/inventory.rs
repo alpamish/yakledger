@@ -1149,6 +1149,18 @@ pub async fn reverse_stock_movement(
             "this stock movement must be reversed through its originating document workflow".to_string(),
         ));
     }
+    let equipment_linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM inventory.equipment_issue WHERE company_id = $1 AND stock_move_id = $2)",
+    )
+    .bind(user.0.company_id)
+    .bind(original.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if equipment_linked {
+        return Err(AppError::Conflict(
+            "equipment-linked stock movements must be reversed through the equipment issue workflow".into(),
+        ));
+    }
     let journal_id = original.journal_id.ok_or_else(|| {
         AppError::Conflict("stock movement has no linked journal".to_string())
     })?;
@@ -1263,6 +1275,8 @@ pub struct EquipmentIssue {
     pub notes: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
+    pub reversed_at: Option<DateTime<Utc>>,
+    pub reversal_journal_id: Option<Uuid>,
     pub version: i32,
 }
 
@@ -1290,7 +1304,8 @@ pub struct CreateEquipmentIssue {
 
 const EQUIPMENT_ISSUE_COLUMNS: &str = "id, company_id, stock_move_id, fixed_asset_id, \
     issue_date, usage_kind, usage_reading, usage_delta, contractor_id, settlement_mode, \
-    recoverable_minor, settled_claim_id, notes, created_by, created_at, version";
+    recoverable_minor, settled_claim_id, notes, created_by, created_at, reversed_at, \
+    reversal_journal_id, version";
 
 pub async fn list_equipment_issues(
     State(state): State<AppState>,
@@ -1470,6 +1485,7 @@ pub async fn equipment_issue_report(
                   AND cd.reversed_at IS NULL
             ) active_deductions ON TRUE
             WHERE ei.company_id = $1
+              AND ei.reversed_at IS NULL
               AND ($2::uuid IS NULL OR ei.fixed_asset_id = $2)
               AND ($3::uuid IS NULL OR ei.contractor_id = $3)
               AND ($4::date IS NULL OR ei.issue_date >= $4)
@@ -1632,6 +1648,7 @@ pub async fn create_equipment_issue(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("stock movement {}", payload.stock_move_id)))?;
     if movement.movement_type != "ISSUE"
+        || movement.source_type != "STOCK_ISSUE"
         || movement.quantity >= Decimal::ZERO
         || movement.value_minor >= 0
         || movement.journal_id.is_none()
@@ -1655,6 +1672,20 @@ pub async fn create_equipment_issue(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("journal {journal_id}")))?;
     validate_equipment_issue_journal(&journal.0, journal.1)?;
+    let source_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>)>(
+        "SELECT source_type, source_id FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if source_identity.0.as_deref() != Some("STOCK_ISSUE")
+        || source_identity.1 != Some(movement.source_id)
+    {
+        return Err(AppError::Conflict(
+            "equipment issue stock journal source identity is missing or inconsistent".into(),
+        ));
+    }
 
     validate_project_dimensions_in_company(&mut tx, user.0.company_id, movement.project_id, movement.cost_center_id).await?;
     validate_equipment_issue_asset_dimensions(
@@ -1684,7 +1715,7 @@ pub async fn create_equipment_issue(
         let previous = sqlx::query_scalar::<_, Decimal>(
             "SELECT usage_reading FROM inventory.equipment_issue \
              WHERE company_id = $1 AND fixed_asset_id = $2 AND usage_kind = $3 \
-               AND usage_reading IS NOT NULL \
+               AND reversed_at IS NULL AND usage_reading IS NOT NULL \
              ORDER BY issue_date DESC, created_at DESC LIMIT 1"
         )
         .bind(user.0.company_id)
@@ -1807,4 +1838,173 @@ mod equipment_issue_dimension_tests {
             Err(AppError::Validation(_))
         ));
     }
+}
+
+
+/// Reverse an equipment issue atomically with its stock movement and journal.
+/// A settled issue must first be released by reversing its contractor claim.
+pub async fn reverse_equipment_issue(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(issue_id): Path<Uuid>,
+    Json(payload): Json<ReverseStockMovement>,
+) -> AppResult<(StatusCode, Json<EquipmentIssue>)> {
+    require(&user.0, "inventory:adjust")?;
+    require(&user.0, "accounting:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
+    if payload.reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let mut tx = state.pool.begin().await?;
+
+    let (asset_id, stock_move_id): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT fixed_asset_id, stock_move_id FROM inventory.equipment_issue WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(issue_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("equipment issue {issue_id}")))?;
+
+    // Match create_equipment_issue lock order: asset, equipment issue, stock move.
+    let asset_status: String = sqlx::query_scalar(
+        "SELECT status FROM assets.fixed_asset WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(asset_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("fixed asset {asset_id}")))?;
+    if asset_status != "ACTIVE" {
+        return Err(AppError::Conflict("equipment issue can only be reversed while its fixed asset is active".into()));
+    }
+
+    let issue = sqlx::query_as::<_, EquipmentIssue>(&format!(
+        "SELECT {EQUIPMENT_ISSUE_COLUMNS} FROM inventory.equipment_issue WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(issue_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if issue.reversed_at.is_some() || issue.reversal_journal_id.is_some() {
+        return Err(AppError::Conflict("equipment issue has already been reversed".into()));
+    }
+    if issue.settled_claim_id.is_some() {
+        return Err(AppError::Conflict("reverse the settled contractor claim before reversing this equipment issue".into()));
+    }
+    let active_deductions: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM contractors.claim_deduction WHERE company_id = $1 AND equipment_issue_id = $2 AND reversed_at IS NULL",
+    )
+    .bind(user.0.company_id)
+    .bind(issue_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active_deductions > 0 {
+        return Err(AppError::Conflict("equipment issue still has active contractor claim deductions".into()));
+    }
+
+    let original = sqlx::query_as::<_, StockMove>(&format!(
+        "SELECT {MOVE_COLUMNS} FROM inventory.stock_move WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(stock_move_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if original.source_type != "STOCK_ISSUE"
+        || original.movement_type != "ISSUE"
+        || original.quantity >= Decimal::ZERO
+        || original.value_minor >= 0
+    {
+        return Err(AppError::Conflict("equipment issue no longer matches its original stock ISSUE movement".into()));
+    }
+    let journal_id = original.journal_id
+        .ok_or_else(|| AppError::Conflict("equipment issue stock movement has no journal".into()))?;
+    let journal = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
+    if journal.entry.source_type.as_deref() != Some("STOCK_ISSUE")
+        || journal.entry.source_id != Some(original.source_id)
+        || journal.entry.status != "POSTED"
+    {
+        return Err(AppError::Conflict("equipment issue stock journal identity is missing or inconsistent".into()));
+    }
+    for line in &journal.lines {
+        validate_project_dimensions_in_company(
+            &mut tx,
+            user.0.company_id,
+            line.project_id,
+            line.cost_center_id,
+        )
+        .await?;
+    }
+
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        payload.reason.trim(),
+    )
+    .await?;
+    let description = format!(
+        "Reversal of equipment issue {} — {}",
+        original.move_no,
+        payload.reason.trim()
+    );
+    let reversal_move = insert_move(
+        &mut tx,
+        user.0.company_id,
+        NewStockMove {
+            move_date: reversal_date,
+            item_id: original.item_id,
+            warehouse_id: original.warehouse_id,
+            movement_type: "ADJUSTMENT_IN",
+            quantity: -original.quantity,
+            unit_cost: original.unit_cost,
+            value_minor: -original.value_minor,
+            project_id: original.project_id,
+            cost_center_id: original.cost_center_id,
+            journal_id: reversal.entry.id,
+            source_type: "STOCK_MOVE_REVERSAL",
+            source_id: original.id,
+            idempotency_key: None,
+            request_fingerprint: None,
+            description: &description,
+            created_by: user.0.user_id,
+        },
+    )
+    .await?;
+    let _ = reversal_move;
+
+    let updated = sqlx::query_as::<_, EquipmentIssue>(&format!(
+        "UPDATE inventory.equipment_issue SET reversed_at = now(), reversal_journal_id = $3, version = version + 1 WHERE company_id = $1 AND id = $2 AND reversed_at IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(issue_id)
+    .bind(reversal.entry.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("equipment issue changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'EQUIPMENT_ISSUE_REVERSED', 'EQUIPMENT_ISSUE', $3,
+                jsonb_build_object('stock_move_id', $4, 'settled_claim_id', $5),
+                jsonb_build_object('reversal_journal_id', $6, 'reason', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(issue.id)
+    .bind(issue.stock_move_id)
+    .bind(issue.settled_claim_id)
+    .bind(reversal.entry.id)
+    .bind(payload.reason.trim())
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(updated)))
 }
