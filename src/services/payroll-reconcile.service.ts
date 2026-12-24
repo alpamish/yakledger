@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import type { PrismaClient } from "@prisma/client";
 import { fromMinor } from "@/lib/money";
 import { logPayrollChange } from "@/services/hr.service";
 
@@ -52,12 +53,13 @@ export interface PayrollReconcileResult {
 const RECONCILABLE_STATUSES = ["APPROVED", "PARTIALLY_PAID"] as const;
 
 export async function reconcilePayrollPaymentsFromExpenses(
-  opts: { dryRun?: boolean; payrollIds?: string[] } = {}
+  opts: { dryRun?: boolean; payrollIds?: string[]; client?: PrismaClient } = {}
 ): Promise<PayrollReconcileResult> {
+  const client = opts.client ?? db;
   const dryRun = opts.dryRun ?? false;
   const payrollIds = opts.payrollIds?.filter((id) => typeof id === "string" && id.length > 0);
 
-  const payrolls = await db.payroll.findMany({
+  const payrolls = await client.payroll.findMany({
     where: {
       ...(payrollIds !== undefined ? { id: { in: payrollIds } } : {}),
       status: { in: [...RECONCILABLE_STATUSES] },
@@ -96,7 +98,7 @@ export async function reconcilePayrollPaymentsFromExpenses(
 
   // One query for every linked salary expense: aggregate in memory so the
   // latest payment method is available too.
-  const expenses = await db.expense.findMany({
+  const expenses = await client.expense.findMany({
     where: {
       payrollId: { in: payrolls.map((p) => p.id) },
       category: "SALARY",
@@ -195,7 +197,7 @@ export async function reconcilePayrollPaymentsFromExpenses(
   // row writer, so a stale reconciliation cannot overwrite a newer payment.
   const appliedChanges: PayrollReconcileChange[] = [];
   if (!dryRun && writes.length > 0) {
-    await db.$transaction(async (tx) => {
+    await client.$transaction(async (tx) => {
       for (const write of writes) {
         const { change } = write;
         const updated = await tx.payroll.updateMany({
