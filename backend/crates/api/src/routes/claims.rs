@@ -693,15 +693,6 @@ pub async fn post_claim(
     // revalidate every line dimension; never trust a prior read or payload.
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
-    let deductions_total = checked_sum_minor(
-        deductions.iter().map(|deduction| deduction.amount_minor),
-        "claim deduction total",
-    )?;
-    if deductions_total != claim.deductions_minor {
-        return Err(AppError::Conflict(
-            "claim deduction records do not reconcile with the claim balance".into(),
-        ));
-    }
     for line in &lines {
         validate_project_dimensions_in_company(
             &mut tx,
@@ -1138,6 +1129,15 @@ pub async fn reverse_claim(
     require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
+    let deductions_total = checked_sum_minor(
+        deductions.iter().map(|deduction| deduction.amount_minor),
+        "claim deduction total",
+    )?;
+    if deductions_total != claim.deductions_minor {
+        return Err(AppError::Conflict(
+            "claim deduction records do not reconcile with the claim balance".into(),
+        ));
+    }
     for line in &lines {
         validate_project_dimensions_in_company(
             &mut tx,
