@@ -209,15 +209,19 @@ Checks include:
 - Loan balance against principal less approved manual repayments and posted payroll loan allocations.
 - Payroll paid counter against payment rows and approved salary expenses, retaining the application's `max(payment rows, legacy salary expenses)` rule and explicitly flagging disagreement between both representations.
 - Payroll line loan deductions against payroll loan-allocation rows.
-- Contractor advance recovered counters against active recovery rows and recovery status.
-- Contractor claim paid and advance-recovery counters against active payment/recovery rows, plus claim/payment ownership and over-allocation checks.
-- Contractor payment allocation bounds and non-completed payment allocations.
+- Contractor advance recovered counters against active recovery rows and recovery status; disbursement and write-off source amounts against signed ledger entries.
+- Contractor claim paid and advance-recovery counters against active payment/recovery rows; posted liability, reversal, retention held/released and zero-value recovery markers against signed ledger entries.
+- Contractor payment allocation bounds and non-completed payment allocations; payment and reversal ledger totals/counts against payment status.
+- Contractor ledger ownership consistency for claims, advances and payments.
 
 Inventory quantity and moving-average valuation replay remain covered by the existing `scripts/reconcile-inventory.ts` dry-run path and its separate tests. The new diagnostic does not replace that replay.
 
-PostgreSQL regression fixtures prove clean lifecycle states produce no findings and deliberately corrupted loan/advance counters are detected without the diagnostic repairing them. Run against a restored disposable copy first; no production database was accessed or changed during this work.
+PostgreSQL regression fixtures prove clean lifecycle states produce no findings and deliberately corrupted loan/advance counters, advance write-off entries and contractor payment ledger entries are detected without the diagnostic repairing them. The CI harness creates a disposable role with SELECT-only grants, verifies a clean CLI result against populated contractor/payroll lifecycle fixtures, then temporarily grants UPDATE and verifies the CLI rejects that role. The temporary role is removed even when later tests fail. Run against a restored disposable copy before any production cutover; no production database was accessed or changed during this work.
 
 
 ### Retention payout reversal guard
 
 The contractor claim lifecycle audit found that `reverseClaim` previously allowed a posted claim to be reversed after a `RetentionRelease` had paid cash, and `releaseRetention` only checked the historical `postedAt` marker, so a voided claim could still release retention. Both paths now fail closed: a claim with any active retention payout cannot be reversed, and a voided claim cannot release additional retention. This intentionally requires a separate, explicit retention-payout correction before a claim with released retention can be reversed; it does not fabricate a reversal or silently erase a cash payment. PostgreSQL regression coverage exercises both rejected transitions and verifies the claim remains posted.
+
+
+A further lifecycle guard prevents reversing a claim whose advance recovery has already been written off. Reversing that claim would otherwise reduce the advance's recovered counter while leaving the historical WRITE_OFF ledger entry at the old remaining amount. The PostgreSQL regression suite proves the claim and written-off advance remain unchanged when this reversal is rejected.

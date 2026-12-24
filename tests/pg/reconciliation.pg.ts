@@ -311,6 +311,41 @@ describe("PostgreSQL financial reconciliation", () => {
 
     expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
 
+    // Source records and the signed contractor ledger must agree, not merely
+    // the cached counters and allocations.
+    const writeOffLedgerEntry = await db.contractorLedgerEntry.findFirstOrThrow({
+      where: { advanceId: advance.id, type: "WRITE_OFF" },
+    });
+    await db.contractorLedgerEntry.update({
+      where: { id: writeOffLedgerEntry.id },
+      data: { amount: 109 },
+    });
+    const writeOffLedgerDrift = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      writeOffLedgerDrift.some((finding) => finding.code === "CONTRACTOR_ADVANCE_WRITEOFF_LEDGER_MISMATCH")
+    ).toBe(true);
+    await db.contractorLedgerEntry.update({
+      where: { id: writeOffLedgerEntry.id },
+      data: { amount: 110 },
+    });
+
+    const paymentLedgerEntry = await db.contractorLedgerEntry.findFirstOrThrow({
+      where: { paymentId: payment1.payment.id, type: "PAYMENT" },
+    });
+    await db.contractorLedgerEntry.update({
+      where: { id: paymentLedgerEntry.id },
+      data: { amount: -399 },
+    });
+    const paymentLedgerDrift = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      paymentLedgerDrift.some((finding) => finding.code === "CONTRACTOR_PAYMENT_LEDGER_MISMATCH")
+    ).toBe(true);
+    await db.contractorLedgerEntry.update({
+      where: { id: paymentLedgerEntry.id },
+      data: { amount: -400 },
+    });
+    expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+
     // A retention payout is a completed cash-out. The claim cannot be reversed
     // while that payout remains active, or its liability would be erased while
     // the contractor keeps the cash.
