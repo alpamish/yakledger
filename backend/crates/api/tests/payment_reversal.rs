@@ -3,7 +3,7 @@ use axum::{extract::{Path, State}, Json};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
-use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{contractors, journals::{self, ReverseJournal}, payments, procurement, wallets}};
+use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{contractors, journals::{self, ReverseJournal}, payments, payroll, procurement, wallets}};
 use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSet, ProjectScope}};
 
 struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid, cost_center: Uuid }
@@ -1311,5 +1311,159 @@ async fn supplier_invoice_reversal_reconciles_posted_payment_allocations() {
     .unwrap();
     assert_eq!(invoice_status, "POSTED");
     assert_eq!(payment_status, "POSTED");
+    f.pool.close().await;
+}
+
+
+#[tokio::test]
+async fn employee_advance_wallet_reversal_compensates_ledger_and_links_new_journal() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let project: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id,code,name,currency) VALUES ($1,$2,'Employee Advance Reversal','AFN') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("EMP-ADV-PRJ-{suffix}"))
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let employee: Uuid = sqlx::query_scalar(
+        "INSERT INTO payroll.employee (company_id,code,full_name,salary_minor,currency,project_id,status) VALUES ($1,$2,'Advance Reversal Employee',10000,'AFN',$3,'ACTIVE') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("EMP-ADV-{suffix}"))
+    .bind(project)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let (cash_account, period_id): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT p.cash_account_id, je.period_id FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id WHERE p.company_id=$1 AND p.id=$2",
+    )
+    .bind(f.company)
+    .bind(f.payment)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let wallet_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Employee Advance Wallet','ASSET','CASH','DEBIT') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("EMP-ADV-WALLET-ACCT-{suffix}"))
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let receivable_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Employee Advance Receivable','ASSET','RECEIVABLE','DEBIT') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("EMP-ADV-REC-{suffix}"))
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let wallet: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Employee Advance Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("EMP-ADV-WALLET-{suffix}"))
+    .bind(wallet_account)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let advance_id = Uuid::now_v7();
+    let journal: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'ADVANCE',DATE '2026-01-16',$3,'POSTED','EMPLOYEE_ADVANCE',$4,'Employee advance test','AFN',1000,1000,now(),$5) RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("EMP-ADV-JE-{suffix}"))
+    .bind(period_id)
+    .bind(advance_id)
+    .bind(f.user)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,cost_center_id,description,currency) VALUES ($1,$2,1,$3,1000,0,$5,$6,'Advance receivable','AFN'),($1,$2,2,$4,0,1000,$5,$6,'Wallet funding','AFN')",
+    )
+    .bind(f.company)
+    .bind(journal)
+    .bind(receivable_account)
+    .bind(wallet_account)
+    .bind(project)
+    .bind(f.cost_center)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO payroll.employee_advance (id,company_id,employee_id,project_id,cost_center_id,advance_no,advance_date,amount_minor,cash_account_id,wallet_id,journal_id,status,created_by,posted_at) VALUES ($1,$2,$3,$4,$5,$6,DATE '2026-01-16',1000,$7,$8,$9,'OPEN',$10,now())",
+    )
+    .bind(advance_id)
+    .bind(f.company)
+    .bind(employee)
+    .bind(project)
+    .bind(f.cost_center)
+    .bind(format!("EADV-{suffix}"))
+    .bind(cash_account)
+    .bind(wallet)
+    .bind(journal)
+    .bind(f.user)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,project_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'ADVANCE',-1000,$3,$4,$5,'Original employee advance','EMPLOYEE_ADVANCE',$6,$7)",
+    )
+    .bind(f.company)
+    .bind(wallet)
+    .bind(journal)
+    .bind(project)
+    .bind(f.cost_center)
+    .bind(advance_id)
+    .bind(f.user)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    let advance_actor = CurrentUser(AuthUser {
+        user_id: f.user,
+        company_id: f.company,
+        email: "employee-advance-reversal@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["cashAdvance:approve".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let result = payroll::reverse_employee_advance(
+        state(f.pool.clone()),
+        advance_actor,
+        Path(advance_id),
+        payload(),
+    ).await;
+    assert!(result.is_ok(), "employee advance source reversal should succeed: {result:?}");
+    assert_eq!(result.unwrap().0.status, "REVERSED");
+
+    let wallet_rows: Vec<(String, i64, Uuid)> = sqlx::query_as(
+        "SELECT transaction_type,amount_minor,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND source_id=$3 ORDER BY created_at,id",
+    )
+    .bind(f.company)
+    .bind(wallet)
+    .bind(advance_id)
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(wallet_rows.len(), 2);
+    assert_eq!(wallet_rows.iter().map(|row| row.1).sum::<i64>(), 0);
+    assert_eq!(wallet_rows[1].0, "REVERSAL");
+    assert_ne!(wallet_rows[1].2, journal);
+    let (journal_status, reversal_of): (String, Option<Uuid>) = sqlx::query_as(
+        "SELECT original.status, reversal.reversal_of_id FROM accounting.journal_entry original JOIN accounting.journal_entry reversal ON reversal.company_id=original.company_id AND reversal.id=$3 WHERE original.company_id=$1 AND original.id=$2",
+    )
+    .bind(f.company)
+    .bind(journal)
+    .bind(wallet_rows[1].2)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(journal_status, "REVERSED");
+    assert_eq!(reversal_of, Some(journal));
     f.pool.close().await;
 }
