@@ -944,8 +944,8 @@ async fn create_contractor_advance_fixture(
         r#"
         INSERT INTO contractors.contractor_advance
             (id,company_id,contractor_id,contract_id,project_id,advance_no,advance_date,
-             amount_minor,recovered_minor,status,cash_account_id,wallet_id,journal_id,created_by,posted_at)
-        VALUES ($1,$2,$3,$4,$5,$6,DATE '2026-01-16',1000,0,'OPEN',$7,$8,$9,$10,now())
+             amount_minor,recovered_minor,status,cash_account_id,wallet_id,journal_id,journal_source_id,created_by,posted_at)
+        VALUES ($1,$2,$3,$4,$5,$6,DATE '2026-01-16',1000,0,'OPEN',$7,$8,$9,$10,$11,now())
         "#,
     )
     .bind(advance_id)
@@ -957,6 +957,7 @@ async fn create_contractor_advance_fixture(
     .bind(cash_account_id)
     .bind(wallet_id)
     .bind(journal_id)
+    .bind(advance_id)
     .bind(f.user)
     .execute(&f.pool)
     .await
