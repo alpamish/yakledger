@@ -203,3 +203,61 @@ describe("wallet.service → deduct / addBack", () => {
     expect((await walletService.getAccount(employeeId))!.currentBalance).toBe(before);
   });
 });
+
+
+describe("wallet.service → balance recompute locking", () => {
+  it("serializes recompute with concurrent ledger writes", async () => {
+    const employee = await db.employee.create({
+      data: {
+        fullName: "Recompute Race Employee",
+        fatherName: "Emp",
+        phoneNumber: `079${Date.now().toString().slice(-7)}`,
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        hireDate: new Date(),
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    await db.employeeCashAccount.create({ data: { employeeId: employee.id } });
+
+    let markLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    let releaseWriter!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseWriter = resolve;
+    });
+
+    const writer = db.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employee.id}
+      `;
+      await tx.cashTransaction.create({
+        data: {
+          employeeId: employee.id,
+          type: "ADJUSTMENT",
+          amount: 700,
+          note: "concurrent adjustment",
+          createdBy: TEST_ADMIN.id,
+          approvalStatus: "APPROVED",
+          approvedById: TEST_ADMIN.id,
+          approvedAt: new Date(),
+        },
+      });
+      markLocked();
+      await gate;
+    });
+    await locked;
+
+    const recompute = walletService.recomputeBalance(employee.id);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    releaseWriter();
+    await Promise.all([writer, recompute]);
+
+    const account = await db.employeeCashAccount.findUniqueOrThrow({
+      where: { employeeId: employee.id },
+    });
+    expect(account.currentBalance).toBe(700);
+  });
+});

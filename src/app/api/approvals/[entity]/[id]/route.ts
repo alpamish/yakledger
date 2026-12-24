@@ -86,7 +86,11 @@ export async function POST(
 
     const updated = await db.$transaction(async (tx) => {
       const txModel = tx[cfg.model as keyof typeof tx] as unknown as {
-        update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<Record<string, unknown>>;
+        updateMany: (args: {
+          where: { id: string; approvalStatus?: string };
+          data: Record<string, unknown>;
+        }) => Promise<{ count: number }>;
+        findUnique: (args: { where: { id: string } }) => Promise<Record<string, unknown> | null>;
       };
 
       let currentRecord = record;
@@ -113,8 +117,15 @@ export async function POST(
         currentRecord = current as unknown as Record<string, unknown>;
       }
 
-      const result = await txModel.update({
-        where: { id },
+      // Conditional status update is the concurrency guard: only the first
+      // concurrent approval/rejection can transition from the observed status,
+      // so wallet effects below run exactly once.
+      const expectedStatus = currentRecord.approvalStatus;
+      const conditional = await txModel.updateMany({
+        where: {
+          id,
+          ...(typeof expectedStatus === "string" ? { approvalStatus: expectedStatus } : {}),
+        },
         data: {
           approvalStatus: newStatus,
           approvedById: user.id,
@@ -122,6 +133,11 @@ export async function POST(
           approvalNote: note ?? null,
         },
       });
+      if (conditional.count !== 1) {
+        throw new Error(`${entity} changed during approval; retry the action`);
+      }
+      const result = await txModel.findUnique({ where: { id } });
+      if (!result) throw new Error("Record not found");
 
       await tx.auditLog.create({
         data: {
@@ -134,7 +150,7 @@ export async function POST(
       });
 
       if (action === "approve") {
-        await applyWalletEffect(entity, currentRecord, user.id, tx);
+        await applyWalletEffect(entity, result, user.id, tx);
       }
 
       return result;

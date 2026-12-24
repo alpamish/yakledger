@@ -1,6 +1,7 @@
 import { POST } from "@/app/api/expenses/route";
 import { PUT, DELETE } from "@/app/api/expenses/[id]/route";
 import { POST as APPROVE } from "@/app/api/approvals/[entity]/[id]/route";
+import { POST as BULK_DELETE } from "@/app/api/expenses/bulk-delete/route";
 import { db } from "@/lib/db";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { seedUsers, TEST_ADMIN, buildRequest } from "../helpers";
@@ -189,6 +190,37 @@ describe("Expense wallet deduction", () => {
     expect(txns[0].expenseId).toBe(expense.id);
   });
 
+  it("applies only one wallet deduction when a pending expense is approved concurrently", async () => {
+    const wallet = await createWallet(1000);
+    const created = await POST(
+      build(tokens.managerToken, "/api/expenses", "POST", expenseBody({
+        walletId: wallet.id,
+        deductFromWallet: false,
+        title: "Concurrent Approve",
+        amount: 120,
+      }))
+    );
+    expect(created.status).toBe(201);
+    const expense = (await created.json()).data as { id: string; approvalStatus: string };
+    expect(expense.approvalStatus).toBe("PENDING");
+
+    const approve = () =>
+      APPROVE(
+        build(tokens.adminToken, "/api/approvals/expense/approve", "POST", { action: "approve" }),
+        { params: Promise.resolve({ entity: "expense", id: expense.id }) }
+      );
+    const results = await Promise.all([approve(), approve()]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+
+    const refreshed = await db.wallet.findUnique({ where: { id: wallet.id } });
+    expect(refreshed!.balance).toBe(880);
+    const txns = await db.walletTransaction.findMany({
+      where: { walletId: wallet.id, type: "EXPENSE", expenseId: expense.id },
+    });
+    expect(txns).toHaveLength(1);
+    expect(txns[0].amount).toBe(-120);
+  });
+
   it("rejects creating an expense with both a company wallet and employee wallet deduction", async () => {
     const wallet = await createWallet(1000);
     const res = await POST(
@@ -225,5 +257,156 @@ describe("Expense wallet deduction", () => {
     const body = await res.json();
     expect(body.success).toBe(false);
     expect(body.error).toMatch(/not both/);
+  });
+});
+
+
+async function holdWalletLock(walletId: string) {
+  let markLocked!: () => void;
+  const locked = new Promise<void>((resolve) => {
+    markLocked = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const holder = db.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      UPDATE "Wallet" SET "balance" = "balance" WHERE "id" = ${walletId}
+    `;
+    markLocked();
+    await gate;
+  });
+  await locked;
+  return {
+    release: () => release(),
+    done: holder,
+  };
+}
+
+async function waitForLockWaiters(count: number) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const rows = await db.$queryRaw<Array<{ n: number }>>`
+      SELECT COUNT(*)::int AS n
+      FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'
+    `;
+    if ((rows[0]?.n ?? 0) >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`Timed out waiting for ${count} lock waiters`);
+}
+
+describe("Expense wallet mutation concurrency", () => {
+  it("applies only one wallet delta when an approved expense is edited concurrently", async () => {
+    const wallet = await createWallet(1000);
+    const created = await POST(
+      build(tokens.adminToken, "/api/expenses", "POST", expenseBody({
+        walletId: wallet.id,
+        deductFromWallet: false,
+        title: "Concurrent Edit",
+        amount: 100,
+      }))
+    );
+    const expense = (await created.json()).data as { id: string };
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(900);
+
+    const lock = await holdWalletLock(wallet.id);
+    const edit = () =>
+      PUT(
+        build(tokens.adminToken, `/api/expenses/${expense.id}`, "PUT", { amount: 200 }),
+        { params: Promise.resolve({ id: expense.id }) }
+      );
+    const pending = Promise.all([edit(), edit()]);
+    await waitForLockWaiters(2);
+    lock.release();
+    const results = await pending;
+    await lock.done;
+
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const stored = await db.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    expect(stored.amount).toBe(200);
+    const refreshed = await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(refreshed.balance).toBe(800);
+    const deductions = await db.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id, type: "EXPENSE", expenseId: expense.id },
+    });
+    expect(deductions._sum.amount).toBe(-200);
+  });
+
+  it("refunds only once when the same approved expense is deleted concurrently", async () => {
+    const wallet = await createWallet(1000);
+    const created = await POST(
+      build(tokens.adminToken, "/api/expenses", "POST", expenseBody({
+        walletId: wallet.id,
+        deductFromWallet: false,
+        title: "Concurrent Delete",
+        amount: 100,
+      }))
+    );
+    const expense = (await created.json()).data as { id: string };
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(900);
+
+    const lock = await holdWalletLock(wallet.id);
+    const remove = () =>
+      DELETE(
+        build(tokens.adminToken, `/api/expenses/${expense.id}`, "DELETE"),
+        { params: Promise.resolve({ id: expense.id }) }
+      );
+    const pending = Promise.all([remove(), remove()]);
+    await waitForLockWaiters(2);
+    lock.release();
+    const results = await pending;
+    await lock.done;
+
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await db.expense.findUnique({ where: { id: expense.id } })).toBeNull();
+    const refreshed = await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(refreshed.balance).toBe(1000);
+    expect(
+      await db.walletTransaction.count({
+        where: { walletId: wallet.id, type: "REVERSAL" },
+      })
+    ).toBe(1);
+  });
+
+  it("refunds only once when the same approved expense is bulk-deleted concurrently", async () => {
+    const wallet = await createWallet(1000);
+    const created = await POST(
+      build(tokens.adminToken, "/api/expenses", "POST", expenseBody({
+        walletId: wallet.id,
+        deductFromWallet: false,
+        title: "Concurrent Bulk Delete",
+        amount: 100,
+      }))
+    );
+    const expense = (await created.json()).data as { id: string };
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(900);
+
+    const lock = await holdWalletLock(wallet.id);
+    const remove = () =>
+      BULK_DELETE(
+        build(tokens.adminToken, "/api/expenses/bulk-delete", "POST", {
+          ids: [expense.id],
+        })
+      );
+    const pending = Promise.all([remove(), remove()]);
+    await waitForLockWaiters(2);
+    lock.release();
+    const results = await pending;
+    await lock.done;
+
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    const bodies = await Promise.all(results.map((r) => r.json()));
+    expect(bodies.reduce((sum, body) => sum + body.data.deletedCount, 0)).toBe(1);
+    expect(await db.expense.findUnique({ where: { id: expense.id } })).toBeNull();
+    const refreshed = await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(refreshed.balance).toBe(1000);
+    expect(
+      await db.walletTransaction.count({
+        where: { walletId: wallet.id, type: "REVERSAL" },
+      })
+    ).toBe(1);
   });
 });

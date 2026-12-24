@@ -1,6 +1,7 @@
 import { POST as BULK_POST } from "@/app/api/approvals/bulk/route";
 import { db } from "@/lib/db";
 import { seedUsers, TEST_ADMIN } from "../helpers";
+import { companyWalletService } from "@/services/company-wallet.service";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorId: string;
@@ -100,6 +101,78 @@ describe("/api/approvals/bulk — bulk approve", () => {
     const logs = await db.auditLog.findMany({ where: { entityId: "fu_bulk_4", action: "APPROVE" } });
     expect(logs.length).toBe(1);
     expect(logs[0].userId).toBe(TEST_ADMIN.id);
+  });
+});
+
+describe("/api/approvals/bulk — concurrency and scope", () => {
+  it("deducts a company wallet once when a pending expense is bulk-approved concurrently", async () => {
+    const wallet = await companyWalletService.create({
+      name: `Bulk Approve Wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 1000,
+      createdBy: TEST_ADMIN.id,
+    });
+    const expense = await db.expense.create({
+      data: {
+        title: "Bulk approve concurrent expense",
+        category: "MISCELLANEOUS",
+        amount: 120,
+        paymentMethod: "CASH",
+        paidTo: "Vendor",
+        paidBy: "Company",
+        expenseDate: new Date(),
+        walletId: wallet.id,
+        deductFromWallet: false,
+        createdBy: TEST_ADMIN.id,
+        approvalStatus: "PENDING",
+      },
+    });
+
+    const body = { items: [{ entity: "expense", id: expense.id }] };
+    const [first, second] = await Promise.all([
+      BULK_POST(buildApprovalRequest(tokens.adminToken, body)),
+      BULK_POST(buildApprovalRequest(tokens.adminToken, body)),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const results = [await first.json(), await second.json()];
+    expect(results.reduce((sum, result) => sum + result.data.approved, 0)).toBe(1);
+
+    const stored = await db.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    expect(stored.approvalStatus).toBe("APPROVED");
+    const refreshed = await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(refreshed.balance).toBe(880);
+    const txns = await db.walletTransaction.findMany({
+      where: { walletId: wallet.id, type: "EXPENSE", expenseId: expense.id },
+    });
+    expect(txns).toHaveLength(1);
+    expect(txns[0].amount).toBe(-120);
+  });
+
+  it("does not bulk-approve a cash transaction outside the caller's record scope", async () => {
+    const advance = await db.cashTransaction.create({
+      data: {
+        employeeId: tokens.employee.id,
+        type: "ADVANCE",
+        amount: 5000,
+        approvalStatus: "PENDING",
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+
+    const response = await BULK_POST(
+      buildApprovalRequest(tokens.managerToken, {
+        items: [{ entity: "cashTransaction", id: advance.id }],
+      })
+    );
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.data.approved).toBe(0);
+    expect(body.data.skipped).toBe(1);
+    const unchanged = await db.cashTransaction.findUniqueOrThrow({ where: { id: advance.id } });
+    expect(unchanged.approvalStatus).toBe("PENDING");
+    expect(unchanged.paidAt).toBeNull();
   });
 });
 

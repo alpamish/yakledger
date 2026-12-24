@@ -1,11 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { buildAccessScope, withScope, APPROVED } from "@/lib/access-control";
 import { ensureSufficientStock, InsufficientStockError, lockFuelContainers } from "@/lib/fuel-stock";
 import { computeFuelCharge, voidFuelSettlement, syncFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
-import { fromMinor } from "@/lib/money";
+import { fromMinor, round2 } from "@/lib/money";
+import { companyWalletService } from "@/services/company-wallet.service";
+
+async function lockLinkedExpenses(tx: Prisma.TransactionClient, fuelTransactionId: string) {
+  const refs = await tx.expense.findMany({
+    where: { fuelTransactionId },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  for (const ref of refs) {
+    await tx.$executeRaw`
+      UPDATE "Expense" SET "updatedAt" = "updatedAt" WHERE "id" = ${ref.id}
+    `;
+  }
+  return tx.expense.findMany({
+    where: { fuelTransactionId },
+    orderBy: { id: "asc" },
+  });
+}
 
 const updateFuelTransactionSchema = z.object({
   type: z.enum(["PURCHASE", "TRANSFER", "ISSUE"]).optional(),
@@ -76,6 +95,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         machineryId: true,
         billingUnitPrice: true,
         date: true,
+        supplier: true,
+        notes: true,
       },
     });
     if (!existing) return NextResponse.json({ success: false, error: "Fuel transaction not found" }, { status: 404 });
@@ -132,7 +153,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     // Effective values (an edit only sends a subset).
     const effQuantity = data.quantity ?? existing.quantity;
     const effUnitPrice = data.unitPrice !== undefined ? data.unitPrice ?? 0 : existing.unitPrice ?? 0;
-    const effTotalCost = data.totalCost !== undefined ? data.totalCost ?? 0 : existing.totalCost ?? 0;
+    const effTotalCost =
+      updateData.totalCost !== undefined
+        ? (updateData.totalCost as number | null) ?? 0
+        : existing.totalCost ?? 0;
     // An edit that does not mention the override keeps the stored one.
     const effectiveBillingUnitPrice =
       data.billingUnitPrice !== undefined
@@ -180,6 +204,25 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         throw new InventoryError("Fuel transaction changed concurrently; reload and retry", 409);
       }
 
+      // Lock the linked expense rows before deciding whether wallet effects
+      // apply. A concurrent approval (or edit/delete) must finish first, so
+      // the status/amount read here stays valid through the wallet delta.
+      const linkedExpenses = await lockLinkedExpenses(tx, id);
+      if (linkedExpenses.length > 0) {
+        if (effectiveType !== "PURCHASE") {
+          throw new InventoryError(
+            "A fuel purchase with a linked expense cannot change transaction type",
+            400
+          );
+        }
+        if (effTotalCost <= 0) {
+          throw new InventoryError(
+            "Total cost must be positive for a purchase with a linked expense",
+            400
+          );
+        }
+      }
+
       const assetScope = await buildAccessScope(user, "asset");
       for (const resourceId of [effectiveAssetId, effectiveSourceId, effectiveDestinationId]) {
         if (!resourceId) continue;
@@ -220,6 +263,57 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         data: updateData,
         include: transactionIncludes,
       });
+
+      // Keep the derived purchase expense(s) and wallet deduction atomically in
+      // sync with the edited fuel transaction.
+      if (linkedExpenses.length > 0) {
+        const effectiveSupplier =
+          data.supplier !== undefined ? data.supplier : existing.supplier;
+        const effectiveNotes = data.notes !== undefined ? data.notes : existing.notes;
+        const effectiveDate =
+          data.date !== undefined ? new Date(data.date) : existing.date;
+        const newAmount = round2(effTotalCost);
+        for (const expense of linkedExpenses) {
+          const oldAmount = expense.amount;
+          await tx.expense.update({
+            where: { id: expense.id },
+            data: {
+              amount: newAmount,
+              paidTo: effectiveSupplier || "Fuel supplier",
+              expenseDate: effectiveDate,
+              notes: effectiveNotes ?? null,
+            },
+          });
+          if (expense.approvalStatus === APPROVED && expense.walletId) {
+            const diff = round2(newAmount - oldAmount);
+            try {
+              if (diff > 0) {
+                await companyWalletService.deductForExpense(
+                  tx,
+                  expense.walletId,
+                  diff,
+                  user.id,
+                  expense.id,
+                  "Fuel purchase expense updated"
+                );
+              } else if (diff < 0) {
+                await companyWalletService.reverseExpenseDeduction(
+                  tx,
+                  expense.walletId,
+                  Math.abs(diff),
+                  user.id,
+                  expense.id
+                );
+              }
+            } catch (err) {
+              throw new InventoryError(
+                err instanceof Error ? err.message : "Failed to adjust wallet for the linked fuel expense",
+                400
+              );
+            }
+          }
+        }
+      }
 
       // Keep a derived FuelUsage in sync when the underlying ISSUE changes.
       if (updated.type === "ISSUE") {
@@ -310,6 +404,33 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
       }
       // Void the charge settlement if one exists and it is not yet locked on a claim.
       await voidFuelSettlement(id, user.id, tx);
+
+      // Lock and re-read derived purchase expense(s) before deciding on the
+      // wallet refund, so a concurrent approval cannot post a deduction that
+      // this delete misses.
+      const linkedExpenses = await lockLinkedExpenses(tx, id);
+      for (const expense of linkedExpenses) {
+        if (expense.approvalStatus === APPROVED && expense.walletId) {
+          await companyWalletService.reverseExpenseDeduction(
+            tx,
+            expense.walletId,
+            expense.amount,
+            user.id,
+            expense.id
+          );
+        }
+        await tx.expense.delete({ where: { id: expense.id } });
+        await tx.auditLog.create({
+          data: {
+            action: "DELETE",
+            entity: "Expense",
+            entityId: expense.id,
+            details: `Deleted fuel purchase expense with fuel transaction: ${expense.title} (AFN ${expense.amount})`,
+            userId: user.id,
+          },
+        });
+      }
+
       await tx.fuelUsage.deleteMany({ where: { fuelTransactionId: id } });
       await tx.fuelTransaction.delete({ where: { id } });
 

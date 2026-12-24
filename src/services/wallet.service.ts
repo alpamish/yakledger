@@ -35,13 +35,24 @@ async function getOrCreateAccount(
   return account;
 }
 
-async function recalculateBalance(employeeId: string, client: Prisma.TransactionClient | typeof db = db) {
-  const advancesAgg = await client.cashTransaction.aggregate({
+async function computeAndStoreBalance(
+  employeeId: string,
+  tx: Prisma.TransactionClient
+) {
+  // Serialize all balance recomputations and ledger mutations for this
+  // employee. Without the row lock a concurrent recompute can read an older
+  // snapshot and overwrite a newer committed balance with a stale value.
+  const lockedEmployeeCount = await tx.$executeRaw`
+    UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+  `;
+  if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
+
+  const advancesAgg = await tx.cashTransaction.aggregate({
     _sum: { amount: true },
     where: { employeeId, type: "ADVANCE", approvalStatus: APPROVED },
   });
 
-  const returnsAgg = await client.cashTransaction.aggregate({
+  const returnsAgg = await tx.cashTransaction.aggregate({
     _sum: { amount: true },
     where: { employeeId, type: "RETURN", approvalStatus: APPROVED },
   });
@@ -50,35 +61,35 @@ async function recalculateBalance(employeeId: string, client: Prisma.Transaction
   // increases what the employee owes, manual repayments decrease it. Payroll
   // deductions never post a repayment row — the reduced salary payment already
   // carries the effect.
-  const loansAgg = await client.cashTransaction.aggregate({
+  const loansAgg = await tx.cashTransaction.aggregate({
     _sum: { amount: true },
     where: { employeeId, type: "LOAN", approvalStatus: APPROVED },
   });
-  const loanRepaymentsAgg = await client.cashTransaction.aggregate({
+  const loanRepaymentsAgg = await tx.cashTransaction.aggregate({
     _sum: { amount: true },
     where: { employeeId, type: "LOAN_REPAYMENT", approvalStatus: APPROVED },
   });
 
-  const salaryPaymentsAgg = await client.cashTransaction.aggregate({
+  const salaryPaymentsAgg = await tx.cashTransaction.aggregate({
     _sum: { amount: true },
     where: { employeeId, type: "SALARY_PAYMENT", approvalStatus: APPROVED },
   });
 
-  const adjustmentsAgg = await client.cashTransaction.aggregate({
+  const adjustmentsAgg = await tx.cashTransaction.aggregate({
     _sum: { amount: true },
     where: { employeeId, type: "ADJUSTMENT", approvalStatus: APPROVED },
   });
 
-  const deductionsAgg = await client.cashTransaction.aggregate({
+  const deductionsAgg = await tx.cashTransaction.aggregate({
     _sum: { amount: true },
     where: { employeeId, type: "DEBIT", approvalStatus: APPROVED },
   });
 
-  const transfersFromAgg = await client.transfer.aggregate({
+  const transfersFromAgg = await tx.transfer.aggregate({
     _sum: { amount: true },
     where: { fromEmployeeId: employeeId, approvalStatus: APPROVED },
   });
-  const transfersToAgg = await client.transfer.aggregate({
+  const transfersToAgg = await tx.transfer.aggregate({
     _sum: { amount: true },
     where: { toEmployeeId: employeeId, approvalStatus: APPROVED },
   });
@@ -86,7 +97,7 @@ async function recalculateBalance(employeeId: string, client: Prisma.Transaction
   // Approved payroll earnings are stored in minor units. A payroll keeps
   // counting as earned while it is being paid (APPROVED → PARTIALLY_PAID →
   // PAID); only drafts / reverted / cancelled payrolls drop out.
-  const payrollGrossAgg = await client.payrollLine.aggregate({
+  const payrollGrossAgg = await tx.payrollLine.aggregate({
     _sum: { grossPayMinor: true },
     where: {
       employeeId,
@@ -99,7 +110,7 @@ async function recalculateBalance(employeeId: string, client: Prisma.Transaction
   // was flagged to deduct from the wallet. Reimbursements pay that money back
   // to the employee, so they are added again — once an expense is reimbursed
   // the pair nets out to zero.
-  const expensesPaidByAgg = await client.expense.aggregate({
+  const expensesPaidByAgg = await tx.expense.aggregate({
     _sum: { amount: true },
     where: {
       paidById: employeeId,
@@ -107,7 +118,7 @@ async function recalculateBalance(employeeId: string, client: Prisma.Transaction
       deductFromWallet: { not: false },
     },
   });
-  const reimbursementsAgg = await client.cashTransaction.aggregate({
+  const reimbursementsAgg = await tx.cashTransaction.aggregate({
     _sum: { amount: true },
     where: { employeeId, type: "REIMBURSEMENT", approvalStatus: APPROVED },
   });
@@ -145,16 +156,28 @@ async function recalculateBalance(employeeId: string, client: Prisma.Transaction
 
   // Only update an existing account. Payroll approval/revert recomputes must
   // never create a wallet for an employee who has had no cash activity.
-  const account = await client.employeeCashAccount.findUnique({
+  const account = await tx.employeeCashAccount.findUnique({
     where: { employeeId },
   });
   if (!account) return balance;
-  await client.employeeCashAccount.update({
+  await tx.employeeCashAccount.update({
     where: { employeeId },
     data: { currentBalance: balance },
   });
 
   return balance;
+}
+
+async function recalculateBalance(
+  employeeId: string,
+  client: Prisma.TransactionClient | typeof db = db
+) {
+  if (typeof (client as { $transaction?: unknown }).$transaction === "function") {
+    return (client as typeof db).$transaction((tx) =>
+      computeAndStoreBalance(employeeId, tx)
+    );
+  }
+  return computeAndStoreBalance(employeeId, client as Prisma.TransactionClient);
 }
 
 /**
@@ -174,7 +197,10 @@ async function markAdvancePaid(
   if (txn.paidAt) return txn;
 
   const paymentMethod = opts?.paymentMethod ?? txn.paymentMethod ?? "CASH";
-  const walletId = opts?.walletId ?? txn.walletId ?? null;
+  const walletId =
+    paymentMethod === "COMPANY_WALLET"
+      ? opts?.walletId ?? txn.walletId ?? null
+      : null;
 
   if (paymentMethod === "COMPANY_WALLET" && !walletId) {
     throw new Error("Paying an advance from a company wallet requires a wallet");
@@ -340,8 +366,9 @@ export const walletService = {
       throw new Error("Amount must be positive");
     }
 
-    const data: Prisma.CashTransactionUpdateInput = {};
+    const data: Prisma.CashTransactionUncheckedUpdateInput = {};
     const changes: Record<string, string> = {};
+    const isPaid = existing.paidAt != null;
 
     if (updates.amount !== undefined && updates.amount !== existing.amount) {
       data.amount = updates.amount;
@@ -365,6 +392,39 @@ export const walletService = {
         data.dueDate = next;
         changes.dueDate = `${prev?.toISOString() ?? "-"} -> ${next?.toISOString() ?? "-"}`;
       }
+    }
+
+    // Once an advance is paid, its disbursement method/wallet is part of the
+    // posted cash history and cannot be switched through an edit.
+    let nextPaymentMethod = existing.paymentMethod;
+    let nextWalletId = existing.walletId;
+    if (updates.paymentMethod !== undefined) {
+      const requested = updates.paymentMethod ?? null;
+      if (requested !== existing.paymentMethod) {
+        if (isPaid) throw new Error("Payment method and wallet cannot be changed for a paid advance");
+        nextPaymentMethod = requested;
+        data.paymentMethod = requested;
+        changes.paymentMethod = `${existing.paymentMethod ?? "-"} -> ${requested ?? "-"}`;
+      }
+    }
+    if (updates.walletId !== undefined) {
+      const requested = updates.walletId ?? null;
+      if (requested !== existing.walletId) {
+        if (isPaid) throw new Error("Payment method and wallet cannot be changed for a paid advance");
+        nextWalletId = requested;
+        data.walletId = requested;
+        changes.walletId = `${existing.walletId ?? "-"} -> ${requested ?? "-"}`;
+      }
+    }
+    if (!isPaid && nextPaymentMethod !== "COMPANY_WALLET" && nextWalletId !== null) {
+      nextWalletId = null;
+      if (existing.walletId !== null) {
+        data.walletId = null;
+        changes.walletId = `${existing.walletId ?? "-"} -> -`;
+      }
+    }
+    if (nextPaymentMethod === "COMPANY_WALLET" && !nextWalletId) {
+      throw new Error("Paying an advance from a company wallet requires a wallet");
     }
 
     const oldAmountMinor = Math.round(existing.amount * 100);
@@ -396,15 +456,72 @@ export const walletService = {
         (current.dueDate?.getTime() ?? null) !== (existing.dueDate?.getTime() ?? null) ||
         (current.editedAt?.getTime() ?? null) !== (existing.editedAt?.getTime() ?? null) ||
         (current.paidAt?.getTime() ?? null) !== (existing.paidAt?.getTime() ?? null) ||
-        current.approvalStatus !== existing.approvalStatus
+        current.approvalStatus !== existing.approvalStatus ||
+        current.paymentMethod !== existing.paymentMethod ||
+        current.walletId !== existing.walletId
       ) {
         throw new Error("Cash advance changed while being edited; retry the update");
+      }
+
+      // Pending advances can switch their intended payment method/wallet, but
+      // the wallet must still be active and accessible to this actor.
+      if (
+        !isPaid &&
+        (data.paymentMethod !== undefined || data.walletId !== undefined) &&
+        nextPaymentMethod === "COMPANY_WALLET" &&
+        nextWalletId
+      ) {
+        const walletAllowed = await companyWalletService.hasEmployeeWalletAccess(
+          tx,
+          nextWalletId,
+          user.id,
+          user.role,
+          current.employeeId
+        );
+        if (!walletAllowed) throw new Error("Wallet not found or not accessible");
       }
 
       const u = await tx.cashTransaction.update({
         where: { id: txnId },
         data: { ...data, editedById: user.id, editedAt: new Date() },
       });
+
+      const deltaMinor =
+        changes.amount !== undefined
+          ? Math.round((data.amount as number) * 100) - Math.round(current.amount * 100)
+          : 0;
+      if (isPaid && deltaMinor !== 0) {
+        // Keep the disbursement ledger and journal aligned with the corrected
+        // amount. Accounting entries are append-only: post the delta as its own
+        // ADVANCE_PAYMENT row instead of rewriting history.
+        const deltaMajor = deltaMinor / 100;
+        if (
+          current.paymentMethod === "COMPANY_WALLET" &&
+          current.walletId
+        ) {
+          await companyWalletService.adjustAdvanceDeduction(
+            tx,
+            current.walletId,
+            deltaMajor,
+            user.id,
+            deltaMinor > 0
+              ? "Cash advance amount increased"
+              : "Cash advance amount reduced"
+          );
+        }
+        await tx.accountingEntry.create({
+          data: {
+            type: "ADVANCE_PAYMENT",
+            amountMinor: -deltaMinor,
+            description: `Cash advance amount changed from ${current.amount} to ${data.amount} AFN`,
+            cashTransactionId: txnId,
+            walletId:
+              current.paymentMethod === "COMPANY_WALLET" ? current.walletId : null,
+            postedById: user.id,
+          },
+        });
+      }
+
       if (current.approvalStatus === APPROVED) {
         await recalculateBalance(current.employeeId, tx);
       }
@@ -677,9 +794,14 @@ export const walletService = {
    * reflects the expense even before any cash-advance activity.
    */
   async reconcileForExpense(employeeId: string, client?: Prisma.TransactionClient) {
-    const cx = client ?? db;
-    await getOrCreateAccount(employeeId, cx);
-    return recalculateBalance(employeeId, cx);
+    if (client) {
+      await getOrCreateAccount(employeeId, client);
+      return recalculateBalance(employeeId, client);
+    }
+    return db.$transaction(async (tx) => {
+      await getOrCreateAccount(employeeId, tx);
+      return recalculateBalance(employeeId, tx);
+    });
   },
 
   async getLedger(employeeId: string): Promise<LedgerEntry[]> {

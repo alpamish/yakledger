@@ -554,3 +554,192 @@ describe("Approving a pending advance", () => {
     expect(debits).toBe(0);
   });
 });
+
+
+describe("Editing a paid advance keeps disbursement ledgers aligned", () => {
+  let s: SeedResult;
+
+  beforeEach(async () => {
+    s = await seedUsers();
+  });
+
+  async function createWallet(initialBalance: number) {
+    return companyWalletService.create({
+      name: `Advance Edit Wallet ${Date.now()}-${Math.random()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance,
+      createdBy: TEST_ADMIN.id,
+    });
+  }
+
+  it("adjusts the company wallet and accounting entry when the amount increases", async () => {
+    const wallet = await createWallet(50000);
+    const advance = await issueAdvance(s.adminToken, {
+      employeeId: s.employee.id,
+      amount: 5000,
+      paymentMethod: "COMPANY_WALLET",
+      walletId: wallet.id,
+    });
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(45000);
+
+    const { status } = await patchAdvance(s.adminToken, advance.id, { amount: 7000 });
+    expect(status).toBe(200);
+
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(43000);
+    const walletEntries = await db.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id, type: "ADVANCE" },
+    });
+    expect(walletEntries._sum.amount).toBe(-7000);
+
+    const entries = await db.accountingEntry.aggregate({
+      _sum: { amountMinor: true },
+      where: { cashTransactionId: advance.id, type: "ADVANCE_PAYMENT" },
+    });
+    expect(entries._sum.amountMinor).toBe(-toMinor(7000));
+
+    const account = await db.employeeCashAccount.findUniqueOrThrow({
+      where: { employeeId: s.employee.id },
+    });
+    expect(Math.round(account.currentBalance * 100)).toBe(toMinor(7000));
+  });
+
+  it("refunds the company wallet and reverses part of the accounting entry when the amount decreases", async () => {
+    const wallet = await createWallet(50000);
+    const advance = await issueAdvance(s.adminToken, {
+      employeeId: s.employee.id,
+      amount: 5000,
+      paymentMethod: "COMPANY_WALLET",
+      walletId: wallet.id,
+    });
+
+    const { status } = await patchAdvance(s.adminToken, advance.id, { amount: 3000 });
+    expect(status).toBe(200);
+
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(47000);
+    const walletEntries = await db.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id, type: "ADVANCE" },
+    });
+    expect(walletEntries._sum.amount).toBe(-3000);
+
+    const entries = await db.accountingEntry.aggregate({
+      _sum: { amountMinor: true },
+      where: { cashTransactionId: advance.id, type: "ADVANCE_PAYMENT" },
+    });
+    expect(entries._sum.amountMinor).toBe(-toMinor(3000));
+
+    const account = await db.employeeCashAccount.findUniqueOrThrow({
+      where: { employeeId: s.employee.id },
+    });
+    expect(Math.round(account.currentBalance * 100)).toBe(toMinor(3000));
+  });
+
+  it("rolls back the edit when the wallet cannot cover the increased advance", async () => {
+    const wallet = await createWallet(5000);
+    const advance = await issueAdvance(s.adminToken, {
+      employeeId: s.employee.id,
+      amount: 4000,
+      paymentMethod: "COMPANY_WALLET",
+      walletId: wallet.id,
+    });
+
+    const { status } = await patchAdvance(s.adminToken, advance.id, { amount: 6000 });
+    expect(status).toBe(409);
+
+    const stored = await db.cashTransaction.findUniqueOrThrow({ where: { id: advance.id } });
+    expect(stored.amount).toBe(4000);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(1000);
+    const walletEntries = await db.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id, type: "ADVANCE" },
+    });
+    expect(walletEntries._sum.amount).toBe(-4000);
+    const entries = await db.accountingEntry.aggregate({
+      _sum: { amountMinor: true },
+      where: { cashTransactionId: advance.id, type: "ADVANCE_PAYMENT" },
+    });
+    expect(entries._sum.amountMinor).toBe(-toMinor(4000));
+    const account = await db.employeeCashAccount.findUniqueOrThrow({
+      where: { employeeId: s.employee.id },
+    });
+    expect(Math.round(account.currentBalance * 100)).toBe(toMinor(4000));
+  });
+
+  it("rejects changing the payment method or wallet of a paid advance", async () => {
+    const wallet = await createWallet(50000);
+    const other = await createWallet(50000);
+    const advance = await issueAdvance(s.adminToken, {
+      employeeId: s.employee.id,
+      amount: 5000,
+      paymentMethod: "COMPANY_WALLET",
+      walletId: wallet.id,
+    });
+
+    const { status } = await patchAdvance(s.adminToken, advance.id, {
+      paymentMethod: "COMPANY_WALLET",
+      walletId: other.id,
+    });
+    expect(status).toBe(400);
+    const stored = await db.cashTransaction.findUniqueOrThrow({ where: { id: advance.id } });
+    expect(stored.walletId).toBe(wallet.id);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: other.id } })).balance).toBe(50000);
+  });
+
+  it("applies payment method/wallet edits to a pending advance before approval", async () => {
+    const wallet = await createWallet(50000);
+    const employee = await db.employee.create({
+      data: {
+        fullName: "Manager Pending Advance Employee",
+        fatherName: "Test",
+        phoneNumber: `072${Date.now().toString().slice(-7)}`,
+        jobTitle: "Worker",
+        department: "OPERATIONS",
+        hireDate: new Date(),
+        createdBy: TEST_MANAGER.id,
+      },
+    });
+    const createdRes = await createListTransaction(
+      buildRequest("/api/cash-transactions", {
+        token: s.managerToken,
+        method: "POST",
+        body: {
+          employeeId: employee.id,
+          type: "ADVANCE",
+          amount: 4000,
+          paymentMethod: "CASH",
+        },
+      })
+    );
+    expect(createdRes.status).toBe(201);
+    const pending = (await createdRes.json()).data as { id: string; approvalStatus: string };
+    expect(pending.approvalStatus).toBe("PENDING");
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(50000);
+
+    const { status, body } = await patchAdvance(s.managerToken, pending.id, {
+      paymentMethod: "COMPANY_WALLET",
+      walletId: wallet.id,
+    });
+    expect(status).toBe(200);
+    expect(body.data.paymentMethod).toBe("COMPANY_WALLET");
+    expect(body.data.walletId).toBe(wallet.id);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(50000);
+
+    const approveRes = await APPROVE(
+      buildRequest(`/api/approvals/cashTransaction/${pending.id}`, {
+        token: s.adminToken,
+        method: "POST",
+        body: { action: "approve" },
+      }),
+      { params: Promise.resolve({ entity: "cashTransaction", id: pending.id }) }
+    );
+    expect(approveRes.status).toBe(200);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(46000);
+    const entry = await db.accountingEntry.findFirst({
+      where: { cashTransactionId: pending.id, type: "ADVANCE_PAYMENT" },
+    });
+    expect(entry!.walletId).toBe(wallet.id);
+    expect(entry!.amountMinor).toBe(-toMinor(4000));
+  });
+});

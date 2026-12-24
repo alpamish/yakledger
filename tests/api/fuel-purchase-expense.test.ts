@@ -1,11 +1,13 @@
 import { POST as POST_TRANSACTION, GET as GET_TRANSACTIONS } from "@/app/api/fuel-transactions/route";
+import { PUT as PUT_TRANSACTION, DELETE as DELETE_TRANSACTION } from "@/app/api/fuel-transactions/[id]/route";
 import { POST as POST_USAGE, GET as GET_USAGES } from "@/app/api/fuel-usage/route";
+import { POST as APPROVE } from "@/app/api/approvals/[entity]/[id]/route";
 import { PUT as PUT_USAGE } from "@/app/api/fuel-usage/[id]/route";
 import { POST as POST_ASSET, GET as GET_ASSETS } from "@/app/api/assets/route";
 import { db } from "@/lib/db";
 import { FuelType } from "@prisma/client";
 import { companyWalletService } from "@/services/company-wallet.service";
-import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest } from "../helpers";
+import { seedUsers, TEST_ADMIN, TEST_USER, buildRequest, grantRecordAccess } from "../helpers";
 import { hashPassword, generateToken } from "@/lib/auth";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
@@ -551,5 +553,313 @@ describe("list APIs return the linked expense", () => {
     const row = body.data.data.find((a: { id: string }) => a.id === created.data.id);
     expect(row).toBeDefined();
     expect(row.expenses ?? []).toHaveLength(0);
+  });
+});
+
+describe("/api/fuel-transactions/[id] — linked purchase expense reconciliation", () => {
+  const withId = (id: string) => ({ params: Promise.resolve({ id }) });
+  const walletNet = async (walletId: string) => {
+    const agg = await db.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId },
+    });
+    return Math.round((agg._sum.amount ?? 0) * 100) / 100;
+  };
+
+  it("keeps the linked expense and wallet deduction in sync across edits", async () => {
+    const container = await createContainer("Sync Tank", "DIESEL");
+    const wallet = await createWallet(100000);
+
+    const createdRes = await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 100,
+      unitPrice: 50,
+      totalCost: 5000,
+      supplier: "Supplier A",
+      containerId: container.id,
+      createExpense: true,
+      paymentMethod: "CASH",
+      paidBy: "Manager",
+      payNow: true,
+      walletId: wallet.id,
+    });
+    expect(createdRes.status).toBe(201);
+    const transaction = (await createdRes.json()).data;
+    const expense = await db.expense.findFirstOrThrow({
+      where: { fuelTransactionId: transaction.id },
+    });
+    expect(expense.amount).toBe(5000);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(95000);
+
+    // Quantity edit without explicit totalCost recomputes totalCost (120 × 50)
+    // and applies the delta to the expense and wallet.
+    const qtyRes = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "PUT",
+        body: { quantity: 120 },
+      }),
+      withId(transaction.id)
+    );
+    expect(qtyRes.status).toBe(200);
+    const qtyBody = await qtyRes.json();
+    expect(qtyBody.data.totalCost).toBe(6000);
+    const expenseAfterQty = await db.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    expect(expenseAfterQty.amount).toBe(6000);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(94000);
+    expect(await walletNet(wallet.id)).toBe(94000);
+
+    // Explicit lower totalCost refunds the difference and updates supplier.
+    const costRes = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "PUT",
+        body: { totalCost: 4000, supplier: "Supplier B" },
+      }),
+      withId(transaction.id)
+    );
+    expect(costRes.status).toBe(200);
+    const expenseAfterCost = await db.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    expect(expenseAfterCost.amount).toBe(4000);
+    expect(expenseAfterCost.paidTo).toBe("Supplier B");
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(96000);
+    expect(await walletNet(wallet.id)).toBe(96000);
+    expect(await db.expense.count({ where: { fuelTransactionId: transaction.id } })).toBe(1);
+  });
+
+  it("rejects edits that would orphan or zero a linked purchase expense", async () => {
+    const container = await createContainer("Invalid Sync Tank", "DIESEL");
+    const createdRes = await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 20,
+      unitPrice: 50,
+      totalCost: 1000,
+      containerId: container.id,
+      createExpense: true,
+      paymentMethod: "CASH",
+    });
+    expect(createdRes.status).toBe(201);
+    const transaction = (await createdRes.json()).data;
+
+    const typeRes = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "PUT",
+        body: { type: "ISSUE" },
+      }),
+      withId(transaction.id)
+    );
+    expect(typeRes.status).toBe(400);
+    expect((await typeRes.json()).error).toMatch(/cannot change transaction type/);
+    expect((await db.fuelTransaction.findUniqueOrThrow({ where: { id: transaction.id } })).type).toBe("PURCHASE");
+
+    const zeroRes = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "PUT",
+        body: { totalCost: 0 },
+      }),
+      withId(transaction.id)
+    );
+    expect(zeroRes.status).toBe(400);
+    expect((await zeroRes.json()).error).toMatch(/Total cost must be positive/);
+    expect((await db.fuelTransaction.findUniqueOrThrow({ where: { id: transaction.id } })).totalCost).toBe(1000);
+  });
+
+  it("removes the linked expense and refunds the wallet when a purchase is deleted", async () => {
+    const container = await createContainer("Delete Sync Tank", "DIESEL");
+    const wallet = await createWallet(100000);
+    const createdRes = await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 100,
+      unitPrice: 50,
+      totalCost: 5000,
+      supplier: "Delete Supplier",
+      containerId: container.id,
+      createExpense: true,
+      paymentMethod: "CASH",
+      paidBy: "Manager",
+      payNow: true,
+      walletId: wallet.id,
+    });
+    expect(createdRes.status).toBe(201);
+    const transaction = (await createdRes.json()).data;
+    const expense = await db.expense.findFirstOrThrow({
+      where: { fuelTransactionId: transaction.id },
+    });
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(95000);
+
+    const deleteRes = await DELETE_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "DELETE",
+      }),
+      withId(transaction.id)
+    );
+    expect(deleteRes.status).toBe(200);
+    expect(await db.fuelTransaction.findUnique({ where: { id: transaction.id } })).toBeNull();
+    expect(await db.expense.findUnique({ where: { id: expense.id } })).toBeNull();
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(100000);
+    expect(await walletNet(wallet.id)).toBe(100000);
+  });
+});
+
+
+describe("/api/fuel-transactions/[id] — linked expense approval concurrency", () => {
+  const withId = (id: string) => ({ params: Promise.resolve({ id }) });
+
+  async function holdExpenseLock(expenseId: string) {
+    let markLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holder = db.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        UPDATE "Expense" SET "updatedAt" = "updatedAt" WHERE "id" = ${expenseId}
+      `;
+      markLocked();
+      await gate;
+    });
+    await locked;
+    return {
+      release: () => release(),
+      done: holder,
+    };
+  }
+
+  async function waitForLockWaiters(count: number) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const rows = await db.$queryRaw<Array<{ n: number }>>`
+        SELECT COUNT(*)::int AS n
+        FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+      `;
+      if ((rows[0]?.n ?? 0) >= count) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`Timed out waiting for ${count} lock waiters`);
+  }
+
+  async function createPendingPurchaseExpense(label: string) {
+    const container = await createContainer(`${label} Tank`, "DIESEL");
+    await grantRecordAccess("asset", container.id, tokens.manager.id);
+    const wallet = await createWallet(100000);
+    const res = await txn(
+      {
+        type: "PURCHASE",
+        fuelType: "DIESEL",
+        quantity: 100,
+        unitPrice: 50,
+        totalCost: 5000,
+        supplier: `${label} Supplier`,
+        containerId: container.id,
+        createExpense: true,
+        paymentMethod: "CASH",
+        paidBy: "Manager",
+        payNow: true,
+        walletId: wallet.id,
+      },
+      tokens.managerToken
+    );
+    expect(res.status).toBe(201);
+    const transaction = (await res.json()).data as { id: string };
+    const expense = await db.expense.findFirstOrThrow({
+      where: { fuelTransactionId: transaction.id },
+    });
+    expect(expense.approvalStatus).toBe("PENDING");
+    expect(expense.walletId).toBe(wallet.id);
+    expect(expense.amount).toBe(5000);
+    return { transaction, expense, wallet };
+  }
+
+  it("keeps the wallet aligned when a cost edit races pending expense approval", async () => {
+    const { transaction, expense, wallet } = await createPendingPurchaseExpense("Edit Race");
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(100000);
+
+    const lock = await holdExpenseLock(expense.id);
+    const approve = APPROVE(
+      buildRequest(`/api/approvals/expense/${expense.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "approve" },
+      }),
+      { params: Promise.resolve({ entity: "expense", id: expense.id }) }
+    );
+    await waitForLockWaiters(1);
+    const edit = PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "PUT",
+        body: { quantity: 120 },
+      }),
+      withId(transaction.id)
+    );
+    const pending = Promise.all([approve, edit]);
+    await waitForLockWaiters(2);
+    lock.release();
+    const [approveRes, editRes] = await pending;
+    await lock.done;
+
+    expect(approveRes.status).toBe(200);
+    expect(editRes.status).toBe(200);
+    const stored = await db.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    expect(stored.approvalStatus).toBe("APPROVED");
+    expect(stored.amount).toBe(6000);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(94000);
+    const deductions = await db.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id, type: "EXPENSE" },
+    });
+    expect(deductions._sum.amount).toBe(-6000);
+  });
+
+  it("refunds the wallet when purchase deletion races pending expense approval", async () => {
+    const { transaction, expense, wallet } = await createPendingPurchaseExpense("Delete Race");
+
+    const lock = await holdExpenseLock(expense.id);
+    const approve = APPROVE(
+      buildRequest(`/api/approvals/expense/${expense.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "approve" },
+      }),
+      { params: Promise.resolve({ entity: "expense", id: expense.id }) }
+    );
+    await waitForLockWaiters(1);
+    const remove = DELETE_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "DELETE",
+      }),
+      withId(transaction.id)
+    );
+    const pending = Promise.all([approve, remove]);
+    await waitForLockWaiters(2);
+    lock.release();
+    const [approveRes, deleteRes] = await pending;
+    await lock.done;
+
+    expect(approveRes.status).toBe(200);
+    expect(deleteRes.status).toBe(200);
+    expect(await db.fuelTransaction.findUnique({ where: { id: transaction.id } })).toBeNull();
+    expect(await db.expense.findUnique({ where: { id: expense.id } })).toBeNull();
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(100000);
+    const ledger = await db.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id },
+    });
+    expect(ledger._sum.amount).toBe(100000);
+    expect(
+      await db.walletTransaction.count({
+        where: { walletId: wallet.id, type: "REVERSAL" },
+      })
+    ).toBe(1);
   });
 });

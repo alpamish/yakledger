@@ -112,11 +112,11 @@ export async function PATCH(
         ? String((error as { code?: unknown }).code ?? "")
         : "";
     const status =
-      /transaction not found/i.test(message)
+      /transaction not found|wallet not found or not accessible|selected wallet not found/i.test(message)
         ? 404
-        : /changed while being edited|database is locked|SQLITE_BUSY|P2034|P1008/i.test(`${message} ${errorCode}`)
+        : /changed while being edited|database is locked|SQLITE_BUSY|P2034|P1008|insufficient balance|wallet .* inactive/i.test(`${message} ${errorCode}`)
           ? 409
-          : /only cash advances|amount must be positive/i.test(message)
+          : /only cash advances|amount must be positive|requires a wallet|paid advance/i.test(message)
             ? 400
             : 500;
     return NextResponse.json({ success: false, error: message }, { status });

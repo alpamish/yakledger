@@ -19,6 +19,7 @@ import {
   recordPayment,
 } from "@/services/contractor-payment.service";
 import { createAdvance, writeOffAdvance } from "@/services/contractor-advance.service";
+import { changeLifecycle } from "@/services/contractor-lifecycle.service";
 
 let users: Awaited<ReturnType<typeof seedUsers>>;
 let seq = 0;
@@ -605,5 +606,205 @@ describe("Contractor claim state-transition concurrency", () => {
       expect(postedEntries).toBe(0);
       expect(await ledgerSum(contractorId)).toBe(0);
     }
+  });
+
+  it("serializes lifecycle transitions and rejects the stale second transition", async () => {
+    const contractorId = await makeContractor();
+    const suspend = () =>
+      changeLifecycle({
+        contractorId,
+        action: "suspend",
+        reason: "concurrent suspension",
+        userId: users.admin.id,
+      });
+
+    const results = await Promise.allSettled([suspend(), suspend()]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(String(rejected.reason)).toMatch(/Cannot suspend a contractor with status SUSPENDED/);
+
+    const after = await db.contractor.findUniqueOrThrow({ where: { id: contractorId } });
+    expect(after.status).toBe("SUSPENDED");
+    expect(
+      await db.auditLog.count({
+        where: { entity: "Contractor", entityId: contractorId, action: "UPDATE" },
+      })
+    ).toBe(1);
+  });
+});
+
+describe("Contractor allocation and reversal integrity", () => {
+  it("aggregates duplicate claim allocations and rejects a combined over-allocation", async () => {
+    const contractorId = await makeContractor();
+    const contractId = await makeContract(contractorId);
+    const claim = await makeClaim({
+      contractorId,
+      contractId,
+      gross: 1000,
+      retention: 0,
+      net: 1000,
+      status: "POSTED",
+      postedAt: new Date("2026-02-28"),
+    });
+    const payment = await db.contractorPayment.create({
+      data: {
+        paymentNumber: `PAY-${uniq()}`,
+        contractorId,
+        amount: 1500,
+        paymentDate: new Date("2026-03-01"),
+        method: "CASH",
+        status: "COMPLETED",
+        createdBy: users.admin.id,
+      },
+    });
+
+    // Combined request exceeds the claim's 1000 outstanding even though each
+    // individual entry fits.
+    await expect(
+      allocatePayment({
+        paymentId: payment.id,
+        allocations: [
+          { claimId: claim.id, amount: 600 },
+          { claimId: claim.id, amount: 600 },
+        ],
+        userId: users.admin.id,
+      })
+    ).rejects.toThrow(/exceeds the outstanding/);
+
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(0);
+
+    // Combined request that fits collapses into one allocation row.
+    const results = await allocatePayment({
+      paymentId: payment.id,
+      allocations: [
+        { claimId: claim.id, amount: 600 },
+        { claimId: claim.id, amount: 400 },
+      ],
+      userId: users.admin.id,
+    });
+    expect(results).toHaveLength(1);
+    const allocations = await db.paymentAllocation.findMany({ where: { paymentId: payment.id } });
+    expect(allocations).toHaveLength(1);
+    expect(allocations[0].amount).toBe(1000);
+    const updatedClaim = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(updatedClaim.paidAmount).toBe(1000);
+    expect(updatedClaim.status).toBe("PAID");
+  });
+
+  it("reverses a payment with multiple allocations on one claim without overwriting paidAmount", async () => {
+    const contractorId = await makeContractor();
+    const contractId = await makeContract(contractorId);
+    const claim = await makeClaim({
+      contractorId,
+      contractId,
+      gross: 1000,
+      retention: 0,
+      net: 1000,
+      status: "POSTED",
+      postedAt: new Date("2026-02-28"),
+    });
+    const payment = await db.contractorPayment.create({
+      data: {
+        paymentNumber: `PAY-${uniq()}`,
+        contractorId,
+        amount: 1000,
+        paymentDate: new Date("2026-03-01"),
+        method: "CASH",
+        status: "COMPLETED",
+        createdBy: users.admin.id,
+      },
+    });
+    await allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 300 }],
+      userId: users.admin.id,
+    });
+    await allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 400 }],
+      userId: users.admin.id,
+    });
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(2);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(700);
+
+    await reversePayment({
+      paymentId: payment.id,
+      reason: "multi-allocation reversal",
+      userId: users.admin.id,
+    });
+
+    const after = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(after.paidAmount).toBe(0);
+    expect(after.status).toBe("POSTED");
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" },
+      })
+    ).toBe(1);
+  });
+
+  it("reversing a payment rejects its linked expense and still protects it", async () => {
+    const contractorId = await makeContractor();
+    const recorded = await recordPayment({
+      contractorId,
+      amount: 250,
+      paymentDate: new Date("2026-03-05"),
+      method: "BANK_TRANSFER",
+      userId: users.admin.id,
+    });
+    const expenseId = recorded.payment.expenseId!;
+    expect((await db.expense.findUniqueOrThrow({ where: { id: expenseId } })).approvalStatus).toBe("APPROVED");
+
+    await reversePayment({
+      paymentId: recorded.payment.id,
+      reason: "bounced transfer",
+      userId: users.admin.id,
+    });
+
+    const expense = await db.expense.findUniqueOrThrow({ where: { id: expenseId } });
+    expect(expense.approvalStatus).toBe("REJECTED");
+    expect(expense.approvalNote).toMatch(/bounced transfer/);
+  });
+
+  it("refuses to reverse a claim that has an active allocation even when paidAmount is stale", async () => {
+    const contractorId = await makeContractor();
+    const contractId = await makeContract(contractorId);
+    const claim = await makeClaim({
+      contractorId,
+      contractId,
+      gross: 1000,
+      retention: 0,
+      net: 1000,
+      status: "POSTED",
+      postedAt: new Date("2026-02-28"),
+    });
+    const payment = await db.contractorPayment.create({
+      data: {
+        paymentNumber: `PAY-${uniq()}`,
+        contractorId,
+        amount: 1000,
+        paymentDate: new Date("2026-03-01"),
+        method: "CASH",
+        status: "COMPLETED",
+        createdBy: users.admin.id,
+      },
+    });
+    await allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 100 }],
+      userId: users.admin.id,
+    });
+    // Simulate a stale/inconsistent counter while an allocation remains active.
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: 0 } });
+
+    await expect(
+      reverseClaim(claim.id, users.admin.id, "must not erase an allocated payment")
+    ).rejects.toThrow("A claim with payments must have those payments reversed first");
+
+    const after = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(after.status).not.toBe("VOID");
+    expect(await db.paymentAllocation.count({ where: { claimId: claim.id } })).toBe(1);
   });
 });

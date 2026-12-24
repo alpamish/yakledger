@@ -368,9 +368,16 @@ export async function allocatePayment(input: AllocateInput) {
       );
     }
 
+    // Collapse duplicate claim entries so each claim's outstanding balance is
+    // validated against the total requested for it and updated exactly once.
+    const requestedByClaim = new Map<string, number>();
+    for (const a of allocations) {
+      requestedByClaim.set(a.claimId, round2((requestedByClaim.get(a.claimId) ?? 0) + a.amount));
+    }
+
     // Batch-load every referenced claim once instead of one findUnique per
     // allocation inside the loop.
-    const claimIds = [...new Set(allocations.map((a) => a.claimId))];
+    const claimIds = [...requestedByClaim.keys()];
     const claimRows = claimIds.length
       ? await tx.contractorClaim.findMany({ where: { id: { in: claimIds } } })
       : [];
@@ -379,9 +386,9 @@ export async function allocatePayment(input: AllocateInput) {
     );
 
     const results: Array<{ id: string }> = [];
-    for (const a of allocations) {
-      const claim = claimMap.get(a.claimId);
-      if (!claim) throw new PaymentError(`Claim ${a.claimId} not found`, 404);
+    for (const [claimId, requestedAmount] of requestedByClaim) {
+      const claim = claimMap.get(claimId);
+      if (!claim) throw new PaymentError(`Claim ${claimId} not found`, 404);
       if (claim.contractorId !== payment.contractorId) {
         throw new PaymentError(
           `Claim ${claim.claimNumber} belongs to a different contractor`,
@@ -395,22 +402,22 @@ export async function allocatePayment(input: AllocateInput) {
         );
       }
       const outstanding = round2(claim.netAmount - claim.advanceRecoveryTotal - claim.paidAmount);
-      if (a.amount > outstanding) {
+      if (requestedAmount > outstanding) {
         throw new PaymentError(
-          `Allocation (${a.amount}) exceeds the outstanding balance of ${claim.claimNumber} (${outstanding})`,
+          `Allocation (${requestedAmount}) exceeds the outstanding balance of ${claim.claimNumber} (${outstanding})`,
           400
         );
       }
 
       await tx.paymentAllocation.create({
-        data: { paymentId, claimId: a.claimId, amount: a.amount },
+        data: { paymentId, claimId, amount: requestedAmount },
       });
 
-      const newPaid = round2(claim.paidAmount + a.amount);
+      const newPaid = round2(claim.paidAmount + requestedAmount);
       const cashPayable = round2(claim.netAmount - claim.advanceRecoveryTotal);
       const fullyPaid = newPaid >= cashPayable;
       const updatedClaim = await tx.contractorClaim.update({
-        where: { id: a.claimId },
+        where: { id: claimId },
         data: {
           paidAmount: newPaid,
           status: fullyPaid ? "PAID" : "PARTIALLY_PAID",
@@ -422,8 +429,8 @@ export async function allocatePayment(input: AllocateInput) {
         data: {
           action: "UPDATE",
           entity: "ContractorClaim",
-          entityId: a.claimId,
-          details: `Allocated ${a.amount} from payment ${payment.paymentNumber} to ${claim.claimNumber} (paid ${newPaid}/${cashPayable})`,
+          entityId: claimId,
+          details: `Allocated ${requestedAmount} from payment ${payment.paymentNumber} to ${claim.claimNumber} (paid ${newPaid}/${cashPayable})`,
           userId,
         },
       });
@@ -512,21 +519,24 @@ export async function reversePayment(input: {
       throw new PaymentError(`A ${payment.status.toLowerCase()} payment cannot be reversed`, 409);
     }
 
-    // 1. Unwind allocations.
+    // 1. Unwind allocations. Aggregate per claim so a claim with multiple
+    // allocations is debited once instead of every iteration overwriting the
+    // stale batched paidAmount.
     const allocations = await tx.paymentAllocation.findMany({ where: { paymentId } });
-    // Batch-load every referenced claim once instead of one findUnique per
-    // allocation inside the loop.
-    const allocClaimIds = [...new Set(allocations.map((a) => a.claimId))];
+    const ownedByClaim = new Map<string, number>();
+    for (const alloc of allocations) {
+      ownedByClaim.set(
+        alloc.claimId,
+        round2((ownedByClaim.get(alloc.claimId) ?? 0) + alloc.amount)
+      );
+    }
+    const allocClaimIds = [...ownedByClaim.keys()];
     const allocClaims = allocClaimIds.length
       ? await tx.contractorClaim.findMany({ where: { id: { in: allocClaimIds } } })
       : [];
-    const allocClaimMap = new Map<string, (typeof allocClaims)[number]>(
-      allocClaims.map((c) => [c.id, c])
-    );
-    for (const alloc of allocations) {
-      const claim = allocClaimMap.get(alloc.claimId);
-      if (!claim) continue;
-      const newPaid = round2(Math.max(0, claim.paidAmount - alloc.amount));
+    for (const claim of allocClaims) {
+      const allocated = ownedByClaim.get(claim.id) ?? 0;
+      const newPaid = round2(Math.max(0, claim.paidAmount - allocated));
       await tx.contractorClaim.update({
         where: { id: claim.id },
         data: {
@@ -546,6 +556,18 @@ export async function reversePayment(input: {
         userId,
         payment.expenseId
       );
+    }
+
+    // 3. Reverse the linked cash-out Expense (never delete it) so approved
+    // expense aggregates no longer count a reversed payment.
+    if (payment.expenseId) {
+      await tx.expense.updateMany({
+        where: { id: payment.expenseId },
+        data: {
+          approvalStatus: "REJECTED",
+          approvalNote: `Reversed with payment ${payment.paymentNumber}: ${reason}`,
+        },
+      });
     }
 
     // 3. Compensating ledger entry — never delete the original.

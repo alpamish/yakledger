@@ -57,18 +57,25 @@ export async function changeLifecycle(input: LifecycleInput) {
     throw new LifecycleError("A reason is required");
   }
 
-  const contractor = await db.contractor.findUnique({
-    where: { id: contractorId },
-    select: { id: true, contractorName: true, status: true },
-  });
-  if (!contractor) throw new LifecycleError("Contractor not found", 404);
-  if (!ALLOWED_FROM[action].includes(contractor.status)) {
-    throw new LifecycleError(
-      `Cannot ${action} a contractor with status ${contractor.status}`
-    );
-  }
+  return db.$transaction(async (tx) => {
+    // Serialize lifecycle transitions for this contractor and re-read status
+    // under the row lock so two concurrent transitions cannot both validate
+    // against the same pre-change status.
+    const lockedCount = await tx.$executeRaw`
+      UPDATE "Contractor" SET "updatedAt" = "updatedAt" WHERE "id" = ${contractorId}
+    `;
+    if (lockedCount !== 1) throw new LifecycleError("Contractor not found", 404);
 
-  return db.$transaction(async (tx: any) => {
+    const contractor = await tx.contractor.findUniqueOrThrow({
+      where: { id: contractorId },
+      select: { id: true, contractorName: true, status: true },
+    });
+    if (!ALLOWED_FROM[action].includes(contractor.status)) {
+      throw new LifecycleError(
+        `Cannot ${action} a contractor with status ${contractor.status}`
+      );
+    }
+
     const now = new Date();
     const updated = await tx.contractor.update({
       where: { id: contractorId },

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { APPROVED, APPROVAL_ENTITIES } from "@/lib/access-control";
+import { APPROVED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim } from "@/services/contractor-claim.service";
 
@@ -19,7 +19,10 @@ const bulkApproveSchema = z.object({
 
 type ApprovalModel = {
   findUnique: (args: { where: { id: string } }) => Promise<Record<string, unknown> | null>;
-  update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<Record<string, unknown>>;
+  updateMany: (args: {
+    where: { id: string; approvalStatus?: string };
+    data: Record<string, unknown>;
+  }) => Promise<{ count: number }>;
 };
 
 // POST /api/approvals/bulk - Approve multiple pending records at once
@@ -66,8 +69,17 @@ export async function POST(request: NextRequest) {
         }
 
         const model = db[cfg.model as keyof typeof db] as unknown as ApprovalModel;
+        const cashTransactionScope =
+          entity === "cashTransaction"
+            ? await buildAccessScope(user, "cashTransaction")
+            : null;
 
-        const record = await model.findUnique({ where: { id } });
+        const record =
+          entity === "cashTransaction"
+            ? (await db.cashTransaction.findFirst({
+                where: withScope({ id }, cashTransactionScope ?? {}),
+              })) as unknown as Record<string, unknown> | null
+            : await model.findUnique({ where: { id } });
         if (!record) {
           skipped++;
           errors.push(`${entity}:${id} - not found`);
@@ -82,14 +94,52 @@ export async function POST(request: NextRequest) {
         await db.$transaction(async (tx) => {
           const txModel = tx[cfg.model as keyof typeof tx] as unknown as ApprovalModel;
 
-          await txModel.update({
-            where: { id },
+          let currentRecord = record;
+          if (entity === "cashTransaction" || entity === "loan") {
+            const employeeId = record.employeeId as string;
+            const lockedEmployeeCount = await tx.$executeRaw`
+              UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
+            `;
+            if (lockedEmployeeCount !== 1) throw new Error("Record not found");
+
+            const current =
+              entity === "cashTransaction"
+                ? await tx.cashTransaction.findFirst({
+                    where: withScope({ id }, cashTransactionScope ?? {}),
+                  })
+                : await tx.loan.findUnique({ where: { id } });
+            if (!current) throw new Error("Record not found");
+            if (
+              current.approvalStatus !== record.approvalStatus ||
+              current.approvalStatus === APPROVED
+            ) {
+              throw new Error(`${entity} changed during approval; retry the action`);
+            }
+            currentRecord = current as unknown as Record<string, unknown>;
+          }
+
+          // Conditional transition is the concurrency guard: only one racing
+          // approval can move the record out of the observed status, so wallet
+          // effects below run exactly once.
+          const expectedStatus = currentRecord.approvalStatus;
+          const conditional = await txModel.updateMany({
+            where: {
+              id,
+              ...(typeof expectedStatus === "string"
+                ? { approvalStatus: expectedStatus }
+                : {}),
+            },
             data: {
               approvalStatus: APPROVED,
               approvedById: user.id,
               approvedAt: new Date(),
             },
           });
+          if (conditional.count !== 1) {
+            throw new Error(`${entity} changed during approval; retry the action`);
+          }
+          const result = await txModel.findUnique({ where: { id } });
+          if (!result) throw new Error("Record not found");
 
           await tx.auditLog.create({
             data: {
@@ -101,7 +151,7 @@ export async function POST(request: NextRequest) {
             },
           });
 
-          await applyWalletEffect(entity, record, user.id, tx);
+          await applyWalletEffect(entity, result, user.id, tx);
         });
         approved++;
       } catch (err) {

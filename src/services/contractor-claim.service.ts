@@ -754,7 +754,11 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
     if (!claim.postedAt) {
       throw new ClaimError("Only a posted claim can be reversed", 409);
     }
-    if (claim.paidAmount > 0) {
+    const activeAllocations = await tx.paymentAllocation.aggregate({
+      _sum: { amount: true },
+      where: { claimId },
+    });
+    if (claim.paidAmount > 0 || (activeAllocations._sum.amount ?? 0) > 0.009) {
       throw new ClaimError(
         "A claim with payments must have those payments reversed first",
         409

@@ -582,6 +582,7 @@ export const companyWalletService = {
   ): Promise<void> {
     if (items.length === 0) return;
     if (items.some((i) => i.amount <= 0)) throw new Error("Amount must be positive");
+    await lockWalletLedger(tx, walletId);
     const wallet = await tx.wallet.findUnique({ where: { id: walletId } });
     if (!wallet) throw new Error("Selected wallet not found");
     if (!wallet.isActive) {
@@ -623,6 +624,34 @@ export const companyWalletService = {
   },
 
   /**
+   * Adjust a company-wallet advance deduction after the paid advance's amount
+   * is edited. Positive `deltaAmount` deducts the additional amount (validated
+   * against the current balance); negative `deltaAmount` credits back the
+   * over-deducted difference. Call inside the advance-edit transaction.
+   */
+  async adjustAdvanceDeduction(
+    tx: Tx,
+    walletId: string,
+    deltaAmount: number,
+    createdBy: string,
+    note?: string
+  ) {
+    if (deltaAmount === 0) return;
+    if (deltaAmount > 0) {
+      await this.deductForAdvance(tx, walletId, deltaAmount, createdBy, note);
+      return;
+    }
+    await apply(
+      tx,
+      walletId,
+      "ADVANCE",
+      Math.abs(deltaAmount),
+      createdBy,
+      note ?? "Cash advance amount reduced"
+    );
+  },
+
+  /**
    * Credit a wallet back for an expense that was previously deducted (e.g.
    * the expense was edited or deleted). Call inside the expense update/delete
    * transaction so it stays atomic with the expense mutation.
@@ -642,6 +671,10 @@ export const companyWalletService = {
 
   async recomputeBalance(id: string) {
     return db.$transaction(async (tx) => {
+      // Serialize with ledger writes before reading the aggregate; otherwise a
+      // concurrent debit can commit after this snapshot and be overwritten by
+      // the stale balance cached below.
+      await lockWalletLedger(tx, id);
       const agg = await tx.walletTransaction.aggregate({
         _sum: { amount: true },
         where: { walletId: id },
