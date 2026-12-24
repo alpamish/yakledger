@@ -232,9 +232,18 @@ pub async fn reconciliation_full(
     // historical date until all subledgers support event-based as-of queries.
     let as_of = reconciliation_snapshot_date(query.as_of, Utc::now().date_naive())?;
 
-    let mut conn = state.pool.acquire().await?;
-    let report = full_reconciliation(&mut conn, user.0.company_id, as_of).await?;
-    let contractor_settlement = contractor_receivable_settlement(&mut conn, user.0.company_id).await?;
+    // Every subledger and GL query must describe the same committed database
+    // state. Under READ COMMITTED, each SELECT can see a different snapshot if
+    // payroll, payments, inventory, or journals commit during report generation.
+    // A read-only REPEATABLE READ transaction gives the entire report one snapshot.
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let report = full_reconciliation(&mut tx, user.0.company_id, as_of).await?;
+    let contractor_settlement =
+        contractor_receivable_settlement(&mut tx, user.0.company_id).await?;
+    tx.commit().await?;
 
     if query.format.as_deref() == Some("csv") {
         Ok((
