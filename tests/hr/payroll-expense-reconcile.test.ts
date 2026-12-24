@@ -240,16 +240,19 @@ describe("reconcilePayrollPaymentsFromExpenses", () => {
     // Pause reconciliation at its transaction boundary and commit a normal
     // payment first. The payment also creates its own linked salary expense.
     // This deterministically reproduces the stale-read ordering.
-    const originalTransaction = db.$transaction.bind(db);
-    const transactionSpy = vi
-      .spyOn(db, "$transaction")
-      .mockImplementationOnce((async (arg: any, ...rest: any[]) => {
+    const originalFindMany = db.payroll.findMany.bind(db.payroll);
+    const findManySpy = vi
+      .spyOn(db.payroll, "findMany")
+      .mockImplementationOnce(async (args: any) => {
+        // Capture the reconciliation snapshot first, then let a normal
+        // payment commit before the reconciliation reaches its write phase.
+        const snapshot = await originalFindMany(args);
         await recordPayrollPayment(payroll.id, s.admin.id, {
           paymentMethod: "CASH",
           amountMinor: 600_000,
         });
-        return (originalTransaction as any)(arg, ...rest);
-      }) as any);
+        return snapshot;
+      });
 
     try {
       const result = await reconcilePayrollPaymentsFromExpenses({
@@ -258,7 +261,7 @@ describe("reconcilePayrollPaymentsFromExpenses", () => {
       expect(result.updated).toBe(0);
       expect(result.changes).toHaveLength(0);
     } finally {
-      transactionSpy.mockRestore();
+      findManySpy.mockRestore();
     }
 
     const saved = await db.payroll.findUniqueOrThrow({ where: { id: payroll.id } });
