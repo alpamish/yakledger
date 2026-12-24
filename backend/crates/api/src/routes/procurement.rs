@@ -1022,6 +1022,18 @@ pub async fn create_goods_receipt(
         });
     }
 
+    // Stock issues and receipt reversals serialize on the item row before
+    // reading or changing inventory valuation. Goods receipts must participate
+    // in the same lock protocol so a concurrent issue cannot calculate its
+    // weighted-average cost from a snapshot that omits an in-flight receipt.
+    // Sort and deduplicate to keep multi-item receipts on a stable lock order.
+    let mut item_ids: Vec<Uuid> = prepared.iter().map(|line| line.item_id).collect();
+    item_ids.sort_unstable();
+    item_ids.dedup();
+    for item_id in item_ids {
+        lock_item(&mut tx, user.0.company_id, item_id).await?;
+    }
+
     let total_value: i64 = prepared
         .iter()
         .try_fold(0i64, |acc, line| acc.checked_add(line.value_minor))
