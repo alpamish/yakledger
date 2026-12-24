@@ -459,8 +459,11 @@ export async function applyRepaymentApproval(
   tx: Prisma.TransactionClient
 ) {
   const loanId = typeof record.loanId === "string" ? record.loanId : null;
-  const amount = typeof record.amount === "number" ? record.amount : 0;
-  if (!loanId || amount <= 0) return;
+  const amount = typeof record.amount === "number" ? record.amount : Number.NaN;
+  if (!loanId) throw new Error("A loan repayment must reference a loan");
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("A loan repayment amount must be positive and finite");
+  }
 
   const loan = await tx.loan.findUnique({ where: { id: loanId } });
   if (!loan || loan.status !== "ACTIVE" || loan.approvalStatus !== APPROVED) {
