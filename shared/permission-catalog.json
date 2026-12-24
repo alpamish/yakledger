@@ -231,6 +231,11 @@
       "module": "contractors"
     },
     {
+      "name": "contractors:advances:reverse",
+      "label": "Reverse Unrecovered Contractor Advances",
+      "module": "contractors"
+    },
+    {
       "name": "timesheets:view",
       "label": "View Timesheets",
       "module": "timesheets"
@@ -784,6 +789,7 @@
       "contractors:advances:view",
       "contractors:advances:create",
       "contractors:advances:writeOff",
+      "contractors:advances:reverse",
       "contracts:view",
       "contracts:create",
       "contracts:edit",
