@@ -1516,3 +1516,180 @@ mod wallet_path_contract_tests {
     }
 
 }
+
+
+/// Reverse both mirrored legs of one wallet transfer under a single journal
+/// reversal. A transfer is never reversible through the single-wallet endpoint.
+pub async fn reverse_wallet_transfer(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(transfer_id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<(StatusCode, Json<Vec<Wallet>>)> {
+    require(&user.0, "wallets:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
+    let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let mut tx = state.pool.begin().await?;
+
+    // Read the two wallet IDs first, then lock wallet rows in stable order,
+    // matching transfer_wallet's lock order.
+    let initial_legs = sqlx::query_as::<_, (Uuid, Uuid, String, i64, Option<Uuid>, Option<Uuid>, Option<Uuid>)>(
+        r#"
+        SELECT id, wallet_id, transaction_type, amount_minor, journal_id, project_id, cost_center_id
+        FROM wallets.wallet_transaction
+        WHERE company_id = $1 AND source_type = 'WALLET_TRANSFER' AND source_id = $2
+        ORDER BY wallet_id, id
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(transfer_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if initial_legs.len() != 2 {
+        return Err(AppError::Conflict(
+            "wallet transfer must have exactly two mirrored ledger legs; manual reconciliation required".into(),
+        ));
+    }
+    let wallet_ids = vec![initial_legs[0].1, initial_legs[1].1];
+    if wallet_ids[0] == wallet_ids[1] {
+        return Err(AppError::Conflict("wallet transfer legs reference the same wallet".into()));
+    }
+
+    let locked_wallets = sqlx::query_as::<_, Wallet>(&format!(
+        "SELECT {WALLET_COLUMNS} FROM wallets.wallet w JOIN accounting.account a ON a.id = w.account_id WHERE w.company_id = $1 AND w.id = ANY($2) ORDER BY w.id FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(wallet_ids.clone())
+    .fetch_all(&mut *tx)
+    .await?;
+    if locked_wallets.len() != 2 {
+        return Err(AppError::Conflict("one or both wallet transfer wallets are missing".into()));
+    }
+
+    let legs = sqlx::query_as::<_, (Uuid, Uuid, String, i64, Option<Uuid>, Option<Uuid>, Option<Uuid>)>(
+        r#"
+        SELECT id, wallet_id, transaction_type, amount_minor, journal_id, project_id, cost_center_id
+        FROM wallets.wallet_transaction
+        WHERE company_id = $1 AND source_type = 'WALLET_TRANSFER' AND source_id = $2
+        ORDER BY wallet_id, id
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(transfer_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if legs.len() != 2
+        || legs[0].1 != initial_legs[0].1
+        || legs[1].1 != initial_legs[1].1
+        || legs[0].0 != initial_legs[0].0
+        || legs[1].0 != initial_legs[1].0
+    {
+        return Err(AppError::Conflict("wallet transfer legs changed while acquiring locks".into()));
+    }
+
+    let out_leg = legs.iter().find(|leg| leg.2 == "TRANSFER_OUT" && leg.3 < 0);
+    let in_leg = legs.iter().find(|leg| leg.2 == "TRANSFER_IN" && leg.3 > 0);
+    let Some(out_leg) = out_leg else {
+        return Err(AppError::Conflict("wallet transfer is missing its negative TRANSFER_OUT leg".into()));
+    };
+    let Some(in_leg) = in_leg else {
+        return Err(AppError::Conflict("wallet transfer is missing its positive TRANSFER_IN leg".into()));
+    };
+    if out_leg.3.checked_neg() != Some(in_leg.3) || out_leg.4.is_none() || out_leg.4 != in_leg.4 {
+        return Err(AppError::Conflict("wallet transfer legs do not reconcile to one journal and amount".into()));
+    }
+    let journal_id = out_leg.4.expect("validated transfer journal id");
+    let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+        source_type.as_deref() == Some("WALLET_TRANSFER")
+            && source_id == Some(transfer_id)
+            && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(
+            "wallet transfer journal identity is missing or inconsistent; manual reconciliation required".into(),
+        ));
+    }
+
+    let existing_reversals: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'WALLET_TRANSFER_REVERSAL' AND source_id = $2 AND transaction_type = 'REVERSAL'",
+    )
+    .bind(user.0.company_id)
+    .bind(transfer_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if existing_reversals != 0 {
+        return Err(AppError::Conflict("wallet transfer has already been reversed".into()));
+    }
+
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        reason.trim(),
+    )
+    .await?;
+
+    for leg in &legs {
+        let reversal_amount = leg.3.checked_neg()
+            .ok_or_else(|| AppError::Validation("wallet transfer reversal amount overflow".into()))?;
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id, created_by)
+            VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7,
+                    'WALLET_TRANSFER_REVERSAL', $8, $9)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(leg.1)
+        .bind(reversal_amount)
+        .bind(reversal.entry.id)
+        .bind(leg.5)
+        .bind(leg.6)
+        .bind(format!("Reversal of wallet transfer {transfer_id} — {}", reason.trim()))
+        .bind(transfer_id)
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'WALLET_TRANSFER_REVERSED', 'WALLET_TRANSFER', $3,
+                jsonb_build_object('journal_id', $4, 'wallet_ids', $5),
+                jsonb_build_object('reversal_journal_id', $6, 'reason', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(transfer_id)
+    .bind(journal_id)
+    .bind(&wallet_ids)
+    .bind(reversal.entry.id)
+    .bind(reason.trim())
+    .execute(&mut *tx)
+    .await?;
+
+    let mut updated = Vec::with_capacity(2);
+    for wallet_id in wallet_ids {
+        updated.push(fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?);
+    }
+    tx.commit().await?;
+    Ok((StatusCode::OK, Json(updated)))
+}
