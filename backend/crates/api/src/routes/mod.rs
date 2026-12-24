@@ -158,6 +158,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/wallets/{id}/adjust", post(wallets::adjust_wallet))
         .route("/wallets/transfer", post(wallets::transfer_wallet))
+        .route("/wallets/transfers/{id}/reverse", post(wallets::reverse_wallet_transfer))
         .route(
             "/wallets/{id}/transactions",
             get(wallets::list_wallet_transactions),
