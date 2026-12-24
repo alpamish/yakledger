@@ -1022,3 +1022,238 @@ pub async fn dispose_asset(
     tx.commit().await?;
     Ok(Json(asset))
 }
+
+
+async fn verify_asset_source_journal(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    journal_id: Uuid,
+    source_type: &str,
+    source_id: Uuid,
+) -> AppResult<()> {
+    let identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if !identity.is_some_and(|(actual_type, actual_id, status)| {
+        actual_type.as_deref() == Some(source_type)
+            && actual_id == Some(source_id)
+            && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(format!(
+            "{source_type} journal identity is missing or inconsistent; manual reconciliation required"
+        )));
+    }
+    Ok(())
+}
+
+/// Reverse a cash-funded asset acquisition only when no depreciation or
+/// disposal remains active. Supplier-funded acquisitions need an AP source
+/// document and are deliberately rejected until that relationship exists.
+pub async fn reverse_asset_acquisition(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<FixedAsset>> {
+    require(&user.0, "assets:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+
+    let asset = sqlx::query_as::<_, FixedAsset>(&format!(
+        "SELECT {ASSET_COLUMNS} FROM assets.fixed_asset WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("fixed asset {id}")))?;
+    validate_project_dimensions_in_company(
+        &mut tx,
+        user.0.company_id,
+        asset.project_id,
+        asset.cost_center_id,
+    )
+    .await?;
+
+    if asset.status != "ACTIVE" || asset.accumulated_depreciation_minor != 0 {
+        return Err(AppError::Conflict(
+            "only an active asset with zero accumulated depreciation can have its acquisition reversed".into(),
+        ));
+    }
+    if asset.funding_type != "CASH" {
+        return Err(AppError::Conflict(
+            "supplier-funded asset acquisition cannot be reversed safely until it is linked to a supplier payable document".into(),
+        ));
+    }
+    let posted_depreciation: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint
+        FROM assets.depreciation_line l
+        JOIN assets.depreciation_run r ON r.company_id = l.company_id AND r.id = l.run_id
+        WHERE l.company_id = $1 AND l.asset_id = $2 AND r.status = 'POSTED'
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if posted_depreciation > 0 {
+        return Err(AppError::Conflict(
+            "reverse active depreciation runs before reversing the asset acquisition".into(),
+        ));
+    }
+
+    let journal_id = asset.acquisition_journal_id
+        .ok_or_else(|| AppError::Conflict("asset acquisition has no journal".into()))?;
+    verify_asset_source_journal(
+        &mut tx,
+        user.0.company_id,
+        journal_id,
+        "ASSET_ACQUISITION",
+        asset.id,
+    )
+    .await?;
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        &reason,
+    )
+    .await?;
+
+    let updated = sqlx::query_as::<_, FixedAsset>(&format!(
+        "UPDATE assets.fixed_asset SET status = 'REVERSED', acquisition_reversal_journal_id = $3, acquisition_reversed_at = now(), updated_at = now(), version = version + 1 WHERE company_id = $1 AND id = $2 RETURNING {ASSET_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(id)
+    .bind(reversal.entry.id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'ASSET_ACQUISITION_REVERSED', 'FIXED_ASSET', $3,
+                jsonb_build_object('status', $4, 'acquisition_journal_id', $5),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $6, 'reason', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(asset.id)
+    .bind(&asset.status)
+    .bind(journal_id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(updated))
+}
+
+/// Reverse a disposal journal and restore the asset to ACTIVE. The current
+/// schema models one disposal event per asset; after a disposal is reversed,
+/// another disposal is intentionally blocked rather than overwriting history.
+pub async fn reverse_asset_disposal(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<FixedAsset>> {
+    require(&user.0, "assets:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+
+    let asset = sqlx::query_as::<_, FixedAsset>(&format!(
+        "SELECT {ASSET_COLUMNS} FROM assets.fixed_asset WHERE company_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("fixed asset {id}")))?;
+    validate_project_dimensions_in_company(
+        &mut tx,
+        user.0.company_id,
+        asset.project_id,
+        asset.cost_center_id,
+    )
+    .await?;
+    if asset.status != "DISPOSED" {
+        return Err(AppError::Conflict("only disposed assets can have their disposal reversed".into()));
+    }
+    let already_reversed: bool = sqlx::query_scalar(
+        "SELECT disposal_reversal_journal_id IS NOT NULL FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if already_reversed {
+        return Err(AppError::Conflict("asset disposal is already reversed".into()));
+    }
+
+    let journal_id = asset.disposal_journal_id
+        .ok_or_else(|| AppError::Conflict("asset disposal has no journal".into()))?;
+    verify_asset_source_journal(
+        &mut tx,
+        user.0.company_id,
+        journal_id,
+        "ASSET_DISPOSAL",
+        asset.id,
+    )
+    .await?;
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        &reason,
+    )
+    .await?;
+
+    let updated = sqlx::query_as::<_, FixedAsset>(&format!(
+        "UPDATE assets.fixed_asset SET status = 'ACTIVE', disposed_at = NULL, disposal_proceeds_minor = NULL, disposal_reversal_journal_id = $3, disposal_reversed_at = now(), updated_at = now(), version = version + 1 WHERE company_id = $1 AND id = $2 AND status = 'DISPOSED' RETURNING {ASSET_COLUMNS}"
+    ))
+    .bind(user.0.company_id)
+    .bind(id)
+    .bind(reversal.entry.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("asset changed while disposal reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'ASSET_DISPOSAL_REVERSED', 'FIXED_ASSET', $3,
+                jsonb_build_object('status', $4, 'disposal_journal_id', $5),
+                jsonb_build_object('status', 'ACTIVE', 'reversal_journal_id', $6, 'reason', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(asset.id)
+    .bind(&asset.status)
+    .bind(journal_id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(updated))
+}
