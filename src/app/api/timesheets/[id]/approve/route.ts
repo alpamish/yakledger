@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { lockContractor } from "@/services/contractor-ledger.service";
 
 export async function POST(
@@ -12,12 +13,14 @@ export async function POST(
     if ("status" in result) return result;
     const user = result.user;
     const { id } = await params;
+    const timesheetScope = await buildAccessScope(user, "timesheet");
 
-    // Resolve the lock key, then serialize approval with claim creation and
-    // timesheet reassignment. Re-read after acquiring the lock so stale reads
-    // cannot approve a row after it has moved to another contractor.
-    const initial = await db.timesheet.findUnique({
-      where: { id },
+    // Resolve the lock key under the caller's record scope, then serialize
+    // approval with claim creation and timesheet reassignment. Re-read under
+    // the same scope after acquiring the lock so stale reads or scope changes
+    // cannot approve a foreign or moved row.
+    const initial = await db.timesheet.findFirst({
+      where: withScope({ id }, timesheetScope),
       select: { contractorId: true },
     });
     if (!initial) {
@@ -29,8 +32,8 @@ export async function POST(
 
     const updated = await db.$transaction(async (tx) => {
       await lockContractor(tx, initial.contractorId);
-      const current = await tx.timesheet.findUnique({
-        where: { id },
+      const current = await tx.timesheet.findFirst({
+        where: withScope({ id }, timesheetScope),
         select: { contractorId: true, approvedBy: true, approvalStatus: true },
       });
       if (!current) throw new Error("TIMESHEET_NOT_FOUND");

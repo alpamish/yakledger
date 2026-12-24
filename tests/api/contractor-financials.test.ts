@@ -17,7 +17,7 @@ import { GET as GET_LEDGER } from "@/app/api/contractors/[id]/ledger/route";
 import { GET as GET_OUTSTANDING } from "@/app/api/contractors/[id]/outstanding/route";
 import { db } from "@/lib/db";
 import { hashPassword, generateToken } from "@/lib/auth";
-import { seedUsers, buildRequest } from "../helpers";
+import { seedUsers, buildRequest, grantRecordAccess } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorId: string;
@@ -91,6 +91,11 @@ beforeAll(async () => {
     { params: Promise.resolve({ id: contractId }) }
   );
   expect(rateRes.status).toBe(201);
+  // The non-admin workflow test creates a timesheet against these shared
+  // fixtures, so explicitly share each referenced record with USER.
+  await grantRecordAccess("contractor", contractorId, tokens.user.id);
+  await grantRecordAccess("machinery", machineryId, tokens.user.id);
+  await grantRecordAccess("contract", contractId, tokens.user.id);
 });
 
 async function createDraftClaim(timesheetIds: string[]): Promise<{ id: string; claimNumber: string }> {

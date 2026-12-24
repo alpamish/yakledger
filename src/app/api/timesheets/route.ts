@@ -6,6 +6,11 @@ import { Prisma } from "@prisma/client";
 import { buildListScope, withScope, resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
 import { calculateTotalHours } from "@/lib/timesheet-hours";
 import { resolveRateForWork } from "@/services/contract-rate.service";
+import {
+  buildTimesheetReferenceScopes,
+  createTimesheetReferenceResolver,
+  TimesheetReferenceError,
+} from "@/lib/timesheet-references";
 
 const createTimesheetSchema = z.object({
   contractorId: z.string().min(1, "Contractor is required"),
@@ -159,40 +164,34 @@ export async function POST(request: NextRequest) {
     }
 
     const workDate = new Date(data.date);
-
-    // Resolve which contract (if any) bills this work.
-    let contractId: string | null = data.contractId ?? null;
-    if (data.contractId === undefined) {
-      // Auto-discover the contractor's active contract covering the work date.
-      const active = await db.contractorContract.findFirst({
-        where: {
-          contractorId: data.contractorId,
-          status: "ACTIVE",
-          startDate: { lte: workDate },
-          OR: [{ endDate: null }, { endDate: { gte: workDate } }],
-        },
-        orderBy: { startDate: "desc" },
-        select: { id: true },
-      });
-      contractId = active?.id ?? null;
-    }
-
-    // Snapshot the resolved rate at creation so later rate changes never
-    // rewrite what this work was billed at.
-    const machinery = await db.machinery.findUnique({
-      where: { id: data.machineryId },
-      select: { id: true, hourlyRate: true, dailyRate: true, monthlyRate: true, workHoursPerDay: true, contractDaysPerMonth: true },
-    });
-    const resolved = await resolveRateForWork({
-      client: db,
-      contractId,
-      machineryId: data.machineryId,
-      label: data.rateLabel ?? null,
-      at: workDate,
-      machinery,
-    });
+    const referenceScopes = await buildTimesheetReferenceScopes(user);
 
     const timesheet = await db.$transaction(async (tx) => {
+      const resolver = createTimesheetReferenceResolver(tx, referenceScopes);
+      const references = await resolver.validate({
+        contractorId: data.contractorId,
+        machineryId: data.machineryId,
+        contractId: data.contractId ?? null,
+        machineryRateId: data.machineryRateId ?? null,
+      });
+
+      // Resolve which contract (if any) bills this work.
+      const contractId =
+        data.contractId === undefined
+          ? (await resolver.findActiveContract(data.contractorId, workDate))?.id ?? null
+          : data.contractId;
+
+      // Snapshot the resolved rate at creation so later rate changes never
+      // rewrite what this work was billed at.
+      const resolved = await resolveRateForWork({
+        client: tx,
+        contractId,
+        machineryId: data.machineryId,
+        label: data.rateLabel ?? null,
+        at: workDate,
+        machinery: references.machinery,
+      });
+
       const approvalStatus = resolveApprovalStatusOnCreate(user);
       const created = await tx.timesheet.create({
         data: {
@@ -207,7 +206,7 @@ export async function POST(request: NextRequest) {
           rateAmount: resolved.hourlyRate > 0 ? resolved.hourlyRate : null,
           operatorName: data.operatorName ?? null,
           workSite: data.workSite ?? null,
-          date: new Date(data.date),
+          date: workDate,
           startTime: data.startTime ?? null,
           lunchStart: data.lunchStart ?? null,
           lunchEnd: data.lunchEnd ?? null,
@@ -253,6 +252,12 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof TimesheetReferenceError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
     console.error("Create timesheet error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to create timesheet" },

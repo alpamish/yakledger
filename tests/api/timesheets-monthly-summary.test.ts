@@ -2,7 +2,7 @@ import { GET as GET_MONTHLY_SUMMARY } from "@/app/api/timesheets/monthly-summary
 import { POST as POST_TIMESHEET } from "@/app/api/timesheets/route";
 import { POST as POST_CONTRACTOR } from "@/app/api/contractors/route";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest } from "../helpers";
+import { seedUsers, buildRequest, grantRecordAccess } from "../helpers";
 
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let contractorName: string;
@@ -91,6 +91,11 @@ beforeAll(async () => {
       where: { assignedContractorId: contractor.id, machineryName: "Loader L1" },
     })
   ).id;
+  // The non-admin scoping test below creates a timesheet against these shared
+  // fixtures, so share the referenced records with USER explicitly.
+  await grantRecordAccess("contractor", contractor.id, tokens.user.id);
+  await grantRecordAccess("machinery", excavatorId, tokens.user.id);
+  await grantRecordAccess("machinery", loaderId, tokens.user.id);
 });
 
 describe("GET /api/timesheets/monthly-summary", () => {
