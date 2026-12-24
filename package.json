@@ -21,7 +21,8 @@
     "test:db:check": "tsx scripts/test-db.ts check",
     "test:db:reset": "tsx scripts/test-db.ts reset",
     "typecheck": "tsc --noEmit",
-    "uploads:migrate": "tsx scripts/migrate-public-uploads.ts"
+    "uploads:migrate": "tsx scripts/migrate-public-uploads.ts",
+    "db:reconcile:inventory": "tsx scripts/reconcile-inventory.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

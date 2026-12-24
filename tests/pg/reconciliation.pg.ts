@@ -18,6 +18,8 @@ import {
   reversePayment,
 } from "@/services/contractor-payment.service";
 import { createAdvance, writeOffAdvance } from "@/services/contractor-advance.service";
+import { createUnit, createCategory, createWarehouse, createItem } from "@/services/inventory.service";
+import { postReceipt } from "@/services/stock-transaction.service";
 
 /**
  * Phase 5 — financial reconciliation on PostgreSQL.
@@ -529,5 +531,52 @@ describe("PostgreSQL financial reconciliation", () => {
     expect(advanceAfter.status).toBe("WRITTEN_OFF");
     expect(advanceAfter.recoveredAmount).toBe(100);
     expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+  });
+
+  it.skipIf(!process.env.READ_ONLY_DATABASE_URL)("runs the inventory reconciliation CLI on a restricted connection", async () => {
+    const suffix = uniq();
+    const unit = await createUnit({ name: `Reconcile Unit ${suffix}`, precision: 0, isActive: true }, undefined, adminId);
+    const category = await createCategory(
+      { name: `Reconcile Category ${suffix}`, defaultNature: "CONSUMABLE", sortOrder: 0, isActive: true },
+      undefined,
+      adminId
+    );
+    const warehouse = await createWarehouse(
+      { name: `Reconcile Warehouse ${suffix}`, warehouseType: "MAIN", isActive: true },
+      undefined,
+      adminId
+    );
+    const item = await createItem(
+      {
+        name: `Reconcile Item ${suffix}`,
+        categoryId: category.id,
+        nature: "CONSUMABLE",
+        trackingMethod: "QUANTITY",
+        accountingTreatment: "INVENTORY",
+        isBillable: false,
+        defaultSettlementMethod: "FREE_COMPANY_SUPPLIED",
+        baseUomId: unit.id,
+        isActive: true,
+      },
+      undefined,
+      adminId
+    );
+
+    try {
+      await postReceipt({ itemId: item.id, warehouseId: warehouse.id, quantity: 7, unitCostMinor: 1250 }, adminId);
+      const output = execFileSync("bun", ["scripts/reconcile-inventory.ts"], {
+        encoding: "utf8",
+        timeout: 300_000,
+        env: { ...process.env, READ_ONLY_DATABASE_URL: process.env.READ_ONLY_DATABASE_URL },
+      });
+      expect(output).toContain("No drift — balances match the ledger.");
+    } finally {
+      await db.stockTransaction.deleteMany({ where: { itemId: item.id } });
+      await db.inventoryBalance.deleteMany({ where: { itemId: item.id } });
+      await db.inventoryItem.delete({ where: { id: item.id } });
+      await db.warehouse.delete({ where: { id: warehouse.id } });
+      await db.inventoryCategory.delete({ where: { id: category.id } });
+      await db.unitOfMeasure.delete({ where: { id: unit.id } });
+    }
   });
 });

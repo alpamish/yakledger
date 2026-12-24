@@ -225,3 +225,8 @@ The contractor claim lifecycle audit found that `reverseClaim` previously allowe
 
 
 A further lifecycle guard prevents reversing a claim whose advance recovery has already been written off. Reversing that claim would otherwise reduce the advance's recovered counter while leaving the historical WRITE_OFF ledger entry at the old remaining amount. The PostgreSQL regression suite proves the claim and written-off advance remain unchanged when this reversal is rejected.
+
+
+### Inventory reconciliation read-only boundary
+
+The inventory replay diagnostic now uses the same shared PostgreSQL SELECT-only role validator as the operational subledger diagnostic. All inventory-balance and stock-transaction reads run inside one `REPEATABLE READ, READ ONLY` transaction using `READ_ONLY_DATABASE_URL`; the optional `--apply --actor=...` path performs writes only through the separate `DATABASE_URL` connection after the read-only scan. A zero-quantity stored balance with no stock-ledger rows is also checked for stale non-zero average cost. CI exercises the inventory CLI against a populated stock receipt fixture through the restricted role. The read-only path never repairs data.

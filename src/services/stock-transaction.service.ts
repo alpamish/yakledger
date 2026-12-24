@@ -83,10 +83,10 @@ export async function applyMovement(tx: Tx, opts: ApplyOptions) {
   let effectiveUnitCostMinor = opts.unitCostMinor ?? null;
   if (!(quantity > 0)) throw new InventoryError("Quantity must be greater than zero");
 
-  // Serialize every movement for this item before reading its balance. A
-  // no-op row update obtains a PostgreSQL row lock (and a SQLite write lock)
-  // without changing business fields or relying on dialect-specific
-  // SELECT ... FOR UPDATE syntax. Item-scoped locking also prevents first
+  // Serialize every movement for this item before reading its balance.
+  // The no-op row update obtains a PostgreSQL row-level lock without changing
+  // business fields or relying on dialect-specific SELECT ... FOR UPDATE syntax.
+  // Item-scoped locking also prevents first
   // receipts racing to create the unique item+warehouse balance row, and
   // prevents issues racing a weighted-average receipt using stale quantity.
   const lockedItems = await tx.$executeRaw(
