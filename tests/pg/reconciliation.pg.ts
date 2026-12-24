@@ -352,6 +352,72 @@ describe("PostgreSQL financial reconciliation", () => {
     });
     expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
 
+    // Recovery markers are zero-value audit events, but each active source
+    // recovery must still map to exactly one marker for the same claim/advance.
+    const recoveryMarker = await db.contractorLedgerEntry.findFirstOrThrow({
+      where: { advanceId: advance.id, claimId: claim1.id, type: "ADVANCE_RECOVERY" },
+    });
+    await db.contractorLedgerEntry.update({
+      where: { id: recoveryMarker.id },
+      data: { amount: 1 },
+    });
+    const recoveryMarkerAmountDrift = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      recoveryMarkerAmountDrift.some(
+        (finding) => finding.code === "CONTRACTOR_ADVANCE_RECOVERY_LEDGER_AMOUNT_MISMATCH" ||
+          finding.code === "CONTRACTOR_CLAIM_ADVANCE_RECOVERY_LEDGER_AMOUNT_MISMATCH"
+      )
+    ).toBe(true);
+    await db.contractorLedgerEntry.update({
+      where: { id: recoveryMarker.id },
+      data: { amount: 0 },
+    });
+
+    const duplicateRecoveryMarker = await db.contractorLedgerEntry.create({
+      data: {
+        contractorId,
+        contractId,
+        claimId: claim1.id,
+        advanceId: advance.id,
+        type: "ADVANCE_RECOVERY",
+        amount: 0,
+        balanceAfter: recoveryMarker.balanceAfter,
+        reference: "deliberate duplicate recovery marker",
+        occurredAt: new Date("2026-05-02"),
+        createdBy: adminId,
+      },
+    });
+    const duplicateRecoveryDrift = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      duplicateRecoveryDrift.some(
+        (finding) => finding.code === "CONTRACTOR_ADVANCE_RECOVERY_LEDGER_COUNT_MISMATCH" ||
+          finding.code === "CONTRACTOR_CLAIM_ADVANCE_RECOVERY_LEDGER_COUNT_MISMATCH"
+      )
+    ).toBe(true);
+    await db.contractorLedgerEntry.delete({ where: { id: duplicateRecoveryMarker.id } });
+
+    const retentionRelease = await db.retentionRelease.findFirstOrThrow({
+      where: { claimId: claim1.id },
+    });
+    const retentionLedgerEntry = await db.contractorLedgerEntry.findFirstOrThrow({
+      where: { retentionReleaseId: retentionRelease.id, type: "RETENTION_RELEASED" },
+    });
+    await db.contractorLedgerEntry.update({
+      where: { id: retentionLedgerEntry.id },
+      data: { amount: -79 },
+    });
+    const retentionReleaseDrift = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      retentionReleaseDrift.some(
+        (finding) => finding.code === "CONTRACTOR_RETENTION_RELEASE_LEDGER_MISMATCH"
+      )
+    ).toBe(true);
+    await db.contractorLedgerEntry.update({
+      where: { id: retentionLedgerEntry.id },
+      data: { amount: -80 },
+    });
+    expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+
     // A retention payout is a completed cash-out. The claim cannot be reversed
     // while that payout remains active, or its liability would be erased while
     // the contractor keeps the cash.
