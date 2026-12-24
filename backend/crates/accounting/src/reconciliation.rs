@@ -286,61 +286,57 @@ pub async fn reconcile_advances(
 ) -> AppResult<Vec<SubledgerReconciliationLine>> {
     let mut lines = Vec::new();
 
-    // Contractor advances outstanding vs contractor advance account (asset).
-    let ca_account =
-        resolve_role(conn, company_id, AccountRole::ContractorAdvance).await.ok();
-    if let Some(account) = &ca_account {
-        let gl = account_balance(conn, company_id, account.id).await?;
-        let subledger: i64 = sqlx::query_scalar::<_, i64>(
-            r#"
-            SELECT COALESCE(SUM(amount_minor - recovered_minor), 0)::bigint
-            FROM contractors.contractor_advance
-            WHERE company_id = $1 AND status IN ('OPEN','PARTIALLY_RECOVERED')
-            "#,
-        )
-        .bind(company_id)
-        .fetch_one(&mut *conn)
-        .await?;
-        let signed_gl = signed_gl_balance(gl, AccountRole::ContractorAdvance)?;
-        lines.push(SubledgerReconciliationLine {
-            subledger: "contractor_advance".to_string(),
-            subledger_name: "Contractor advances".to_string(),
-            gl_account_code: account.code.clone(),
-            gl_account_name: account.name.clone(),
-            gl_balance_minor: gl,
-            subledger_balance_minor: subledger,
-            difference_minor: reconciliation_difference(subledger, signed_gl)?,
-            reconciled: subledger == signed_gl,
-        });
-    }
+    // Both advance roles are part of the seeded chart and are required for a
+    // complete reconciliation. Do not suppress mapping, inactive-account, or
+    // database errors: omitting a subledger could make a partial report appear
+    // fully reconciled.
+    let ca_account = resolve_role(conn, company_id, AccountRole::ContractorAdvance).await?;
+    let ca_gl = account_balance(conn, company_id, ca_account.id).await?;
+    let ca_subledger: i64 = sqlx::query_scalar::<_, i64>(
+        r#"
+        SELECT COALESCE(SUM(amount_minor - recovered_minor), 0)::bigint
+        FROM contractors.contractor_advance
+        WHERE company_id = $1 AND status IN ('OPEN','PARTIALLY_RECOVERED')
+        "#,
+    )
+    .bind(company_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let ca_signed_gl = signed_gl_balance(ca_gl, AccountRole::ContractorAdvance)?;
+    lines.push(SubledgerReconciliationLine {
+        subledger: "contractor_advance".to_string(),
+        subledger_name: "Contractor advances".to_string(),
+        gl_account_code: ca_account.code,
+        gl_account_name: ca_account.name,
+        gl_balance_minor: ca_gl,
+        subledger_balance_minor: ca_subledger,
+        difference_minor: reconciliation_difference(ca_subledger, ca_signed_gl)?,
+        reconciled: ca_subledger == ca_signed_gl,
+    });
 
-    // Employee advances outstanding vs employee advance account (asset).
-    let ea_account =
-        resolve_role(conn, company_id, AccountRole::EmployeeAdvance).await.ok();
-    if let Some(account) = &ea_account {
-        let gl = account_balance(conn, company_id, account.id).await?;
-        let subledger: i64 = sqlx::query_scalar::<_, i64>(
-            r#"
-            SELECT COALESCE(SUM(amount_minor - recovered_minor), 0)::bigint
-            FROM payroll.employee_advance
-            WHERE company_id = $1 AND status IN ('OPEN','PARTIALLY_RECOVERED')
-            "#,
-        )
-        .bind(company_id)
-        .fetch_one(&mut *conn)
-        .await?;
-        let signed_gl = signed_gl_balance(gl, AccountRole::EmployeeAdvance)?;
-        lines.push(SubledgerReconciliationLine {
-            subledger: "employee_advance".to_string(),
-            subledger_name: "Employee advances".to_string(),
-            gl_account_code: account.code.clone(),
-            gl_account_name: account.name.clone(),
-            gl_balance_minor: gl,
-            subledger_balance_minor: subledger,
-            difference_minor: reconciliation_difference(subledger, signed_gl)?,
-            reconciled: subledger == signed_gl,
-        });
-    }
+    let ea_account = resolve_role(conn, company_id, AccountRole::EmployeeAdvance).await?;
+    let ea_gl = account_balance(conn, company_id, ea_account.id).await?;
+    let ea_subledger: i64 = sqlx::query_scalar::<_, i64>(
+        r#"
+        SELECT COALESCE(SUM(amount_minor - recovered_minor), 0)::bigint
+        FROM payroll.employee_advance
+        WHERE company_id = $1 AND status IN ('OPEN','PARTIALLY_RECOVERED')
+        "#,
+    )
+    .bind(company_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let ea_signed_gl = signed_gl_balance(ea_gl, AccountRole::EmployeeAdvance)?;
+    lines.push(SubledgerReconciliationLine {
+        subledger: "employee_advance".to_string(),
+        subledger_name: "Employee advances".to_string(),
+        gl_account_code: ea_account.code,
+        gl_account_name: ea_account.name,
+        gl_balance_minor: ea_gl,
+        subledger_balance_minor: ea_subledger,
+        difference_minor: reconciliation_difference(ea_subledger, ea_signed_gl)?,
+        reconciled: ea_subledger == ea_signed_gl,
+    });
 
     Ok(lines)
 }
