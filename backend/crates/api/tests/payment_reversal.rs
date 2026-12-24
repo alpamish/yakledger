@@ -1189,3 +1189,79 @@ async fn contractor_advance_with_active_claim_recovery_cannot_be_reversed() {
     assert_eq!(reversal_rows, 0);
     f.pool.close().await;
 }
+
+
+#[tokio::test]
+async fn contractor_advance_reversal_rejects_mismatched_wallet_amount_without_side_effects() {
+    let Some(f) = claim_fixture(0).await else { return };
+    let advance = create_contractor_advance_fixture(&f, true).await;
+    sqlx::query(
+        "UPDATE wallets.wallet_transaction SET amount_minor = -999 WHERE company_id=$1 AND wallet_id=$2 AND source_type='CONTRACTOR_ADVANCE' AND source_id=$3",
+    )
+    .bind(f.company)
+    .bind(advance.wallet_id.unwrap())
+    .bind(advance.advance_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    let result = contractors::reverse_advance(
+        state(f.pool.clone()),
+        contractor_advance_actor(f.user, f.company),
+        Path(advance.advance_id),
+        payload(),
+    )
+    .await;
+    assert!(matches!(result, Err(AppError::Conflict(_))),
+        "wallet amount mismatch must fail closed: {result:?}");
+
+    let (advance_status, journal_status, wallet_amount): (String, String, i64) = sqlx::query_as(
+        "SELECT a.status, je.status, wt.amount_minor FROM contractors.contractor_advance a JOIN accounting.journal_entry je ON je.company_id=a.company_id AND je.id=a.journal_id JOIN wallets.wallet_transaction wt ON wt.company_id=a.company_id AND wt.source_id=a.id AND wt.source_type='CONTRACTOR_ADVANCE' WHERE a.company_id=$1 AND a.id=$2",
+    )
+    .bind(f.company)
+    .bind(advance.advance_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(advance_status, "OPEN");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(wallet_amount, -999);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn contractor_advance_reversal_rejects_wrong_journal_source_identity() {
+    let Some(f) = claim_fixture(0).await else { return };
+    let advance = create_contractor_advance_fixture(&f, false).await;
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET source_id=$1 WHERE company_id=$2 AND id=$3",
+    )
+    .bind(Uuid::now_v7())
+    .bind(f.company)
+    .bind(advance.journal_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    let result = contractors::reverse_advance(
+        state(f.pool.clone()),
+        contractor_advance_actor(f.user, f.company),
+        Path(advance.advance_id),
+        payload(),
+    )
+    .await;
+    assert!(matches!(result, Err(AppError::Conflict(_))),
+        "journal source identity mismatch must fail closed: {result:?}");
+
+    let (advance_status, journal_status): (String, String) = sqlx::query_as(
+        "SELECT a.status, je.status FROM contractors.contractor_advance a JOIN accounting.journal_entry je ON je.company_id=a.company_id AND je.id=a.journal_id WHERE a.company_id=$1 AND a.id=$2",
+    )
+    .bind(f.company)
+    .bind(advance.advance_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(advance_status, "OPEN");
+    assert_eq!(journal_status, "POSTED");
+    f.pool.close().await;
+}
