@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { Role } from "@prisma/client";
 import { db } from "@/lib/db";
-import { loanService } from "@/services/loan.service";
+import { applyRepaymentApproval, loanService } from "@/services/loan.service";
 import {
   generatePayroll,
   approvePayroll,
@@ -162,6 +162,42 @@ describe("Loans (Plan-payroll.pdf §1)", () => {
         where: { employeeId: emp.id },
       });
       expect(account.currentBalance).toBe(1000);
+    });
+
+    it("rejects approval when a pending repayment exceeds the balance left after payroll deduction", async () => {
+      const loan = await loanService.create(
+        {
+          employeeId: emp.id,
+          principalMinor: toMinor(3000),
+          monthlyInstallmentMinor: toMinor(1000),
+          issueDate: "2026-05-01",
+        },
+        admin
+      );
+
+      const pendingRepayment = await loanService.recordRepayment(
+        { loanId: loan.id, amountMinor: toMinor(2500) },
+        manager
+      );
+      expect(pendingRepayment.approvalStatus).toBe("PENDING");
+
+      const payroll = await junePayroll(emp.id, admin.id);
+      expect(payroll.lines[0].loanDeductionMinor).toBe(toMinor(1000));
+      await approvePayroll(payroll.id, admin.id);
+
+      const afterPayroll = await db.loan.findUniqueOrThrow({ where: { id: loan.id } });
+      expect(afterPayroll.balanceMinor).toBe(toMinor(2000));
+
+      await expect(
+        db.$transaction((tx) => applyRepaymentApproval(pendingRepayment, tx))
+      ).rejects.toThrow(/exceeds the current outstanding loan balance/);
+
+      const afterRejectedApproval = await db.loan.findUniqueOrThrow({ where: { id: loan.id } });
+      const unchangedTransaction = await db.cashTransaction.findUniqueOrThrow({
+        where: { id: pendingRepayment.id },
+      });
+      expect(afterRejectedApproval.balanceMinor).toBe(toMinor(2000));
+      expect(unchangedTransaction.approvalStatus).toBe("PENDING");
     });
 
     it("a manual repayment reduces the loan balance and the cash balance; full repayment marks PAID", async () => {
