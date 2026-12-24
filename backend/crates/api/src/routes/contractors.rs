@@ -14,6 +14,7 @@ use yl_core::account_role::AccountRole;
 use yl_core::errors::{AppError, AppResult};
 use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
+use crate::routes::journals::ReverseJournal;
 
 use crate::app::AppState;
 use crate::auth_ext::{require, require_company_wide_project_scope, require_project_dimensions, require_project_in_company, CurrentUser};
@@ -742,12 +743,13 @@ pub async fn create_advance(
             .with_description(desc.clone()),
     ];
 
+    let advance_id = Uuid::now_v7();
     let cmd = JournalCommand {
         company_id: user.0.company_id,
         journal_type: JournalType::Advance,
         posting_date: date,
         source_type: "CONTRACTOR_ADVANCE".to_string(),
-        source_id: Uuid::now_v7(),
+        source_id: advance_id,
         reversal_of_id: None,
         description: desc.clone(),
         currency,
@@ -759,14 +761,15 @@ pub async fn create_advance(
     let advance = sqlx::query_as::<_, ContractorAdvance>(
         r#"
         INSERT INTO contractors.contractor_advance
-            (company_id, contractor_id, contract_id, project_id, cost_center_id,
+            (id, company_id, contractor_id, contract_id, project_id, cost_center_id,
              advance_no, advance_date, amount_minor, recovered_minor, status,
              cash_account_id, wallet_id, journal_id, reference, idempotency_key,
              created_by, posted_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, 'OPEN', $9, $10, $11, $12, $13, $14, now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'OPEN', $10, $11, $12, $13, $14, $15, now())
         RETURNING *
         "#,
     )
+    .bind(advance_id)
     .bind(user.0.company_id)
     .bind(contractor.id)
     .bind(payload.contract_id)
@@ -856,4 +859,173 @@ pub async fn get_advance(
     let mut conn = state.pool.acquire().await?;
     require_project_dimensions(&mut conn, &user.0, Some(row.project_id), row.cost_center_id).await?;
     Ok(Json(row))
+}
+
+
+/// Reverse an unrecovered contractor advance through its source-document workflow.
+/// The advance, its recovery rows, original journal, and optional wallet mirror are
+/// locked and reconciled in one transaction.
+pub async fn reverse_advance(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReverseJournal>,
+) -> AppResult<Json<ContractorAdvance>> {
+    require(&user.0, "contractors:advances:reverse")?;
+    require_company_wide_project_scope(&user.0)?;
+
+    let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
+    let reason = payload.reason.unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+
+    let advance = sqlx::query_as::<_, ContractorAdvance>(
+        "SELECT * FROM contractors.contractor_advance WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("contractor advance {id}")))?;
+
+    require_project_dimensions(&mut tx, &user.0, Some(advance.project_id), advance.cost_center_id).await?;
+
+    if advance.status != "OPEN" || advance.recovered_minor != 0 {
+        return Err(AppError::Conflict(
+            "only an open contractor advance with no recovered amount can be reversed; reverse its claims first".into(),
+        ));
+    }
+
+    let active_recoveries = sqlx::query_as::<_, (Uuid, i64)>(
+        r#"
+        SELECT id, amount_minor
+        FROM contractors.claim_advance_recovery
+        WHERE company_id = $1 AND advance_id = $2 AND reversed_at IS NULL
+        ORDER BY claim_id, id
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !active_recoveries.is_empty() {
+        return Err(AppError::Conflict(
+            "contractor advance has active claim recovery records; reverse the claims first".into(),
+        ));
+    }
+
+    let journal_id = advance.journal_id
+        .ok_or_else(|| AppError::Conflict("contractor advance has no journal".into()))?;
+    let journal_identity = sqlx::query_as::<_, (String, Option<Uuid>, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+        source_type == "CONTRACTOR_ADVANCE" && source_id == advance.id && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(
+            "contractor advance journal identity is missing or inconsistent; manual reconciliation required".into(),
+        ));
+    }
+
+    let wallet_original = if let Some(wallet_id) = advance.wallet_id {
+        let rows = sqlx::query_as::<_, (i64, Uuid, Option<Uuid>, Option<Uuid>, String)>(
+            r#"
+            SELECT amount_minor, journal_id, project_id, cost_center_id, description
+            FROM wallets.wallet_transaction
+            WHERE company_id = $1 AND wallet_id = $2
+              AND transaction_type = 'ADVANCE'
+              AND source_type = 'CONTRACTOR_ADVANCE'
+              AND source_id = $3
+            FOR UPDATE
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        if rows.len() != 1 || rows[0].1 != journal_id {
+            return Err(AppError::Conflict(
+                "contractor advance wallet ledger does not contain exactly one matching original entry".into(),
+            ));
+        }
+        Some((wallet_id, rows.into_iter().next().expect("one wallet row")))
+    } else {
+        None
+    };
+
+    let reversal = yl_accounting::posting::reverse(
+        &mut tx,
+        user.0.company_id,
+        user.0.user_id,
+        journal_id,
+        reversal_date,
+        &reason,
+    )
+    .await?;
+
+    if let Some((wallet_id, original)) = wallet_original {
+        let reversal_amount = original.0.checked_neg()
+            .ok_or_else(|| AppError::Validation("contractor advance wallet reversal amount overflow".into()))?;
+        sqlx::query(
+            r#"
+            INSERT INTO wallets.wallet_transaction
+                (company_id, wallet_id, transaction_type, amount_minor, journal_id,
+                 project_id, cost_center_id, description, source_type, source_id, created_by)
+            VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'CONTRACTOR_ADVANCE_REVERSAL', $8, $9)
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .bind(reversal_amount)
+        .bind(reversal.entry.id)
+        .bind(original.2)
+        .bind(original.3)
+        .bind(format!("Reversal of contractor advance {} — {}", advance.advance_no, reason))
+        .bind(advance.id)
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let updated = sqlx::query_as::<_, ContractorAdvance>(
+        r#"
+        UPDATE contractors.contractor_advance
+        SET status = 'REVERSED', version = version + 1
+        WHERE company_id = $1 AND id = $2 AND status = 'OPEN' AND recovered_minor = 0
+        RETURNING *
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("contractor advance changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'CONTRACTOR_ADVANCE_REVERSED', 'CONTRACTOR_ADVANCE', $3,
+                jsonb_build_object('status', $4, 'recovered_minor', $5, 'journal_id', $6),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $7, 'reason', $8))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(advance.id)
+    .bind(&advance.status)
+    .bind(advance.recovered_minor)
+    .bind(journal_id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(updated))
 }
