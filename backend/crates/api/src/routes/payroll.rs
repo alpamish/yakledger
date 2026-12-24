@@ -3667,12 +3667,13 @@ pub async fn pay_payroll(
         &payment_no,
         &run.run_no,
     );
+    let payment_id = Uuid::now_v7();
     let cmd = JournalCommand {
         company_id: user.0.company_id,
         journal_type: JournalType::PayrollPayment,
         posting_date: date,
         source_type: "PAYROLL_PAYMENT".to_string(),
-        source_id: Uuid::now_v7(),
+        source_id: payment_id,
         reversal_of_id: None,
         description: format!("Payroll payment {payment_no} — run {}", run.run_no),
         currency: Currency::AFN,
@@ -3683,13 +3684,14 @@ pub async fn pay_payroll(
     let payment = sqlx::query_as::<_, PayrollPayment>(
         r#"
         INSERT INTO payroll.payroll_payment
-            (company_id, payment_no, run_id, employee_id, payment_date,
+            (id, company_id, payment_no, run_id, employee_id, payment_date,
              amount_minor, cash_account_id, wallet_id, journal_id, method,
              reference, idempotency_key, created_by, posted_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
         RETURNING *
         "#,
     )
+    .bind(payment_id)
     .bind(user.0.company_id)
     .bind(&payment_no)
     .bind(run.id)
