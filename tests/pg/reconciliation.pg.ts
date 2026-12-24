@@ -562,6 +562,7 @@ describe("PostgreSQL financial reconciliation", () => {
       adminId
     );
 
+    let staleItemId: string | null = null;
     try {
       await postReceipt({ itemId: item.id, warehouseId: warehouse.id, quantity: 7, unitCostMinor: 1250 }, adminId);
       const output = execFileSync(
@@ -590,6 +591,7 @@ describe("PostgreSQL financial reconciliation", () => {
         undefined,
         adminId
       );
+      staleItemId = staleItem.id;
       await db.inventoryBalance.create({
         data: {
           itemId: staleItem.id,
@@ -616,7 +618,12 @@ describe("PostgreSQL financial reconciliation", () => {
       expect(unchanged.avgUnitCostMinor).toBe(999);
       await db.inventoryBalance.delete({ where: { id: unchanged.id } });
       await db.inventoryItem.delete({ where: { id: staleItem.id } });
+      staleItemId = null;
     } finally {
+      if (staleItemId) {
+        await db.inventoryBalance.deleteMany({ where: { itemId: staleItemId } });
+        await db.inventoryItem.deleteMany({ where: { id: staleItemId } });
+      }
       await db.stockTransaction.deleteMany({ where: { itemId: item.id } });
       await db.inventoryBalance.deleteMany({ where: { itemId: item.id } });
       await db.inventoryItem.delete({ where: { id: item.id } });
