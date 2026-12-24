@@ -856,6 +856,22 @@ pub async fn reverse_payment(
     let journal_id = payment
         .journal_id
         .ok_or_else(|| AppError::Conflict("payment has no journal".to_string()))?;
+    let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+        source_type.as_deref() == Some("PAYMENT")
+            && source_id == Some(payment.id)
+            && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(
+            "payment journal identity is missing or inconsistent; manual reconciliation required".into(),
+        ));
+    }
 
     let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
