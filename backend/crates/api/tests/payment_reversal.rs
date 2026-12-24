@@ -732,3 +732,76 @@ async fn direct_wallet_reversal_cannot_bypass_payment_source_workflow() {
     assert_eq!(reversal_count, 0);
     f.pool.close().await;
 }
+
+
+#[tokio::test]
+async fn direct_wallet_reversal_cannot_reverse_only_one_leg_of_a_transfer() {
+    let Some(f) = fixture(500).await else { return };
+    let (from_wallet, to_wallet) = transfer_wallet_pair(&f, Some(1_000)).await;
+    let result = wallets::transfer_wallet(
+        state(f.pool.clone()),
+        transfer_actor(f.user, f.company),
+        Json(wallets::TransferWallet {
+            from_wallet_id: from_wallet,
+            to_wallet_id: to_wallet,
+            date: Some(NaiveDate::from_ymd_opt(2026, 1, 22).unwrap()),
+            amount_minor: 300,
+            description: Some("Paired reversal protection".into()),
+            cost_center_id: Some(f.cost_center),
+            idempotency_key: Some(format!("paired-reversal-{}", Uuid::now_v7())),
+        }),
+    )
+    .await;
+    assert!(result.is_ok(), "wallet transfer fixture must post: {result:?}");
+
+    let (transaction, journal): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT id,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND source_type='WALLET_TRANSFER' ORDER BY occurred_at DESC,id DESC LIMIT 1"
+    )
+    .bind(f.company)
+    .bind(from_wallet)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+
+    let wallet_actor = CurrentUser(AuthUser {
+        user_id: f.user,
+        company_id: f.company,
+        email: "wallet-transfer-test@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let reversed = wallets::reverse_wallet_transaction(
+        state(f.pool.clone()),
+        wallet_actor,
+        Path(from_wallet),
+        Path(transaction),
+        payload(),
+    )
+    .await;
+    assert!(
+        matches!(reversed, Err(AppError::Conflict(_))),
+        "a transfer must not be reversed through only one wallet leg: {reversed:?}",
+    );
+
+    let journal_status: String = sqlx::query_scalar(
+        "SELECT status FROM accounting.journal_entry WHERE company_id=$1 AND id=$2"
+    )
+    .bind(f.company)
+    .bind(journal)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(journal_status, "POSTED");
+    let reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND source_type='WALLET_REVERSAL' AND source_id=(SELECT source_id FROM wallets.wallet_transaction WHERE id=$2)"
+    )
+    .bind(f.company)
+    .bind(transaction)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(reversal_count, 0);
+    f.pool.close().await;
+}
