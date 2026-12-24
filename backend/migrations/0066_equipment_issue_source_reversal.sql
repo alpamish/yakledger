@@ -24,6 +24,7 @@ DECLARE
     journal_source_id UUID;
     journal_status TEXT;
     journal_posted_at TIMESTAMPTZ;
+    asset_status TEXT;
     claim_contractor UUID;
 BEGIN
     IF NEW.reversed_at IS NOT NULL THEN
@@ -41,6 +42,13 @@ BEGIN
 
     IF move_type IS DISTINCT FROM 'ISSUE' THEN
         RAISE EXCEPTION 'equipment issue must reference an ISSUE stock movement';
+    END IF;
+    SELECT status INTO asset_status
+    FROM assets.fixed_asset
+    WHERE company_id = NEW.company_id AND id = NEW.fixed_asset_id
+    FOR SHARE;
+    IF asset_status IS DISTINCT FROM 'ACTIVE' THEN
+        RAISE EXCEPTION 'equipment issue can only reference an active fixed asset';
     END IF;
     IF move_source_type IS DISTINCT FROM 'STOCK_ISSUE'
        OR journal_source_type IS DISTINCT FROM 'STOCK_ISSUE'
