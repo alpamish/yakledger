@@ -231,9 +231,13 @@ test("project expense UI enforces WARN, STOP and IGNORE against PostgreSQL", asy
     await panel.getByLabel("Expense date").fill(date);
     await panel.getByLabel(/Amount/).fill(amount);
     await panel.getByLabel("Description").fill(description);
+    // The shared request helper may receive an initial 401 from an expired
+    // access cookie, refresh the HttpOnly session, then retry the POST. Wait
+    // for that final response instead of capturing the expected first 401.
     const responsePromise = page.waitForResponse((response) =>
       response.url().endsWith("/api/bff/expenses") &&
-      response.request().method() === "POST",
+      response.request().method() === "POST" &&
+      response.status() !== 401,
     );
     await panel.getByRole("button", { name: "Post project expense" }).click();
     return responsePromise;
