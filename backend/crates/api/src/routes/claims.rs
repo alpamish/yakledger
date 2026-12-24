@@ -1189,6 +1189,22 @@ pub async fn reverse_claim(
         let release_journal_id = release
             .journal_id
             .ok_or_else(|| AppError::Conflict("retention release has no journal".into()))?;
+        let release_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+            "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.0.company_id)
+        .bind(release_journal_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if !release_identity.is_some_and(|(source_type, source_id, status)| {
+            source_type.as_deref() == Some("RETENTION_RELEASE")
+                && source_id == Some(release.id)
+                && status == "POSTED"
+        }) {
+            return Err(AppError::Conflict(
+                "retention release journal identity is missing or inconsistent; manual reconciliation required".into(),
+            ));
+        }
         let reversal = yl_accounting::posting::reverse(
             &mut tx,
             user.0.company_id,
@@ -1220,6 +1236,22 @@ pub async fn reverse_claim(
     let journal_id = claim
         .journal_id
         .ok_or_else(|| AppError::Conflict("claim has no journal".into()))?;
+    let claim_journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !claim_journal_identity.is_some_and(|(source_type, source_id, status)| {
+        source_type.as_deref() == Some("CLAIM")
+            && source_id == Some(claim.id)
+            && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(
+            "claim journal identity is missing or inconsistent; manual reconciliation required".into(),
+        ));
+    }
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
