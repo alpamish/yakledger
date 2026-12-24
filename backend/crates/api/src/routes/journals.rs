@@ -257,6 +257,11 @@ pub async fn reverse_journal(
 
     let mut tx = state.pool.begin().await?;
     let original = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
+    if original.entry.source_type != "MANUAL" {
+        return Err(AppError::Conflict(
+            "source-linked journals must be reversed through their source-document workflow so subledgers remain consistent".into(),
+        ));
+    }
     let has_stock_movements = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE company_id = $1 AND journal_id = $2)",
     )
