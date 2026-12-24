@@ -798,6 +798,15 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     ).await.expect("reverse equipment issue through its source workflow");
     assert!(reversed_issue.0.reversed_at.is_some());
     assert!(reversed_issue.0.reversal_journal_id.is_some());
+    let re_settlement = sqlx::query(
+        "UPDATE inventory.equipment_issue SET settled_claim_id = $1 WHERE company_id = $2 AND id = $3",
+    )
+    .bind(second_claim_id)
+    .bind(company_id)
+    .bind(second_issue_id)
+    .execute(&pool)
+    .await;
+    assert!(re_settlement.is_err(), "a reversed equipment issue must not be re-settled");
     let (original_status, reversal_moves, stock_value): (String, i64, i64) = sqlx::query_as(
         "SELECT je.status, (SELECT COUNT(*)::bigint FROM inventory.stock_move r WHERE r.company_id=$1 AND r.source_type='STOCK_MOVE_REVERSAL' AND r.source_id=$2), (SELECT COALESCE(SUM(value_minor),0)::bigint FROM inventory.stock_move WHERE company_id=$1 AND item_id=$3 AND warehouse_id=$4)",
     )
