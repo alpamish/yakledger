@@ -763,9 +763,9 @@ pub async fn create_advance(
         INSERT INTO contractors.contractor_advance
             (id, company_id, contractor_id, contract_id, project_id, cost_center_id,
              advance_no, advance_date, amount_minor, recovered_minor, status,
-             cash_account_id, wallet_id, journal_id, reference, idempotency_key,
+             cash_account_id, wallet_id, journal_id, journal_source_id, reference, idempotency_key,
              created_by, posted_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'OPEN', $10, $11, $12, $13, $14, $15, now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'OPEN', $10, $11, $12, $13, $14, $15, $16, now())
         RETURNING *
         "#,
     )
@@ -781,6 +781,7 @@ pub async fn create_advance(
     .bind(funding_account.0)
     .bind(payload.wallet_id)
     .bind(journal.entry.id)
+    .bind(advance_id)
     .bind(&payload.reference)
     .bind(&payload.idempotency_key)
     .bind(user.0.user_id)
@@ -916,16 +917,27 @@ pub async fn reverse_advance(
 
     let journal_id = advance.journal_id
         .ok_or_else(|| AppError::Conflict("contractor advance has no journal".into()))?;
-    let journal_identity = sqlx::query_as::<_, (String, Option<Uuid>, String)>(
+    let expected_journal_source_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT journal_source_id FROM contractors.contractor_advance WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(advance.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
         "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(user.0.company_id)
     .bind(journal_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
-        source_type == "CONTRACTOR_ADVANCE" && source_id == Some(advance.id) && status == "POSTED"
-    }) {
+    if expected_journal_source_id.is_none()
+        || !journal_identity.is_some_and(|(source_type, source_id, status)| {
+            source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
+                && source_id == expected_journal_source_id
+                && status == "POSTED"
+        })
+    {
         return Err(AppError::Conflict(
             "contractor advance journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
