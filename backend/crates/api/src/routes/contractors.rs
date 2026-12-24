@@ -877,6 +877,9 @@ pub async fn reverse_advance(
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
     let mut tx = state.pool.begin().await?;
 
     let advance = sqlx::query_as::<_, ContractorAdvance>(
@@ -917,13 +920,6 @@ pub async fn reverse_advance(
 
     let journal_id = advance.journal_id
         .ok_or_else(|| AppError::Conflict("contractor advance has no journal".into()))?;
-    let expected_journal_source_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT journal_source_id FROM contractors.contractor_advance WHERE company_id = $1 AND id = $2",
-    )
-    .bind(user.0.company_id)
-    .bind(advance.id)
-    .fetch_one(&mut *tx)
-    .await?;
     let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
         "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
@@ -931,12 +927,11 @@ pub async fn reverse_advance(
     .bind(journal_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if expected_journal_source_id.is_none()
-        || !journal_identity.is_some_and(|(source_type, source_id, status)| {
-            source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
-                && source_id == expected_journal_source_id
-                && status == "POSTED"
-        })
+    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+        source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
+            && source_id == Some(advance.id)
+            && status == "POSTED"
+    })
     {
         return Err(AppError::Conflict(
             "contractor advance journal identity is missing or inconsistent; manual reconciliation required".into(),
@@ -960,9 +955,14 @@ pub async fn reverse_advance(
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
-        if rows.len() != 1 || rows[0].1 != Some(journal_id) {
+        if rows.len() != 1
+            || rows[0].1 != Some(journal_id)
+            || rows[0].0.checked_abs() != Some(advance.amount_minor)
+            || rows[0].2 != Some(advance.project_id)
+            || rows[0].3 != advance.cost_center_id
+        {
             return Err(AppError::Conflict(
-                "contractor advance wallet ledger does not contain exactly one matching original entry".into(),
+                "contractor advance wallet ledger does not reconcile to the source journal, amount, project, and cost center".into(),
             ));
         }
         Some((wallet_id, rows.into_iter().next().expect("one wallet row")))
