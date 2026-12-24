@@ -570,6 +570,7 @@ pub async fn reverse(
             JOIN inventory.equipment_issue ei
               ON ei.company_id = sm.company_id AND ei.stock_move_id = sm.id
             WHERE sm.company_id = $1 AND sm.journal_id = $2
+              AND ei.reversed_at IS NULL
         )
         "#,
     )
