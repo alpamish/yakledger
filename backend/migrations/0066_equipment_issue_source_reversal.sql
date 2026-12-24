@@ -26,6 +26,10 @@ DECLARE
     journal_posted_at TIMESTAMPTZ;
     claim_contractor UUID;
 BEGIN
+    IF NEW.reversed_at IS NOT NULL THEN
+        RAISE EXCEPTION 'a reversed equipment issue cannot be changed or re-settled';
+    END IF;
+
     SELECT sm.movement_type, sm.source_type, sm.source_id,
            je.source_type, je.source_id, je.status, je.posted_at
       INTO move_type, move_source_type, move_source_id,
