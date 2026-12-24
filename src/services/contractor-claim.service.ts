@@ -774,6 +774,20 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
       );
     }
 
+    // A write-off is a final ledger event against the advance's then-current
+    // outstanding balance. Reversing a claim recovery afterward would reopen
+    // the advance counter without reversing that write-off entry.
+    const recoveries = await tx.advanceRecovery.findMany({
+      where: { claimId },
+      include: { advance: true },
+    });
+    if (recoveries.some((recovery) => recovery.advance.status === "WRITTEN_OFF")) {
+      throw new ClaimError(
+        "A claim linked to a written-off advance cannot be reversed; correct the advance write-off first",
+        409
+      );
+    }
+
     const now = new Date();
 
     // Reverse the ledger: negate CLAIM_POSTED and RETENTION_HELD.
@@ -801,11 +815,8 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
     }
 
     // Restore advance recovery bookkeeping.
-    const recoveries = await tx.advanceRecovery.findMany({ where: { claimId } });
     for (const rec of recoveries) {
-      const advance = await tx.contractorAdvance.findUniqueOrThrow({
-        where: { id: rec.advanceId },
-      });
+      const advance = rec.advance;
       const newRecovered = round2(Math.max(0, advance.recoveredAmount - rec.amount));
       await tx.contractorAdvance.update({
         where: { id: advance.id },

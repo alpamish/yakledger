@@ -458,4 +458,41 @@ describe("PostgreSQL financial reconciliation", () => {
       expect(JSON.parse(output).findingCount).toBe(0);
     }
   });
+
+  it("blocks reversing a claim after its recovered advance has been written off", async () => {
+    const contractorId = await makeContractor(adminId);
+    const contractId = await makeContract(contractorId, adminId);
+    const advance = await createAdvance({
+      contractorId,
+      amount: 200,
+      date: new Date("2026-08-01"),
+      recoveryPercent: 10,
+      userId: adminId,
+    });
+    const claim = await makeClaim({
+      contractorId,
+      contractId,
+      gross: 1000,
+      retention: 0,
+      net: 1000,
+      adminId,
+    });
+    await approveAndPostClaim(claim.id, adminId);
+
+    const afterRecovery = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } });
+    expect(afterRecovery.recoveredAmount).toBe(100);
+    expect(afterRecovery.status).toBe("PARTIALLY_RECOVERED");
+
+    await writeOffAdvance({ advanceId: advance.id, reason: "finalize remaining balance", userId: adminId });
+    await expect(
+      reverseClaim(claim.id, adminId, "must not undo a written-off recovery")
+    ).rejects.toThrow("A claim linked to a written-off advance cannot be reversed");
+
+    const claimAfter = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    const advanceAfter = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } });
+    expect(claimAfter.status).toBe("POSTED");
+    expect(advanceAfter.status).toBe("WRITTEN_OFF");
+    expect(advanceAfter.recoveredAmount).toBe(100);
+    expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+  });
 });
