@@ -301,13 +301,15 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     // A damaged deduction ledger must block reversal instead of silently
     // restoring a partial amount while reversing the full claim journal.
     sqlx::query(
-        "UPDATE contractors.claim_deduction SET amount_minor = amount_minor - 1 WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL",
+        "INSERT INTO contractors.claim_deduction (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id) VALUES ($1, $2, 2, $3, 'Corrupt aggregate mismatch', 1, $4)",
     )
     .bind(company_id)
     .bind(first_claim_id)
+    .bind(fuel_expense.id)
+    .bind(cost_center_id)
     .execute(&pool)
     .await
-    .expect("corrupt deduction fixture for fail-closed assertion");
+    .expect("insert extra deduction fixture for fail-closed assertion");
     let inconsistent = claims::reverse_claim(
         State(AppState { pool: pool.clone(), config: Config::default() }),
         CurrentUser(actor.0.clone()),
@@ -322,13 +324,13 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         "claim reversal must reject a deduction ledger mismatch: {inconsistent:?}",
     );
     sqlx::query(
-        "UPDATE contractors.claim_deduction SET amount_minor = amount_minor + 1 WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL",
+        "DELETE FROM contractors.claim_deduction WHERE company_id = $1 AND claim_id = $2 AND line_no = 2 AND description = 'Corrupt aggregate mismatch'",
     )
     .bind(company_id)
     .bind(first_claim_id)
     .execute(&pool)
     .await
-    .expect("restore consistent deduction fixture");
+    .expect("remove extra deduction fixture");
 
     let response = claims::reverse_claim(
         State(state),
