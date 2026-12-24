@@ -3876,3 +3876,33 @@ async fn equipment_issue_deduction_can_be_released_and_resettled_with_history() 
 
     tx.rollback().await.expect("rollback");
 }
+
+#[tokio::test]
+async fn advance_reconciliation_fails_closed_when_a_required_role_account_is_inactive() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    sqlx::query(
+        r#"
+        UPDATE accounting.account a
+        SET is_active = false
+        FROM accounting.company_account_default d
+        WHERE d.company_id = $1
+          AND a.company_id = d.company_id
+          AND a.id = d.contractor_advance_account_id
+        "#,
+    )
+    .bind(fx.company_id)
+    .execute(&mut *tx)
+    .await
+    .expect("deactivate required contractor-advance account");
+
+    let result = reconciliation::reconcile_advances(&mut *tx, fx.company_id).await;
+    assert!(
+        result.is_err(),
+        "advance reconciliation must not silently omit an invalid required GL account"
+    );
+
+    tx.rollback().await.expect("rollback");
+}
