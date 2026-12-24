@@ -20,6 +20,10 @@ type ReadClient = PrismaClient | Prisma.TransactionClient;
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 const differs = (left: number, right: number) => Math.abs(left - right) > 0.009;
+const ledgerAmount = (entries: Array<{ type: string; amount: number }>, type: string) =>
+  round2(sum(entries.filter((entry) => entry.type === type).map((entry) => entry.amount)));
+const ledgerCount = (entries: Array<{ type: string }>, type: string) =>
+  entries.filter((entry) => entry.type === type).length;
 
 export async function reconcileOperationalSubledgers(
   client: ReadClient,
@@ -277,9 +281,96 @@ export async function reconcileOperationalSubledgers(
     },
   });
 
+  const advanceLedgerRows = advances.length
+    ? await client.contractorLedgerEntry.findMany({
+        where: { advanceId: { in: advances.map((advance) => advance.id) } },
+        select: { advanceId: true, contractorId: true, type: true, amount: true },
+      })
+    : [];
+  const advanceLedgerById = new Map<string, typeof advanceLedgerRows>();
+  for (const entry of advanceLedgerRows) {
+    if (!entry.advanceId) continue;
+    const rows = advanceLedgerById.get(entry.advanceId) ?? [];
+    rows.push(entry);
+    advanceLedgerById.set(entry.advanceId, rows);
+  }
+
   for (const advance of advances) {
     const expectedRecovered = round2(sum(advance.recoveries.map((row) => row.amount)));
     const actualRecovered = round2(advance.recoveredAmount);
+    const advanceEntries = advanceLedgerById.get(advance.id) ?? [];
+    const expectedDisbursement = round2(-advance.amount);
+    const actualDisbursement = ledgerAmount(advanceEntries, "ADVANCE_DISBURSED");
+    if (differs(actualDisbursement, expectedDisbursement)) {
+      add({
+        code: "CONTRACTOR_ADVANCE_DISBURSEMENT_LEDGER_MISMATCH",
+        entity: "ContractorAdvance",
+        entityId: advance.id,
+        reference: advance.advanceNumber,
+        expected: expectedDisbursement,
+        actual: actualDisbursement,
+        message: "Advance disbursement ledger total differs from the source advance amount.",
+      });
+    }
+    if (ledgerCount(advanceEntries, "ADVANCE_DISBURSED") !== 1) {
+      add({
+        code: "CONTRACTOR_ADVANCE_DISBURSEMENT_LEDGER_COUNT_MISMATCH",
+        entity: "ContractorAdvance",
+        entityId: advance.id,
+        reference: advance.advanceNumber,
+        expected: 1,
+        actual: ledgerCount(advanceEntries, "ADVANCE_DISBURSED"),
+        message: "Advance must have exactly one disbursement ledger entry.",
+      });
+    }
+    const expectedWriteOff = advance.status === "WRITTEN_OFF"
+      ? round2(advance.amount - advance.recoveredAmount)
+      : 0;
+    const actualWriteOff = ledgerAmount(advanceEntries, "WRITE_OFF");
+    if (differs(actualWriteOff, expectedWriteOff)) {
+      add({
+        code: "CONTRACTOR_ADVANCE_WRITEOFF_LEDGER_MISMATCH",
+        entity: "ContractorAdvance",
+        entityId: advance.id,
+        reference: advance.advanceNumber,
+        expected: expectedWriteOff,
+        actual: actualWriteOff,
+        message: "Advance write-off ledger total differs from the remaining amount implied by its status and recoveries.",
+      });
+    }
+    const expectedWriteOffCount = advance.status === "WRITTEN_OFF" ? 1 : 0;
+    if (ledgerCount(advanceEntries, "WRITE_OFF") !== expectedWriteOffCount) {
+      add({
+        code: "CONTRACTOR_ADVANCE_WRITEOFF_LEDGER_COUNT_MISMATCH",
+        entity: "ContractorAdvance",
+        entityId: advance.id,
+        reference: advance.advanceNumber,
+        expected: expectedWriteOffCount,
+        actual: ledgerCount(advanceEntries, "WRITE_OFF"),
+        message: "Advance write-off ledger entry count differs from the advance lifecycle status.",
+      });
+    }
+    const recoveryLedgerAmount = ledgerAmount(advanceEntries, "ADVANCE_RECOVERY");
+    if (differs(recoveryLedgerAmount, 0)) {
+      add({
+        code: "CONTRACTOR_ADVANCE_RECOVERY_LEDGER_AMOUNT_MISMATCH",
+        entity: "ContractorAdvance",
+        entityId: advance.id,
+        reference: advance.advanceNumber,
+        expected: 0,
+        actual: recoveryLedgerAmount,
+        message: "Advance recovery ledger entries must be zero-value reclassification markers.",
+      });
+    }
+    if (advanceEntries.some((entry) => entry.contractorId !== advance.contractorId)) {
+      add({
+        code: "CONTRACTOR_ADVANCE_LEDGER_OWNER_MISMATCH",
+        entity: "ContractorAdvance",
+        entityId: advance.id,
+        reference: advance.advanceNumber,
+        message: "Advance ledger entry belongs to a different contractor.",
+      });
+    }
     if (differs(actualRecovered, expectedRecovered)) {
       add({
         code: "CONTRACTOR_ADVANCE_RECOVERY_MISMATCH",
@@ -339,9 +430,12 @@ export async function reconcileOperationalSubledgers(
       claimNumber: true,
       contractorId: true,
       status: true,
+      postedAt: true,
       netAmount: true,
+      retentionAmount: true,
       paidAmount: true,
       advanceRecoveryTotal: true,
+      retentionReleases: { select: { amount: true } },
       advanceRecoveries: {
         select: {
           amount: true,
@@ -357,11 +451,168 @@ export async function reconcileOperationalSubledgers(
     },
   });
 
+  const claimLedgerRows = claims.length
+    ? await client.contractorLedgerEntry.findMany({
+        where: { claimId: { in: claims.map((claim) => claim.id) } },
+        select: { claimId: true, contractorId: true, type: true, amount: true },
+      })
+    : [];
+  const claimLedgerById = new Map<string, typeof claimLedgerRows>();
+  for (const entry of claimLedgerRows) {
+    if (!entry.claimId) continue;
+    const rows = claimLedgerById.get(entry.claimId) ?? [];
+    rows.push(entry);
+    claimLedgerById.set(entry.claimId, rows);
+  }
+
   for (const claim of claims) {
     const expectedRecovered = round2(sum(claim.advanceRecoveries.map((row) => row.amount)));
     const expectedPaid = round2(sum(claim.allocations.map((row) => row.amount)));
     const actualRecovered = round2(claim.advanceRecoveryTotal);
     const actualPaid = round2(claim.paidAmount);
+
+    const claimEntries = claimLedgerById.get(claim.id) ?? [];
+    const expectedClaimPosted = claim.postedAt ? round2(claim.netAmount) : 0;
+    const actualClaimPosted = ledgerAmount(claimEntries, "CLAIM_POSTED");
+    if (differs(actualClaimPosted, expectedClaimPosted)) {
+      add({
+        code: "CONTRACTOR_CLAIM_POSTED_LEDGER_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: expectedClaimPosted,
+        actual: actualClaimPosted,
+        message: "Claim posted-liability ledger total differs from the source claim net amount and posting marker.",
+      });
+    }
+    const expectedClaimPostedCount = claim.postedAt ? 1 : 0;
+    if (ledgerCount(claimEntries, "CLAIM_POSTED") !== expectedClaimPostedCount) {
+      add({
+        code: "CONTRACTOR_CLAIM_POSTED_LEDGER_COUNT_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: expectedClaimPostedCount,
+        actual: ledgerCount(claimEntries, "CLAIM_POSTED"),
+        message: "Claim posting ledger entry count differs from its posting marker.",
+      });
+    }
+
+    const isReversedPostedClaim = !!claim.postedAt && claim.status === "VOID";
+    const expectedClaimReversal = isReversedPostedClaim ? round2(-claim.netAmount) : 0;
+    const actualClaimReversal = ledgerAmount(claimEntries, "CLAIM_REVERSAL");
+    if (differs(actualClaimReversal, expectedClaimReversal)) {
+      add({
+        code: "CONTRACTOR_CLAIM_REVERSAL_LEDGER_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: expectedClaimReversal,
+        actual: actualClaimReversal,
+        message: "Claim reversal ledger total differs from the source claim lifecycle.",
+      });
+    }
+    const expectedClaimReversalCount = isReversedPostedClaim ? 1 : 0;
+    if (ledgerCount(claimEntries, "CLAIM_REVERSAL") !== expectedClaimReversalCount) {
+      add({
+        code: "CONTRACTOR_CLAIM_REVERSAL_LEDGER_COUNT_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: expectedClaimReversalCount,
+        actual: ledgerCount(claimEntries, "CLAIM_REVERSAL"),
+        message: "Claim reversal ledger entry count differs from its source lifecycle.",
+      });
+    }
+
+    const expectedRetentionHeld = claim.postedAt ? round2(claim.retentionAmount) : 0;
+    const actualRetentionHeld = ledgerAmount(claimEntries, "RETENTION_HELD");
+    if (differs(actualRetentionHeld, expectedRetentionHeld)) {
+      add({
+        code: "CONTRACTOR_CLAIM_RETENTION_HELD_LEDGER_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: expectedRetentionHeld,
+        actual: actualRetentionHeld,
+        message: "Retention-held ledger total differs from the source claim retention amount.",
+      });
+    }
+    const expectedRetentionHeldCount = claim.postedAt && claim.retentionAmount > 0 ? 1 : 0;
+    if (ledgerCount(claimEntries, "RETENTION_HELD") !== expectedRetentionHeldCount) {
+      add({
+        code: "CONTRACTOR_CLAIM_RETENTION_HELD_LEDGER_COUNT_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: expectedRetentionHeldCount,
+        actual: ledgerCount(claimEntries, "RETENTION_HELD"),
+        message: "Retention-held ledger entry count differs from the source claim.",
+      });
+    }
+
+    const explicitRetentionReleased = round2(sum(claim.retentionReleases.map((row) => row.amount)));
+    const expectedRetentionReleased = isReversedPostedClaim
+      ? round2(-claim.retentionAmount)
+      : round2(-explicitRetentionReleased);
+    const actualRetentionReleased = ledgerAmount(claimEntries, "RETENTION_RELEASED");
+    if (differs(actualRetentionReleased, expectedRetentionReleased)) {
+      add({
+        code: "CONTRACTOR_CLAIM_RETENTION_RELEASED_LEDGER_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: expectedRetentionReleased,
+        actual: actualRetentionReleased,
+        message: "Retention release ledger total differs from active retention releases and claim reversal lifecycle.",
+      });
+    }
+    const expectedRetentionReleasedCount = claim.retentionReleases.length +
+      (isReversedPostedClaim && claim.retentionAmount > 0 ? 1 : 0);
+    if (ledgerCount(claimEntries, "RETENTION_RELEASED") !== expectedRetentionReleasedCount) {
+      add({
+        code: "CONTRACTOR_CLAIM_RETENTION_RELEASED_LEDGER_COUNT_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: expectedRetentionReleasedCount,
+        actual: ledgerCount(claimEntries, "RETENTION_RELEASED"),
+        message: "Retention release ledger entry count differs from release records and reversal lifecycle.",
+      });
+    }
+
+    const recoveryLedgerAmount = ledgerAmount(claimEntries, "ADVANCE_RECOVERY");
+    if (differs(recoveryLedgerAmount, 0)) {
+      add({
+        code: "CONTRACTOR_CLAIM_ADVANCE_RECOVERY_LEDGER_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: 0,
+        actual: recoveryLedgerAmount,
+        message: "Claim advance recovery ledger markers must not change the contractor's net ledger balance.",
+      });
+    }
+    if (ledgerCount(claimEntries, "ADVANCE_RECOVERY") < claim.advanceRecoveries.length) {
+      add({
+        code: "CONTRACTOR_CLAIM_ADVANCE_RECOVERY_LEDGER_MISSING",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        expected: claim.advanceRecoveries.length,
+        actual: ledgerCount(claimEntries, "ADVANCE_RECOVERY"),
+        message: "An active claim advance recovery is missing its zero-value ledger marker.",
+      });
+    }
+    if (claimEntries.some((entry) => entry.contractorId !== claim.contractorId)) {
+      add({
+        code: "CONTRACTOR_CLAIM_LEDGER_OWNER_MISMATCH",
+        entity: "ContractorClaim",
+        entityId: claim.id,
+        reference: claim.claimNumber,
+        message: "Claim ledger entry belongs to a different contractor.",
+      });
+    }
 
     if (differs(actualRecovered, expectedRecovered)) {
       add({
@@ -467,7 +718,84 @@ export async function reconcileOperationalSubledgers(
     },
   });
 
+  const paymentLedgerRows = payments.length
+    ? await client.contractorLedgerEntry.findMany({
+        where: { paymentId: { in: payments.map((payment) => payment.id) } },
+        select: { paymentId: true, contractorId: true, type: true, amount: true },
+      })
+    : [];
+  const paymentLedgerById = new Map<string, typeof paymentLedgerRows>();
+  for (const entry of paymentLedgerRows) {
+    if (!entry.paymentId) continue;
+    const rows = paymentLedgerById.get(entry.paymentId) ?? [];
+    rows.push(entry);
+    paymentLedgerById.set(entry.paymentId, rows);
+  }
+
   for (const payment of payments) {
+    const paymentEntries = paymentLedgerById.get(payment.id) ?? [];
+    const hasPostedPayment = ["COMPLETED", "REVERSED", "BOUNCED"].includes(payment.status);
+    const hasPaymentReversal = ["REVERSED", "BOUNCED"].includes(payment.status);
+    const expectedPaymentLedger = hasPostedPayment ? round2(-payment.amount) : 0;
+    const actualPaymentLedger = ledgerAmount(paymentEntries, "PAYMENT");
+    if (differs(actualPaymentLedger, expectedPaymentLedger)) {
+      add({
+        code: "CONTRACTOR_PAYMENT_LEDGER_MISMATCH",
+        entity: "ContractorPayment",
+        entityId: payment.id,
+        reference: payment.paymentNumber,
+        expected: expectedPaymentLedger,
+        actual: actualPaymentLedger,
+        message: "Payment ledger total differs from the payment amount and status.",
+      });
+    }
+    const expectedPaymentCount = hasPostedPayment ? 1 : 0;
+    if (ledgerCount(paymentEntries, "PAYMENT") !== expectedPaymentCount) {
+      add({
+        code: "CONTRACTOR_PAYMENT_LEDGER_COUNT_MISMATCH",
+        entity: "ContractorPayment",
+        entityId: payment.id,
+        reference: payment.paymentNumber,
+        expected: expectedPaymentCount,
+        actual: ledgerCount(paymentEntries, "PAYMENT"),
+        message: "Payment ledger entry count differs from its posting status.",
+      });
+    }
+    const expectedPaymentReversal = hasPaymentReversal ? round2(payment.amount) : 0;
+    const actualPaymentReversal = ledgerAmount(paymentEntries, "PAYMENT_REVERSAL");
+    if (differs(actualPaymentReversal, expectedPaymentReversal)) {
+      add({
+        code: "CONTRACTOR_PAYMENT_REVERSAL_LEDGER_MISMATCH",
+        entity: "ContractorPayment",
+        entityId: payment.id,
+        reference: payment.paymentNumber,
+        expected: expectedPaymentReversal,
+        actual: actualPaymentReversal,
+        message: "Payment reversal ledger total differs from the payment status.",
+      });
+    }
+    const expectedPaymentReversalCount = hasPaymentReversal ? 1 : 0;
+    if (ledgerCount(paymentEntries, "PAYMENT_REVERSAL") !== expectedPaymentReversalCount) {
+      add({
+        code: "CONTRACTOR_PAYMENT_REVERSAL_LEDGER_COUNT_MISMATCH",
+        entity: "ContractorPayment",
+        entityId: payment.id,
+        reference: payment.paymentNumber,
+        expected: expectedPaymentReversalCount,
+        actual: ledgerCount(paymentEntries, "PAYMENT_REVERSAL"),
+        message: "Payment reversal ledger entry count differs from the payment status.",
+      });
+    }
+    if (paymentEntries.some((entry) => entry.contractorId !== payment.contractorId)) {
+      add({
+        code: "CONTRACTOR_PAYMENT_LEDGER_OWNER_MISMATCH",
+        entity: "ContractorPayment",
+        entityId: payment.id,
+        reference: payment.paymentNumber,
+        message: "Payment ledger entry belongs to a different contractor.",
+      });
+    }
+
     const allocated = round2(sum(payment.allocations.map((row) => row.amount)));
     if (allocated > payment.amount + 0.009) {
       add({
