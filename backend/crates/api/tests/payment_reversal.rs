@@ -926,6 +926,8 @@ async fn create_contractor_advance_fixture(
         .await
         .unwrap();
     let advance_id = Uuid::now_v7();
+    // Simulate a legacy journal whose source ID predates the document-ID fix.
+    let journal_source_id = Uuid::now_v7();
     let suffix = Uuid::now_v7().simple().to_string();
     let wallet_id = if with_wallet {
         let wallet_account: Uuid = sqlx::query_scalar(
@@ -981,7 +983,7 @@ async fn create_contractor_advance_fixture(
     .bind(f.company)
     .bind(format!("CTR-ADV-JE-{suffix}"))
     .bind(period_id)
-    .bind(advance_id)
+    .bind(journal_source_id)
     .bind(f.user)
     .fetch_one(&f.pool)
     .await
@@ -1019,7 +1021,7 @@ async fn create_contractor_advance_fixture(
     .bind(cash_account_id)
     .bind(wallet_id)
     .bind(journal_id)
-    .bind(advance_id)
+    .bind(journal_source_id)
     .bind(f.user)
     .execute(&f.pool)
     .await
