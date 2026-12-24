@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
-import { Category, PaymentMethod } from "@prisma/client";
+import { Category, PaymentMethod, PrismaClient } from "@prisma/client";
 import { seedUsers, type SeedResult } from "../helpers";
 import { reconcilePayrollPaymentsFromExpenses } from "@/services/payroll-reconcile.service";
 import { recordPayrollPayment } from "@/services/hr.service";
@@ -237,16 +237,17 @@ describe("reconcilePayrollPaymentsFromExpenses", () => {
     const payroll = await makePayroll();
     await addExpense(payroll.id, 4_000); // 400,000 minor in the reconciliation snapshot
 
-    // Pause reconciliation at its transaction boundary and commit a normal
-    // payment first. The payment also creates its own linked salary expense.
-    // This deterministically reproduces the stale-read ordering.
-    const originalFindMany = db.payroll.findMany.bind(db.payroll);
+    // Use a separate Prisma client for the read hook so the spy cannot
+    // mutate the shared client delegate used by other payroll tests.
+    const raceDb = new PrismaClient();
+    await raceDb.$connect();
+    const originalFindMany = raceDb.payroll.findMany.bind(raceDb.payroll);
     const findManySpy = vi
-      .spyOn(db.payroll, "findMany")
+      .spyOn(raceDb.payroll, "findMany")
       .mockImplementationOnce(((args: any) =>
         originalFindMany(args).then(async (snapshot) => {
           // Capture the reconciliation snapshot first, then let a normal
-          // payment commit before the reconciliation reaches its write phase.
+          // payment commit through the application's shared client.
           await recordPayrollPayment(payroll.id, s.admin.id, {
             paymentMethod: "CASH",
             amountMinor: 600_000,
@@ -257,11 +258,13 @@ describe("reconcilePayrollPaymentsFromExpenses", () => {
     try {
       const result = await reconcilePayrollPaymentsFromExpenses({
         payrollIds: [payroll.id],
+        client: raceDb,
       });
       expect(result.updated).toBe(0);
       expect(result.changes).toHaveLength(0);
     } finally {
       findManySpy.mockRestore();
+      await raceDb.$disconnect();
     }
 
     const saved = await db.payroll.findUniqueOrThrow({ where: { id: payroll.id } });
