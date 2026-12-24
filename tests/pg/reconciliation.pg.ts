@@ -418,6 +418,51 @@ describe("PostgreSQL financial reconciliation", () => {
     });
     expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
 
+    // Source rows themselves must be valid, even if the signed ledger happens
+    // to mirror a corrupted source amount.
+    await db.retentionRelease.update({
+      where: { id: retentionRelease.id },
+      data: { amount: 101 },
+    });
+    const overReleasedRetention = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      overReleasedRetention.some((finding) => finding.code === "CONTRACTOR_RETENTION_RELEASE_EXCEEDS_HELD")
+    ).toBe(true);
+    await db.retentionRelease.update({
+      where: { id: retentionRelease.id },
+      data: { amount: 80 },
+    });
+
+    await db.retentionRelease.update({
+      where: { id: retentionRelease.id },
+      data: { amount: -1 },
+    });
+    const invalidRetentionSource = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      invalidRetentionSource.some((finding) => finding.code === "CONTRACTOR_RETENTION_RELEASE_INVALID_AMOUNT")
+    ).toBe(true);
+    await db.retentionRelease.update({
+      where: { id: retentionRelease.id },
+      data: { amount: 80 },
+    });
+
+    const advanceRecovery = await db.advanceRecovery.findFirstOrThrow({
+      where: { advanceId: advance.id, claimId: claim1.id },
+    });
+    await db.advanceRecovery.update({
+      where: { id: advanceRecovery.id },
+      data: { amount: -1 },
+    });
+    const invalidRecoverySource = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      invalidRecoverySource.some((finding) => finding.code === "CONTRACTOR_ADVANCE_RECOVERY_INVALID_AMOUNT")
+    ).toBe(true);
+    await db.advanceRecovery.update({
+      where: { id: advanceRecovery.id },
+      data: { amount: 90 },
+    });
+    expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+
     // A retention payout is a completed cash-out. The claim cannot be reversed
     // while that payout remains active, or its liability would be erased while
     // the contractor keeps the cash.
