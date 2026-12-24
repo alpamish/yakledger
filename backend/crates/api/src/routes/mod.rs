@@ -197,6 +197,7 @@ pub fn router() -> Router<AppState> {
             get(contractors::list_advances).post(contractors::create_advance),
         )
         .route("/contractors/advances/{id}", get(contractors::get_advance))
+        .route("/contractors/advances/{id}/reverse", post(contractors::reverse_advance))
         // Claims
         .route(
             "/claims",
