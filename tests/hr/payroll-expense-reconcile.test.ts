@@ -243,16 +243,16 @@ describe("reconcilePayrollPaymentsFromExpenses", () => {
     const originalFindMany = db.payroll.findMany.bind(db.payroll);
     const findManySpy = vi
       .spyOn(db.payroll, "findMany")
-      .mockImplementationOnce(async (args: any) => {
-        // Capture the reconciliation snapshot first, then let a normal
-        // payment commit before the reconciliation reaches its write phase.
-        const snapshot = await originalFindMany(args);
-        await recordPayrollPayment(payroll.id, s.admin.id, {
-          paymentMethod: "CASH",
-          amountMinor: 600_000,
-        });
-        return snapshot;
-      });
+      .mockImplementationOnce(((args: any) =>
+        originalFindMany(args).then(async (snapshot) => {
+          // Capture the reconciliation snapshot first, then let a normal
+          // payment commit before the reconciliation reaches its write phase.
+          await recordPayrollPayment(payroll.id, s.admin.id, {
+            paymentMethod: "CASH",
+            amountMinor: 600_000,
+          });
+          return snapshot;
+        })) as any);
 
     try {
       const result = await reconcilePayrollPaymentsFromExpenses({
