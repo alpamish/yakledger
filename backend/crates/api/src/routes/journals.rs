@@ -257,7 +257,7 @@ pub async fn reverse_journal(
 
     let mut tx = state.pool.begin().await?;
     let original = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
-    if original.entry.source_type != "MANUAL" {
+    if original.entry.source_type.as_deref() != Some("MANUAL") {
         return Err(AppError::Conflict(
             "source-linked journals must be reversed through their source-document workflow so subledgers remain consistent".into(),
         ));
