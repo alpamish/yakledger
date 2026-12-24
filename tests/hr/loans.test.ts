@@ -131,6 +131,39 @@ describe("Loans (Plan-payroll.pdf §1)", () => {
       ).rejects.toThrow(/exceeds the outstanding loan balance/);
     });
 
+    it("serializes concurrent immediate repayments against the current outstanding balance", async () => {
+      const loan = await loanService.create(
+        { employeeId: emp.id, principalMinor: toMinor(3000), issueDate: "2026-05-01" },
+        admin
+      );
+
+      const results = await Promise.allSettled([
+        loanService.recordRepayment(
+          { loanId: loan.id, amountMinor: toMinor(2000) },
+          admin
+        ),
+        loanService.recordRepayment(
+          { loanId: loan.id, amountMinor: toMinor(2000) },
+          admin
+        ),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      const after = await db.loan.findUniqueOrThrow({ where: { id: loan.id } });
+      expect(after.balanceMinor).toBe(toMinor(1000));
+      expect(after.status).toBe("ACTIVE");
+      expect(
+        await db.cashTransaction.count({
+          where: { loanId: loan.id, type: "LOAN_REPAYMENT", approvalStatus: "APPROVED" },
+        })
+      ).toBe(1);
+      const account = await db.employeeCashAccount.findUniqueOrThrow({
+        where: { employeeId: emp.id },
+      });
+      expect(account.currentBalance).toBe(1000);
+    });
+
     it("a manual repayment reduces the loan balance and the cash balance; full repayment marks PAID", async () => {
       const loan = await loanService.create(
         { employeeId: emp.id, principalMinor: toMinor(3000), issueDate: "2026-05-01" },
