@@ -20,6 +20,7 @@ import {
   parseDateOnly,
   toAttendanceInstant,
 } from "@/lib/attendance-date";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 const isAttendanceStatus = (value: string): value is AttendanceStatus =>
@@ -52,6 +53,16 @@ interface ParsedRecord {
   hasCheckIn: boolean;
   hasCheckOut: boolean;
   hasOvertime: boolean;
+}
+
+class AttendanceBulkError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "AttendanceBulkError";
+    this.status = status;
+  }
 }
 
 async function canAny(user: { id: string; role: string }, permissions: string[]) {
@@ -166,112 +177,99 @@ export async function POST(request: NextRequest) {
       deduped.set(key, record);
     }
     const rows = Array.from(deduped.values());
-
-    // Load every referenced employee once (schedule is needed for hours).
     const employeeIds = Array.from(new Set(rows.map((r) => r.employeeId)));
-    const employees = await db.employee.findMany({
-      where: { id: { in: employeeIds } },
-      select: EMPLOYEE_SCHEDULE_SELECT,
-    });
-    const employeeById = new Map(employees.map((e) => [e.id, e]));
-    const missing = employeeIds.filter((id) => !employeeById.has(id));
-    if (missing.length > 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Some employees no longer exist",
-          details: missing.map((id) => ({ employeeId: id, error: "Unknown employee" })),
-        },
-        { status: 400 }
-      );
-    }
 
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
     const scope = await buildAccessScope(user, "attendance");
-    const existing = await db.attendance.findMany({
-      where: withScope(
-        {
-          OR: rows.map((r) => ({ employeeId: r.employeeId, date: r.day })),
-        },
-        scope
-      ),
-      select: {
-        id: true,
-        employeeId: true,
-        date: true,
-        status: true,
-        notes: true,
-        approvalStatus: true,
-        createdBy: true,
-        overtimeHours: true,
-        workedHours: true,
-        checkInTime: true,
-        checkOutTime: true,
-      },
-    });
-    const existingByKey = new Map<
-      string,
-      (typeof existing)[number]
-    >(existing.map((e) => [`${e.employeeId}|${formatDateOnly(e.date)}`, e] as const));
+    const canEdit = await canAny(user, EDIT_PERMISSIONS);
 
-    // Any row that would overwrite someone else's record needs edit rights.
-    const inaccessible = rows.filter(
-      (r) => !existingByKey.has(`${r.employeeId}|${r.date}`)
-    );
-    if (inaccessible.length > 0) {
-      // Only a problem when a record does exist but is outside the user's
-      // scope; tell them which rows were refused instead of overwriting.
-      const duplicatesOutsideScope = await db.attendance.findMany({
-        where: {
-          OR: inaccessible.map((r) => ({ employeeId: r.employeeId, date: r.day })),
-        },
-        select: { employeeId: true, date: true },
+    const { created, updated, affected } = await db.$transaction(async (tx) => {
+      // Load every referenced employee under the caller's attendance/employee
+      // scope before validating or writing any row in this batch.
+      const employees = await tx.employee.findMany({
+        where: withScope({ id: { in: employeeIds } }, employeeScope),
+        select: EMPLOYEE_SCHEDULE_SELECT,
       });
-      if (duplicatesOutsideScope.length > 0) {
-        const keys = new Set(
-          duplicatesOutsideScope.map((r) => `${r.employeeId}|${formatDateOnly(r.date)}`)
-        );
-        const details = inaccessible
-          .filter((r) => keys.has(`${r.employeeId}|${r.date}`))
-          .map((r) => ({
-            employeeId: r.employeeId,
-            date: r.date,
-            error: "Attendance already marked by someone else and is not accessible",
-          }));
-        return NextResponse.json(
-          { success: false, error: "Some attendance rows are not accessible", details },
-          { status: 403 }
+      const employeeById = new Map(employees.map((e) => [e.id, e]));
+      const missing = employeeIds.filter((id) => !employeeById.has(id));
+      if (missing.length > 0) {
+        throw new AttendanceBulkError(
+          "One or more employees were not found or are not accessible",
+          404
         );
       }
-    }
 
-    const editingExisting = rows.some((r) =>
-      existingByKey.has(`${r.employeeId}|${r.date}`)
-    );
-    if (editingExisting && !(await canAny(user, EDIT_PERMISSIONS))) {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            "Some days are already marked; editing attendance requires the manage permission",
+      const existing = await tx.attendance.findMany({
+        where: withScope(
+          {
+            OR: rows.map((r) => ({ employeeId: r.employeeId, date: r.day })),
+          },
+          scope
+        ),
+        select: {
+          id: true,
+          employeeId: true,
+          date: true,
+          status: true,
+          notes: true,
+          approvalStatus: true,
+          createdBy: true,
+          overtimeHours: true,
+          workedHours: true,
+          checkInTime: true,
+          checkOutTime: true,
         },
-        { status: 403 }
+      });
+      const existingByKey = new Map<
+        string,
+        (typeof existing)[number]
+      >(existing.map((e) => [`${e.employeeId}|${formatDateOnly(e.date)}`, e] as const));
+
+      // Any row missing from the scoped existing set must either be new or
+      // collide with a record outside the caller's attendance scope. Refuse
+      // the whole batch in the latter case without overwriting the record.
+      const unmatched = rows.filter(
+        (r) => !existingByKey.has(`${r.employeeId}|${r.date}`)
       );
-    }
+      if (unmatched.length > 0) {
+        const duplicatesOutsideScope = await tx.attendance.findMany({
+          where: {
+            OR: unmatched.map((r) => ({ employeeId: r.employeeId, date: r.day })),
+          },
+          select: { id: true },
+        });
+        if (duplicatesOutsideScope.length > 0) {
+          throw new AttendanceBulkError(
+            "Some attendance rows are not accessible",
+            403
+          );
+        }
+      }
 
-    // Dates whose approval state is (or was) APPROVED, per employee — these
-    // are the ones that can change a payroll's attendance figures.
-    const affected = new Map<string, string[]>();
-    const noteAffected = (employeeId: string, date: string, involved: boolean) => {
-      if (!involved) return;
-      const dates = affected.get(employeeId) ?? [];
-      if (!dates.includes(date)) dates.push(date);
-      affected.set(employeeId, dates);
-    };
+      // Any row that would overwrite an existing record needs edit rights.
+      const editingExisting = rows.some((r) =>
+        existingByKey.has(`${r.employeeId}|${r.date}`)
+      );
+      if (editingExisting && !canEdit) {
+        throw new AttendanceBulkError(
+          "Some days are already marked; editing attendance requires the manage permission",
+          403
+        );
+      }
 
-    let created = 0;
-    let updated = 0;
+      // Dates whose approval state is (or was) APPROVED, per employee — these
+      // are the ones that can change a payroll's attendance figures.
+      const affectedMap = new Map<string, string[]>();
+      const noteAffected = (employeeId: string, date: string, involved: boolean) => {
+        if (!involved) return;
+        const dates = affectedMap.get(employeeId) ?? [];
+        if (!dates.includes(date)) dates.push(date);
+        affectedMap.set(employeeId, dates);
+      };
 
-    await db.$transaction(async (tx) => {
+      let createdCount = 0;
+      let updatedCount = 0;
+
       for (const row of rows) {
         const employee = employeeById.get(row.employeeId)!;
         const paidDailyHours = computePaidDailyHours(employee);
@@ -315,7 +313,7 @@ export async function POST(request: NextRequest) {
             row.date,
             approvalStatus === APPROVED || existingRow.approvalStatus === APPROVED
           );
-          updated++;
+          updatedCount++;
         } else {
           const approvalStatus = resolveApprovalStatusOnCreate(user);
           const createdHours = computeAttendanceHoursForSchedule(
@@ -341,9 +339,15 @@ export async function POST(request: NextRequest) {
             },
           });
           noteAffected(row.employeeId, row.date, approvalStatus === APPROVED);
-          created++;
+          createdCount++;
         }
       }
+
+      return {
+        created: createdCount,
+        updated: updatedCount,
+        affected: affectedMap,
+      };
     });
 
     // Approved attendance automatically recalculates the affected payrolls;
@@ -374,6 +378,12 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (error) {
+    if (error instanceof AttendanceBulkError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
     console.error("Bulk attendance error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to create bulk attendance records" },

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAggregateScope, withScope } from "@/lib/access-control";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 // GET /api/attendance/summary?employeeId=X&dateFrom=Y&dateTo=Z
 export async function GET(request: NextRequest) {
@@ -19,6 +20,18 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: "employeeId is required" },
         { status: 400 }
+      );
+    }
+
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
+    const employee = await db.employee.findFirst({
+      where: withScope({ id: employeeId }, employeeScope),
+      select: { id: true },
+    });
+    if (!employee) {
+      return NextResponse.json(
+        { success: false, error: "Employee not found" },
+        { status: 404 }
       );
     }
 

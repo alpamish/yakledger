@@ -10,7 +10,8 @@ import {
   APPROVED,
 } from "@/lib/access-control";
 import {
-  computeAttendanceHours,
+  computeAttendanceHoursForSchedule,
+  computePaidDailyHours,
   recalculatePayrollsForAttendance,
 } from "@/services/hr.service";
 import {
@@ -18,6 +19,7 @@ import {
   parseDateOnly,
   toAttendanceInstant,
 } from "@/lib/attendance-date";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 
@@ -26,6 +28,16 @@ const VALID_STATUSES = new Set(ATTENDANCE_STATUSES);
 const VIEW_PERMISSIONS = ["employees:view", "employees:attendance:view"];
 const WRITE_PERMISSIONS = ["employees:attendance:manage", "employees:create"];
 const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:edit"];
+
+class AttendanceRouteError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "AttendanceRouteError";
+    this.status = status;
+  }
+}
 
 async function canAny(user: { id: string; role: string }, permissions: string[]) {
   for (const permission of permissions) {
@@ -161,80 +173,104 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { workedHours, overtimeHours: computedOt } = await computeAttendanceHours(
-      employeeId,
-      checkIn,
-      checkOut,
-      explicitOt
-    );
-
     const day = parseDateOnly(date)!;
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
+    const attendanceScope = await buildAccessScope(user, "attendance");
+    const canEdit = await canAny(user, EDIT_PERMISSIONS);
 
-    // Upsert: create or update if record exists for same employee + date
-    const existing = await db.attendance.findUnique({
-      where: { employeeId_date: { employeeId, date: day } },
-      select: { id: true, approvalStatus: true, createdBy: true },
-    });
+    const { record, existingApprovalStatus } = await db.$transaction(async (tx) => {
+      // Resolve the employee under the caller's attendance/employee scope
+      // before computing hours or touching attendance rows.
+      const employee = await tx.employee.findFirst({
+        where: withScope({ id: employeeId }, employeeScope),
+        select: {
+          id: true,
+          workHoursPerDay: true,
+          workStartTime: true,
+          workEndTime: true,
+          breakMinutes: true,
+        },
+      });
+      if (!employee) {
+        throw new AttendanceRouteError("Employee not found", 404);
+      }
 
-    let record;
-    if (existing) {
-      if (!(await canAny(user, EDIT_PERMISSIONS))) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "This day is already marked; editing attendance requires the manage permission",
+      const { workedHours, overtimeHours: computedOt } =
+        computeAttendanceHoursForSchedule(
+          computePaidDailyHours(employee),
+          checkIn,
+          checkOut,
+          explicitOt
+        );
+
+      // Upsert: create or update if record exists for same employee + date
+      const existing = await tx.attendance.findUnique({
+        where: { employeeId_date: { employeeId, date: day } },
+        select: { id: true, approvalStatus: true, createdBy: true },
+      });
+
+      let saved;
+      if (existing) {
+        if (!canEdit) {
+          throw new AttendanceRouteError(
+            "This day is already marked; editing attendance requires the manage permission",
+            403
+          );
+        }
+        const existingScoped = await tx.attendance.findFirst({
+          where: withScope({ id: existing.id }, attendanceScope),
+          select: { id: true },
+        });
+        if (!existingScoped) {
+          throw new AttendanceRouteError(
+            "Attendance record not found or no access",
+            404
+          );
+        }
+        const approvalStatus = resolveApprovalStatusOnEdit(user, existing.approvalStatus);
+        saved = await tx.attendance.update({
+          where: { id: existing.id },
+          data: {
+            status,
+            notes: notes ?? null,
+            overtimeHours: computedOt,
+            workedHours,
+            checkInTime: checkIn,
+            checkOutTime: checkOut,
+            approvalStatus,
+            approvedById: approvalStatus === APPROVED ? user.id : null,
+            approvedAt: approvalStatus === APPROVED ? new Date() : null,
           },
-          { status: 403 }
-        );
+        });
+      } else {
+        const approvalStatus = resolveApprovalStatusOnCreate(user);
+        saved = await tx.attendance.create({
+          data: {
+            employeeId,
+            date: day,
+            status,
+            notes: notes ?? null,
+            overtimeHours: computedOt,
+            workedHours,
+            checkInTime: checkIn,
+            checkOutTime: checkOut,
+            createdBy: user.id,
+            approvalStatus,
+            approvedById: approvalStatus === APPROVED ? user.id : null,
+            approvedAt: approvalStatus === APPROVED ? new Date() : null,
+          },
+        });
       }
-      const existingScoped = await db.attendance.findFirst({
-        where: withScope({ id: existing.id }, await buildAccessScope(user, "attendance")),
-        select: { id: true },
-      });
-      if (!existingScoped) {
-        return NextResponse.json(
-          { success: false, error: "Attendance record not found or no access" },
-          { status: 404 }
-        );
-      }
-      const approvalStatus = resolveApprovalStatusOnEdit(user, existing.approvalStatus);
-      record = await db.attendance.update({
-        where: { id: existing.id },
-        data: {
-          status,
-          notes: notes ?? null,
-          overtimeHours: computedOt,
-          workedHours,
-          checkInTime: checkIn,
-          checkOutTime: checkOut,
-          approvalStatus,
-          approvedById: approvalStatus === APPROVED ? user.id : null,
-          approvedAt: approvalStatus === APPROVED ? new Date() : null,
-        },
-      });
-    } else {
-      const approvalStatus = resolveApprovalStatusOnCreate(user);
-      record = await db.attendance.create({
-        data: {
-          employeeId,
-          date: day,
-          status,
-          notes: notes ?? null,
-          overtimeHours: computedOt,
-          workedHours,
-          checkInTime: checkIn,
-          checkOutTime: checkOut,
-          createdBy: user.id,
-          approvalStatus,
-          approvedById: approvalStatus === APPROVED ? user.id : null,
-          approvedAt: approvalStatus === APPROVED ? new Date() : null,
-        },
-      });
-    }
+
+      return {
+        record: saved,
+        existingApprovalStatus: existing?.approvalStatus ?? null,
+      };
+    });
 
     // Approved attendance automatically recalculates the affected payrolls;
     // a recalculation failure must never fail the attendance write itself.
-    if (record.approvalStatus === APPROVED || existing?.approvalStatus === APPROVED) {
+    if (record.approvalStatus === APPROVED || existingApprovalStatus === APPROVED) {
       try {
         await recalculatePayrollsForAttendance({
           employeeId: record.employeeId,
@@ -248,6 +284,12 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: record });
   } catch (error) {
+    if (error instanceof AttendanceRouteError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
     console.error("Attendance create error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to create attendance record" },
