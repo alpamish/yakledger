@@ -1148,14 +1148,6 @@ async fn contractor_advance_with_active_claim_recovery_cannot_be_reversed() {
     let Some(f) = claim_fixture(0).await else { return };
     let advance = create_contractor_advance_fixture(&f, true).await;
     sqlx::query(
-        "UPDATE contractors.contractor_advance SET recovered_minor=100,status='PARTIALLY_RECOVERED' WHERE company_id=$1 AND id=$2",
-    )
-    .bind(f.company)
-    .bind(advance.advance_id)
-    .execute(&f.pool)
-    .await
-    .unwrap();
-    sqlx::query(
         "INSERT INTO contractors.claim_advance_recovery (company_id,claim_id,advance_id,amount_minor) VALUES ($1,$2,$3,100)",
     )
     .bind(f.company)
@@ -1182,7 +1174,7 @@ async fn contractor_advance_with_active_claim_recovery_cannot_be_reversed() {
     .fetch_one(&f.pool)
     .await
     .unwrap();
-    assert_eq!(status, "PARTIALLY_RECOVERED");
+    assert_eq!(status, "OPEN");
     assert_eq!(journal_status, "POSTED");
     let reversal_rows: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL' AND source_id=$3",
