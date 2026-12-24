@@ -3436,6 +3436,24 @@ fn build_payroll_payment_journal_lines(
     lines
 }
 
+/// Serialize retries that share a company-scoped payroll payment idempotency key.
+/// The unique constraint remains the final guard; the transaction lock ensures
+/// a waiter rechecks the existing payment instead of surfacing a uniqueness error.
+async fn lock_payroll_payment_idempotency(
+    conn: &mut sqlx::PgConnection,
+    company_id: Uuid,
+    idempotency_key: &str,
+) -> AppResult<()> {
+    let lock_key = format!(
+        "yakledger:payroll-payment-idempotency:{company_id}:{idempotency_key}"
+    );
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(lock_key)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 pub async fn pay_payroll(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -3458,6 +3476,7 @@ pub async fn pay_payroll(
     let mut tx = state.pool.begin().await?;
 
     if let Some(key) = payload.idempotency_key.as_deref() {
+        lock_payroll_payment_idempotency(&mut tx, user.0.company_id, key).await?;
         if let Some(existing) = sqlx::query_as::<_, PayrollPayment>(
             "SELECT * FROM payroll.payroll_payment WHERE company_id = $1 AND idempotency_key = $2",
         )
@@ -3967,6 +3986,42 @@ mod attendance_payroll_policy_tests {
                 .await
                 .expect("configured YL_TEST_DATABASE_URL must be reachable"),
         )
+    }
+
+    #[tokio::test]
+    async fn payroll_payment_idempotency_lock_serializes_same_company_key() {
+        use super::lock_payroll_payment_idempotency;
+        use uuid::Uuid;
+
+        let Some(pool) = isolated_test_pool().await else {
+            return;
+        };
+        let company_id = Uuid::now_v7();
+        let key = format!("concurrent-retry-{}", Uuid::now_v7());
+        let mut first = pool.begin().await.expect("begin first transaction");
+        let mut second = pool.begin().await.expect("begin second transaction");
+
+        lock_payroll_payment_idempotency(&mut first, company_id, &key)
+            .await
+            .expect("first request acquires idempotency lock");
+        let lock_key = format!(
+            "yakledger:payroll-payment-idempotency:{company_id}:{key}"
+        );
+        let acquired_while_held: bool = sqlx::query_scalar(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
+        )
+        .bind(&lock_key)
+        .fetch_one(&mut *second)
+        .await
+        .expect("second request probes lock");
+        assert!(!acquired_while_held, "duplicate retry must wait for the first transaction");
+
+        first.commit().await.expect("commit first request");
+        lock_payroll_payment_idempotency(&mut second, company_id, &key)
+            .await
+            .expect("waiting request acquires lock after first commit");
+        second.commit().await.expect("commit second request");
+        pool.close().await;
     }
 
     #[test]
