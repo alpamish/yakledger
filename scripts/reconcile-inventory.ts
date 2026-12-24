@@ -137,12 +137,10 @@ async function main() {
   }
 
   if (!actorArg) {
-    console.error("Applying reconciliation requires --actor=<existing user ID> for the audit entry.");
     throw new Error("Applying reconciliation requires --actor=<existing user ID> for the audit entry.");
   }
   const actor = await db.user.findUnique({ where: { id: actorArg }, select: { id: true } });
   if (!actor) {
-    console.error(`Actor ${actorArg} does not exist. Supply an existing user ID with --actor.`);
     throw new Error(`Actor ${actorArg} does not exist. Supply an existing user ID with --actor.`);
   }
   const result = await recomputeBalances(

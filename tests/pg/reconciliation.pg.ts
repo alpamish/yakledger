@@ -564,12 +564,58 @@ describe("PostgreSQL financial reconciliation", () => {
 
     try {
       await postReceipt({ itemId: item.id, warehouseId: warehouse.id, quantity: 7, unitCostMinor: 1250 }, adminId);
-      const output = execFileSync("bun", ["scripts/reconcile-inventory.ts"], {
-        encoding: "utf8",
-        timeout: 300_000,
-        env: { ...process.env, READ_ONLY_DATABASE_URL: process.env.READ_ONLY_DATABASE_URL },
-      });
+      const output = execFileSync(
+        "bun",
+        ["scripts/reconcile-inventory.ts", `--warehouse=${warehouse.code}`],
+        {
+          encoding: "utf8",
+          timeout: 300_000,
+          env: { ...process.env, READ_ONLY_DATABASE_URL: process.env.READ_ONLY_DATABASE_URL },
+        }
+      );
       expect(output).toContain("No drift — balances match the ledger.");
+
+      const staleItem = await createItem(
+        {
+          name: `Stale Zero Balance ${suffix}`,
+          categoryId: category.id,
+          nature: "CONSUMABLE",
+          trackingMethod: "QUANTITY",
+          accountingTreatment: "INVENTORY",
+          isBillable: false,
+          defaultSettlementMethod: "FREE_COMPANY_SUPPLIED",
+          baseUomId: unit.id,
+          isActive: true,
+        },
+        undefined,
+        adminId
+      );
+      await db.inventoryBalance.create({
+        data: {
+          itemId: staleItem.id,
+          warehouseId: warehouse.id,
+          quantity: 0,
+          avgUnitCostMinor: 999,
+          createdBy: adminId,
+        },
+      });
+      const staleOutput = execFileSync(
+        "bun",
+        ["scripts/reconcile-inventory.ts", `--warehouse=${warehouse.code}`],
+        {
+          encoding: "utf8",
+          timeout: 300_000,
+          env: { ...process.env, READ_ONLY_DATABASE_URL: process.env.READ_ONLY_DATABASE_URL },
+        }
+      );
+      expect(staleOutput).toContain("Drift detected in 1 balance row(s):");
+      expect(staleOutput).toContain("stored 0 but no ledger rows");
+      const unchanged = await db.inventoryBalance.findUniqueOrThrow({
+        where: { itemId_warehouseId: { itemId: staleItem.id, warehouseId: warehouse.id } },
+      });
+      expect(unchanged.avgUnitCostMinor).toBe(999);
+      await db.inventoryBalance.delete({ where: { id: unchanged.id } });
+      await db.inventoryItem.delete({ where: { id: staleItem.id } });
     } finally {
       await db.stockTransaction.deleteMany({ where: { itemId: item.id } });
       await db.inventoryBalance.deleteMany({ where: { itemId: item.id } });
