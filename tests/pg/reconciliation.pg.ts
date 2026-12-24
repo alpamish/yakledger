@@ -19,7 +19,11 @@ import {
 } from "@/services/contractor-payment.service";
 import { createAdvance, writeOffAdvance } from "@/services/contractor-advance.service";
 import { createUnit, createCategory, createWarehouse, createItem } from "@/services/inventory.service";
-import { postReceipt } from "@/services/stock-transaction.service";
+import {
+  postReceipt,
+  postIssue,
+  reverseStockTransaction,
+} from "@/services/stock-transaction.service";
 
 /**
  * Phase 5 — financial reconciliation on PostgreSQL.
@@ -565,6 +569,16 @@ describe("PostgreSQL financial reconciliation", () => {
     let staleItemId: string | null = null;
     try {
       await postReceipt({ itemId: item.id, warehouseId: warehouse.id, quantity: 7, unitCostMinor: 1250 }, adminId);
+      const issue = await postIssue({
+        itemId: item.id,
+        warehouseId: warehouse.id,
+        quantity: 2,
+        idempotencyKey: `reconcile-issue-${suffix}`,
+      }, adminId);
+      await reverseStockTransaction(issue.id, "verify reversal replay", adminId);
+
+      // A reversed issue remains in physical history together with its
+      // mirrored REVERSAL row; the read-only replay must net both to zero.
       const output = execFileSync(
         "bun",
         ["scripts/reconcile-inventory.ts", `--warehouse=${warehouse.code}`],
