@@ -163,3 +163,27 @@ The production migration baseline is not complete until:
 - production baseline marking is separately approved.
 
 Until then, do not claim that Prisma migrations are production-ready. The current PostgreSQL-only test harness uses a fail-closed disposable database and may continue using `db push` there.
+
+
+### Critical scope clarification: two operational schema families
+
+The application currently has two distinct PostgreSQL data-model families. They must not be collapsed into one reconciliation query set merely because their business concepts have similar names:
+
+- The Rust/SQLx migration set owns named schemas such as `payroll`, `contractors`, and `inventory`. Examples include `payroll.payroll_run`, `payroll.payroll_payment`, `payroll.employee_loan`, `payroll.employee_loan_repayment`, `contractors.contractor_advance`, `contractors.claim_advance_recovery`, and `inventory.stock_move`. These structures use integer minor-unit amounts and SQLx-specific lifecycle/status columns.
+- The Next.js/Prisma application schema owns its Prisma-managed `public` tables. The currently active application services use models such as `Payroll`, `PayrollPayment`, `PayrollLine`, `PayrollLoanAllocation`, `Loan`, `CashTransaction`, `ContractorAdvance`, `AdvanceRecovery`, `ContractorClaim`, `PaymentAllocation`, `StockTransaction`, and `InventoryBalance`. Several monetary fields are Float/decimal AFN values, and lifecycle semantics differ from the SQLx schemas.
+
+These are not interchangeable tables. In particular:
+
+- The immediate repayment concurrency fix and its test operate on Prisma `Loan`, `CashTransaction`, and `Employee`; they do not update SQLx `payroll.employee_loan` or `payroll.employee_loan_repayment`.
+- The application payroll-payment reconciliation service reads Prisma `Payroll`, `PayrollPayment`, and approved salary `Expense` rows. It explicitly handles historical expense-only settlements and uses a max-counter strategy to avoid double counting; a simplistic sum-only equality check would incorrectly flag supported historical states.
+- The application inventory dry-run replays Prisma `StockTransaction` rows (including `POSTED` and `REVERSED`) in chronological order and recomputes weighted moving-average cost into `InventoryBalance`. The SQLx `inventory.stock_move` ledger is a separate structure with signed quantity and signed value fields; its replay semantics must be verified independently.
+- The application contractor workflows use Prisma `ContractorAdvance` / `AdvanceRecovery`, `ContractorClaim` / `PaymentAllocation`, and contractor ledger entries. SQLx uses different contractor tables and different amount/status representations.
+
+Therefore the reconciliation programme must be split into two explicitly named tracks:
+
+1. **Prisma application operational reconciliation:** write read-only checks against the exact Prisma-generated PostgreSQL table/column names and mirror the semantics of the active Next.js services, including legacy/historical exceptions and reversals. Test these against disposable PostgreSQL fixtures with deliberate counter/ledger drift.
+2. **SQLx/Rust domain reconciliation:** separately inspect Rust command/query/service paths and migration-defined named schemas; derive invariants from the SQLx service lifecycle and test them against SQLx disposable fixtures. Do not infer Prisma semantics from similarly named SQLx tables.
+
+The current restore drill runs against the database containing both schema families, but its listed financial invariant SQL primarily checks SQLx-owned named schemas. It does not thereby prove the Prisma operational subledgers. Before production cutover, the runbook must identify which service family owns each live workflow and run the corresponding reconciliation track. Where both families contain overlapping business records, a separate migration/cutover mapping and cross-family reconciliation is required; do not sum or compare records across families without a documented identity and ownership mapping.
+
+No SQL reconciliation script should be committed until its table family, lifecycle filters, reversal treatment, historical backfill exceptions, and amount precision are confirmed from the owning service code. Diagnostics must remain read-only and must never repair counters or rewrite posted history automatically.
