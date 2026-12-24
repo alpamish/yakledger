@@ -1793,6 +1793,22 @@ pub async fn reverse_supplier_invoice(
     let journal_id = invoice
         .journal_id
         .ok_or_else(|| AppError::Conflict("supplier invoice has no journal".to_string()))?;
+    let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+        source_type.as_deref() == Some("SUPPLIER_INVOICE")
+            && source_id == Some(invoice.id)
+            && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(
+            "supplier invoice journal identity is missing or inconsistent; manual reconciliation required".into(),
+        ));
+    }
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
