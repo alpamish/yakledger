@@ -243,13 +243,13 @@ describe("reconcilePayrollPaymentsFromExpenses", () => {
     const originalTransaction = db.$transaction.bind(db);
     const transactionSpy = vi
       .spyOn(db, "$transaction")
-      .mockImplementationOnce(async (arg: any, ...rest: any[]) => {
+      .mockImplementationOnce((async (arg: any, ...rest: any[]) => {
         await recordPayrollPayment(payroll.id, s.admin.id, {
           paymentMethod: "CASH",
           amountMinor: 600_000,
         });
         return (originalTransaction as any)(arg, ...rest);
-      } as any);
+      }) as any);
 
     try {
       const result = await reconcilePayrollPaymentsFromExpenses({
