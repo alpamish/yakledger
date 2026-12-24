@@ -923,6 +923,18 @@ pub async fn dispose_asset(
             asset.asset_no, asset.status
         )));
     }
+    let prior_disposal_reversed: bool = sqlx::query_scalar(
+        "SELECT disposal_reversal_journal_id IS NOT NULL FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if prior_disposal_reversed {
+        return Err(AppError::Conflict(
+            "a reversed disposal cannot be reposted because the current asset schema supports one disposal event per asset".into(),
+        ));
+    }
 
     let cash = if payload.proceeds_minor > 0 {
         let code = payload.cash_account_code.as_deref().unwrap_or("1002");
