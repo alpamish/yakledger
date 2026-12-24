@@ -3,7 +3,7 @@ use axum::{extract::{Path, State}, Json};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
-use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{contractors, journals::{self, ReverseJournal}, payments, wallets}};
+use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{contractors, journals::{self, ReverseJournal}, payments, procurement, wallets}};
 use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSet, ProjectScope}};
 
 struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid, cost_center: Uuid }
@@ -1262,5 +1262,53 @@ async fn contractor_advance_reversal_rejects_wrong_journal_source_identity() {
     .unwrap();
     assert_eq!(advance_status, "OPEN");
     assert_eq!(journal_status, "POSTED");
+    f.pool.close().await;
+}
+
+
+#[tokio::test]
+async fn supplier_invoice_reversal_reconciles_posted_payment_allocations() {
+    let Some(f) = fixture(0).await else { return };
+    let invoice_actor = CurrentUser(AuthUser {
+        user_id: f.user,
+        company_id: f.company,
+        email: "supplier-invoice-reversal@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["procurement:invoices:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let result = procurement::reverse_supplier_invoice(
+        state(f.pool.clone()),
+        invoice_actor,
+        Path(f.invoice),
+        payload(),
+    ).await;
+    match result {
+        Err(AppError::Conflict(message)) => assert!(
+            message.contains("payment allocations"),
+            "expected payment-allocation reconciliation error, got: {message}"
+        ),
+        other => panic!("invoice reversal must fail closed on stale paid balance: {other:?}"),
+    }
+
+    let invoice_status: String = sqlx::query_scalar(
+        "SELECT status FROM procurement.supplier_invoice WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company)
+    .bind(f.invoice)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let payment_status: String = sqlx::query_scalar(
+        "SELECT status FROM payments.payment WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company)
+    .bind(f.payment)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(invoice_status, "POSTED");
+    assert_eq!(payment_status, "POSTED");
     f.pool.close().await;
 }
