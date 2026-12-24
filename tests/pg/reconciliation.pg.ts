@@ -465,6 +465,7 @@ describe("PostgreSQL financial reconciliation", () => {
         amount: -1,
         balanceAfter: 0,
         reference: "orphan ledger source regression",
+        occurredAt: new Date("2026-07-02"),
         createdBy: adminId,
         paymentId: "missing-contractor-payment",
       },
