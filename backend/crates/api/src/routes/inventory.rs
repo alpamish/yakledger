@@ -1166,7 +1166,7 @@ pub async fn reverse_stock_movement(
     lock_item(&mut tx, user.0.company_id, original.item_id).await?;
     let journal = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
     if journal.entry.source_type.as_deref() != Some(original.source_type.as_str())
-        || journal.entry.source_id != Some(original.id)
+        || journal.entry.source_id != Some(original.source_id)
     {
         return Err(AppError::Conflict(
             "stock movement journal identity is missing or inconsistent; manual reconciliation required".into(),
