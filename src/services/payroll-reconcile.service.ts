@@ -189,25 +189,35 @@ export async function reconcilePayrollPaymentsFromExpenses(
     });
   }
 
+  // A payment may commit after the reads above but before this transaction.
+  // Guard each write with the exact state used to calculate it. PostgreSQL's
+  // conditional UPDATE re-checks the predicate after waiting for a concurrent
+  // row writer, so a stale reconciliation cannot overwrite a newer payment.
+  const appliedChanges: PayrollReconcileChange[] = [];
   if (!dryRun && writes.length > 0) {
     await db.$transaction(async (tx) => {
       for (const write of writes) {
         const { change } = write;
-        await tx.payroll.update({
-          where: { id: change.payrollId },
+        const updated = await tx.payroll.updateMany({
+          where: {
+            id: change.payrollId,
+            status: change.previousStatus as any,
+            totalPaidMinor: change.previousPaidMinor,
+          },
           data: {
-            status: change.nextStatus,
+            status: change.nextStatus as any,
             totalPaidMinor: change.nextPaidMinor,
           },
         });
+        if (updated.count !== 1) continue;
 
         if (write.lineId) {
           await tx.payrollLine.update({
             where: { id: write.lineId },
             data: {
-              paymentStatus: write.lineStatus,
+              paymentStatus: write.lineStatus as any,
               ...(write.setPaymentMethod
-                ? { paymentMethod: write.paymentMethod }
+                ? { paymentMethod: write.paymentMethod as any }
                 : {}),
             },
           });
@@ -232,13 +242,17 @@ export async function reconcilePayrollPaymentsFromExpenses(
           },
           userId: null,
         });
+        appliedChanges.push(change);
       }
     });
   }
 
-  const paid = changes.filter((c) => c.nextStatus === "PAID").length;
-  const partiallyPaid = changes.filter((c) => c.nextStatus === "PARTIALLY_PAID").length;
-  const totalPaidMinorDelta = changes.reduce(
+  // Dry runs report the proposed changes. A write run reports only changes
+  // that actually won their optimistic concurrency check.
+  const resultChanges = dryRun ? changes : appliedChanges;
+  const paid = resultChanges.filter((c) => c.nextStatus === "PAID").length;
+  const partiallyPaid = resultChanges.filter((c) => c.nextStatus === "PARTIALLY_PAID").length;
+  const totalPaidMinorDelta = resultChanges.reduce(
     (sum, c) => sum + Math.max(c.nextPaidMinor - c.previousPaidMinor, 0),
     0
   );
@@ -246,11 +260,11 @@ export async function reconcilePayrollPaymentsFromExpenses(
   return {
     dryRun,
     examined: payrolls.length,
-    updated: changes.length,
+    updated: resultChanges.length,
     paid,
     partiallyPaid,
-    skipped: payrolls.length - changes.length,
+    skipped: payrolls.length - resultChanges.length,
     totalPaidMinorDelta,
-    changes,
+    changes: resultChanges,
   };
 }
