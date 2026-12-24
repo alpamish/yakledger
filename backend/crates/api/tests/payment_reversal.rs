@@ -1000,6 +1000,14 @@ fn contractor_advance_actor(user: Uuid, company: Uuid) -> CurrentUser {
 async fn contractor_advance_reversal_compensates_wallet_and_is_exactly_once() {
     let Some(f) = claim_fixture(0).await else { return };
     let advance = create_contractor_advance_fixture(&f, true).await;
+    let bypass = journals::reverse_journal(
+        state(f.pool.clone()),
+        accounting_actor(f.user, f.company),
+        Path(advance.journal_id),
+        payload(),
+    ).await;
+    assert!(matches!(bypass, Err(AppError::Conflict(_))),
+        "generic journal reversal must not bypass contractor advance subledger: {bypass:?}");
     let (first, second) = tokio::join!(
         contractors::reverse_advance(
             state(f.pool.clone()),
