@@ -798,8 +798,8 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             reason: "correct un-settled equipment issue".into(),
         }),
     ).await.expect("reverse equipment issue through its source workflow");
-    assert!(reversed_issue.0.reversed_at.is_some());
-    assert!(reversed_issue.0.reversal_journal_id.is_some());
+    assert!(reversed_issue.1.0.reversed_at.is_some());
+    assert!(reversed_issue.1.0.reversal_journal_id.is_some());
     let re_settlement = sqlx::query(
         "UPDATE inventory.equipment_issue SET settled_claim_id = $1 WHERE company_id = $2 AND id = $3",
     )
