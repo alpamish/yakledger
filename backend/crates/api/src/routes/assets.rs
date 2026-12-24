@@ -923,6 +923,18 @@ pub async fn dispose_asset(
             asset.asset_no, asset.status
         )));
     }
+    let active_equipment_issues: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.equipment_issue WHERE company_id = $1 AND fixed_asset_id = $2 AND reversed_at IS NULL",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active_equipment_issues > 0 {
+        return Err(AppError::Conflict(
+            "reverse active equipment issues before disposing this fixed asset".into(),
+        ));
+    }
     let prior_disposal_reversed: bool = sqlx::query_scalar(
         "SELECT disposal_reversal_journal_id IS NOT NULL FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
     )
@@ -1118,6 +1130,18 @@ pub async fn reverse_asset_acquisition(
     if posted_depreciation > 0 {
         return Err(AppError::Conflict(
             "reverse active depreciation runs before reversing the asset acquisition".into(),
+        ));
+    }
+    let equipment_issue_history: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.equipment_issue WHERE company_id = $1 AND fixed_asset_id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if equipment_issue_history > 0 {
+        return Err(AppError::Conflict(
+            "asset acquisition cannot be reversed while equipment issue history references the asset".into(),
         ));
     }
 
