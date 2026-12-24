@@ -932,7 +932,7 @@ pub async fn reverse_advance(
     }
 
     let wallet_original = if let Some(wallet_id) = advance.wallet_id {
-        let rows = sqlx::query_as::<_, (i64, Uuid, Option<Uuid>, Option<Uuid>, String)>(
+        let rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
             r#"
             SELECT amount_minor, journal_id, project_id, cost_center_id, description
             FROM wallets.wallet_transaction
@@ -948,7 +948,7 @@ pub async fn reverse_advance(
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
-        if rows.len() != 1 || rows[0].1 != journal_id {
+        if rows.len() != 1 || rows[0].1 != Some(journal_id) {
             return Err(AppError::Conflict(
                 "contractor advance wallet ledger does not contain exactly one matching original entry".into(),
             ));
