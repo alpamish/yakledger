@@ -924,7 +924,7 @@ pub async fn reverse_advance(
     .fetch_optional(&mut *tx)
     .await?;
     if !journal_identity.is_some_and(|(source_type, source_id, status)| {
-        source_type == "CONTRACTOR_ADVANCE" && source_id == advance.id && status == "POSTED"
+        source_type == "CONTRACTOR_ADVANCE" && source_id == Some(advance.id) && status == "POSTED"
     }) {
         return Err(AppError::Conflict(
             "contractor advance journal identity is missing or inconsistent; manual reconciliation required".into(),
