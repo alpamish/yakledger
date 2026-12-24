@@ -200,6 +200,16 @@ describe("Loans (Plan-payroll.pdf §1)", () => {
       expect(unchangedTransaction.approvalStatus).toBe("PENDING");
     });
 
+    it("fails closed for a malformed pending loan repayment", async () => {
+      await expect(
+        db.$transaction((tx) => applyRepaymentApproval({ amount: 100 }, tx))
+      ).rejects.toThrow(/must reference a loan/);
+
+      await expect(
+        db.$transaction((tx) => applyRepaymentApproval({ loanId: "missing", amount: 0 }, tx))
+      ).rejects.toThrow(/amount must be positive and finite/);
+    });
+
     it("a manual repayment reduces the loan balance and the cash balance; full repayment marks PAID", async () => {
       const loan = await loanService.create(
         { employeeId: emp.id, principalMinor: toMinor(3000), issueDate: "2026-05-01" },
