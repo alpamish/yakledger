@@ -166,7 +166,7 @@ export async function POST(
     const message = error instanceof Error ? error.message : "Failed to process approval";
     const status = /record not found|wallet not found or not accessible|selected wallet not found/i.test(message)
       ? 404
-      : /changed during approval|retry the action|exceeds the current outstanding loan balance|loan is no longer active|database is locked|SQLITE_BUSY|P2034|P1008|insufficient balance|wallet .* inactive/i.test(message)
+      : /changed during approval|retry the action|exceeds the current outstanding loan balance|loan is no longer active|loan repayment must reference a loan|loan repayment amount must be positive and finite|database is locked|SQLITE_BUSY|P2034|P1008|insufficient balance|wallet .* inactive/i.test(message)
         ? 409
         : 500;
     return NextResponse.json({ success: false, error: message }, { status });
