@@ -90,19 +90,25 @@ export async function POST(
       };
 
       let currentRecord = record;
-      if (entity === "cashTransaction") {
+      if (entity === "cashTransaction" || entity === "loan") {
         const employeeId = record.employeeId as string;
         const lockedEmployeeCount = await tx.$executeRaw`
           UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
         `;
         if (lockedEmployeeCount !== 1) throw new Error("Record not found");
 
-        const current = await tx.cashTransaction.findFirst({
-          where: withScope({ id }, cashTransactionScope ?? {}),
-        });
+        const current =
+          entity === "cashTransaction"
+            ? await tx.cashTransaction.findFirst({
+                where: withScope({ id }, cashTransactionScope ?? {}),
+              })
+            : await tx.loan.findUnique({ where: { id } });
         if (!current) throw new Error("Record not found");
         if (current.approvalStatus !== record.approvalStatus || current.approvalStatus === APPROVED) {
-          throw new Error("Cash transaction changed during approval; retry the action");
+          throw new Error(`${entity} changed during approval; retry the action`);
+        }
+        if (entity === "loan" && (!("status" in current) || current.status !== "PENDING")) {
+          throw new Error("Loan changed during approval; retry the action");
         }
         currentRecord = current as unknown as Record<string, unknown>;
       }

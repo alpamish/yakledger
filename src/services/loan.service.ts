@@ -70,6 +70,12 @@ export const loanService = {
     const approvedNow = approvalStatus === APPROVED;
 
     const loan = await db.$transaction(async (tx) => {
+      // Serialize loan issuance with payroll, repayments, and loan approval.
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${params.employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
+
       const created = await tx.loan.create({
         data: {
           employeeId: params.employeeId,
@@ -92,13 +98,13 @@ export const loanService = {
       if (approvedNow) {
         await ensureCashAccount(params.employeeId, tx);
         await disburseLoan(tx, created.id, params.employeeId, params.principalMinor, params.note ?? null, user.id);
+        await walletService.recomputeBalance(params.employeeId, tx);
       }
 
       return created;
     });
 
     if (approvedNow) {
-      await walletService.recomputeBalance(params.employeeId);
       await db.auditLog.create({
         data: {
           action: "CREATE",
@@ -119,21 +125,41 @@ export const loanService = {
    * approval transaction, so a failure rolls the approval back.
    */
   async applyApproval(loanId: string, userId: string, tx: Prisma.TransactionClient) {
+    // Read only the stable employee key first, then take the same employee lock
+    // used by payroll and repayments before re-reading mutable loan state.
+    const preflight = await tx.loan.findUnique({
+      where: { id: loanId },
+      select: { employeeId: true },
+    });
+    if (!preflight) throw new Error("Loan not found");
+
+    const lockedEmployeeCount = await tx.$executeRaw`
+      UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${preflight.employeeId}
+    `;
+    if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
+
     const loan = await tx.loan.findUnique({ where: { id: loanId } });
     if (!loan) throw new Error("Loan not found");
-    if (loan.status === "ACTIVE") return;
+    if (loan.employeeId !== preflight.employeeId) {
+      throw new Error("Loan employee changed during approval; retry the action");
+    }
+    if (loan.status === "ACTIVE" && loan.approvalStatus === APPROVED) return;
+    if (loan.status !== "PENDING" || !["PENDING", APPROVED].includes(loan.approvalStatus)) {
+      throw new Error("Loan is no longer pending approval; retry the action");
+    }
 
     await ensureCashAccount(loan.employeeId, tx);
     await disburseLoan(tx, loan.id, loan.employeeId, loan.principalMinor, loan.note, userId);
     await tx.loan.update({
       where: { id: loan.id },
-      data: { status: "ACTIVE", approvalStatus: APPROVED },
+      data: {
+        status: "ACTIVE",
+        approvalStatus: APPROVED,
+        approvedById: userId,
+        approvedAt: new Date(),
+      },
     });
-    try {
-      await walletService.recomputeBalance(loan.employeeId, tx);
-    } catch (err) {
-      console.warn("Wallet effect for loan approval failed:", err);
-    }
+    await walletService.recomputeBalance(loan.employeeId, tx);
   },
 
   /**

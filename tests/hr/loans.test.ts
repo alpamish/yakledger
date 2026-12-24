@@ -117,6 +117,32 @@ describe("Loans (Plan-payroll.pdf §1)", () => {
       expect(account!.currentBalance).toBe(2000);
     });
 
+    it("serializes concurrent approvals of one pending loan and disburses it only once", async () => {
+      const loan = await loanService.create(
+        { employeeId: emp.id, principalMinor: toMinor(3000), issueDate: "2026-05-01" },
+        manager
+      );
+
+      const results = await Promise.all([
+        db.$transaction((tx) => loanService.applyApproval(loan.id, manager.id, tx)),
+        db.$transaction((tx) => loanService.applyApproval(loan.id, manager.id, tx)),
+      ]);
+      expect(results).toHaveLength(2);
+
+      const after = await db.loan.findUniqueOrThrow({ where: { id: loan.id } });
+      expect(after.status).toBe("ACTIVE");
+      expect(after.approvalStatus).toBe("APPROVED");
+      expect(
+        await db.cashTransaction.count({
+          where: { employeeId: emp.id, type: "LOAN", approvalStatus: "APPROVED" },
+        })
+      ).toBe(1);
+      const account = await db.employeeCashAccount.findUniqueOrThrow({
+        where: { employeeId: emp.id },
+      });
+      expect(account.currentBalance).toBe(3000);
+    });
+
     it("rejects a repayment larger than the outstanding balance", async () => {
       const loan = await loanService.create(
         { employeeId: emp.id, principalMinor: toMinor(1000), issueDate: "2026-05-01" },
