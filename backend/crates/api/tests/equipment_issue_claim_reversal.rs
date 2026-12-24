@@ -295,6 +295,39 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         permissions: PermissionSet(vec!["contractors:claims:reverse".to_string()]),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     });
+
+    // A damaged recovery ledger must block reversal instead of silently
+    // restoring a partial amount while reversing the full claim journal.
+    sqlx::query(
+        "UPDATE contractors.claim_advance_recovery SET amount_minor = amount_minor - 1 WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL",
+    )
+    .bind(company_id)
+    .bind(first_claim_id)
+    .execute(&pool)
+    .await
+    .expect("corrupt recovery fixture for fail-closed assertion");
+    let inconsistent = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()),
+        Path(first_claim_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()),
+            reason: Some("reject inconsistent advance recovery".to_string()),
+        }),
+    ).await;
+    assert!(
+        matches!(inconsistent, Err(AppError::Conflict(_))),
+        "claim reversal must reject a recovery ledger mismatch: {inconsistent:?}",
+    );
+    sqlx::query(
+        "UPDATE contractors.claim_advance_recovery SET amount_minor = amount_minor + 1 WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL",
+    )
+    .bind(company_id)
+    .bind(first_claim_id)
+    .execute(&pool)
+    .await
+    .expect("restore consistent recovery fixture");
+
     let response = claims::reverse_claim(
         State(state),
         actor,
