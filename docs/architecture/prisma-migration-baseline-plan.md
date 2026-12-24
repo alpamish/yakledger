@@ -76,6 +76,20 @@ The automated backup/restore drill compares the constraint catalog, including ea
 
 The drill's table-data comparison is limited to per-table row counts; it does not compute row-by-row or canonical table-content checksums. Equal row counts plus matching aggregate invariants are useful restore smoke checks, but they are not proof that every restored row value matches the source. Treat the drill as structural and selected-accounting verification, and require domain-specific reconciliation on the restored target copy for cutover-sensitive records. Do not describe the current drill as exact data equivalence.
 
+## Domain-level accounting reconciliation findings
+
+A source-level review found that immediate manual loan repayments previously read `Loan.balanceMinor`, created the cash transaction, and updated the loan outside one transaction and without the employee serialization lock used by payroll approval and pending cash-transaction approval. Concurrent repayments could therefore both pass a stale-balance check and overwrite the same reduced balance. This was corrected on the PostgreSQL-only branch: immediate repayment now acquires the employee row lock, re-reads the loan, creates the repayment row, updates the loan, and recomputes the employee cash balance in one transaction. A PostgreSQL regression test submits two repayments that individually fit but jointly exceed the outstanding balance and asserts only one commits. This fix is not considered verified until its CI run passes.
+
+The following cross-ledger checks are not currently part of `backend/scripts/db-restore-drill.sh` and remain explicit reconciliation gaps:
+
+- Payroll payment rows: compare each payroll's `totalPaidMinor` with the sum of its `PayrollPayment.amountMinor` rows, and compare the resulting amount with the payroll's net payable and payment status. The restore drill currently checks paid-versus-net bounds, not payment-row aggregation.
+- Payroll loan deductions: compare `PayrollLine.loanDeductionMinor` with the payroll's `PayrollLoanAllocation.amountMinor` total; verify allocations refer to approved loans and do not exceed loan principal/outstanding balances. Loan lifecycle tests cover allocation and reversal workflows, but the restore drill does not aggregate these records.
+- Contractor advances: compare each advance's `recoveredAmount` with the sum of its `AdvanceRecovery.amount` rows; compare each claim's `advanceRecoveryTotal` with its recovery rows. Current restore checks only that recovery amounts stay within advance amounts.
+- Inventory: compare every item/warehouse `InventoryBalance.quantity` with the signed sum of posted and reversal stock-ledger movements; separately reconcile moving-average valuation. The application exposes a ledger-replay reconciliation path and tests its behavior, but this is not currently a restore-drill invariant.
+- Contractor claim payment allocations and ledger entries: reconcile posted payment allocations, claim paid counters, and contractor ledger balances against the source claim/payment records. A simple paid-not-over-net check does not prove those relationships.
+
+These are cutover and operational integrity requirements, not claims that current records are corrupt. Build read-only reconciliation queries against the actual target schema, test them against deliberately inconsistent disposable PostgreSQL fixtures, and retain their zero-difference output as release evidence before production baseline approval. Do not automatically rewrite balances or financial history as part of a diagnostic check.
+
 ## Migration-integrity audit and restore-drill coverage
 
 A source audit of all 62 ordered files under `backend/migrations/` found exactly five `NOT VALID` clauses: the five financial checks listed above in migration 0029. No `VALIDATE CONSTRAINT`, `DEFERRABLE`, or `INITIALLY DEFERRED` statements were found in that migration set. This is a source-level finding; it does not establish the current validation state of any deployed database. The catalog query above remains the required target-specific evidence.
