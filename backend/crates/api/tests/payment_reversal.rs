@@ -761,66 +761,7 @@ async fn direct_wallet_reversal_cannot_bypass_payment_source_workflow() {
     .unwrap();
     assert_eq!(reversal_count, 0);
 
-    let paired_actor = CurrentUser(AuthUser {
-        user_id: f.user,
-        company_id: f.company,
-        email: "wallet-transfer-reversal@test.invalid".into(),
-        session_id: Uuid::now_v7(),
-        is_super_admin: false,
-        permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
-        project_scope: ProjectScope { all: true, ids: Vec::new() },
-    });
-    let paired = wallets::reverse_wallet_transfer(
-        state(f.pool.clone()),
-        paired_actor,
-        Path(transfer_id),
-        payload(),
-    ).await;
-    assert!(paired.is_ok(), "paired transfer reversal should reverse both wallet legs: {paired:?}");
 
-    let (final_journal_status, legs, total_amount, wallet_count): (String, i64, i64, i64) = sqlx::query_as(
-        r#"
-        SELECT je.status,
-               COUNT(wt.id)::bigint,
-               COALESCE(SUM(wt.amount_minor),0)::bigint,
-               COUNT(DISTINCT wt.wallet_id)::bigint
-        FROM accounting.journal_entry je
-        LEFT JOIN wallets.wallet_transaction wt
-          ON wt.company_id = je.company_id
-         AND wt.source_type = 'WALLET_TRANSFER_REVERSAL'
-         AND wt.source_id = $3
-         AND wt.transaction_type = 'REVERSAL'
-        WHERE je.company_id = $1 AND je.id = $2
-        GROUP BY je.status
-        "#,
-    )
-    .bind(f.company)
-    .bind(journal)
-    .bind(transfer_id)
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-    assert_eq!(final_journal_status, "REVERSED");
-    assert_eq!(legs, 2);
-    assert_eq!(total_amount, 0);
-    assert_eq!(wallet_count, 2);
-    let reversal_journal: Uuid = sqlx::query_scalar(
-        "SELECT journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND source_type='WALLET_TRANSFER_REVERSAL' AND source_id=$2 LIMIT 1",
-    )
-    .bind(f.company)
-    .bind(transfer_id)
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-    let reversal_of: Option<Uuid> = sqlx::query_scalar(
-        "SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2",
-    )
-    .bind(f.company)
-    .bind(reversal_journal)
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-    assert_eq!(reversal_of, Some(journal));
     f.pool.close().await;
 }
 
@@ -894,6 +835,66 @@ async fn direct_wallet_reversal_cannot_reverse_only_one_leg_of_a_transfer() {
     .await
     .unwrap();
     assert_eq!(reversal_count, 0);
+    let paired_actor = CurrentUser(AuthUser {
+        user_id: f.user,
+        company_id: f.company,
+        email: "wallet-transfer-reversal@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let paired = wallets::reverse_wallet_transfer(
+        state(f.pool.clone()),
+        paired_actor,
+        Path(transfer_id),
+        payload(),
+    ).await;
+    assert!(paired.is_ok(), "paired transfer reversal should reverse both wallet legs: {paired:?}");
+
+    let (final_journal_status, legs, total_amount, wallet_count): (String, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT je.status,
+               COUNT(wt.id)::bigint,
+               COALESCE(SUM(wt.amount_minor),0)::bigint,
+               COUNT(DISTINCT wt.wallet_id)::bigint
+        FROM accounting.journal_entry je
+        LEFT JOIN wallets.wallet_transaction wt
+          ON wt.company_id = je.company_id
+         AND wt.source_type = 'WALLET_TRANSFER_REVERSAL'
+         AND wt.source_id = $3
+         AND wt.transaction_type = 'REVERSAL'
+        WHERE je.company_id = $1 AND je.id = $2
+        GROUP BY je.status
+        "#,
+    )
+    .bind(f.company)
+    .bind(journal)
+    .bind(transfer_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(final_journal_status, "REVERSED");
+    assert_eq!(legs, 2);
+    assert_eq!(total_amount, 0);
+    assert_eq!(wallet_count, 2);
+    let reversal_journal: Uuid = sqlx::query_scalar(
+        "SELECT journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND source_type='WALLET_TRANSFER_REVERSAL' AND source_id=$2 LIMIT 1",
+    )
+    .bind(f.company)
+    .bind(transfer_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let reversal_of: Option<Uuid> = sqlx::query_scalar(
+        "SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company)
+    .bind(reversal_journal)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(reversal_of, Some(journal));
     f.pool.close().await;
 }
 
