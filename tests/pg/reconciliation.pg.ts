@@ -391,6 +391,24 @@ describe("PostgreSQL financial reconciliation", () => {
       data: { recoveredAmount: 90 },
     });
     expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+
+    const orphanLedgerEntry = await db.contractorLedgerEntry.create({
+      data: {
+        contractorId,
+        type: "PAYMENT",
+        amount: -1,
+        balanceAfter: 0,
+        reference: "orphan ledger source regression",
+        createdBy: adminId,
+        paymentId: "missing-contractor-payment",
+      },
+    });
+    const orphanFindings = await reconcileOperationalSubledgers(db, { contractorId });
+    expect(
+      orphanFindings.some((finding) => finding.code === "CONTRACTOR_LEDGER_SOURCE_REFERENCE_ORPHAN")
+    ).toBe(true);
+    await db.contractorLedgerEntry.delete({ where: { id: orphanLedgerEntry.id } });
+    expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
   });
 
   it("reconciles payroll payment rows, salary expenses, loan deductions and allocations", async () => {

@@ -212,7 +212,7 @@ Checks include:
 - Contractor advance recovered counters against active recovery rows and recovery status; disbursement and write-off source amounts against signed ledger entries.
 - Contractor claim paid and advance-recovery counters against active payment/recovery rows; posted liability, reversal, retention held/released and zero-value recovery markers against signed ledger entries.
 - Contractor payment allocation bounds and non-completed payment allocations; payment and reversal ledger totals/counts against payment status.
-- Contractor ledger ownership consistency for claims, advances and payments.
+- Contractor ledger ownership and source-reference integrity: required claim/advance/payment pointers, orphan detection, cross-contractor references, and retention-release linkage.
 
 Inventory quantity and moving-average valuation replay remain covered by the existing `scripts/reconcile-inventory.ts` dry-run path and its separate tests. The new diagnostic does not replace that replay.
 
