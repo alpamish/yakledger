@@ -336,12 +336,12 @@ async fn direct_wallet_reversal_links_to_the_reversal_journal() {
     )
         .bind(f.company).bind(wallet).bind(source_id).fetch_one(&f.pool).await.unwrap();
     assert_eq!(amount, -500, "wallet reversal must mirror the original transaction sign");
-    assert_ne!(reversal_journal, f.journal, "wallet reversal must link to the new reversal journal");
+    assert_ne!(reversal_journal, journal, "wallet reversal must link to the new reversal journal");
     let reversal_of: Option<Uuid> = sqlx::query_scalar(
         "SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2"
     )
         .bind(f.company).bind(reversal_journal).fetch_one(&f.pool).await.unwrap();
-    assert_eq!(reversal_of, Some(f.journal));
+    assert_eq!(reversal_of, Some(journal));
     f.pool.close().await;
 }
 
