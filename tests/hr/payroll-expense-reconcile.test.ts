@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { Category, PaymentMethod } from "@prisma/client";
 import { seedUsers, type SeedResult } from "../helpers";
 import { reconcilePayrollPaymentsFromExpenses } from "@/services/payroll-reconcile.service";
+import { recordPayrollPayment } from "@/services/hr.service";
 
 interface PayrollOptions {
   status?: string;
@@ -230,6 +231,44 @@ describe("reconcilePayrollPaymentsFromExpenses", () => {
     const saved = await db.payroll.findUniqueOrThrow({ where: { id: payroll.id } });
     expect(saved.status).toBe("APPROVED");
     expect(saved.totalPaidMinor).toBe(0);
+  });
+
+  it("does not overwrite a payment committed after its reconciliation snapshot", async () => {
+    const payroll = await makePayroll();
+    await addExpense(payroll.id, 4_000); // 400,000 minor in the reconciliation snapshot
+
+    // Pause reconciliation at its transaction boundary and commit a normal
+    // payment first. The payment also creates its own linked salary expense.
+    // This deterministically reproduces the stale-read ordering.
+    const originalTransaction = db.$transaction.bind(db);
+    const transactionSpy = vi
+      .spyOn(db, "$transaction")
+      .mockImplementationOnce(async (arg: any, ...rest: any[]) => {
+        await recordPayrollPayment(payroll.id, s.admin.id, {
+          paymentMethod: "CASH",
+          amountMinor: 600_000,
+        });
+        return (originalTransaction as any)(arg, ...rest);
+      } as any);
+
+    try {
+      const result = await reconcilePayrollPaymentsFromExpenses({
+        payrollIds: [payroll.id],
+      });
+      expect(result.updated).toBe(0);
+      expect(result.changes).toHaveLength(0);
+    } finally {
+      transactionSpy.mockRestore();
+    }
+
+    const saved = await db.payroll.findUniqueOrThrow({ where: { id: payroll.id } });
+    const paymentTotal = await db.payrollPayment.aggregate({
+      where: { payrollId: payroll.id },
+      _sum: { amountMinor: true },
+    });
+    expect(paymentTotal._sum.amountMinor).toBe(600_000);
+    expect(saved.totalPaidMinor).toBe(600_000);
+    expect(saved.status).toBe("PARTIALLY_PAID");
   });
 
   it("creates no payment, cash, expense or accounting transactions", async () => {
