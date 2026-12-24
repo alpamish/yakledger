@@ -909,10 +909,13 @@ async fn create_contractor_advance_fixture(
     f: &ClaimFixture,
     with_wallet: bool,
 ) -> ContractorAdvanceTestFixture {
-    let (contractor_id, contract_id, project_id, cash_account_id, period_id): (Uuid, Uuid, Uuid, Uuid, Uuid) =
+    let (contractor_id, contract_id, project_id, cash_account_id, period_id, cost_center_id): (Uuid, Uuid, Uuid, Uuid, Uuid, Option<Uuid>) =
         sqlx::query_as(
             r#"
-            SELECT c.contractor_id, c.contract_id, c.project_id, p.cash_account_id, je.period_id
+            SELECT c.contractor_id, c.contract_id, c.project_id, p.cash_account_id, je.period_id,
+                   (SELECT jl.cost_center_id FROM accounting.journal_line jl
+                    WHERE jl.company_id = p.company_id AND jl.journal_id = p.journal_id
+                      AND jl.cost_center_id IS NOT NULL ORDER BY jl.line_no LIMIT 1)
             FROM contractors.claim c
             JOIN payments.payment p ON p.company_id = c.company_id AND p.id = $2
             JOIN accounting.journal_entry je ON je.company_id = p.company_id AND je.id = p.journal_id
@@ -1007,9 +1010,9 @@ async fn create_contractor_advance_fixture(
     sqlx::query(
         r#"
         INSERT INTO contractors.contractor_advance
-            (id,company_id,contractor_id,contract_id,project_id,advance_no,advance_date,
+            (id,company_id,contractor_id,contract_id,project_id,cost_center_id,advance_no,advance_date,
              amount_minor,recovered_minor,status,cash_account_id,wallet_id,journal_id,journal_source_id,created_by,posted_at)
-        VALUES ($1,$2,$3,$4,$5,$6,DATE '2026-01-16',1000,0,'OPEN',$7,$8,$9,$10,$11,now())
+        VALUES ($1,$2,$3,$4,$5,$6,$7,DATE '2026-01-16',1000,0,'OPEN',$8,$9,$10,$11,$12,now())
         "#,
     )
     .bind(advance_id)
@@ -1017,6 +1020,7 @@ async fn create_contractor_advance_fixture(
     .bind(contractor_id)
     .bind(contract_id)
     .bind(project_id)
+    .bind(cost_center_id)
     .bind(format!("ADV-{suffix}"))
     .bind(cash_account_id)
     .bind(wallet_id)
@@ -1030,16 +1034,17 @@ async fn create_contractor_advance_fixture(
         sqlx::query(
             r#"
             INSERT INTO wallets.wallet_transaction
-                (company_id,wallet_id,transaction_type,amount_minor,journal_id,project_id,
+                (company_id,wallet_id,transaction_type,amount_minor,journal_id,project_id,cost_center_id,
                  description,source_type,source_id,created_by)
-            VALUES ($1,$2,'ADVANCE',-1000,$3,$4,'Original contractor advance',
-                    'CONTRACTOR_ADVANCE',$5,$6)
+            VALUES ($1,$2,'ADVANCE',-1000,$3,$4,$5,'Original contractor advance',
+                    'CONTRACTOR_ADVANCE',$6,$7)
             "#,
         )
         .bind(f.company)
         .bind(wallet_id)
         .bind(journal_id)
         .bind(project_id)
+        .bind(cost_center_id)
         .bind(advance_id)
         .bind(f.user)
         .execute(&f.pool)
