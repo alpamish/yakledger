@@ -920,6 +920,13 @@ pub async fn reverse_advance(
 
     let journal_id = advance.journal_id
         .ok_or_else(|| AppError::Conflict("contractor advance has no journal".into()))?;
+    let expected_journal_source_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT journal_source_id FROM contractors.contractor_advance WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(advance.id)
+    .fetch_one(&mut *tx)
+    .await?;
     let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
         "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
@@ -927,11 +934,12 @@ pub async fn reverse_advance(
     .bind(journal_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if !journal_identity.is_some_and(|(source_type, source_id, status)| {
-        source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
-            && source_id == Some(advance.id)
-            && status == "POSTED"
-    })
+    if expected_journal_source_id.is_none()
+        || !journal_identity.is_some_and(|(source_type, source_id, status)| {
+            source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
+                && source_id == expected_journal_source_id
+                && status == "POSTED"
+        })
     {
         return Err(AppError::Conflict(
             "contractor advance journal identity is missing or inconsistent; manual reconciliation required".into(),
