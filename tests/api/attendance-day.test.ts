@@ -154,6 +154,7 @@ describe("/api/attendance/day", () => {
         entity: "employee",
         entityId: unrelated.id,
         userId: s.user.id,
+        grantedBy: s.admin.id,
         accessType: "view",
       },
     });
