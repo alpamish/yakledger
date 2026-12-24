@@ -148,39 +148,58 @@ export const loanService = {
     const { loanId, amountMinor } = opts;
     if (amountMinor <= 0) throw new Error("Amount must be positive");
 
-    const loan = await db.loan.findUnique({ where: { id: loanId } });
-    if (!loan) throw new Error("Loan not found");
-    if (loan.approvalStatus !== APPROVED || loan.status !== "ACTIVE") {
-      throw new Error("Only an approved loan with an outstanding balance can be repaid");
-    }
-    if (amountMinor > loan.balanceMinor) {
-      throw new Error(
-        `Repayment (${fromMinor(amountMinor)} AFN) exceeds the outstanding loan balance of ` +
-          `${fromMinor(loan.balanceMinor)} AFN; HR must handle the remainder separately`
-      );
-    }
+    // Resolve the employee once so every immediate repayment can serialize
+    // on the same Employee row lock used by payroll approval and cash-transaction
+    // approval. Re-read the loan only after acquiring that lock.
+    const initialLoan = await db.loan.findUnique({
+      where: { id: loanId },
+      select: { employeeId: true },
+    });
+    if (!initialLoan) throw new Error("Loan not found");
 
     const approvalStatus = resolveApprovalStatusOnCreate(user);
-    const txn = await db.cashTransaction.create({
-      data: {
-        employeeId: loan.employeeId,
-        type: "LOAN_REPAYMENT",
-        amount: amountMinor / 100,
-        note: opts.note ?? "Loan repayment",
-        loanId: loan.id,
-        createdBy: user.id,
-        approvalStatus,
-        approvedById: approvalStatus === APPROVED ? user.id : null,
-        approvedAt: approvalStatus === APPROVED ? new Date() : null,
-      },
+    return db.$transaction(async (tx) => {
+      const lockedEmployeeCount = await tx.$executeRaw`
+        UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${initialLoan.employeeId}
+      `;
+      if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
+
+      const loan = await tx.loan.findUnique({ where: { id: loanId } });
+      if (!loan) throw new Error("Loan not found");
+      if (loan.employeeId !== initialLoan.employeeId) {
+        throw new Error("Loan employee changed during repayment; retry the action");
+      }
+      if (loan.approvalStatus !== APPROVED || loan.status !== "ACTIVE") {
+        throw new Error("Only an approved loan with an outstanding balance can be repaid");
+      }
+      if (amountMinor > loan.balanceMinor) {
+        throw new Error(
+          `Repayment (${fromMinor(amountMinor)} AFN) exceeds the outstanding loan balance of ` +
+            `${fromMinor(loan.balanceMinor)} AFN; HR must handle the remainder separately`
+        );
+      }
+
+      const txn = await tx.cashTransaction.create({
+        data: {
+          employeeId: loan.employeeId,
+          type: "LOAN_REPAYMENT",
+          amount: amountMinor / 100,
+          note: opts.note ?? "Loan repayment",
+          loanId: loan.id,
+          createdBy: user.id,
+          approvalStatus,
+          approvedById: approvalStatus === APPROVED ? user.id : null,
+          approvedAt: approvalStatus === APPROVED ? new Date() : null,
+        },
+      });
+
+      if (approvalStatus === APPROVED) {
+        await applyRepaymentToLoan(tx, loan, amountMinor);
+        await walletService.recomputeBalance(loan.employeeId, tx);
+      }
+
+      return txn;
     });
-
-    if (approvalStatus === APPROVED) {
-      await applyRepaymentToLoan(db, loan, amountMinor);
-      await walletService.recomputeBalance(loan.employeeId);
-    }
-
-    return txn;
   },
 
   /**
