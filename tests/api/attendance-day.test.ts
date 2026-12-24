@@ -118,3 +118,48 @@ describe("/api/attendance/day", () => {
     expect(res.status).toBe(401);
   });
 });
+
+
+  it("limits read-only attendance viewers to employees they own or are granted", async () => {
+    const owned = await makeEmployee(s.user.id, "Roster Owned By Viewer");
+    const unrelated = await makeEmployee(s.admin.id, "Roster Outside Viewer Scope");
+    const permission = await db.permission.findUnique({
+      where: { name: "employees:attendance:manage" },
+    });
+    expect(permission).not.toBeNull();
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: s.user.id,
+          permissionId: permission!.id,
+        },
+      },
+      create: {
+        userId: s.user.id,
+        permissionId: permission!.id,
+        granted: false,
+      },
+      update: { granted: false },
+    });
+
+    const res = await roster(s.userToken, "date=2026-10-19");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const employeeIds = body.data.rows.map(
+      (row: { employee: { id: string } }) => row.employee.id
+    );
+    expect(employeeIds).toContain(owned.id);
+    expect(employeeIds).not.toContain(unrelated.id);
+  });
+
+  it("preserves the shared roster for users with attendance management", async () => {
+    const shared = await makeEmployee(s.admin.id, "Roster Shared Attendance");
+    const res = await roster(s.userToken, "date=2026-10-19");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(
+      body.data.rows.some(
+        (row: { employee: { id: string } }) => row.employee.id === shared.id
+      )
+    ).toBe(true);
+  });
