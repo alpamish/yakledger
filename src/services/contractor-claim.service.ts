@@ -763,6 +763,16 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
     if (claim.status === "VOID") {
       throw new ClaimError("Claim was already reversed", 409);
     }
+    const releasedRetention = await tx.retentionRelease.aggregate({
+      _sum: { amount: true },
+      where: { claimId },
+    });
+    if ((releasedRetention._sum.amount ?? 0) > 0.009) {
+      throw new ClaimError(
+        "A claim with released retention cannot be reversed; the retention payout must be corrected separately first",
+        409
+      );
+    }
 
     const now = new Date();
 
@@ -891,6 +901,9 @@ export async function releaseRetention(input: {
     const claim = await tx.contractorClaim.findUniqueOrThrow({ where: { id: claimId } });
     if (!claim.postedAt) {
       throw new ClaimError("Retention can only be released on a posted claim", 409);
+    }
+    if (claim.status === "VOID") {
+      throw new ClaimError("Retention cannot be released on a voided claim", 409);
     }
     const alreadyReleased = await tx.retentionRelease.aggregate({
       _sum: { amount: true },

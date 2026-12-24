@@ -184,6 +184,15 @@ describe("PostgreSQL financial reconciliation", () => {
     });
     await approveAndPostClaim(claim2.id, adminId);
     await reverseClaim(claim2.id, adminId, "reconciliation reversal");
+    await expect(
+      releaseRetention({
+        claimId: claim2.id,
+        amount: 1,
+        date: new Date("2026-04-02"),
+        reason: "must not pay retention on a void claim",
+        userId: adminId,
+      })
+    ).rejects.toThrow("Retention cannot be released on a voided claim");
 
     const claim2AfterReverse = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim2.id } });
     const advanceAfterClaim2Reverse = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } });
@@ -301,6 +310,35 @@ describe("PostgreSQL financial reconciliation", () => {
     ).toBe(1);
 
     expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+
+    // A retention payout is a completed cash-out. The claim cannot be reversed
+    // while that payout remains active, or its liability would be erased while
+    // the contractor keeps the cash.
+    const claimWithReleasedRetention = await makeClaim({
+      contractorId,
+      contractId,
+      gross: 200,
+      retention: 20,
+      net: 180,
+      adminId,
+    });
+    await approveAndPostClaim(claimWithReleasedRetention.id, adminId);
+    await releaseRetention({
+      claimId: claimWithReleasedRetention.id,
+      amount: 5,
+      date: new Date("2026-07-01"),
+      reason: "partial retention payout",
+      userId: adminId,
+    });
+    await expect(
+      reverseClaim(claimWithReleasedRetention.id, adminId, "must not erase paid retention")
+    ).rejects.toThrow("A claim with released retention cannot be reversed");
+    const claimAfterBlockedReverse = await db.contractorClaim.findUniqueOrThrow({
+      where: { id: claimWithReleasedRetention.id },
+    });
+    expect(claimAfterBlockedReverse.status).toBe("POSTED");
+    expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
+
     await db.contractorAdvance.update({
       where: { id: advance.id },
       data: { recoveredAmount: 91 },
@@ -311,6 +349,7 @@ describe("PostgreSQL financial reconciliation", () => {
       where: { id: advance.id },
       data: { recoveredAmount: 90 },
     });
+    expect(await reconcileOperationalSubledgers(db, { contractorId })).toEqual([]);
   });
 
   it("reconciles payroll payment rows, salary expenses, loan deductions and allocations", async () => {

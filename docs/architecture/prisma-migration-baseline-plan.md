@@ -203,7 +203,7 @@ READ_ONLY_DATABASE_URL="postgresql://<select-only-role>@<host>/<database>" bun r
 READ_ONLY_DATABASE_URL="postgresql://<select-only-role>@<host>/<database>" bun run db:reconcile:readonly -- --contractor=<contractor-id>
 ```
 
-The diagnostic requires a PostgreSQL URL under `READ_ONLY_DATABASE_URL`, verifies that the connected role has no table-write, schema-create, or database-create privileges, and executes all checks inside a PostgreSQL `READ ONLY` transaction. It does not accept an apply/repair mode. A non-zero exit code means findings need human investigation; it never changes balances, counters, or posted history.
+The diagnostic requires a PostgreSQL URL under `READ_ONLY_DATABASE_URL`, verifies that the connected role has no table/view/foreign-table write privileges, sequence write privileges, schema-create or database-create privileges, elevated role attributes, or `SET ROLE` path to another role, and executes all checks inside a PostgreSQL `READ ONLY` transaction. It does not accept an apply/repair mode. A non-zero exit code means findings need human investigation; it never changes balances, counters, or posted history.
 
 Checks include:
 - Loan balance against principal less approved manual repayments and posted payroll loan allocations.
@@ -216,3 +216,8 @@ Checks include:
 Inventory quantity and moving-average valuation replay remain covered by the existing `scripts/reconcile-inventory.ts` dry-run path and its separate tests. The new diagnostic does not replace that replay.
 
 PostgreSQL regression fixtures prove clean lifecycle states produce no findings and deliberately corrupted loan/advance counters are detected without the diagnostic repairing them. Run against a restored disposable copy first; no production database was accessed or changed during this work.
+
+
+### Retention payout reversal guard
+
+The contractor claim lifecycle audit found that `reverseClaim` previously allowed a posted claim to be reversed after a `RetentionRelease` had paid cash, and `releaseRetention` only checked the historical `postedAt` marker, so a voided claim could still release retention. Both paths now fail closed: a claim with any active retention payout cannot be reversed, and a voided claim cannot release additional retention. This intentionally requires a separate, explicit retention-payout correction before a claim with released retention can be reversed; it does not fabricate a reversal or silently erase a cash payment. PostgreSQL regression coverage exercises both rejected transitions and verifies the claim remains posted.
