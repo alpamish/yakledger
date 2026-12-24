@@ -331,7 +331,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
 
     let grn_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, source_type, source_id, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1, $2, 'STOCK', DATE '2026-01-15', $3, 'POSTED', 'GOODS_RECEIPT_TEST', $4, 'Posted receipt journal', 'AFN', 500, 500, now(), $5) RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, source_type, source_id, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1, $2, 'STOCK', DATE '2026-01-15', $3, 'POSTED', 'GOODS_RECEIPT', $4, 'Posted receipt journal', 'AFN', 500, 500, now(), $5) RETURNING id",
     )
     .bind(company_id).bind(format!("JE-SUCCESS-{suffix}")).bind(period_id).bind(grn_id).bind(user_id)
     .fetch_one(&pool).await.expect("insert posted receipt journal");
