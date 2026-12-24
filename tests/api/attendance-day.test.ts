@@ -148,6 +148,32 @@ describe("/api/attendance/day", () => {
     );
     expect(employeeIds).toContain(owned.id);
     expect(employeeIds).not.toContain(unrelated.id);
+
+    await db.recordAccess.create({
+      data: {
+        entity: "employee",
+        entityId: unrelated.id,
+        userId: s.user.id,
+        accessType: "view",
+      },
+    });
+    const grantedRes = await roster(s.userToken, "date=2026-10-19");
+    const grantedBody = await grantedRes.json();
+    expect(
+      grantedBody.data.rows.some(
+        (row: { employee: { id: string } }) => row.employee.id === unrelated.id
+      )
+    ).toBe(true);
+    await db.recordAccess.delete({
+      where: {
+        entity_entityId_userId: {
+          entity: "employee",
+          entityId: unrelated.id,
+          userId: s.user.id,
+        },
+      },
+    });
+
     await db.userPermission.delete({
       where: {
         userId_permissionId: {
