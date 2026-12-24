@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, Postgres, Transaction};
 use uuid::Uuid;
 
 use yl_core::account_role::AccountRole;
@@ -18,6 +18,32 @@ use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 use crate::app::AppState;
 use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::journals::ReverseJournal;
+
+async fn verify_source_journal(
+    tx: &mut Transaction<'_, Postgres>,
+    company_id: Uuid,
+    journal_id: Uuid,
+    expected_source_type: &str,
+    expected_source_id: Uuid,
+) -> AppResult<()> {
+    let identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if !identity.is_some_and(|(source_type, source_id, status)| {
+        source_type.as_deref() == Some(expected_source_type)
+            && source_id == Some(expected_source_id)
+            && status == "POSTED"
+    }) {
+        return Err(AppError::Conflict(format!(
+            "{expected_source_type} journal identity is missing or inconsistent; manual reconciliation required"
+        )));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Employee {
@@ -756,6 +782,7 @@ pub async fn reverse_employee_advance(
 
     let journal_id = advance.journal_id
         .ok_or_else(|| AppError::Conflict("employee advance has no journal".into()))?;
+    verify_source_journal(&mut tx, user.0.company_id, journal_id, "EMPLOYEE_ADVANCE", advance.id).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -1128,6 +1155,7 @@ pub async fn reverse_employee_loan(
     }
     let original_journal_id = loan.journal_id
         .ok_or_else(|| AppError::Conflict("employee loan has no journal".into()))?;
+    verify_source_journal(&mut tx, user.0.company_id, original_journal_id, "EMPLOYEE_LOAN", loan.id).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx, user.0.company_id, user.0.user_id, original_journal_id,
         reversal_date, &reason,
@@ -1460,6 +1488,7 @@ pub async fn reverse_employee_loan_repayment(
     }
     let original_journal_id = repayment.journal_id
         .ok_or_else(|| AppError::Conflict("loan repayment has no journal".into()))?;
+    verify_source_journal(&mut tx, user.0.company_id, original_journal_id, "EMPLOYEE_LOAN_REPAYMENT", repayment.id).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx, user.0.company_id, user.0.user_id, original_journal_id,
         reversal_date, &reason,
@@ -3290,6 +3319,7 @@ pub async fn reverse_payroll_run(
     }
 
     let journal_id = run.journal_id.ok_or_else(|| AppError::Conflict("run has no journal".into()))?;
+    verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_RUN", run.id).await?;
 
     yl_accounting::posting::reverse(
         &mut tx,
@@ -3839,6 +3869,7 @@ pub async fn reverse_payroll_payment(
 
     let journal_id = payment.journal_id
         .ok_or_else(|| AppError::Conflict("payroll payment has no journal".into()))?;
+    verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", payment.id).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
