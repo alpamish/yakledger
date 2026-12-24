@@ -185,7 +185,7 @@ describe("/api/attendance/day", () => {
     });
   });
 
-  it("preserves the shared roster for users with attendance management", async () => {
+  it("preserves the company-wide shared roster for attendance managers with manage permission", async () => {
     const shared = await makeEmployee(s.admin.id, "Roster Shared Attendance");
     const res = await roster(s.userToken, "date=2026-10-19");
     expect(res.status).toBe(200);
