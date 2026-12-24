@@ -64,3 +64,30 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+-- Permit the source workflow to reverse the stock journal only after it has
+-- marked the equipment issue reversed in the same transaction. Active issues
+-- continue to protect their posted stock journals.
+CREATE OR REPLACE FUNCTION accounting.prevent_equipment_issue_journal_reversal()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF OLD.status = 'POSTED'
+       AND NEW.status <> 'POSTED'
+       AND EXISTS (
+           SELECT 1
+           FROM inventory.stock_move sm
+           JOIN inventory.equipment_issue ei
+             ON ei.company_id = sm.company_id
+            AND ei.stock_move_id = sm.id
+           WHERE sm.company_id = OLD.company_id
+             AND sm.journal_id = OLD.id
+             AND ei.reversed_at IS NULL
+       ) THEN
+        RAISE EXCEPTION
+            'journal cannot be reversed while an active equipment issue references its stock movement';
+    END IF;
+    RETURN NEW;
+END;
+$$;
