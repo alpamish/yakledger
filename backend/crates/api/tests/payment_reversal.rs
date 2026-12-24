@@ -3,7 +3,7 @@ use axum::{extract::{Path, State}, Json};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
-use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals::ReverseJournal, payments, wallets}};
+use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals::{self, ReverseJournal}, payments, wallets}};
 use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSet, ProjectScope}};
 
 struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid, cost_center: Uuid }
@@ -114,8 +114,45 @@ fn actor(user: Uuid, company: Uuid) -> CurrentUser {
     })
 }
 fn state(pool: PgPool) -> State<AppState> { State(AppState { pool, config: Config::default() }) }
+fn accounting_actor(user: Uuid, company: Uuid) -> CurrentUser {
+    CurrentUser(AuthUser {
+        user_id: user,
+        company_id: company,
+        email: "payment-test@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["accounting:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    })
+}
 fn payload() -> Json<ReverseJournal> {
     Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026,1,20).unwrap()), reason: Some("payment reversal integration test".into()) })
+}
+
+#[tokio::test]
+async fn generic_journal_reversal_cannot_bypass_payment_subledger_workflow() {
+    let Some(f) = fixture(500).await else { return };
+    let result = journals::reverse_journal(
+        state(f.pool.clone()),
+        accounting_actor(f.user, f.company),
+        Path(f.journal),
+        payload(),
+    ).await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "generic reversal must reject source-linked payment journals: {result:?}",
+    );
+    let (payment_status, journal_status): (String, String) = sqlx::query_as(
+        "SELECT p.status, je.status FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id = p.company_id AND je.id = p.journal_id WHERE p.company_id = $1 AND p.id = $2",
+    )
+    .bind(f.company)
+    .bind(f.payment)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    f.pool.close().await;
 }
 
 #[tokio::test]
