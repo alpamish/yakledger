@@ -3685,9 +3685,9 @@ pub async fn pay_payroll(
         r#"
         INSERT INTO payroll.payroll_payment
             (id, company_id, payment_no, run_id, employee_id, payment_date,
-             amount_minor, cash_account_id, wallet_id, journal_id, method,
+             amount_minor, cash_account_id, wallet_id, journal_id, journal_source_id, method,
              reference, idempotency_key, created_by, posted_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())
         RETURNING *
         "#,
     )
@@ -3701,6 +3701,7 @@ pub async fn pay_payroll(
     .bind(funding_account.0)
     .bind(funding_account.2)
     .bind(journal.entry.id)
+    .bind(payment_id)
     .bind(payload.method.as_deref().unwrap_or(if funding_account.2.is_some() { "WALLET" } else { "CASH" }))
     .bind(&payload.reference)
     .bind(&payload.idempotency_key)
@@ -3871,7 +3872,17 @@ pub async fn reverse_payroll_payment(
 
     let journal_id = payment.journal_id
         .ok_or_else(|| AppError::Conflict("payroll payment has no journal".into()))?;
-    verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", payment.id).await?;
+    let journal_source_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT journal_source_id FROM payroll.payroll_payment WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(payment.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let journal_source_id = journal_source_id.ok_or_else(|| {
+        AppError::Conflict("payroll payment journal source identity is missing; manual reconciliation required".into())
+    })?;
+    verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", journal_source_id).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
