@@ -653,3 +653,82 @@ async fn wallet_reimbursement_replay_survives_outstanding_balance_change() {
     assert_eq!(balance,500,"replay must not reimburse the liability a second time");
     f.pool.close().await;
 }
+
+
+#[tokio::test]
+async fn direct_wallet_reversal_cannot_bypass_payment_source_workflow() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let wallet_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Payment Source Wallet','ASSET','CASH','DEBIT') RETURNING id"
+    )
+    .bind(f.company)
+    .bind(format!("PAY-SOURCE-WALLET-ACCT-{suffix}"))
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let wallet: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Payment Source Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id"
+    )
+    .bind(f.company)
+    .bind(format!("PAY-SOURCE-WALLET-{suffix}"))
+    .bind(wallet_account)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let transaction: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'PAYMENT',-500,$3,$4,'Original payment wallet movement','PAYMENT',$5,$6) RETURNING id"
+    )
+    .bind(f.company)
+    .bind(wallet)
+    .bind(f.journal)
+    .bind(f.cost_center)
+    .bind(f.payment)
+    .bind(f.user)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+
+    let wallet_actor = CurrentUser(AuthUser {
+        user_id: f.user,
+        company_id: f.company,
+        email: "wallet-test@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let result = wallets::reverse_wallet_transaction(
+        state(f.pool.clone()),
+        wallet_actor,
+        Path(wallet),
+        Path(transaction),
+        payload(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "direct wallet reversal must reject source-linked payment transactions: {result:?}",
+    );
+
+    let (payment_status, journal_status): (String, String) = sqlx::query_as(
+        "SELECT p.status, je.status FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id WHERE p.company_id=$1 AND p.id=$2"
+    )
+    .bind(f.company)
+    .bind(f.payment)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    let reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL'"
+    )
+    .bind(f.company)
+    .bind(wallet)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(reversal_count, 0);
+    f.pool.close().await;
+}
