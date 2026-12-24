@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { db } from "@/lib/db";
 import { ContractorLedgerEntryType } from "@prisma/client";
+import { toMinor } from "@/lib/money";
+import { loanService } from "@/services/loan.service";
+import { generatePayroll, approvePayroll, recordPayrollPayment } from "@/services/hr.service";
 import { seedUsers } from "../helpers";
 import {
   approveAndPostClaim,
@@ -114,7 +117,17 @@ describe("PostgreSQL financial reconciliation", () => {
       data: { walletId: wallet.id, type: "FUNDING", amount: 5000, createdBy: adminId },
     });
 
-    // Claim 1: approve, pay 400, allocate 300, release 80 retention.
+    // Advance 200 is available for FIFO recovery against the following claims.
+    const advance = await createAdvance({
+      contractorId,
+      amount: 200,
+      date: new Date("2026-05-01"),
+      walletId: wallet.id,
+      recoveryPercent: 10,
+      userId: adminId,
+    });
+
+    // Claim 1: recover 90 from the advance, pay 400, allocate 300, release 80 retention.
     const claim1 = await makeClaim({
       contractorId,
       contractId,
@@ -124,6 +137,16 @@ describe("PostgreSQL financial reconciliation", () => {
       adminId,
     });
     await approveAndPostClaim(claim1.id, adminId);
+
+    const claim1AfterPosting = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim1.id } });
+    const advanceAfterClaim1 = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } });
+    const claim1Recovery = await db.advanceRecovery.aggregate({
+      _sum: { amount: true },
+      where: { claimId: claim1.id, advanceId: advance.id },
+    });
+    expect(r2(claim1AfterPosting.advanceRecoveryTotal)).toBe(90);
+    expect(r2(claim1Recovery._sum.amount ?? 0)).toBe(90);
+    expect(r2(advanceAfterClaim1.recoveredAmount)).toBe(90);
 
     const payment1 = await recordPayment({
       contractorId,
@@ -146,17 +169,6 @@ describe("PostgreSQL financial reconciliation", () => {
       userId: adminId,
     });
 
-    // Advance 200, then written off.
-    const advance = await createAdvance({
-      contractorId,
-      amount: 200,
-      date: new Date("2026-05-01"),
-      walletId: wallet.id,
-      recoveryPercent: 10,
-      userId: adminId,
-    });
-    await writeOffAdvance({ advanceId: advance.id, reason: "reconciliation write-off", userId: adminId });
-
     // Claim 2: approve then reverse — must net to zero.
     const claim2 = await makeClaim({
       contractorId,
@@ -168,6 +180,16 @@ describe("PostgreSQL financial reconciliation", () => {
     });
     await approveAndPostClaim(claim2.id, adminId);
     await reverseClaim(claim2.id, adminId, "reconciliation reversal");
+
+    const claim2AfterReverse = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim2.id } });
+    const advanceAfterClaim2Reverse = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } });
+    const claim2RecoveryCount = await db.advanceRecovery.count({ where: { claimId: claim2.id } });
+    expect(claim2AfterReverse.advanceRecoveryTotal).toBe(0);
+    expect(claim2RecoveryCount).toBe(0);
+    // Reversing claim 2 restores its 45 recovery; claim 1's 90 remains.
+    expect(r2(advanceAfterClaim2Reverse.recoveredAmount)).toBe(90);
+
+    await writeOffAdvance({ advanceId: advance.id, reason: "reconciliation write-off", userId: adminId });
 
     // A payment that is reversed must leave no net cash effect.
     const payment2 = await recordPayment({
@@ -217,9 +239,9 @@ describe("PostgreSQL financial reconciliation", () => {
     // --- Advances vs. ADVANCE_DISBURSED / WRITE_OFF ---------------------
     const advanceAfter = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } });
     expect(advanceAfter.status).toBe("WRITTEN_OFF");
-    expect(advanceAfter.recoveredAmount).toBe(0);
+    expect(advanceAfter.recoveredAmount).toBe(90);
     expect(await ledgerSum(contractorId, "ADVANCE_DISBURSED")).toBe(-200);
-    expect(await ledgerSum(contractorId, "WRITE_OFF")).toBe(200);
+    expect(await ledgerSum(contractorId, "WRITE_OFF")).toBe(110);
     expect(
       await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "WRITE_OFF" } })
     ).toBe(1);
@@ -237,8 +259,8 @@ describe("PostgreSQL financial reconciliation", () => {
       })
     ).toBe(1);
 
-    // --- Total ledger: 900 + 100 − 80 − 400 − 200 + 200 = 520 -----------
-    expect(await ledgerSum(contractorId)).toBe(520);
+    // --- Total ledger includes the 110 remaining advance written off ----
+    expect(await ledgerSum(contractorId)).toBe(430);
 
     // --- Wallet balance is authoritative from its transactions ----------
     const walletAfter = await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
@@ -273,5 +295,87 @@ describe("PostgreSQL financial reconciliation", () => {
     expect(
       await db.contractorLedgerEntry.count({ where: { contractorId, type: "PAYMENT", paymentId: payment1.payment.id } })
     ).toBe(1);
+  });
+
+  it("reconciles payroll payment rows, salary expenses, loan deductions and allocations", async () => {
+    const employee = await db.employee.create({
+      data: {
+        fullName: "Reconciliation Payroll Employee",
+        fatherName: "F",
+        phoneNumber: `070${Math.floor(Math.random() * 10_000_000).toString().padStart(7, "0")}`,
+        jobTitle: "Driver",
+        department: "LABOR",
+        employmentType: "FULL_TIME",
+        hireDate: new Date("2026-01-01"),
+        status: "ACTIVE",
+        createdBy: adminId,
+        baseSalaryMinor: toMinor(25000),
+        workStartTime: "07:00",
+        workEndTime: "18:00",
+        breakMinutes: 60,
+      },
+    });
+    await db.salaryHistory.create({
+      data: {
+        employeeId: employee.id,
+        amountMinor: toMinor(25000),
+        currency: "AFN",
+        effectiveFrom: new Date("2026-01-01"),
+      },
+    });
+
+    const loan = await loanService.create(
+      {
+        employeeId: employee.id,
+        principalMinor: toMinor(3000),
+        monthlyInstallmentMinor: toMinor(1000),
+        issueDate: new Date("2026-05-01"),
+      },
+      { id: adminId, role: "ADMIN" }
+    );
+
+    const { payroll } = await generatePayroll({
+      employeeId: employee.id,
+      periodStart: new Date("2026-06-01"),
+      periodEnd: new Date("2026-06-30"),
+      createdById: adminId,
+    });
+    await approvePayroll(payroll.id, adminId);
+    const approved = await db.payroll.findUniqueOrThrow({
+      where: { id: payroll.id },
+      include: { lines: true },
+    });
+    const loanAllocations = await db.payrollLoanAllocation.aggregate({
+      _sum: { amountMinor: true },
+      where: { payrollId: payroll.id },
+    });
+    const loanAfterPayroll = await db.loan.findUniqueOrThrow({ where: { id: loan.id } });
+
+    expect(approved.lines[0].loanDeductionMinor).toBe(toMinor(1000));
+    expect(loanAllocations._sum.amountMinor).toBe(approved.lines[0].loanDeductionMinor);
+    expect(loanAfterPayroll.balanceMinor).toBe(toMinor(2000));
+
+    await recordPayrollPayment(payroll.id, adminId, {
+      amountMinor: toMinor(5000),
+      paymentMethod: "CASH",
+    });
+
+    const settled = await db.payroll.findUniqueOrThrow({
+      where: { id: payroll.id },
+      include: { lines: true },
+    });
+    const paymentRows = await db.payrollPayment.aggregate({
+      _sum: { amountMinor: true },
+      where: { payrollId: payroll.id },
+    });
+    const salaryExpenses = await db.expense.aggregate({
+      _sum: { amount: true },
+      where: { payrollId: payroll.id, category: "SALARY", approvalStatus: "APPROVED" },
+    });
+
+    expect(settled.totalPaidMinor).toBe(toMinor(5000));
+    expect(paymentRows._sum.amountMinor).toBe(settled.totalPaidMinor);
+    expect(Math.round((salaryExpenses._sum.amount ?? 0) * 100)).toBe(settled.totalPaidMinor);
+    expect(settled.status).toBe("PARTIALLY_PAID");
   });
 });
