@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireAnyPermission } from "@/lib/permissions";
+import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { isValidDateOnly, parseDateOnly } from "@/lib/attendance-date";
 
@@ -41,9 +41,21 @@ export async function GET(request: NextRequest) {
     if (department) employeeWhere.department = department;
     if (search) employeeWhere.fullName = { contains: search };
 
+    // Attendance managers need a shared company roster to mark attendance
+    // for employees they do not own. Read-only viewers follow the normal
+    // employee record-access scope (creator or explicit grant).
+    const canManageSharedRoster = await checkUserPermission(
+      user.id,
+      user.role,
+      "employees:attendance:manage"
+    );
+    const scopedEmployeeWhere = canManageSharedRoster
+      ? employeeWhere
+      : withScope(employeeWhere, await buildAccessScope(user, "employee"));
+
     const [employees, records] = await Promise.all([
       db.employee.findMany({
-        where: employeeWhere,
+        where: scopedEmployeeWhere,
         select: {
           id: true,
           fullName: true,
