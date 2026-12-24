@@ -3487,7 +3487,7 @@ async fn equipment_issues_require_same_company_asset_and_stock_issue() {
                 company_id: fx.company_id,
                 journal_type: JournalType::Stock,
                 posting_date: NaiveDate::from_ymd_opt(2026, 2, 1).expect("valid posting date"),
-                source_type: "EQUIPMENT_TEST".to_string(),
+                source_type: "STOCK_ISSUE".to_string(),
                 source_id,
                 reversal_of_id: None,
                 description: "Diesel issued to equipment".to_string(),
@@ -3507,7 +3507,7 @@ async fn equipment_issues_require_same_company_asset_and_stock_issue() {
                (company_id, move_no, move_date, item_id, warehouse_id,
                 movement_type, quantity, value_minor, journal_id, source_type, source_id, description)
                VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ISSUE', -10, -5000, $5,
-                       'EQUIPMENT_TEST', $6, 'Diesel issued to equipment')
+                       'STOCK_ISSUE', $6, 'Diesel issued to equipment')
                RETURNING id"#,
         )
         .bind(fx.company_id)
@@ -3627,7 +3627,7 @@ async fn equipment_issue_blocks_stock_journal_reversal_in_service_and_database()
             company_id: fx.company_id,
             journal_type: JournalType::Stock,
             posting_date: NaiveDate::from_ymd_opt(2026, 2, 1).expect("valid posting date"),
-            source_type: "EQUIPMENT_REVERSAL_GUARD_TEST".to_string(),
+            source_type: "STOCK_ISSUE".to_string(),
             source_id,
             reversal_of_id: None,
             description: "Diesel issued to equipment".to_string(),
@@ -3648,7 +3648,7 @@ async fn equipment_issue_blocks_stock_journal_reversal_in_service_and_database()
            (company_id, move_no, move_date, item_id, warehouse_id,
             movement_type, quantity, value_minor, journal_id, source_type, source_id, description)
            VALUES ($1, $2, DATE '2026-02-01', $3, $4, 'ISSUE', -10, -5000, $5,
-                   'EQUIPMENT_REVERSAL_GUARD_TEST', $6, 'Diesel issued to equipment')
+                   'STOCK_ISSUE', $6, 'Diesel issued to equipment')
            RETURNING id"#,
     )
     .bind(fx.company_id)
@@ -3832,7 +3832,7 @@ async fn equipment_issue_deduction_can_be_released_and_resettled_with_history() 
             company_id: fx.company_id,
             journal_type: JournalType::Stock,
             posting_date: NaiveDate::from_ymd_opt(2026, 2, 5).expect("valid date"),
-            source_type: "EQUIPMENT_LIFECYCLE_TEST".to_string(),
+            source_type: "STOCK_ISSUE".to_string(),
             source_id,
             reversal_of_id: None,
             description: "Diesel consumption for excavator".to_string(),
@@ -3847,7 +3847,7 @@ async fn equipment_issue_deduction_can_be_released_and_resettled_with_history() 
             quantity, value_minor, project_id, cost_center_id, journal_id,
             source_type, source_id, description)
            VALUES ($1, $2, DATE '2026-02-05', $3, $4, 'ISSUE', -2, -1200,
-                   $5, $6, $7, 'EQUIPMENT_LIFECYCLE_TEST', $8, 'Diesel for excavator')
+                   $5, $6, $7, 'STOCK_ISSUE', $8, 'Diesel for excavator')
            RETURNING id"#,
     )
     .bind(fx.company_id).bind(format!("EQ-LIFE-SM-{suffix}"))
