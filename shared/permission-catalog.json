@@ -526,6 +526,11 @@
       "module": "assets"
     },
     {
+      "name": "assets:reverse",
+      "label": "Reverse fixed-asset acquisition and disposal",
+      "module": "assets"
+    },
+    {
       "name": "company:view",
       "label": "View company profile",
       "module": "company"
@@ -830,6 +835,7 @@
       "accounting:reverse",
       "assets:depreciate",
       "assets:dispose",
+      "assets:reverse",
       "company:view",
       "expenses:reverse",
       "contractors:claims:reverse",
