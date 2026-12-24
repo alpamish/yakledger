@@ -717,13 +717,22 @@ export async function reconcileOperationalSubledgers(
   // Ledger source IDs are scalar audit references rather than Prisma relations.
   // Validate them explicitly so orphaned or cross-contractor entries are not
   // silently omitted by the per-source aggregate queries above.
-  const ledgerScope: Prisma.ContractorLedgerEntryWhereInput[] = [];
-  if (options.contractorId) ledgerScope.push({ contractorId: options.contractorId });
-  if (claims.length) ledgerScope.push({ claimId: { in: claims.map((claim) => claim.id) } });
-  if (advances.length) ledgerScope.push({ advanceId: { in: advances.map((advance) => advance.id) } });
-  if (payments.length) ledgerScope.push({ paymentId: { in: payments.map((payment) => payment.id) } });
+  const ledgerScope: Prisma.ContractorLedgerEntryWhereInput[] = options.contractorId
+    ? [{ contractorId: options.contractorId }]
+    : [];
+  if (options.contractorId && claims.length) {
+    ledgerScope.push({ claimId: { in: claims.map((claim) => claim.id) } });
+  }
+  if (options.contractorId && advances.length) {
+    ledgerScope.push({ advanceId: { in: advances.map((advance) => advance.id) } });
+  }
+  if (options.contractorId && payments.length) {
+    ledgerScope.push({ paymentId: { in: payments.map((payment) => payment.id) } });
+  }
   const allLedgerEntries = await client.contractorLedgerEntry.findMany({
-    where: ledgerScope.length ? { OR: ledgerScope } : {},
+    // An unfiltered scan must include source-less ledger rows too; scoped scans
+    // include both the contractor's rows and any entries referencing its sources.
+    where: options.contractorId ? { OR: ledgerScope } : {},
     select: {
       id: true,
       contractorId: true,
