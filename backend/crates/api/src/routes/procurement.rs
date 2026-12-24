@@ -1033,6 +1033,14 @@ pub async fn create_goods_receipt(
     for item_id in item_ids {
         lock_item(&mut tx, user.0.company_id, item_id).await?;
     }
+    // The item details were initially read while validating PO lines, before
+    // the item locks were acquired. Refresh the posting role under those locks
+    // so a concurrent inventory-role update cannot leave the receipt journal
+    // mapped to a stale control account.
+    for line in &mut prepared {
+        let item = item_by_id(&mut tx, user.0.company_id, line.item_id).await?;
+        line.inventory_role = item.inventory_role;
+    }
 
     let total_value: i64 = prepared
         .iter()
