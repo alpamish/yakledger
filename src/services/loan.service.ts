@@ -463,11 +463,20 @@ export async function applyRepaymentApproval(
   if (!loanId || amount <= 0) return;
 
   const loan = await tx.loan.findUnique({ where: { id: loanId } });
-  if (!loan || loan.status !== "ACTIVE") return;
-  // The balance may have shrunk while the repayment was pending (e.g. a
-  // payroll deducted part of the loan). Take what is left; any excess is HR's
-  // to settle separately — the loan can never go below zero.
-  const amountMinor = Math.min(Math.round(amount * 100), loan.balanceMinor);
-  if (amountMinor <= 0) return;
+  if (!loan || loan.status !== "ACTIVE" || loan.approvalStatus !== APPROVED) {
+    throw new Error("The loan is no longer active; reject or reconcile this pending repayment");
+  }
+
+  // A pending repayment is a cash transaction for its full amount. Silently
+  // applying only the remaining loan balance would credit the employee's cash
+  // account for the full amount while reducing the loan by less, leaving an
+  // unallocated overpayment. Fail the approval atomically so HR can correct
+  // or reject the pending transaction instead.
+  const amountMinor = Math.round(amount * 100);
+  if (amountMinor > loan.balanceMinor) {
+    throw new Error(
+      `Repayment (${fromMinor(amountMinor)} AFN) exceeds the current outstanding loan balance of ${fromMinor(loan.balanceMinor)} AFN; reject or correct the pending repayment`
+    );
+  }
   await applyRepaymentToLoan(tx, loan, amountMinor);
 }
