@@ -85,7 +85,7 @@ async function main() {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     await assertSelectOnlyRole(tx);
     return reconcileOperationalSubledgers(tx, { employeeId, contractorId });
-  });
+  }, { maxWait: 10_000, timeout: 300_000 });
 
   console.log(
     JSON.stringify(
