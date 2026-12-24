@@ -118,6 +118,20 @@ pub async fn post(
         return Err(AppError::Unbalanced { debit: total_debit, credit: total_credit });
     }
 
+    // Serialize duplicate posts for the same source within this transaction.
+    // The unique constraint remains the final integrity guard; this lock makes
+    // concurrent retries wait, then observe and return the winning journal.
+    // Hash collisions only serialize unrelated sources and cannot compromise
+    // correctness. Callers must pass a connection borrowed from an open tx.
+    let source_lock_key = format!(
+        "yakledger:journal-source:{}:{}:{}",
+        cmd.company_id, cmd.source_type, cmd.source_id
+    );
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(&source_lock_key)
+        .execute(&mut *conn)
+        .await?;
+
     // Exactly-once: a source document has at most one journal.
     if let Some(existing_id) = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM accounting.journal_entry WHERE company_id = $1 AND source_type = $2 AND source_id = $3",
