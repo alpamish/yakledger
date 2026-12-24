@@ -534,6 +534,14 @@ pub async fn create_employee_advance(
     let mut tx = state.pool.begin().await?;
 
     if let Some(key) = payload.idempotency_key.as_deref() {
+        let lock_key = format!(
+            "yakledger:employee-advance-idempotency:{}:{key}",
+            user.0.company_id
+        );
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(lock_key)
+            .execute(&mut *tx)
+            .await?;
         if let Some(existing) = sqlx::query_as::<_, EmployeeAdvance>(
             "SELECT * FROM payroll.employee_advance WHERE company_id = $1 AND idempotency_key = $2",
         )
