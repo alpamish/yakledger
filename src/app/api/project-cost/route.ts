@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope, approvedOnly } from "@/lib/access-control";
 import { computeTimesheetRevenue, resolveTimesheetHourlyRate } from "@/lib/contractor-rate";
 import { CATEGORY_LABELS, CATEGORY_COLORS } from "@/types/expense";
@@ -65,12 +65,24 @@ export async function GET(request: NextRequest) {
   if ("status" in result) return result;
   const user = result.user;
 
+  const canViewSalary = await checkUserPermission(
+    user.id,
+    user.role,
+    "employees:salary:view"
+  );
+  if (!canViewSalary) {
+    return NextResponse.json(
+      { success: false, error: "Forbidden: salary permission required" },
+      { status: 403 }
+    );
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
 
-    const [expenseScope, fuelScope, timesheetScope, cashScope, assetScope, employeeScope, attendanceScope, machineryScope, machineryRateScope] =
+    const [expenseScope, fuelScope, timesheetScope, cashScope, assetScope, employeeScope, contractorScope, attendanceScope, machineryScope, machineryRateScope] =
       await Promise.all([
         buildAccessScope(user, "expense"),
         buildAccessScope(user, "fuelTransaction"),
@@ -78,6 +90,7 @@ export async function GET(request: NextRequest) {
         buildAccessScope(user, "cashTransaction"),
         buildAccessScope(user, "asset"),
         buildAccessScope(user, "employee"),
+        buildAccessScope(user, "contractor"),
         buildAccessScope(user, "attendance"),
         buildAccessScope(user, "machinery"),
         buildAccessScope(user, "machineryRate"),
@@ -94,6 +107,19 @@ export async function GET(request: NextRequest) {
       withScope({ ...fuelDateFilter, ...extra }, fuelScope);
     const scopedCash = (extra: Record<string, unknown> = {}) =>
       withScope({ ...approvedOnly(), ...cashDateFilter, ...extra }, cashScope);
+
+    const [visibleEmployees, visibleContractors] = await Promise.all([
+      db.employee.findMany({
+        where: withScope({}, employeeScope) as never,
+        select: { id: true },
+      }),
+      db.contractor.findMany({
+        where: withScope({}, contractorScope) as never,
+        select: { id: true },
+      }),
+    ]);
+    const visibleEmployeeIds = new Set(visibleEmployees.map((employee) => employee.id));
+    const visibleContractorIds = new Set(visibleContractors.map((contractor) => contractor.id));
 
     // Machinery first — its contractor ids and rate fields are needed to
     // de-duplicate the contractor section and to price timesheets below.
@@ -216,7 +242,6 @@ export async function GET(request: NextRequest) {
           category: true,
           paidToContractorId: true,
           paidById: true,
-          paidToEmployee: { select: { id: true, fullName: true } },
           paidToContractor: { select: { id: true, contractorName: true } },
         },
       }),
@@ -226,6 +251,14 @@ export async function GET(request: NextRequest) {
         select: { totalCost: true, date: true, fuelType: true },
       }),
     ]);
+
+    const safeRawExpenses = rawExpenses.map((expense) => ({
+      ...expense,
+      paidToContractor:
+        expense.paidToContractor && visibleContractorIds.has(expense.paidToContractor.id)
+          ? expense.paidToContractor
+          : null,
+    }));
 
     // ── 1. Expenses ──────────────────────────────────────────────
     const totalExpensesAmount = totalExpAgg._sum?.amount ?? 0;
@@ -340,7 +373,7 @@ export async function GET(request: NextRequest) {
 
     // ── Expense Breakdown ──────────────────────────────────────────
     const expenseCategoryMap: Record<string, { amount: number; count: number }> = {};
-    for (const e of rawExpenses) {
+    for (const e of safeRawExpenses) {
       const cat = e.category;
       if (!expenseCategoryMap[cat]) expenseCategoryMap[cat] = { amount: 0, count: 0 };
       expenseCategoryMap[cat].amount += e.amount;
@@ -370,7 +403,7 @@ export async function GET(request: NextRequest) {
     const employeeSalaryDetails: ProjectCostDetail[] = activeEmps
       .map((emp) => {
         const earned = perEmployeeEarned[emp.id] ?? 0;
-        const paid = rawExpenses
+        const paid = safeRawExpenses
           .filter((e) => e.category === "SALARY" && e.paidToId === emp.id)
           .reduce((s, e) => s + e.amount, 0);
         return {
@@ -388,7 +421,7 @@ export async function GET(request: NextRequest) {
       const cId = ts.contractorId;
       if (!cId) continue;
       if (!machineryDetailMap[cId]) {
-        const contractor = rawExpenses.find((e) => e.paidToContractorId === cId)
+        const contractor = safeRawExpenses.find((e) => e.paidToContractorId === cId)
           ?.paidToContractor?.contractorName;
         machineryDetailMap[cId] = {
           name: contractor ?? `Contractor ${cId.slice(0, 8)}`,
@@ -399,7 +432,7 @@ export async function GET(request: NextRequest) {
       }
       machineryDetailMap[cId].total += ts.cost;
     }
-    for (const exp of rawExpenses) {
+    for (const exp of safeRawExpenses) {
       if (!exp.paidToContractorId) continue;
       if (!machineryContractorIds.includes(exp.paidToContractorId)) continue;
       if (!machineryDetailMap[exp.paidToContractorId]) {
@@ -424,7 +457,7 @@ export async function GET(request: NextRequest) {
     const machineryDetails = Object.values(machineryDetailMap).filter((d) => d.total > 0);
 
     const contractorDetailMap: Record<string, ProjectCostDetail> = {};
-    for (const exp of rawExpenses) {
+    for (const exp of safeRawExpenses) {
       if (!exp.paidToContractorId) continue;
       if (machineryContractorIds.includes(exp.paidToContractorId)) continue;
       if (!contractorDetailMap[exp.paidToContractorId]) {
@@ -467,8 +500,11 @@ export async function GET(request: NextRequest) {
       const empId = txn.employee?.id;
       if (!empId) continue;
       if (!advanceDetailMap[empId]) {
+        const employeeName = visibleEmployeeIds.has(empId)
+          ? txn.employee?.fullName
+          : null;
         advanceDetailMap[empId] = {
-          name: txn.employee?.fullName ?? empId,
+          name: employeeName ?? `Employee ${empId.slice(0, 8)}`,
           paid: 0,
           unpaid: 0,
           total: 0,
@@ -499,7 +535,7 @@ export async function GET(request: NextRequest) {
 
     // ── Monthly Trend ────────────────────────────────────────────
     const expenseMonthMap = groupByMonth(
-      rawExpenses as { expenseDate: Date; amount: number }[],
+      safeRawExpenses as { expenseDate: Date; amount: number }[],
       (e) => new Date(e.expenseDate),
       (e) => e.amount
     );

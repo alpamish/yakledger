@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope, approvedOnly } from "@/lib/access-control";
 import { computeTimesheetRevenue, resolveTimesheetHourlyRate } from "@/lib/contractor-rate";
 import { round2, toMinor, fromMinor } from "@/lib/money";
@@ -9,6 +9,18 @@ export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "projectCost:view");
   if ("status" in result) return result;
   const user = result.user;
+
+  const canViewSalary = await checkUserPermission(
+    user.id,
+    user.role,
+    "employees:salary:view"
+  );
+  if (!canViewSalary) {
+    return NextResponse.json(
+      { success: false, error: "Forbidden: salary permission required" },
+      { status: 403 }
+    );
+  }
 
   try {
     const [expenseScope, fuelScope, machineryScope, machineryRateScope, timesheetScope, employeeScope, contractorScope] =

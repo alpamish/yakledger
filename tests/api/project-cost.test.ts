@@ -44,6 +44,27 @@ function recentDate(): Date {
   return new Date(Date.now() - 24 * 60 * 60 * 1000);
 }
 
+async function setUserPermission(
+  userId: string,
+  permissionName: string,
+  granted: boolean
+): Promise<void> {
+  const permission = await db.permission.findUniqueOrThrow({
+    where: { name: permissionName },
+  });
+  if (granted) {
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId, permissionId: permission.id } },
+      create: { userId, permissionId: permission.id, granted: true },
+      update: { granted: true },
+    });
+  } else {
+    await db.userPermission.deleteMany({
+      where: { userId, permissionId: permission.id },
+    });
+  }
+}
+
 beforeAll(async () => {
   tokens = await seedUsers();
   machineryContractorId = await createContractor("PC Excavator Co", "MACHINERY_CONTRACTOR");
@@ -148,6 +169,23 @@ describe("GET /api/project-cost/summary (Reports → Cost Summary)", () => {
     expect(detail.hourlyRate).toBe(Math.round((EARNED / HOURS) * 100) / 100);
   });
 
+  it("requires employees:salary:view on both project-cost endpoints", async () => {
+    await setUserPermission(TEST_USER.id, "projectCost:view", true);
+    await setUserPermission(TEST_USER.id, "employees:salary:view", false);
+    try {
+      const summaryRes = await GET_SUMMARY(
+        buildRequest("/api/project-cost/summary", { token: tokens.userToken })
+      );
+      expect(summaryRes.status).toBe(403);
+      const pageRes = await GET_PROJECT_COST(
+        buildRequest("/api/project-cost", { token: tokens.userToken })
+      );
+      expect(pageRes.status).toBe(403);
+    } finally {
+      await setUserPermission(TEST_USER.id, "projectCost:view", false);
+    }
+  });
+
   it("does not expose salary details for employees outside the actor's employee scope", async () => {
     const hiddenEmployee = await db.employee.create({
       data: {
@@ -162,13 +200,8 @@ describe("GET /api/project-cost/summary (Reports → Cost Summary)", () => {
         createdBy: TEST_ADMIN.id,
       },
     });
-    const permission = await db.permission.findUnique({ where: { name: "projectCost:view" } });
-    expect(permission).toBeTruthy();
-    await db.userPermission.upsert({
-      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: permission!.id } },
-      create: { userId: TEST_USER.id, permissionId: permission!.id, granted: true },
-      update: { granted: true },
-    });
+    await setUserPermission(TEST_USER.id, "projectCost:view", true);
+    await setUserPermission(TEST_USER.id, "employees:salary:view", true);
     try {
       const response = await GET_SUMMARY(
         buildRequest("/api/project-cost/summary", { token: tokens.userToken })
@@ -179,9 +212,8 @@ describe("GET /api/project-cost/summary (Reports → Cost Summary)", () => {
         (detail: { name: string }) => detail.name === hiddenEmployee.fullName
       )).toBe(false);
     } finally {
-      await db.userPermission.deleteMany({
-        where: { userId: TEST_USER.id, permissionId: permission!.id },
-      });
+      await setUserPermission(TEST_USER.id, "projectCost:view", false);
+      await setUserPermission(TEST_USER.id, "employees:salary:view", false);
       await db.employee.delete({ where: { id: hiddenEmployee.id } });
     }
   });
@@ -269,5 +301,74 @@ describe("GET /api/project-cost (Project Cost page)", () => {
     expect(trend).toBeDefined();
     expect(trend.machineryCost).toBe(EARNED); // PENDING 2h at 0 or 100 would break this
     expect(trend.contractorCost).toBe(0); // labor sheets don't exist / aren't machinery-priced
+  });
+
+  it("redacts related contractor and employee names outside the actor's scope", async () => {
+    const hiddenEmployee = await db.employee.create({
+      data: {
+        fullName: "Project Cost Hidden Advance Employee",
+        fatherName: "Test",
+        phoneNumber: "0704999001",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        salary: 25000,
+        hireDate: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000),
+        status: "ACTIVE",
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    const hiddenContractor = await db.contractor.create({
+      data: {
+        contractorName: "Project Cost Hidden Contractor",
+        fatherName: "Test",
+        phoneNumber: "0704999002",
+        contractorType: "LABOR_CONTRACTOR",
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    await setUserPermission(TEST_USER.id, "projectCost:view", true);
+    await setUserPermission(TEST_USER.id, "employees:salary:view", true);
+    const probe = await db.expense.create({
+      data: {
+        title: "Scoped contractor leakage probe",
+        category: "MISCELLANEOUS",
+        amount: 321,
+        paymentMethod: "CASH",
+        paidTo: "probe",
+        paidBy: "probe",
+        expenseDate: recentDate(),
+        createdBy: TEST_USER.id,
+        paidToContractorId: hiddenContractor.id,
+        paidToId: hiddenEmployee.id,
+        approvalStatus: "APPROVED",
+      },
+    });
+    const advance = await db.cashTransaction.create({
+      data: {
+        employeeId: hiddenEmployee.id,
+        type: "ADVANCE",
+        amount: 654,
+        createdBy: TEST_USER.id,
+        approvalStatus: "APPROVED",
+      },
+    });
+    try {
+      const res = await GET_PROJECT_COST(
+        buildRequest("/api/project-cost", { token: tokens.userToken })
+      );
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain(hiddenContractor.contractorName);
+      expect(text).not.toContain(hiddenEmployee.fullName);
+      expect(text).toContain(`Contractor ${hiddenContractor.id.slice(0, 8)}`);
+      expect(text).toContain(`Employee ${hiddenEmployee.id.slice(0, 8)}`);
+    } finally {
+      await db.expense.delete({ where: { id: probe.id } });
+      await db.cashTransaction.delete({ where: { id: advance.id } });
+      await db.contractor.delete({ where: { id: hiddenContractor.id } });
+      await db.employee.delete({ where: { id: hiddenEmployee.id } });
+      await setUserPermission(TEST_USER.id, "projectCost:view", false);
+      await setUserPermission(TEST_USER.id, "employees:salary:view", false);
+    }
   });
 });
