@@ -910,7 +910,7 @@ pub async fn reverse_payment(
 
         if originals.len() != 1
             || originals[0].journal_id != Some(journal_id)
-            || originals[0].amount_minor.checked_abs() != Some(payment.amount_minor)
+            || originals[0].amount_minor.checked_abs() != Some(payment.total_minor)
         {
             return Err(AppError::Conflict(format!(
                 "payment {} wallet ledger does not contain exactly one matching original entry",
