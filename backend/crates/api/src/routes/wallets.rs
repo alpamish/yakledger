@@ -805,7 +805,7 @@ pub async fn reverse_wallet_transaction(
     let _wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
 
     let trx = sqlx::query_as::<_, WalletTransaction>(
-        "SELECT * FROM wallets.wallet_transaction WHERE company_id = $1 AND id = $2 AND wallet_id = $3",
+        "SELECT * FROM wallets.wallet_transaction WHERE company_id = $1 AND id = $2 AND wallet_id = $3 FOR UPDATE",
     )
     .bind(user.0.company_id)
     .bind(transaction_id)
@@ -834,7 +834,7 @@ pub async fn reverse_wallet_transaction(
         .journal_id
         .ok_or_else(|| AppError::Conflict("wallet transaction has no journal".into()))?;
     let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
-        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(user.0.company_id)
     .bind(journal_id)
