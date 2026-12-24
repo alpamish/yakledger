@@ -59,6 +59,71 @@ async function assertSelectOnlyRole(tx: Prisma.TransactionClient) {
     );
   }
 
+  const roleCapabilities = await tx.$queryRaw<
+    Array<{
+      isSuperuser: boolean;
+      bypassRls: boolean;
+      canCreateDb: boolean;
+      canCreateRole: boolean;
+      canReplicate: boolean;
+    }>
+  >`
+    SELECT
+      r.rolsuper AS "isSuperuser",
+      r.rolbypassrls AS "bypassRls",
+      r.rolcreatedb AS "canCreateDb",
+      r.rolcreaterole AS "canCreateRole",
+      r.rolreplication AS "canReplicate"
+    FROM pg_roles r
+    WHERE r.rolname = current_user
+  `;
+  const role = roleCapabilities[0];
+  if (
+    role?.isSuperuser || role?.bypassRls || role?.canCreateDb ||
+    role?.canCreateRole || role?.canReplicate
+  ) {
+    throw new Error(
+      "READ_ONLY_DATABASE_URL role has elevated PostgreSQL role attributes; use an ordinary SELECT-only role."
+    );
+  }
+
+  const elevatedMemberships = await tx.$queryRaw<Array<{ roleName: string }>>`
+    SELECT parent.rolname AS "roleName"
+    FROM pg_auth_members m
+    JOIN pg_roles member ON member.oid = m.member
+    JOIN pg_roles parent ON parent.oid = m.roleid
+    WHERE member.rolname = current_user
+      AND m.set_option
+    LIMIT 1
+  `;
+  if (elevatedMemberships.length) {
+    throw new Error(
+      `READ_ONLY_DATABASE_URL role can SET ROLE to ${elevatedMemberships[0].roleName}; use an isolated SELECT-only PostgreSQL role.`
+    );
+  }
+
+  const sequenceWrites = await tx.$queryRaw<
+    Array<{ schemaName: string; sequenceName: string; privilege: string }>
+  >`
+    SELECT
+      n.nspname AS "schemaName",
+      c.relname AS "sequenceName",
+      p.privilege AS "privilege"
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN (VALUES ('USAGE'), ('UPDATE')) AS p(privilege)
+    WHERE c.relkind = 'S'
+      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND has_sequence_privilege(current_user, c.oid, p.privilege)
+    LIMIT 1
+  `;
+  if (sequenceWrites.length) {
+    const first = sequenceWrites[0];
+    throw new Error(
+      `READ_ONLY_DATABASE_URL role has ${first.privilege} privilege on sequence ${first.schemaName}.${first.sequenceName}; use a SELECT-only PostgreSQL role.`
+    );
+  }
+
   const schemaWrites = await tx.$queryRaw<Array<{ schemaName: string }>>`
     SELECT n.nspname AS "schemaName"
     FROM pg_namespace n

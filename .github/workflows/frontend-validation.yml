@@ -157,6 +157,39 @@ jobs:
           PG_DATABASE_URL: ${{ env.TEST_PG_DATABASE_URL }}
           PG_DIRECT_URL: ${{ env.TEST_PG_DATABASE_URL }}
 
+      - name: Verify read-only operational reconciliation CLI
+        env:
+          READ_ONLY_DATABASE_URL: postgresql://yakledger_reconcile_reader:ci-read-only-pass@127.0.0.1:5432/yakledger_pgtest?schema=public
+        run: |
+          set -euo pipefail
+          psql "$TEST_PG_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE yakledger_reconcile_reader
+            LOGIN PASSWORD 'ci-read-only-pass'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE yakledger_pgtest TO yakledger_reconcile_reader;
+          GRANT USAGE ON SCHEMA public TO yakledger_reconcile_reader;
+          GRANT SELECT ON ALL TABLES IN SCHEMA public TO yakledger_reconcile_reader;
+          SQL
+
+          output="$(bun run db:reconcile:readonly)"
+          echo "$output"
+          grep -q '"findingCount": 0' <<< "$output"
+
+          # A SELECT-only account must fail closed if even one write privilege is added.
+          psql "$TEST_PG_DATABASE_URL" -v ON_ERROR_STOP=1 \\
+            -c 'GRANT UPDATE ON TABLE "Loan" TO yakledger_reconcile_reader'
+          if bun run db:reconcile:readonly > /tmp/reconcile-writer.out 2>&1; then
+            cat /tmp/reconcile-writer.out
+            echo "Expected the reconciliation CLI to reject a write-capable role." >&2
+            exit 1
+          fi
+          grep -q 'has UPDATE privilege on public.Loan' /tmp/reconcile-writer.out
+          cat /tmp/reconcile-writer.out
+          psql "$TEST_PG_DATABASE_URL" -v ON_ERROR_STOP=1 \\
+            -c 'REVOKE UPDATE ON TABLE "Loan" FROM yakledger_reconcile_reader'
+          psql "$TEST_PG_DATABASE_URL" -v ON_ERROR_STOP=1 \\
+            -c 'DROP ROLE yakledger_reconcile_reader'
+
       - name: Run PostgreSQL regression suites
         run: bunx vitest run -c vitest.pg.config.ts tests/pg
 
