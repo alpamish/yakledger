@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
+import { execFileSync } from "node:child_process";
 import { db } from "@/lib/db";
 import { ContractorLedgerEntryType } from "@prisma/client";
 import { toMinor } from "@/lib/money";
@@ -100,6 +101,7 @@ async function makeClaim(opts: {
 }
 
 let adminId: string;
+let reconciliationContractorId: string;
 
 beforeAll(async () => {
   const users = await seedUsers();
@@ -109,6 +111,7 @@ beforeAll(async () => {
 describe("PostgreSQL financial reconciliation", () => {
   it("reconciles ledger, allocations, retention, advances and the wallet", async () => {
     const contractorId = await makeContractor(adminId);
+    reconciliationContractorId = contractorId;
     const contractId = await makeContract(contractorId, adminId);
 
     const wallet = await db.wallet.create({
@@ -396,5 +399,24 @@ describe("PostgreSQL financial reconciliation", () => {
     const loanDrift = await reconcileOperationalSubledgers(db, { employeeId: employee.id });
     expect(loanDrift.some((finding) => finding.code === "LOAN_BALANCE_MISMATCH")).toBe(true);
     await db.loan.update({ where: { id: loan.id }, data: { balanceMinor: toMinor(2000) } });
+
+    // CI supplies a separate SELECT-only connection. Exercise the actual CLI
+    // against the populated, reconciled lifecycle fixtures, not just an empty DB.
+    if (process.env.READ_ONLY_DATABASE_URL) {
+      const output = execFileSync(
+        "bun",
+        [
+          "scripts/reconcile-operational-subledgers.ts",
+          `--employee=${employee.id}`,
+          `--contractor=${reconciliationContractorId}`,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 300_000,
+          env: { ...process.env, READ_ONLY_DATABASE_URL: process.env.READ_ONLY_DATABASE_URL },
+        }
+      );
+      expect(JSON.parse(output).findingCount).toBe(0);
+    }
   });
 });
