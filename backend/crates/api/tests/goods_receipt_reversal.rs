@@ -934,6 +934,30 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         "goods receipt movement must be reversed through its document workflow: {generic_receipt_reversal:?}"
     );
 
+    // A corrupted PO received aggregate must block reversal rather than
+    // being silently clamped to zero while the journal and stock are reversed.
+    sqlx::query("UPDATE procurement.purchase_order_line SET received_quantity = 4 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(po_line_id).execute(&pool).await
+        .expect("corrupt received quantity for fail-closed regression");
+    let po_quantity_mismatch = procurement::reverse_goods_receipt(
+        State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
+    ).await;
+    assert!(
+        matches!(po_quantity_mismatch, Err(AppError::Conflict(_))),
+        "receipt reversal must reject a mismatched PO received quantity: {po_quantity_mismatch:?}"
+    );
+    let (still_posted_status, still_posted_journal, still_received): (String, String, rust_decimal::Decimal) =
+        sqlx::query_as(
+            "SELECT grn.status, je.status, pol.received_quantity FROM procurement.goods_receipt grn JOIN accounting.journal_entry je ON je.company_id=grn.company_id AND je.id=grn.journal_id JOIN procurement.purchase_order_line pol ON pol.company_id=grn.company_id AND pol.id=$3 WHERE grn.company_id=$1 AND grn.id=$2",
+        ).bind(company_id).bind(grn_id).bind(po_line_id).fetch_one(&pool).await
+        .expect("read source state after PO quantity mismatch");
+    assert_eq!(still_posted_status, "POSTED");
+    assert_eq!(still_posted_journal, "POSTED");
+    assert_eq!(still_received, rust_decimal::Decimal::new(4, 0));
+    sqlx::query("UPDATE procurement.purchase_order_line SET received_quantity = 5 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(po_line_id).execute(&pool).await
+        .expect("restore received quantity for successful reversal");
+
     // Race two independent requests against the same posted receipt. The row
     // lock must serialize them so exactly one reversal commits.
     let (first, second) = tokio::join!(
