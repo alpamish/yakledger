@@ -840,6 +840,40 @@ pub async fn reverse_depreciation_run(
             "depreciation journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
+    // Reconcile the source lines and lock each affected asset in stable
+    // asset-id order before touching the journal. A stale/corrupt accumulated
+    // balance must fail closed rather than being silently clamped to zero.
+    let lines = run_lines(&mut tx, user.0.company_id, id).await?;
+    let lines_total = lines.iter().try_fold(0_i64, |total, line| {
+        total.checked_add(line.amount_minor)
+    }).ok_or_else(|| AppError::Conflict("depreciation line total overflows the supported money range".into()))?;
+    if lines.is_empty() || lines_total != run.total_minor {
+        return Err(AppError::Conflict(
+            "depreciation run lines do not reconcile with the posted run total".into(),
+        ));
+    }
+    for line in &lines {
+        if line.amount_minor <= 0 {
+            return Err(AppError::Conflict(
+                "depreciation run contains a non-positive asset charge".into(),
+            ));
+        }
+        let current = sqlx::query_as::<_, (String, i64)>(
+            "SELECT status, accumulated_depreciation_minor FROM assets.fixed_asset \
+             WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.0.company_id)
+        .bind(line.asset_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Conflict("depreciation line references a missing asset".into()))?;
+        if current.0 != "ACTIVE" || current.1 != line.accumulated_after_minor {
+            return Err(AppError::Conflict(
+                "asset accumulated depreciation does not reconcile with the depreciation run; manual reconciliation required".into(),
+            ));
+        }
+    }
+
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -850,20 +884,27 @@ pub async fn reverse_depreciation_run(
     )
     .await?;
 
-    let lines = run_lines(&mut tx, user.0.company_id, id).await?;
     for line in &lines {
-        sqlx::query(
+        let expected_before = line.accumulated_after_minor.checked_sub(line.amount_minor)
+            .ok_or_else(|| AppError::Conflict("depreciation line has an invalid accumulated balance".into()))?;
+        let updated = sqlx::query(
             "UPDATE assets.fixed_asset \
-             SET accumulated_depreciation_minor = \
-                 GREATEST(0, accumulated_depreciation_minor - $3), \
+             SET accumulated_depreciation_minor = $3, \
                  updated_at = now(), version = version + 1 \
-             WHERE company_id = $1 AND id = $2",
+             WHERE company_id = $1 AND id = $2 \
+               AND accumulated_depreciation_minor = $4 AND status = 'ACTIVE'",
         )
         .bind(user.0.company_id)
         .bind(line.asset_id)
-        .bind(line.amount_minor)
+        .bind(expected_before)
+        .bind(line.accumulated_after_minor)
         .execute(&mut *tx)
         .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AppError::Conflict(
+                "asset accumulated depreciation changed during run reversal".into(),
+            ));
+        }
     }
 
     let run = sqlx::query_as::<_, DepreciationRun>(&format!(
