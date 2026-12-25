@@ -1225,8 +1225,12 @@ pub async fn reverse_stock_movement(
         payload.reason.trim(),
     )
     .await?;
-    let quantity = -original.quantity;
-    let value_minor = -original.value_minor;
+    let quantity = original.quantity.checked_neg().ok_or_else(|| {
+        AppError::Validation("stock movement reversal quantity overflow".into())
+    })?;
+    let value_minor = original.value_minor.checked_neg().ok_or_else(|| {
+        AppError::Validation("stock movement reversal value overflow".into())
+    })?;
     let movement_type = if quantity > Decimal::ZERO { "ADJUSTMENT_IN" } else { "ADJUSTMENT_OUT" };
     let description = format!("Reversal of stock movement {} — {}", original.move_no, payload.reason.trim());
     let movement = insert_move(
@@ -1957,6 +1961,12 @@ pub async fn reverse_equipment_issue(
         payload.reason.trim(),
     )
     .await?;
+    let reversal_quantity = original.quantity.checked_neg().ok_or_else(|| {
+        AppError::Validation("equipment issue reversal quantity overflow".into())
+    })?;
+    let reversal_value = original.value_minor.checked_neg().ok_or_else(|| {
+        AppError::Validation("equipment issue reversal value overflow".into())
+    })?;
     let description = format!(
         "Reversal of equipment issue {} — {}",
         original.move_no,
@@ -1970,9 +1980,9 @@ pub async fn reverse_equipment_issue(
             item_id: original.item_id,
             warehouse_id: original.warehouse_id,
             movement_type: "ADJUSTMENT_IN",
-            quantity: -original.quantity,
+            quantity: reversal_quantity,
             unit_cost: original.unit_cost,
-            value_minor: -original.value_minor,
+            value_minor: reversal_value,
             project_id: original.project_id,
             cost_center_id: original.cost_center_id,
             journal_id: reversal.entry.id,
