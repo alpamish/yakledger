@@ -980,9 +980,10 @@ pub async fn reverse_payment(
 
     // Undo claim and supplier-invoice paid amounts.
     let paid_allocations = sqlx::query_as::<_, PaymentAllocation>(
-        "SELECT id, payment_id, target_type, target_id, amount_minor \
-         FROM payments.payment_allocation \
-         WHERE company_id = $1 AND payment_id = $2",
+        "SELECT pa.id, pa.payment_id, pa.target_type, pa.target_id, pa.amount_minor \
+         FROM payments.payment_allocation pa \
+         JOIN payments.payment p ON p.id = pa.payment_id AND p.company_id = $1 \
+         WHERE pa.payment_id = $2",
     )
     .bind(user.0.company_id)
     .bind(payment.id)
