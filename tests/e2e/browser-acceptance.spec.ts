@@ -495,7 +495,13 @@ test("cost-center UI manages hierarchy, edits versions, and safely archives node
   await expect(leafRow).toBeVisible();
   await leafRow.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Name", { exact: true }).fill(editedLeafName);
+  const updateResponse = page.waitForResponse((candidate) =>
+    candidate.url().endsWith(`/api/bff/cost-centers/${leaf!.id}`) &&
+    candidate.request().method() === "PUT",
+  );
   await page.getByRole("button", { name: "Save changes" }).click();
+  const updated = await updateResponse;
+  expect(updated.status(), await updated.text()).toBe(200);
 
   response = await page.request.get("/api/bff/cost-centers");
   centers = await response.json();
