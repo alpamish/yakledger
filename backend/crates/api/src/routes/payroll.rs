@@ -4123,9 +4123,17 @@ pub async fn reverse_payroll_payment(
 
 #[cfg(test)]
 mod attendance_payroll_policy_tests {
-    use super::prorated_salary_minor;
+    use super::{prorated_salary_minor, validate_payroll_payment_allocation_total};
     use chrono::NaiveDate;
     use yl_core::errors::AppError;
+
+    #[test]
+    fn payroll_payment_allocations_must_reconcile_before_reversal() {
+        assert!(validate_payroll_payment_allocation_total(1_000, &[400, 600]).is_ok());
+        assert!(validate_payroll_payment_allocation_total(1_000, &[400, 599]).is_err());
+        assert!(validate_payroll_payment_allocation_total(1_000, &[400, -600]).is_err());
+        assert!(validate_payroll_payment_allocation_total(1_000, &[]).is_err());
+    }
 
     async fn isolated_test_pool() -> Option<sqlx::PgPool> {
         let url = std::env::var("YL_TEST_DATABASE_URL")
