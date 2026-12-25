@@ -1305,7 +1305,10 @@ pub async fn reverse_goods_receipt(
     for line in &lines {
         match (grn.po_id, line.po_line_id) {
             (Some(_), Some(po_line_id)) => {
-                *required_by_po_line.entry(po_line_id).or_insert(Decimal::ZERO) += line.quantity;
+                let current = required_by_po_line.entry(po_line_id).or_insert(Decimal::ZERO);
+                *current = current.checked_add(line.quantity).ok_or_else(|| {
+                    AppError::Validation("purchase-order receipt quantity aggregation overflow".into())
+                })?;
             }
             (Some(_), None) => return Err(AppError::Conflict(
                 "purchase-order goods receipt line is missing its purchase-order line reference".into(),
@@ -1341,7 +1344,10 @@ pub async fn reverse_goods_receipt(
     // duplicate GRN lines from making the compensating movement overdraw stock.
     let mut required_by_item = BTreeMap::<Uuid, Decimal>::new();
     for line in &lines {
-        *required_by_item.entry(line.item_id).or_insert(Decimal::ZERO) += line.quantity;
+        let current = required_by_item.entry(line.item_id).or_insert(Decimal::ZERO);
+        *current = current.checked_add(line.quantity).ok_or_else(|| {
+            AppError::Validation("goods receipt stock quantity aggregation overflow".into())
+        })?;
     }
     for item_id in required_by_item.keys() {
         lock_item(&mut tx, user.0.company_id, *item_id).await?;
