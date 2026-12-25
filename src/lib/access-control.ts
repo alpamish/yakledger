@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import type { AuthUser } from "./permissions";
 
@@ -154,11 +155,12 @@ export async function buildAggregateScope(
  */
 export async function buildAccessScope(
   user: AuthUser,
-  entity: string
+  entity: string,
+  client: typeof db | Prisma.TransactionClient = db
 ): Promise<Record<string, unknown>> {
   if (isAdmin(user)) return {};
 
-  const grants = await db.recordAccess.findMany({
+  const grants = await client.recordAccess.findMany({
     where: { entity, userId: user.id },
     select: { entityId: true },
   });

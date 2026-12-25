@@ -15,7 +15,9 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
-import { APPROVED as FRAMEWORK_APPROVED } from "@/lib/access-control";
+import { APPROVED as FRAMEWORK_APPROVED, buildAccessScope, withScope } from "@/lib/access-control";
+import type { AuthUser } from "@/lib/permissions";
+import { resolveActiveActor, type ActorInput } from "@/lib/access-actor";
 import { generateBusinessNumber, CLAIM_NUMBER } from "@/lib/business-number";
 import { allowsManualClaimLines } from "@/lib/contract-types";
 import { writeLedgerEntry, recomputeBalance, lockContractor } from "@/services/contractor-ledger.service";
@@ -71,6 +73,47 @@ export class ClaimError extends Error {
   }
 }
 
+async function resolveClaimActor(
+  tx: Prisma.TransactionClient,
+  actor: ActorInput
+): Promise<AuthUser> {
+  const user = await resolveActiveActor(tx, actor);
+  if (!user) throw new ClaimError("Actor is not authorized", 403);
+  return user;
+}
+
+async function lockScopedClaim(
+  tx: Prisma.TransactionClient,
+  claimId: string,
+  actorInput: ActorInput
+) {
+  const user = await resolveClaimActor(tx, actorInput);
+  const contractorScope = await buildAccessScope(user, "contractor", tx);
+  const scope = { contractor: contractorScope };
+  const ref = await tx.contractorClaim.findFirst({
+    where: withScope({ id: claimId }, scope),
+    select: { contractorId: true },
+  });
+  if (!ref) throw new ClaimError("Claim not found", 404);
+
+  await lockContractor(tx, ref.contractorId);
+
+  const claim = await tx.contractorClaim.findFirst({
+    where: withScope({ id: claimId, contractorId: ref.contractorId }, scope),
+  });
+  if (!claim) {
+    const exists = await tx.contractorClaim.findUnique({
+      where: { id: claimId },
+      select: { id: true },
+    });
+    if (exists) {
+      throw new ClaimError("Claim contractor changed concurrently; reload and retry", 409);
+    }
+    throw new ClaimError("Claim not found", 404);
+  }
+  return { claim, user };
+}
+
 export interface ClaimLineInput {
   sourceType?: "TIMESHEET" | "MANUAL" | "VARIATION";
   timesheetId?: string | null;
@@ -91,28 +134,44 @@ export interface ClaimLineInput {
  */
 export async function createClaimFromTimesheets(input: {
   contractId: string; timesheetIds: string[]; title?: string; periodStart?: Date;
-  periodEnd?: Date; notes?: string | null; userId: string;
+  periodEnd?: Date; notes?: string | null; userId: ActorInput;
 }) {
-  const { contractId, timesheetIds, userId } = input;
+  const { contractId, timesheetIds } = input;
   if (timesheetIds.length === 0) throw new ClaimError("At least one timesheet is required");
-  const contractRef = await db.contractorContract.findUnique({
-    where: { id: contractId }, select: { contractorId: true },
-  });
-  if (!contractRef) throw new ClaimError("Contract not found", 404);
 
   return db.$transaction(async (tx) => {
+    const user = await resolveClaimActor(tx, input.userId);
+    const contractorScope = await buildAccessScope(user, "contractor", tx);
+    const scope = { contractor: contractorScope };
+
+    const contractRef = await tx.contractorContract.findFirst({
+      where: withScope({ id: contractId }, scope),
+      select: { contractorId: true },
+    });
+    if (!contractRef) throw new ClaimError("Contract not found", 404);
     await lockContractor(tx, contractRef.contractorId);
-    const contract = await tx.contractorContract.findUnique({
-      where: { id: contractId },
+
+    const contract = await tx.contractorContract.findFirst({
+      where: withScope({ id: contractId, contractorId: contractRef.contractorId }, scope),
       select: { id: true, contractorId: true, retentionPercent: true },
     });
-    if (!contract || contract.contractorId !== contractRef.contractorId) throw new ClaimError("Contract not found", 404);
+    if (!contract) {
+      const exists = await tx.contractorContract.findUnique({
+        where: { id: contractId },
+        select: { id: true },
+      });
+      if (exists) throw new ClaimError("Contract changed concurrently; reload and retry", 409);
+      throw new ClaimError("Contract not found", 404);
+    }
 
     const timesheets = await tx.timesheet.findMany({
-      where: { id: { in: timesheetIds } }, include: { contractor: { select: { id: true } } },
+      where: withScope({ id: { in: timesheetIds } }, scope),
     });
     if (timesheets.length !== timesheetIds.length) throw new ClaimError("One or more timesheets not found", 404);
     for (const ts of timesheets) {
+      if (ts.contractorId !== contract.contractorId) {
+        throw new ClaimError(`Timesheet ${ts.id} belongs to a different contractor`, 400);
+      }
       if (ts.contractId !== contractId) throw new ClaimError(`Timesheet ${ts.id} belongs to a different contract`, 400);
       if (ts.approvalStatus !== FRAMEWORK_APPROVED) {
         throw new ClaimError(`Timesheet on ${ts.date.toISOString().slice(0, 10)} is not approved and cannot be claimed`, 400);
@@ -153,7 +212,7 @@ export async function createClaimFromTimesheets(input: {
         title: input.title ?? `Claim ${claimNumber}`, periodStart, periodEnd,
         grossAmount, retentionPercent, retentionAmount, deductionsTotal: 0,
         advanceRecoveryTotal: 0, netAmount, status: "DRAFT", notes: input.notes ?? null,
-        createdBy: userId,
+        createdBy: user.id,
         lines: { create: lines.map((l) => ({
           sourceType: l.sourceType ?? "TIMESHEET", timesheetId: l.timesheetId ?? null,
           description: l.description, quantity: l.quantity, unitLabel: l.unitLabel ?? null,
@@ -166,7 +225,7 @@ export async function createClaimFromTimesheets(input: {
       data: {
         action: "CREATE", entity: "ContractorClaim", entityId: claim.id,
         details: `Created claim ${claimNumber} (gross ${grossAmount}, retention ${retentionAmount}, net ${netAmount})`,
-        userId,
+        userId: user.id,
       },
     });
     return claim;
@@ -191,9 +250,9 @@ export async function createManualClaim(input: {
   contractId: string;
   lines: Array<{ description: string; quantity?: number; unitLabel?: string | null; unitPrice?: number; amount?: number }>;
   scheduleItemIds?: string[]; title?: string; periodStart?: Date; periodEnd?: Date;
-  notes?: string | null; userId: string;
+  notes?: string | null; userId: ActorInput;
 }) {
-  const { contractId, lines: rawLines, scheduleItemIds = [], userId } = input;
+  const { contractId, lines: rawLines, scheduleItemIds = [] } = input;
   if (rawLines.length === 0 && scheduleItemIds.length === 0) throw new ClaimError("At least one line or schedule period is required");
 
   const lines: ClaimLineInput[] = rawLines.map((l) => {
@@ -212,15 +271,30 @@ export async function createManualClaim(input: {
     return { sourceType: "MANUAL", description, quantity, unitLabel: l.unitLabel ?? null, rateLabel: null, rateAmount: unitPrice ?? amount, amount };
   });
 
-  const contractRef = await db.contractorContract.findUnique({ where: { id: contractId }, select: { contractorId: true } });
-  if (!contractRef) throw new ClaimError("Contract not found", 404);
-
   return db.$transaction(async (tx) => {
-    await lockContractor(tx, contractRef.contractorId);
-    const contract = await tx.contractorContract.findUnique({
-      where: { id: contractId }, select: { id: true, contractorId: true, contractType: true, retentionPercent: true },
+    const user = await resolveClaimActor(tx, input.userId);
+    const contractorScope = await buildAccessScope(user, "contractor", tx);
+    const scope = { contractor: contractorScope };
+
+    const contractRef = await tx.contractorContract.findFirst({
+      where: withScope({ id: contractId }, scope),
+      select: { contractorId: true },
     });
-    if (!contract || contract.contractorId !== contractRef.contractorId) throw new ClaimError("Contract not found", 404);
+    if (!contractRef) throw new ClaimError("Contract not found", 404);
+    await lockContractor(tx, contractRef.contractorId);
+
+    const contract = await tx.contractorContract.findFirst({
+      where: withScope({ id: contractId, contractorId: contractRef.contractorId }, scope),
+      select: { id: true, contractorId: true, contractType: true, retentionPercent: true },
+    });
+    if (!contract) {
+      const exists = await tx.contractorContract.findUnique({
+        where: { id: contractId },
+        select: { id: true },
+      });
+      if (exists) throw new ClaimError("Contract changed concurrently; reload and retry", 409);
+      throw new ClaimError("Contract not found", 404);
+    }
     if (!allowsManualClaimLines(contract.contractType)) {
       throw new ClaimError(`Contract type ${contract.contractType} is billed from timesheets and cannot be billed with manual lines`, 400);
     }
@@ -250,7 +324,7 @@ export async function createManualClaim(input: {
         title: input.title ?? `Claim ${claimNumber}`, periodStart, periodEnd,
         grossAmount, retentionPercent, retentionAmount, deductionsTotal: 0,
         advanceRecoveryTotal: 0, netAmount, status: "DRAFT", notes: input.notes ?? null,
-        createdBy: userId,
+        createdBy: user.id,
         lines: { create: claimLines.map((l) => ({
           sourceType: l.sourceType ?? "MANUAL", timesheetId: null,
           description: l.description, quantity: l.quantity, unitLabel: l.unitLabel ?? null,
@@ -269,7 +343,7 @@ export async function createManualClaim(input: {
       data: {
         action: "CREATE", entity: "ContractorClaim", entityId: claim.id,
         details: `Created manual claim ${claimNumber} (gross ${grossAmount}, retention ${retentionAmount}, net ${netAmount})`,
-        userId,
+        userId: user.id,
       },
     });
     return claim;
@@ -307,19 +381,6 @@ export async function recomputeClaimTotals(claimId: string, tx: Prisma.Transacti
 }
 
 /**
- * Lock the owning contractor and return a fresh claim snapshot. The initial
- * read only identifies the lock key; validation always uses the post-lock row.
- */
-async function lockClaimForMutation(tx: Prisma.TransactionClient, claimId: string) {
-  const ref = await tx.contractorClaim.findUnique({ where: { id: claimId }, select: { contractorId: true } });
-  if (!ref) throw new ClaimError("Claim not found", 404);
-  await lockContractor(tx, ref.contractorId);
-  const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
-  if (!claim) throw new ClaimError("Claim not found", 404);
-  return claim;
-}
-
-/**
  * Edit a draft claim's metadata (title/period/notes). Money fields are
  * derived from lines/deductions and cannot be set directly. Only DRAFT
  * claims are editable — once submitted the workflow owns the record.
@@ -327,10 +388,10 @@ async function lockClaimForMutation(tx: Prisma.TransactionClient, claimId: strin
 export async function updateClaimDraft(
   claimId: string,
   data: { title?: string; periodStart?: Date; periodEnd?: Date; notes?: string | null },
-  userId: string
+  actor: ActorInput
 ) {
   return db.$transaction(async (tx) => {
-    const claim = await lockClaimForMutation(tx, claimId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, actor);
     if (claim.status !== "DRAFT") {
       throw new ClaimError(`A ${claim.status.toLowerCase()} claim cannot be edited`, 409);
     }
@@ -357,7 +418,7 @@ export async function updateClaimDraft(
         entity: "ContractorClaim",
         entityId: claimId,
         details: `Updated draft claim ${claim.claimNumber}`,
-        userId,
+        userId: user.id,
       },
     });
 
@@ -371,19 +432,19 @@ export async function addDeduction(input: {
   type: DeductionType;
   description: string;
   amount: number;
-  userId: string;
+  userId: ActorInput;
 }) {
-  const { claimId, type, description, amount, userId } = input;
+  const { claimId, type, description, amount } = input;
   if (amount <= 0) throw new ClaimError("Deduction amount must be positive");
 
   return db.$transaction(async (tx) => {
-    const claim = await lockClaimForMutation(tx, claimId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, input.userId);
     if (claim.status !== "DRAFT") {
       throw new ClaimError("Deductions can only be added while the claim is a draft", 409);
     }
 
     await tx.contractorDeduction.create({
-      data: { claimId, type, description, amount, appliedBy: userId },
+      data: { claimId, type, description, amount, appliedBy: user.id },
     });
     const updated = await recomputeClaimTotals(claimId, tx);
 
@@ -393,7 +454,7 @@ export async function addDeduction(input: {
         entity: "ContractorClaim",
         entityId: claimId,
         details: `Added deduction ${type} ${amount} to ${claim.claimNumber}`,
-        userId,
+        userId: user.id,
       },
     });
 
@@ -405,11 +466,11 @@ export async function addDeduction(input: {
 export async function removeDeduction(input: {
   claimId: string;
   deductionId: string;
-  userId: string;
+  userId: ActorInput;
 }) {
   const { claimId, deductionId, userId } = input;
   return db.$transaction(async (tx) => {
-    const claim = await lockClaimForMutation(tx, claimId);
+    const { claim } = await lockScopedClaim(tx, claimId, userId);
     if (claim.status !== "DRAFT") {
       throw new ClaimError("Deductions can only be changed while the claim is a draft", 409);
     }
@@ -434,11 +495,11 @@ async function transition(
   claimId: string,
   from: ClaimStatus[],
   to: ClaimStatus,
-  userId: string,
+  userId: ActorInput,
   extra?: (tx: Prisma.TransactionClient, claim: { id: string; claimNumber: string }) => Promise<void>
 ) {
   return db.$transaction(async (tx) => {
-    const claim = await lockClaimForMutation(tx, claimId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
     if (!from.includes(claim.status as ClaimStatus)) {
       throw new ClaimError(
         `Cannot move claim from ${claim.status} to ${to}`,
@@ -451,10 +512,10 @@ async function transition(
       data: {
         status: to,
         ...(to === "SUBMITTED"
-          ? { approvalStatus: "PENDING", submittedById: userId }
+          ? { approvalStatus: "PENDING", submittedById: user.id }
           : {}),
-        ...(to === "VERIFIED" ? { verifiedById: userId } : {}),
-        ...(to === "FINANCE_REVIEW" ? { financeReviewedById: userId } : {}),
+        ...(to === "VERIFIED" ? { verifiedById: user.id } : {}),
+        ...(to === "FINANCE_REVIEW" ? { financeReviewedById: user.id } : {}),
       },
     });
 
@@ -466,7 +527,7 @@ async function transition(
         entity: "ContractorClaim",
         entityId: claimId,
         details: `Claim ${claim.claimNumber}: ${claim.status} → ${to}`,
-        userId,
+        userId: user.id,
       },
     });
 
@@ -474,18 +535,18 @@ async function transition(
   });
 }
 
-export const submitClaim = (claimId: string, userId: string) =>
+export const submitClaim = (claimId: string, userId: ActorInput) =>
   transition(claimId, ["DRAFT"], "SUBMITTED", userId);
 
-export const verifyClaim = (claimId: string, userId: string) =>
+export const verifyClaim = (claimId: string, userId: ActorInput) =>
   transition(claimId, ["SUBMITTED"], "VERIFIED", userId);
 
-export const financeReviewClaim = (claimId: string, userId: string) =>
+export const financeReviewClaim = (claimId: string, userId: ActorInput) =>
   transition(claimId, ["VERIFIED"], "FINANCE_REVIEW", userId);
 
-export const rejectClaim = (claimId: string, userId: string, note?: string) =>
+export const rejectClaim = (claimId: string, userId: ActorInput, note?: string) =>
   db.$transaction(async (tx) => {
-    const claim = await lockClaimForMutation(tx, claimId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
     if (!["SUBMITTED", "VERIFIED", "FINANCE_REVIEW"].includes(claim.status)) {
       throw new ClaimError(`Cannot reject a claim in status ${claim.status}`, 409);
     }
@@ -494,7 +555,7 @@ export const rejectClaim = (claimId: string, userId: string, note?: string) =>
       data: {
         status: "REJECTED",
         approvalStatus: "REJECTED",
-        approvedById: userId,
+        approvedById: user.id,
         approvedAt: new Date(),
         approvalNote: note ?? null,
       },
@@ -507,7 +568,7 @@ export const rejectClaim = (claimId: string, userId: string, note?: string) =>
         entity: "ContractorClaim",
         entityId: claimId,
         details: `Rejected claim ${claim.claimNumber}${note ? `: ${note}` : ""}`,
-        userId,
+        userId: user.id,
       },
     });
     return updated;
@@ -517,19 +578,11 @@ export const rejectClaim = (claimId: string, userId: string, note?: string) =>
  * Void a claim that never posted a liability (draft/rejected).
  * Posted claims cannot be voided — use reverseClaim.
  */
-export const voidClaim = (claimId: string, userId: string) =>
+export const voidClaim = (claimId: string, userId: ActorInput) =>
   db.$transaction(async (tx) => {
     // Serialize with approval/payment: a void must not race a post, and two
     // voids must not both release the same schedule periods.
-    const claimRef = await tx.contractorClaim.findUnique({
-      where: { id: claimId },
-      select: { contractorId: true },
-    });
-    if (!claimRef) throw new ClaimError("Claim not found", 404);
-    await lockContractor(tx, claimRef.contractorId);
-
-    const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
-    if (!claim) throw new ClaimError("Claim not found", 404);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
     if (claim.postedAt) {
       throw new ClaimError(
         "A posted claim cannot be voided; reverse it instead",
@@ -551,7 +604,7 @@ export const voidClaim = (claimId: string, userId: string) =>
         entity: "ContractorClaim",
         entityId: claimId,
         details: `Voided claim ${claim.claimNumber}`,
-        userId,
+        userId: user.id,
       },
     });
     return updated;
@@ -562,23 +615,11 @@ export const voidClaim = (claimId: string, userId: string) =>
  * and writes CLAIM_POSTED (+ RETENTION_HELD) ledger entries — exactly once.
  * Callable from FINANCE_REVIEW (full flow) or APPROVED-for-admin shortcut.
  */
-export async function approveAndPostClaim(claimId: string, userId: string, note?: string) {
+export async function approveAndPostClaim(claimId: string, userId: ActorInput, note?: string) {
   return db.$transaction(async (tx) => {
     // Serialize with every other financial mutation for this contractor: two
     // concurrent approvals must not both pass the postedAt guard below.
-    const claimRef = await tx.contractorClaim.findUnique({
-      where: { id: claimId },
-      select: { contractorId: true },
-    });
-    if (!claimRef) throw new ClaimError("Claim not found", 404);
-    await lockContractor(tx, claimRef.contractorId);
-
-    // Re-read after acquiring the lock: the postedAt/status checks below must
-    // reflect the state committed by any approval that ran before ours.
-    const claim = await tx.contractorClaim.findUniqueOrThrow({
-      where: { id: claimId },
-      include: { lines: true },
-    });
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
     if (!["SUBMITTED", "VERIFIED", "FINANCE_REVIEW", "APPROVED"].includes(claim.status)) {
       throw new ClaimError(`Cannot approve a claim in status ${claim.status}`, 409);
     }
@@ -636,7 +677,7 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
         amount: 0,
         reference: `Advance ${advance.advanceNumber} recovered via ${claim.claimNumber} (${amount})`,
         occurredAt: now,
-        createdBy: userId,
+        createdBy: user.id,
       });
 
       remainingNet = round2(remainingNet - amount);
@@ -663,7 +704,7 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
       amount: claim.netAmount,
       reference: `Claim ${claim.claimNumber} posted`,
       occurredAt: now,
-      createdBy: userId,
+      createdBy: user.id,
     });
 
     if (claim.retentionAmount > 0) {
@@ -676,7 +717,7 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
         amount: claim.retentionAmount,
         reference: `Retention held on ${claim.claimNumber}`,
         occurredAt: now,
-        createdBy: userId,
+        createdBy: user.id,
       });
     }
 
@@ -686,7 +727,7 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
       data: {
         status: "POSTED",
         approvalStatus: FRAMEWORK_APPROVED,
-        approvedById: userId,
+        approvedById: user.id,
         approvedAt: now,
         approvalNote: note ?? null,
         postedAt: now,
@@ -725,7 +766,7 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
         entity: "ContractorClaim",
         entityId: claimId,
         details: `Approved & posted claim ${claim.claimNumber}: net ${claim.netAmount}, retention ${claim.retentionAmount}, advance recovery ${recoveryTotal}`,
-        userId,
+        userId: user.id,
       },
     });
 
@@ -738,19 +779,12 @@ export async function approveAndPostClaim(claimId: string, userId: string, note?
  * Requires zero allocations (fully unpaid) or a force flag is NOT provided:
  * paid claims must have their payments reversed first.
  */
-export async function reverseClaim(claimId: string, userId: string, reason: string) {
+export async function reverseClaim(claimId: string, userId: ActorInput, reason: string) {
   return db.$transaction(async (tx) => {
     // Same contractor lock as approval/payment: revalidate postedAt and
     // paidAmount after acquiring it so a concurrent reversal cannot double-post
     // the compensating ledger entries.
-    const claimRef = await tx.contractorClaim.findUnique({
-      where: { id: claimId },
-      select: { contractorId: true },
-    });
-    if (!claimRef) throw new ClaimError("Claim not found", 404);
-    await lockContractor(tx, claimRef.contractorId);
-
-    const claim = await tx.contractorClaim.findUniqueOrThrow({ where: { id: claimId } });
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
     if (!claim.postedAt) {
       throw new ClaimError("Only a posted claim can be reversed", 409);
     }
@@ -803,7 +837,7 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
       amount: -claim.netAmount,
       reference: `Reversal of ${claim.claimNumber}: ${reason}`,
       occurredAt: now,
-      createdBy: userId,
+      createdBy: user.id,
     });
     if (claim.retentionAmount > 0) {
       await writeLedgerEntry(tx, {
@@ -814,7 +848,7 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
         amount: -claim.retentionAmount,
         reference: `Retention reversal on ${claim.claimNumber}: ${reason}`,
         occurredAt: now,
-        createdBy: userId,
+        createdBy: user.id,
       });
     }
 
@@ -880,7 +914,7 @@ export async function reverseClaim(claimId: string, userId: string, reason: stri
         entity: "ContractorClaim",
         entityId: claimId,
         details: `Reversed posted claim ${claim.claimNumber}: ${reason}`,
-        userId,
+        userId: user.id,
       },
     });
 
@@ -898,7 +932,7 @@ export async function releaseRetention(input: {
   amount: number;
   date: Date;
   reason: string;
-  userId: string;
+  userId: ActorInput;
 }) {
   const { claimId, amount, date, reason, userId } = input;
   if (amount <= 0) throw new ClaimError("Release amount must be positive");
@@ -906,14 +940,7 @@ export async function releaseRetention(input: {
   return db.$transaction(async (tx) => {
     // Serialize retention releases per contractor so two concurrent releases
     // cannot both pass the "amount <= remaining" check and over-release.
-    const claimRef = await tx.contractorClaim.findUnique({
-      where: { id: claimId },
-      select: { contractorId: true },
-    });
-    if (!claimRef) throw new ClaimError("Claim not found", 404);
-    await lockContractor(tx, claimRef.contractorId);
-
-    const claim = await tx.contractorClaim.findUniqueOrThrow({ where: { id: claimId } });
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
     if (!claim.postedAt) {
       throw new ClaimError("Retention can only be released on a posted claim", 409);
     }
@@ -934,7 +961,7 @@ export async function releaseRetention(input: {
     }
 
     const entry = await tx.retentionRelease.create({
-      data: { claimId, amount, date, reason, releasedBy: userId },
+      data: { claimId, amount, date, reason, releasedBy: user.id },
     });
 
     await writeLedgerEntry(tx, {
@@ -947,7 +974,7 @@ export async function releaseRetention(input: {
       amount: -amount,
       reference: `Retention release on ${claim.claimNumber}: ${reason}`,
       occurredAt: date,
-      createdBy: userId,
+      createdBy: user.id,
     });
 
     await tx.auditLog.create({
@@ -956,7 +983,7 @@ export async function releaseRetention(input: {
         entity: "ContractorClaim",
         entityId: claimId,
         details: `Released retention ${amount} on ${claim.claimNumber}: ${reason}`,
-        userId,
+        userId: user.id,
       },
     });
 

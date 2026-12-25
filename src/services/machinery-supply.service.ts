@@ -17,6 +17,7 @@ import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import type { AuthUser } from "@/lib/permissions";
+import { resolveActiveActor, type ActorInput } from "@/lib/access-actor";
 import { generateBusinessNumber } from "@/lib/business-number";
 import { SUPPLY_NUMBER, STOCK_NUMBER } from "@/lib/inventory-number";
 import { applyMovement } from "@/services/stock-transaction.service";
@@ -94,9 +95,21 @@ export type InstallationInput = z.infer<typeof installationSchema>;
 // A supply is visible only when its recipient resources are visible.
 // Company-owned machinery supplies have no contractor snapshot; direct issues
 // have no machinery relation and are scoped through their contractor.
-async function machinerySupplyAccessWhere(user: AuthUser): Promise<Prisma.MachinerySupplyWhereInput> {
-  const machineryScope = await buildAccessScope(user, "machinery");
-  const contractorScope = await buildAccessScope(user, "contractor");
+async function resolveSupplyActor(
+  tx: Tx,
+  actor: ActorInput
+): Promise<AuthUser> {
+  const user = await resolveActiveActor(tx, actor);
+  if (!user) throw new InventoryError("Actor is not authorized", 403);
+  return user;
+}
+
+async function machinerySupplyAccessWhere(
+  user: AuthUser,
+  client: typeof db | Tx = db
+): Promise<Prisma.MachinerySupplyWhereInput> {
+  const machineryScope = await buildAccessScope(user, "machinery", client);
+  const contractorScope = await buildAccessScope(user, "contractor", client);
   return {
     OR: [
       { machinery: { is: withScope({}, machineryScope) }, contractorId: null },
@@ -114,26 +127,176 @@ async function assertSettlementResourceAccess(
   if (settlement.sourceType === "SUPPLY") {
     if (!settlement.machinerySupplyId) throw new InventoryError("Settlement source is missing", 404);
     const supply = await tx.machinerySupply.findFirst({
-      where: withScope({ id: settlement.machinerySupplyId }, await machinerySupplyAccessWhere(user)),
+      where: withScope({ id: settlement.machinerySupplyId }, await machinerySupplyAccessWhere(user, tx)),
       select: { id: true },
     });
     if (!supply) throw new InventoryError("Settlement not found", 404);
     return;
   }
-  const contractorScope = await buildAccessScope(user, "contractor");
+  const contractorScope = await buildAccessScope(user, "contractor", tx);
   const contractor = await tx.contractor.findFirst({
     where: withScope({ id: settlement.contractorId }, contractorScope),
     select: { id: true },
   });
   if (!contractor) throw new InventoryError("Settlement not found", 404);
   if (settlement.machineryId) {
-    const machineryScope = await buildAccessScope(user, "machinery");
+    const machineryScope = await buildAccessScope(user, "machinery", tx);
     const machinery = await tx.machinery.findFirst({
       where: withScope({ id: settlement.machineryId }, machineryScope),
       select: { id: true },
     });
     if (!machinery) throw new InventoryError("Settlement not found", 404);
   }
+}
+
+function loadSettlementWithSource(tx: Tx, settlementId: string) {
+  return tx.supplySettlement.findUnique({
+    where: { id: settlementId },
+    include: {
+      supply: { include: { machinery: { select: { machineryName: true } } } },
+      fuelTransaction: {
+        select: {
+          id: true,
+          fuelType: true,
+          date: true,
+          quantity: true,
+          contractorId: true,
+          machineryId: true,
+        },
+      },
+    },
+  });
+}
+
+function normalizedProjectRef(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+/**
+ * Validate that a settlement's source rows still agree with the settlement and
+ * with the draft claim's own contractor/contract. This closes cross-contractor,
+ * cross-machine and cross-project settlement paths that contractor equality
+ * alone did not cover.
+ */
+async function assertSettlementRelationships(
+  tx: Tx,
+  settlement: {
+    id: string;
+    sourceType: string;
+    machinerySupplyId: string | null;
+    fuelTransactionId: string | null;
+    machineryId: string | null;
+    contractorId: string;
+    supply: {
+      id: string;
+      contractorId: string | null;
+      machineryId: string | null;
+      projectId: string | null;
+    } | null;
+    fuelTransaction: {
+      id: string;
+      contractorId: string | null;
+      machineryId: string | null;
+    } | null;
+  },
+  claim: { id: string; contractId: string; contractorId: string }
+) {
+  const contract = await tx.contractorContract.findUnique({
+    where: { id: claim.contractId },
+    select: { contractorId: true, projectName: true },
+  });
+  if (!contract || contract.contractorId !== claim.contractorId) {
+    throw new InventoryError(
+      "Claim contract does not belong to the claim's contractor",
+      409
+    );
+  }
+
+  if (settlement.sourceType === "SUPPLY") {
+    const supply = settlement.supply;
+    if (
+      !supply ||
+      !settlement.machinerySupplyId ||
+      supply.id !== settlement.machinerySupplyId
+    ) {
+      throw new InventoryError("Supply settlement has no matching source", 400);
+    }
+    if (supply.contractorId !== settlement.contractorId) {
+      throw new InventoryError(
+        "Settlement supply belongs to a different contractor",
+        409
+      );
+    }
+    if ((supply.machineryId ?? null) !== (settlement.machineryId ?? null)) {
+      throw new InventoryError(
+        "Settlement machinery does not match its supply source",
+        409
+      );
+    }
+    if (supply.machineryId) {
+      const machine = await tx.machinery.findUnique({
+        where: { id: supply.machineryId },
+        select: { assignedContractorId: true },
+      });
+      if (!machine || machine.assignedContractorId !== supply.contractorId) {
+        throw new InventoryError(
+          "Supply machinery belongs to a different contractor",
+          409
+        );
+      }
+    }
+    const supplyProject = normalizedProjectRef(supply.projectId);
+    const contractProject = normalizedProjectRef(contract.projectName);
+    if (supplyProject && contractProject && supplyProject !== contractProject) {
+      throw new InventoryError(
+        "Settlement supply project does not match the claim contract project",
+        409
+      );
+    }
+    return;
+  }
+
+  if (settlement.sourceType === "FUEL") {
+    const fuel = settlement.fuelTransaction;
+    if (
+      !fuel ||
+      !settlement.fuelTransactionId ||
+      fuel.id !== settlement.fuelTransactionId
+    ) {
+      throw new InventoryError("Fuel settlement has no matching source", 400);
+    }
+    if (!fuel.contractorId || fuel.contractorId !== settlement.contractorId) {
+      throw new InventoryError(
+        "Settlement fuel source belongs to a different contractor",
+        409
+      );
+    }
+    if ((fuel.machineryId ?? null) !== (settlement.machineryId ?? null)) {
+      throw new InventoryError(
+        "Settlement machinery does not match its fuel source",
+        409
+      );
+    }
+    if (fuel.machineryId) {
+      const machine = await tx.machinery.findUnique({
+        where: { id: fuel.machineryId },
+        select: { assignedContractorId: true },
+      });
+      if (
+        !machine ||
+        machine.assignedContractorId !== settlement.contractorId
+      ) {
+        throw new InventoryError(
+          "Fuel source machinery belongs to a different contractor",
+          409
+        );
+      }
+    }
+    return;
+  }
+
+  throw new InventoryError("Unknown settlement source type", 400);
 }
 
 
@@ -573,32 +736,48 @@ function isDirect(machineryId: string | null): boolean {
  * Supports a supply (MATERIALS) or a fuel issue (FUEL). Null-safe for the
  * widened SupplySettlement model (exactly one source is set).
  */
-export async function applySettlementToClaim(settlementId: string, claimId: string, user: AuthUser) {
-  const userId = user.id;
+export async function applySettlementToClaim(
+  settlementId: string,
+  claimId: string,
+  actor: ActorInput
+) {
   return db.$transaction(async (tx) => {
-    const loadSettlement = () =>
-      tx.supplySettlement.findUnique({
-        where: { id: settlementId },
-        include: {
-          supply: { include: { machinery: { select: { machineryName: true } } } },
-          fuelTransaction: { select: { fuelType: true, date: true, quantity: true } },
-        },
-      });
-    let settlement = await loadSettlement();
+    const user = await resolveSupplyActor(tx, actor);
+    const userId = user.id;
+
+    let settlement = await loadSettlementWithSource(tx, settlementId);
     if (!settlement) throw new InventoryError("Settlement not found", 404);
     await assertSettlementResourceAccess(tx, settlement, user);
 
     // Serialize with the contractor's other financial mutations, then re-read
     // so status/amount reflect anything committed while we waited. This also
     // keeps two concurrent applies from lost-updating the claim's net total.
-    await lockContractor(tx, settlement.contractorId);
-    settlement = await loadSettlement();
+    const initialContractorId = settlement.contractorId;
+    await lockContractor(tx, initialContractorId);
+    settlement = await loadSettlementWithSource(tx, settlementId);
     if (!settlement) throw new InventoryError("Settlement not found", 404);
+    if (settlement.contractorId !== initialContractorId) {
+      throw new InventoryError(
+        "Settlement contractor changed concurrently; reload and retry",
+        409
+      );
+    }
+    await assertSettlementResourceAccess(tx, settlement, user);
     if (settlement.status !== "PENDING") {
       throw new InventoryError(`Settlement is ${settlement.status}, not pending`, 409);
     }
 
-    const claim = await tx.contractorClaim.findUnique({ where: { id: claimId } });
+    const contractorScope = await buildAccessScope(user, "contractor", tx);
+    const claim = await tx.contractorClaim.findFirst({
+      where: withScope({ id: claimId }, { contractor: contractorScope }),
+      select: {
+        id: true,
+        claimNumber: true,
+        contractId: true,
+        contractorId: true,
+        status: true,
+      },
+    });
     if (!claim) throw new InventoryError("Claim not found", 404);
     if (claim.status !== "DRAFT") {
       throw new InventoryError("Machinery charge deductions can only be added while the claim is a draft", 409);
@@ -609,6 +788,7 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
         400
       );
     }
+    await assertSettlementRelationships(tx, settlement, claim);
 
     const amount = round2(fromMinor(settlement.amountMinor));
 
@@ -676,21 +856,35 @@ export async function applySettlementToClaim(settlementId: string, claimId: stri
 }
 
 /** Detach an APPLIED settlement from its draft claim (both draft-only). */
-export async function removeSettlementFromClaim(settlementId: string, expectedClaimId: string, user: AuthUser) {
-  const userId = user.id;
+export async function removeSettlementFromClaim(
+  settlementId: string,
+  expectedClaimId: string,
+  actor: ActorInput
+) {
   return db.$transaction(async (tx) => {
-    let settlement = await tx.supplySettlement.findUnique({ where: { id: settlementId } });
+    const user = await resolveSupplyActor(tx, actor);
+    const userId = user.id;
+
+    let settlement = await loadSettlementWithSource(tx, settlementId);
     if (!settlement) throw new InventoryError("Settlement not found", 404);
+    await assertSettlementResourceAccess(tx, settlement, user);
     if (settlement.status !== "APPLIED" || !settlement.claimId) {
       throw new InventoryError("Settlement is not applied to a claim", 409);
     }
-    await assertSettlementResourceAccess(tx, settlement, user);
 
     // Serialize with other financial mutations, then re-read so a concurrent
     // apply/remove cannot leave the claim total recomputed from stale rows.
-    await lockContractor(tx, settlement.contractorId);
-    settlement = await tx.supplySettlement.findUnique({ where: { id: settlementId } });
+    const initialContractorId = settlement.contractorId;
+    await lockContractor(tx, initialContractorId);
+    settlement = await loadSettlementWithSource(tx, settlementId);
     if (!settlement) throw new InventoryError("Settlement not found", 404);
+    if (settlement.contractorId !== initialContractorId) {
+      throw new InventoryError(
+        "Settlement contractor changed concurrently; reload and retry",
+        409
+      );
+    }
+    await assertSettlementResourceAccess(tx, settlement, user);
     if (settlement.status !== "APPLIED" || !settlement.claimId) {
       throw new InventoryError("Settlement is not applied to a claim", 409);
     }
@@ -699,10 +893,30 @@ export async function removeSettlementFromClaim(settlementId: string, expectedCl
     if (settlement.claimId !== expectedClaimId) {
       throw new InventoryError("Settlement does not belong to this claim", 404);
     }
-    const claim = await tx.contractorClaim.findUnique({ where: { id: expectedClaimId } });
-    if (!claim || claim.status !== "DRAFT") {
+
+    const contractorScope = await buildAccessScope(user, "contractor", tx);
+    const claim = await tx.contractorClaim.findFirst({
+      where: withScope({ id: expectedClaimId }, { contractor: contractorScope }),
+      select: {
+        id: true,
+        claimNumber: true,
+        contractId: true,
+        contractorId: true,
+        status: true,
+      },
+    });
+    if (!claim) throw new InventoryError("Claim not found", 404);
+    if (claim.status !== "DRAFT") {
       throw new InventoryError("Machinery charge deductions can only be changed while the claim is a draft", 409);
     }
+    if (claim.contractorId !== settlement.contractorId) {
+      throw new InventoryError(
+        "This charge belongs to a different contractor than the claim",
+        400
+      );
+    }
+    await assertSettlementRelationships(tx, settlement, claim);
+
     const deduction = await tx.contractorDeduction.findFirst({
       where: { supplySettlementId: settlement.id },
     });
@@ -718,7 +932,7 @@ export async function removeSettlementFromClaim(settlementId: string, expectedCl
       });
     }
     const { recomputeClaimTotals } = await import("@/services/contractor-claim.service");
-    const updated = await recomputeClaimTotals(settlement.claimId, tx);
+    const updated = await recomputeClaimTotals(claim.id, tx);
 
     await audit(
       tx,
