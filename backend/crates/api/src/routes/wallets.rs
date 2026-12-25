@@ -47,6 +47,31 @@ pub struct Wallet {
     pub balance_minor: i64,
 }
 
+/// Validate the signed wallet-ledger amount against the wallet's normal
+/// direction for a source operation. The source's absolute amount alone is
+/// insufficient: a sign-flipped row can otherwise pass reversal reconciliation.
+pub(crate) fn wallet_signed_amount_matches(
+    wallet_type: &str,
+    actual_minor: i64,
+    amount_minor: i64,
+    personal_positive: bool,
+) -> bool {
+    let expected_positive = match wallet_type {
+        "PERSONAL" => personal_positive,
+        "CUSTODIAL" => !personal_positive,
+        _ => return false,
+    };
+    let expected = if expected_positive {
+        amount_minor
+    } else {
+        let Some(negative) = amount_minor.checked_neg() else {
+            return false;
+        };
+        negative
+    };
+    actual_minor == expected
+}
+
 /// Deterministic identity for a wallet mutation. Optional dates and dimensions
 /// remain optional in the fingerprint, so retries without an explicit date do
 /// not change identity when the calendar day changes.
