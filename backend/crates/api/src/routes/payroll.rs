@@ -4007,13 +4007,12 @@ pub async fn reverse_payroll_payment(
         .fetch_all(&mut *tx)
         .await?;
         let wallet_total = wallet_rows.iter().try_fold(0_i64, |total, row| {
-            let amount = if crate::routes::wallets::wallet_signed_amount_matches(
-                &row.5, row.0, row.0.checked_abs().unwrap_or(i64::MAX), false,
+            let amount = row.0.checked_abs()?;
+            if !crate::routes::wallets::wallet_signed_amount_matches(
+                &row.5, row.0, amount, true,
             ) {
-                row.0.checked_abs()?
-            } else {
                 return None;
-            };
+            }
             total.checked_add(amount)
         });
         if wallet_rows.len() != allocations.len()
