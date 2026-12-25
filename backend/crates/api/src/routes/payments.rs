@@ -1100,9 +1100,13 @@ mod allocation_validation_tests {
         assert!(validate_persisted_payment_allocations(1_000, 0, &allocations).is_err());
         assert!(validate_persisted_payment_allocations(1_000, -100, &allocations).is_err());
 
-        let mut corrupt = allocations;
+        let mut corrupt = allocations.clone();
         corrupt[0].amount_minor = -600;
         assert!(validate_persisted_payment_allocations(1_000, 1_300, &corrupt).is_err());
+
+        let mut unsupported = allocations;
+        unsupported[0].target_type = "UNKNOWN".into();
+        assert!(validate_persisted_payment_allocations(1_000, 100, &unsupported).is_err());
     }
 
     #[test]
