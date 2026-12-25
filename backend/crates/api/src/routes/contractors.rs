@@ -947,15 +947,17 @@ pub async fn reverse_advance(
     }
 
     let wallet_original = if let Some(wallet_id) = advance.wallet_id {
-        let rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
+        let rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
-            SELECT amount_minor, journal_id, project_id, cost_center_id, description
-            FROM wallets.wallet_transaction
-            WHERE company_id = $1 AND wallet_id = $2
-              AND transaction_type = 'ADVANCE'
-              AND source_type = 'CONTRACTOR_ADVANCE'
-              AND source_id = $3
-            FOR UPDATE
+            SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
+                   wt.description, w.wallet_type
+            FROM wallets.wallet_transaction wt
+            JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id
+            WHERE wt.company_id = $1 AND wt.wallet_id = $2
+              AND wt.transaction_type = 'ADVANCE'
+              AND wt.source_type = 'CONTRACTOR_ADVANCE'
+              AND wt.source_id = $3
+            FOR UPDATE OF wt
             "#,
         )
         .bind(user.0.company_id)
@@ -965,7 +967,9 @@ pub async fn reverse_advance(
         .await?;
         if rows.len() != 1
             || rows[0].1 != Some(journal_id)
-            || rows[0].0.checked_abs() != Some(advance.amount_minor)
+            || !crate::routes::wallets::wallet_signed_amount_matches(
+                &rows[0].5, rows[0].0, advance.amount_minor, true,
+            )
             || rows[0].2 != Some(advance.project_id)
             || rows[0].3 != advance.cost_center_id
         {
