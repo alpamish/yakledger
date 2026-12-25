@@ -3461,6 +3461,31 @@ fn plan_payroll_payment_allocations(
     Ok(allocations)
 }
 
+fn validate_payroll_payment_allocation_total(
+    payment_amount_minor: i64,
+    allocation_amounts: &[i64],
+) -> AppResult<()> {
+    if payment_amount_minor <= 0 || allocation_amounts.is_empty() {
+        return Err(AppError::Conflict(
+            "payroll payment amount or line allocations are invalid".into(),
+        ));
+    }
+    let total = allocation_amounts.iter().try_fold(0_i64, |sum, amount| {
+        if *amount <= 0 {
+            return None;
+        }
+        sum.checked_add(*amount)
+    }).ok_or_else(|| AppError::Conflict(
+        "payroll payment allocations contain a non-positive amount or overflow".into(),
+    ))?;
+    if total != payment_amount_minor {
+        return Err(AppError::Conflict(
+            "payroll payment line allocations do not reconcile to the payment amount".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn payroll_payment_balance_after_reversal(
     current_paid_minor: i64,
     reversed_amount_minor: i64,
@@ -3920,6 +3945,8 @@ pub async fn reverse_payroll_payment(
             "payroll payment has no active line allocations and cannot be safely reversed".into(),
         ));
     }
+    let allocation_amounts: Vec<i64> = allocations.iter().map(|(_, _, _, amount)| *amount).collect();
+    validate_payroll_payment_allocation_total(payment.amount_minor, &allocation_amounts)?;
 
     let journal_id = payment.journal_id
         .ok_or_else(|| AppError::Conflict("payroll payment has no journal".into()))?;
@@ -3968,13 +3995,27 @@ pub async fn reverse_payroll_payment(
             .map(|(_, _, _, amount)| *amount)
             .try_fold(0i64, |total, amount| total.checked_add(amount))
             .ok_or_else(|| AppError::Validation("payroll payment reversal total overflow".into()))?;
-        let (net_payable, current_paid): (i64, i64) = sqlx::query_as(
-            "SELECT net_payable_minor, paid_minor FROM payroll.payroll_line WHERE id = $1 AND run_id = $2 FOR UPDATE",
+        let employees: std::collections::HashSet<Uuid> = allocations.iter()
+            .filter(|(_, allocated_line_id, _, _)| *allocated_line_id == line_id)
+            .map(|(_, _, employee_id, _)| *employee_id)
+            .collect();
+        if employees.len() != 1 {
+            return Err(AppError::Conflict(
+                "payroll payment line allocations disagree on employee identity".into(),
+            ));
+        }
+        let (net_payable, current_paid, line_employee_id): (i64, i64, Uuid) = sqlx::query_as(
+            "SELECT net_payable_minor, paid_minor, employee_id FROM payroll.payroll_line WHERE id = $1 AND run_id = $2 FOR UPDATE",
         )
         .bind(line_id)
         .bind(run.id)
         .fetch_one(&mut *tx)
         .await?;
+        if !employees.contains(&line_employee_id) {
+            return Err(AppError::Conflict(
+                "payroll payment allocation employee does not match its payroll line".into(),
+            ));
+        }
         let (paid, status) = payroll_payment_balance_after_reversal(
             current_paid,
             reversed_amount,
