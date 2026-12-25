@@ -177,7 +177,7 @@ fn actor(user: Uuid, company: Uuid) -> CurrentUser {
         email: "asset-test@test.invalid".into(),
         session_id: Uuid::now_v7(),
         is_super_admin: false,
-        permissions: PermissionSet(["assets:reverse".to_string()].into_iter().collect()),
+        permissions: PermissionSet(["assets:reverse".to_string(), "assets:depreciate".to_string()].into_iter().collect()),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     })
 }
@@ -218,6 +218,82 @@ async fn asset_acquisition_with_depreciation_cannot_be_reversed() {
         "SELECT status FROM accounting.journal_entry WHERE company_id=$1 AND id=$2",
     ).bind(f.company).bind(f.acquisition_journal).fetch_one(&f.pool).await.unwrap();
     assert_eq!(status, "POSTED");
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn depreciation_reversal_rejects_asset_balance_mismatch_without_side_effects() {
+    let Some(f) = fixture(false, 200).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let expense_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Depreciation Test Expense','EXPENSE','GENERAL','DEBIT') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("AST-DEP-EXP-{suffix}"))
+    .fetch_one(&f.pool).await.unwrap();
+    let period: Uuid = sqlx::query_scalar(
+        "SELECT id FROM accounting.accounting_period WHERE company_id=$1 ORDER BY period_no LIMIT 1",
+    )
+    .bind(f.company).fetch_one(&f.pool).await.unwrap();
+    let run_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO assets.depreciation_run
+            (company_id,run_no,period_start,period_end,status,total_minor,created_by)
+        VALUES ($1,$2,DATE '2026-01-01',DATE '2026-01-31','POSTED',100,$3)
+        RETURNING id
+        "#,
+    )
+    .bind(f.company)
+    .bind(format!("AST-DEP-{suffix}"))
+    .bind(f.user)
+    .fetch_one(&f.pool).await.unwrap();
+    let journal_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
+             description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
+        VALUES ($1,$2,'DEPRECIATION',DATE '2026-01-31',$3,'POSTED','DEPRECIATION_RUN',$4,
+                'Depreciation run','AFN',100,100,now(),$5)
+        RETURNING id
+        "#,
+    )
+    .bind(f.company)
+    .bind(format!("AST-DEP-JE-{suffix}"))
+    .bind(period)
+    .bind(run_id)
+    .bind(f.user)
+    .fetch_one(&f.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,description,currency) VALUES ($1,$2,1,$3,100,0,'Depreciation expense','AFN'),($1,$2,2,$4,0,100,'Accumulated depreciation','AFN')",
+    )
+    .bind(f.company).bind(journal_id).bind(expense_account).bind(
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM accounting.account WHERE company_id=$1 AND name='Asset Test Accum Dep'")
+            .bind(f.company).fetch_one(&f.pool).await.unwrap()
+    )
+    .execute(&f.pool).await.unwrap();
+    sqlx::query("UPDATE assets.depreciation_run SET journal_id=$3 WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(run_id).bind(journal_id).execute(&f.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO assets.depreciation_line (company_id,run_id,asset_id,amount_minor,accumulated_after_minor) VALUES ($1,$2,$3,100,200)",
+    )
+    .bind(f.company).bind(run_id).bind(f.asset).execute(&f.pool).await.unwrap();
+    // Simulate an independently corrupted asset subledger balance.
+    sqlx::query("UPDATE assets.fixed_asset SET accumulated_depreciation_minor=99 WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.asset).execute(&f.pool).await.unwrap();
+
+    let result = assets::reverse_depreciation_run(
+        state(f.pool.clone()), actor(f.user, f.company), Path(run_id), payload(),
+    ).await;
+    assert!(matches!(result, Err(AppError::Conflict(_))),
+        "depreciation reversal must reject a mismatched asset balance: {result:?}");
+
+    let (run_status, journal_status, accumulated): (String, String, i64) = sqlx::query_as(
+        "SELECT r.status,j.status,a.accumulated_depreciation_minor FROM assets.depreciation_run r JOIN accounting.journal_entry j ON j.company_id=r.company_id AND j.id=r.journal_id JOIN assets.fixed_asset a ON a.company_id=r.company_id AND a.id=$3 WHERE r.company_id=$1 AND r.id=$2",
+    )
+    .bind(f.company).bind(run_id).bind(f.asset).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(run_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(accumulated, 99);
     f.pool.close().await;
 }
 
