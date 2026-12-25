@@ -893,14 +893,16 @@ pub async fn reverse_payment(
             cost_center_id: Option<Uuid>,
             description: String,
             source_id: Uuid,
+            wallet_type: String,
         }
 
         let originals = sqlx::query_as::<_, WalletTx>(
-            "SELECT amount_minor, journal_id, project_id, cost_center_id, description, source_id \
-             FROM wallets.wallet_transaction \
-             WHERE company_id = $1 AND wallet_id = $2 AND transaction_type = 'PAYMENT' \
-               AND source_type = 'PAYMENT' AND source_id = $3 \
-             FOR UPDATE",
+            "SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id, wt.description, wt.source_id, w.wallet_type \
+             FROM wallets.wallet_transaction wt \
+             JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id \
+             WHERE wt.company_id = $1 AND wt.wallet_id = $2 AND wt.transaction_type = 'PAYMENT' \
+               AND wt.source_type = 'PAYMENT' AND wt.source_id = $3 \
+             FOR UPDATE OF wt",
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
@@ -910,7 +912,9 @@ pub async fn reverse_payment(
 
         if originals.len() != 1
             || originals[0].journal_id != Some(journal_id)
-            || originals[0].amount_minor.checked_abs() != Some(payment.total_minor)
+            || !crate::routes::wallets::wallet_signed_amount_matches(
+                &originals[0].wallet_type, originals[0].amount_minor, payment.total_minor, true,
+            )
         {
             return Err(AppError::Conflict(format!(
                 "payment {} wallet ledger does not contain exactly one matching original entry",
