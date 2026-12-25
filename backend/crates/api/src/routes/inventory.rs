@@ -1225,7 +1225,7 @@ pub async fn reverse_stock_movement(
         payload.reason.trim(),
     )
     .await?;
-    let quantity = original.quantity.checked_neg().ok_or_else(|| {
+    let quantity = Decimal::ZERO.checked_sub(original.quantity).ok_or_else(|| {
         AppError::Validation("stock movement reversal quantity overflow".into())
     })?;
     let value_minor = original.value_minor.checked_neg().ok_or_else(|| {
@@ -1961,7 +1961,7 @@ pub async fn reverse_equipment_issue(
         payload.reason.trim(),
     )
     .await?;
-    let reversal_quantity = original.quantity.checked_neg().ok_or_else(|| {
+    let reversal_quantity = Decimal::ZERO.checked_sub(original.quantity).ok_or_else(|| {
         AppError::Validation("equipment issue reversal quantity overflow".into())
     })?;
     let reversal_value = original.value_minor.checked_neg().ok_or_else(|| {
