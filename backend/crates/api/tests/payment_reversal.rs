@@ -1196,7 +1196,7 @@ async fn contractor_advance_reversal_rejects_mismatched_wallet_amount_without_si
     let Some(f) = claim_fixture(0).await else { return };
     let advance = create_contractor_advance_fixture(&f, true).await;
     sqlx::query(
-        "UPDATE wallets.wallet_transaction SET amount_minor = -999 WHERE company_id=$1 AND wallet_id=$2 AND source_type='CONTRACTOR_ADVANCE' AND source_id=$3",
+        "UPDATE wallets.wallet_transaction SET amount_minor = 999 WHERE company_id=$1 AND wallet_id=$2 AND source_type='CONTRACTOR_ADVANCE' AND source_id=$3",
     )
     .bind(f.company)
     .bind(advance.wallet_id.unwrap())
@@ -1225,7 +1225,7 @@ async fn contractor_advance_reversal_rejects_mismatched_wallet_amount_without_si
     .unwrap();
     assert_eq!(advance_status, "OPEN");
     assert_eq!(journal_status, "POSTED");
-    assert_eq!(wallet_amount, -999);
+    assert_eq!(wallet_amount, 999);
     f.pool.close().await;
 }
 
