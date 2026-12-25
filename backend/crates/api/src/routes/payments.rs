@@ -58,10 +58,11 @@ pub struct PaymentAllocation {
 }
 
 fn validate_persisted_payment_allocations(
-    payment: &Payment,
+    total_minor: i64,
+    unallocated_minor: i64,
     allocations: &[PaymentAllocation],
 ) -> AppResult<()> {
-    if payment.total_minor <= 0 || payment.unallocated_minor < 0 {
+    if total_minor <= 0 || unallocated_minor < 0 {
         return Err(AppError::Conflict(
             "payment total or unallocated balance is invalid; manual reconciliation required".into(),
         ));
@@ -74,8 +75,8 @@ fn validate_persisted_payment_allocations(
     }).ok_or_else(|| AppError::Conflict(
         "payment allocation rows contain a non-positive amount or overflow".into(),
     ))?;
-    let reconciled = allocated.checked_add(payment.unallocated_minor);
-    if reconciled != Some(payment.total_minor) {
+    let reconciled = allocated.checked_add(unallocated_minor);
+    if reconciled != Some(total_minor) {
         return Err(AppError::Conflict(
             "payment allocations and unallocated balance do not reconcile to the payment total".into(),
         ));
@@ -985,7 +986,7 @@ pub async fn reverse_payment(
     .bind(payment.id)
     .fetch_all(&mut *tx)
     .await?;
-    validate_persisted_payment_allocations(&payment, &paid_allocations)?;
+    validate_persisted_payment_allocations(payment.total_minor, payment.unallocated_minor, &paid_allocations)?;
     for allocation in paid_allocations.into_iter().filter(|allocation| {
         matches!(allocation.target_type.as_str(), "CLAIM" | "INVOICE")
     }) {
@@ -1045,7 +1046,7 @@ pub async fn reverse_payment(
 
 #[cfg(test)]
 mod allocation_validation_tests {
-    use super::{ensure_unique_allocation_targets, parse_party, payment_request_fingerprint, validate_supported_payment_shape, AllocationRequest, CreatePayment};
+    use super::{ensure_unique_allocation_targets, parse_party, payment_request_fingerprint, validate_persisted_payment_allocations, validate_supported_payment_shape, AllocationRequest, CreatePayment, PaymentAllocation};
     use chrono::NaiveDate;
     use uuid::Uuid;
 
@@ -1068,6 +1069,33 @@ mod allocation_validation_tests {
         let error = ensure_unique_allocation_targets(&allocations)
             .expect_err("duplicate invoice allocations must be rejected");
         assert!(error.to_string().contains("more than one allocation"));
+    }
+
+    #[test]
+    fn persisted_payment_allocations_must_reconcile_before_reversal() {
+        let allocations = vec![
+            PaymentAllocation {
+                id: Uuid::now_v7(),
+                payment_id: Uuid::now_v7(),
+                target_type: "CLAIM".into(),
+                target_id: Uuid::now_v7(),
+                amount_minor: 600,
+            },
+            PaymentAllocation {
+                id: Uuid::now_v7(),
+                payment_id: Uuid::now_v7(),
+                target_type: "CLAIM".into(),
+                target_id: Uuid::now_v7(),
+                amount_minor: 300,
+            },
+        ];
+        assert!(validate_persisted_payment_allocations(1_000, 100, &allocations).is_ok());
+        assert!(validate_persisted_payment_allocations(1_000, 0, &allocations).is_err());
+        assert!(validate_persisted_payment_allocations(1_000, -100, &allocations).is_err());
+
+        let mut corrupt = allocations;
+        corrupt[0].amount_minor = -600;
+        assert!(validate_persisted_payment_allocations(1_000, 1_300, &corrupt).is_err());
     }
 
     #[test]
