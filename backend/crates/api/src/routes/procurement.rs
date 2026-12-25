@@ -1375,7 +1375,7 @@ pub async fn reverse_goods_receipt(
     let reversal_journal_id = reversal.entry.id;
 
     for line in &lines {
-        let reversal_quantity = line.quantity.checked_neg().ok_or_else(|| {
+        let reversal_quantity = Decimal::ZERO.checked_sub(line.quantity).ok_or_else(|| {
             AppError::Validation("goods receipt reversal quantity overflow".into())
         })?;
         let reversal_value = line.value_minor.checked_neg().ok_or_else(|| {
