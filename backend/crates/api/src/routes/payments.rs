@@ -68,12 +68,14 @@ fn validate_persisted_payment_allocations(
         ));
     }
     let allocated = allocations.iter().try_fold(0_i64, |total, allocation| {
-        if allocation.amount_minor <= 0 {
+        if allocation.amount_minor <= 0
+            || !matches!(allocation.target_type.as_str(), "EXPENSE" | "CLAIM" | "INVOICE")
+        {
             return None;
         }
         total.checked_add(allocation.amount_minor)
     }).ok_or_else(|| AppError::Conflict(
-        "payment allocation rows contain a non-positive amount or overflow".into(),
+        "payment allocation rows contain an unsupported target, non-positive amount, or overflow".into(),
     ))?;
     let reconciled = allocated.checked_add(unallocated_minor);
     if reconciled != Some(total_minor) {
@@ -986,6 +988,11 @@ pub async fn reverse_payment(
     .bind(payment.id)
     .fetch_all(&mut *tx)
     .await?;
+    if payment.direction != "PAY" {
+        return Err(AppError::Conflict(
+            "only PAY payments can be reversed through this workflow".into(),
+        ));
+    }
     validate_persisted_payment_allocations(payment.total_minor, payment.unallocated_minor, &paid_allocations)?;
     for allocation in paid_allocations.into_iter().filter(|allocation| {
         matches!(allocation.target_type.as_str(), "CLAIM" | "INVOICE")
