@@ -4023,7 +4023,7 @@ pub async fn reverse_payroll_payment(
                 "wallet ledger entries do not reconcile to the payroll payment journal and allocations".into(),
             ));
         }
-        for (amount_minor, _journal_id, project_id, cost_center_id, description) in wallet_rows {
+        for (amount_minor, _journal_id, project_id, cost_center_id, description, _wallet_type) in wallet_rows {
             let reversal_amount = amount_minor.checked_neg()
                 .ok_or_else(|| AppError::Validation("payroll payment wallet reversal amount overflow".into()))?;
             sqlx::query(
