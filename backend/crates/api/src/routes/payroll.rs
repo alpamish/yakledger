@@ -794,14 +794,16 @@ pub async fn reverse_employee_advance(
     .await?;
 
     if let Some(wallet_id) = advance.wallet_id {
-        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
+        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
-            SELECT amount_minor, journal_id, project_id, cost_center_id, description
-            FROM wallets.wallet_transaction
-            WHERE company_id = $1 AND wallet_id = $2
-              AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $3
-              AND transaction_type = 'ADVANCE'
-            FOR UPDATE
+            SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
+                   wt.description, w.wallet_type
+            FROM wallets.wallet_transaction wt
+            JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id
+            WHERE wt.company_id = $1 AND wt.wallet_id = $2
+              AND wt.source_type = 'EMPLOYEE_ADVANCE' AND wt.source_id = $3
+              AND wt.transaction_type = 'ADVANCE'
+            FOR UPDATE OF wt
             "#,
         )
         .bind(user.0.company_id)
@@ -811,7 +813,9 @@ pub async fn reverse_employee_advance(
         .await?;
         if originals.len() != 1
             || originals[0].1 != Some(journal_id)
-            || originals[0].0.checked_abs() != Some(advance.amount_minor)
+            || !crate::routes::wallets::wallet_signed_amount_matches(
+                &originals[0].5, originals[0].0, advance.amount_minor, true,
+            )
         {
             return Err(AppError::Conflict(
                 "employee advance wallet ledger does not contain exactly one matching original entry".into(),
@@ -1174,14 +1178,16 @@ pub async fn reverse_employee_loan(
         reversal_date, &reason,
     ).await?;
     if let Some(wallet_id) = loan.wallet_id {
-        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
+        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
-            SELECT amount_minor, journal_id, project_id, cost_center_id, description
-            FROM wallets.wallet_transaction
-            WHERE company_id = $1 AND wallet_id = $2
-              AND source_type = 'EMPLOYEE_LOAN' AND source_id = $3
-              AND transaction_type = 'EMPLOYEE_LOAN'
-            FOR UPDATE
+            SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
+                   wt.description, w.wallet_type
+            FROM wallets.wallet_transaction wt
+            JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id
+            WHERE wt.company_id = $1 AND wt.wallet_id = $2
+              AND wt.source_type = 'EMPLOYEE_LOAN' AND wt.source_id = $3
+              AND wt.transaction_type = 'EMPLOYEE_LOAN'
+            FOR UPDATE OF wt
             "#,
         )
         .bind(user.0.company_id)
@@ -1191,7 +1197,9 @@ pub async fn reverse_employee_loan(
         .await?;
         if originals.len() != 1
             || originals[0].1 != Some(original_journal_id)
-            || originals[0].0.checked_abs() != Some(loan.principal_minor)
+            || !crate::routes::wallets::wallet_signed_amount_matches(
+                &originals[0].5, originals[0].0, loan.principal_minor, true,
+            )
         {
             return Err(AppError::Conflict(
                 "employee loan wallet ledger does not contain exactly one matching original entry".into(),
@@ -1520,14 +1528,16 @@ pub async fn reverse_employee_loan_repayment(
         reversal_date, &reason,
     ).await?;
     if let Some(wallet_id) = repayment.wallet_id {
-        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
+        let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
-            SELECT amount_minor, journal_id, project_id, cost_center_id, description
-            FROM wallets.wallet_transaction
-            WHERE company_id = $1 AND wallet_id = $2
-              AND source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $3
-              AND transaction_type = 'EMPLOYEE_LOAN_REPAYMENT'
-            FOR UPDATE
+            SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
+                   wt.description, w.wallet_type
+            FROM wallets.wallet_transaction wt
+            JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id
+            WHERE wt.company_id = $1 AND wt.wallet_id = $2
+              AND wt.source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND wt.source_id = $3
+              AND wt.transaction_type = 'EMPLOYEE_LOAN_REPAYMENT'
+            FOR UPDATE OF wt
             "#,
         )
         .bind(user.0.company_id)
@@ -1537,7 +1547,9 @@ pub async fn reverse_employee_loan_repayment(
         .await?;
         if originals.len() != 1
             || originals[0].1 != Some(original_journal_id)
-            || originals[0].0.checked_abs() != Some(repayment.amount_minor)
+            || !crate::routes::wallets::wallet_signed_amount_matches(
+                &originals[0].5, originals[0].0, repayment.amount_minor, false,
+            )
         {
             return Err(AppError::Conflict(
                 "employee loan repayment wallet ledger does not contain exactly one matching original entry".into(),
@@ -3977,14 +3989,16 @@ pub async fn reverse_payroll_payment(
     }
 
     if let Some(wallet_id) = payment.wallet_id {
-        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
+        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
-            SELECT amount_minor, journal_id, project_id, cost_center_id, description
-            FROM wallets.wallet_transaction
-            WHERE company_id = $1 AND wallet_id = $2
-              AND source_type = 'PAYROLL_PAYMENT' AND source_id = $3
-              AND transaction_type = 'PAYROLL_PAYMENT'
-            FOR UPDATE
+            SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
+                   wt.description, w.wallet_type
+            FROM wallets.wallet_transaction wt
+            JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id
+            WHERE wt.company_id = $1 AND wt.wallet_id = $2
+              AND wt.source_type = 'PAYROLL_PAYMENT' AND wt.source_id = $3
+              AND wt.transaction_type = 'PAYROLL_PAYMENT'
+            FOR UPDATE OF wt
             "#,
         )
         .bind(user.0.company_id)
@@ -3993,7 +4007,14 @@ pub async fn reverse_payroll_payment(
         .fetch_all(&mut *tx)
         .await?;
         let wallet_total = wallet_rows.iter().try_fold(0_i64, |total, row| {
-            total.checked_add(row.0.checked_abs()?)
+            let amount = if crate::routes::wallets::wallet_signed_amount_matches(
+                &row.5, row.0, row.0.checked_abs().unwrap_or(i64::MAX), false,
+            ) {
+                row.0.checked_abs()?
+            } else {
+                return None;
+            };
+            total.checked_add(amount)
         });
         if wallet_rows.len() != allocations.len()
             || wallet_rows.iter().any(|row| row.1 != Some(journal_id))
