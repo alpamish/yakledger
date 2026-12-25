@@ -57,6 +57,32 @@ pub struct PaymentAllocation {
     pub amount_minor: i64,
 }
 
+fn validate_persisted_payment_allocations(
+    payment: &Payment,
+    allocations: &[PaymentAllocation],
+) -> AppResult<()> {
+    if payment.total_minor <= 0 || payment.unallocated_minor < 0 {
+        return Err(AppError::Conflict(
+            "payment total or unallocated balance is invalid; manual reconciliation required".into(),
+        ));
+    }
+    let allocated = allocations.iter().try_fold(0_i64, |total, allocation| {
+        if allocation.amount_minor <= 0 {
+            return None;
+        }
+        total.checked_add(allocation.amount_minor)
+    }).ok_or_else(|| AppError::Conflict(
+        "payment allocation rows contain a non-positive amount or overflow".into(),
+    ))?;
+    let reconciled = allocated.checked_add(payment.unallocated_minor);
+    if reconciled != Some(payment.total_minor) {
+        return Err(AppError::Conflict(
+            "payment allocations and unallocated balance do not reconcile to the payment total".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PaymentWithAllocations {
     #[serde(flatten)]
@@ -953,12 +979,16 @@ pub async fn reverse_payment(
     let paid_allocations = sqlx::query_as::<_, PaymentAllocation>(
         "SELECT id, payment_id, target_type, target_id, amount_minor \
          FROM payments.payment_allocation \
-         WHERE payment_id = $1 AND target_type IN ('CLAIM','INVOICE')",
+         WHERE company_id = $1 AND payment_id = $2",
     )
+    .bind(user.0.company_id)
     .bind(payment.id)
     .fetch_all(&mut *tx)
     .await?;
-    for allocation in paid_allocations {
+    validate_persisted_payment_allocations(&payment, &paid_allocations)?;
+    for allocation in paid_allocations.into_iter().filter(|allocation| {
+        matches!(allocation.target_type.as_str(), "CLAIM" | "INVOICE")
+    }) {
         if allocation.target_type == "CLAIM" {
             let updated = sqlx::query_scalar::<_, Uuid>(
                 "UPDATE contractors.claim \
