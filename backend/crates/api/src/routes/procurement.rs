@@ -1930,7 +1930,8 @@ pub async fn reverse_supplier_invoice(
 #[cfg(test)]
 mod goods_receipt_reversal_tests {
     use super::{
-        cumulative_receipt_quantity, ensure_receipt_quantity_available, validate_po_invoice_tax,
+        cumulative_receipt_quantity, ensure_po_line_receipt_available,
+        ensure_receipt_quantity_available, validate_po_invoice_tax,
     };
     use rust_decimal::Decimal;
 
@@ -1980,6 +1981,20 @@ mod goods_receipt_reversal_tests {
             ),
             Err(yl_core::errors::AppError::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn purchase_order_receipt_reversal_requires_reconciled_received_quantity() {
+        assert!(ensure_po_line_receipt_available(
+            Decimal::new(10, 0), Decimal::new(10, 0),
+        ).is_ok());
+        assert!(matches!(
+            ensure_po_line_receipt_available(Decimal::new(9, 0), Decimal::new(10, 0)),
+            Err(yl_core::errors::AppError::Conflict(_))
+        ));
+        assert!(ensure_po_line_receipt_available(
+            Decimal::new(0, 0), Decimal::new(0, 0),
+        ).is_err());
     }
 
     #[test]
