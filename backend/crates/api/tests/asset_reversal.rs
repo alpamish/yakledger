@@ -263,13 +263,19 @@ async fn depreciation_reversal_rejects_asset_balance_mismatch_without_side_effec
     .bind(run_id)
     .bind(f.user)
     .fetch_one(&f.pool).await.unwrap();
+    let (asset_project_id, asset_cost_center_id): (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "SELECT project_id, cost_center_id FROM assets.fixed_asset WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company).bind(f.asset).fetch_one(&f.pool).await.unwrap();
+    let accumulated_account: Uuid = sqlx::query_scalar(
+        "SELECT id FROM accounting.account WHERE company_id=$1 AND name='Asset Test Accum Dep'",
+    )
+    .bind(f.company).fetch_one(&f.pool).await.unwrap();
     sqlx::query(
-        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,description,currency) VALUES ($1,$2,1,$3,100,0,'Depreciation expense','AFN'),($1,$2,2,$4,0,100,'Accumulated depreciation','AFN')",
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,cost_center_id,description,currency) VALUES ($1,$2,1,$3,100,0,$5,$6,'Depreciation expense','AFN'),($1,$2,2,$4,0,100,$5,$6,'Accumulated depreciation','AFN')",
     )
-    .bind(f.company).bind(journal_id).bind(expense_account).bind(
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM accounting.account WHERE company_id=$1 AND name='Asset Test Accum Dep'")
-            .bind(f.company).fetch_one(&f.pool).await.unwrap()
-    )
+    .bind(f.company).bind(journal_id).bind(expense_account).bind(accumulated_account)
+    .bind(asset_project_id).bind(asset_cost_center_id)
     .execute(&f.pool).await.unwrap();
     sqlx::query("UPDATE assets.depreciation_run SET journal_id=$3 WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(run_id).bind(journal_id).execute(&f.pool).await.unwrap();
