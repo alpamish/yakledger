@@ -56,6 +56,15 @@ fn ensure_receipt_quantity_available(on_hand: Decimal, receipt_quantity: Decimal
     Ok(())
 }
 
+fn ensure_po_line_receipt_available(received: Decimal, required: Decimal) -> AppResult<()> {
+    if required <= Decimal::ZERO || received < required {
+        return Err(AppError::Conflict(
+            "purchase-order received quantity does not reconcile with the goods receipt; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A receipt reversal must not remove value already reserved by a matched or
 /// posted supplier invoice. Receipt-level allocation is not yet modeled, so
 /// enforce coverage across the remaining posted receipts for the PO.
@@ -1285,6 +1294,47 @@ pub async fn reverse_goods_receipt(
     }
 
     let lines = grn_lines(&mut tx, user.0.company_id, grn.id).await?;
+    if lines.is_empty() {
+        return Err(AppError::Conflict("goods receipt has no source lines to reverse".into()));
+    }
+
+    // Reconcile purchase-order received quantities before posting the journal
+    // reversal. Lock PO lines in stable order and reject stale/corrupt totals
+    // instead of clamping them to zero during reversal.
+    let mut required_by_po_line = BTreeMap::<Uuid, Decimal>::new();
+    for line in &lines {
+        match (grn.po_id, line.po_line_id) {
+            (Some(_), Some(po_line_id)) => {
+                *required_by_po_line.entry(po_line_id).or_insert(Decimal::ZERO) += line.quantity;
+            }
+            (Some(_), None) => return Err(AppError::Conflict(
+                "purchase-order goods receipt line is missing its purchase-order line reference".into(),
+            )),
+            (None, Some(_)) => return Err(AppError::Conflict(
+                "non-purchase-order goods receipt unexpectedly references a purchase-order line".into(),
+            )),
+            (None, None) => {}
+        }
+    }
+    if let Some(po_id) = grn.po_id {
+        for (po_line_id, required_quantity) in &required_by_po_line {
+            let po_line = sqlx::query_as::<_, (Uuid, Decimal)>(
+                "SELECT po_id, received_quantity FROM procurement.purchase_order_line \
+                 WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(user.0.company_id)
+            .bind(po_line_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Conflict("goods receipt references a missing purchase-order line".into()))?;
+            if po_line.0 != po_id {
+                return Err(AppError::Conflict(
+                    "goods receipt purchase-order line belongs to a different order".into(),
+                ));
+            }
+            ensure_po_line_receipt_available(po_line.1, *required_quantity)?;
+        }
+    }
 
     // Aggregate duplicate item lines before checking stock, then acquire
     // item locks in stable order. This prevents both concurrent issues and
@@ -1319,16 +1369,25 @@ pub async fn reverse_goods_receipt(
     let reversal_journal_id = reversal.entry.id;
 
     for line in &lines {
-        sqlx::query(
-            "UPDATE procurement.purchase_order_line \
-             SET received_quantity = GREATEST(0, received_quantity - $3) \
-             WHERE company_id = $1 AND id = $2",
-        )
-        .bind(user.0.company_id)
-        .bind(line.po_line_id)
-        .bind(line.quantity)
-        .execute(&mut *tx)
-        .await?;
+        if let (Some(po_id), Some(po_line_id)) = (grn.po_id, line.po_line_id) {
+            let updated = sqlx::query(
+                "UPDATE procurement.purchase_order_line \
+                 SET received_quantity = received_quantity - $3 \
+                 WHERE company_id = $1 AND id = $2 AND po_id = $4 \
+                   AND received_quantity >= $3",
+            )
+            .bind(user.0.company_id)
+            .bind(po_line_id)
+            .bind(line.quantity)
+            .bind(po_id)
+            .execute(&mut *tx)
+            .await?;
+            if updated.rows_affected() != 1 {
+                return Err(AppError::Conflict(
+                    "purchase-order received quantity changed during goods receipt reversal".into(),
+                ));
+            }
+        }
         insert_move(
             &mut tx,
             user.0.company_id,
