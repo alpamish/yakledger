@@ -72,6 +72,32 @@ pub(crate) fn wallet_signed_amount_matches(
     actual_minor == expected
 }
 
+#[cfg(test)]
+mod wallet_signed_amount_tests {
+    use super::wallet_signed_amount_matches;
+
+    #[test]
+    fn validates_direction_for_personal_and_custodial_wallets() {
+        // Disbursements: PERSONAL increases the liability; CUSTODIAL cash falls.
+        assert!(wallet_signed_amount_matches("PERSONAL", 125, 125, true));
+        assert!(wallet_signed_amount_matches("CUSTODIAL", -125, 125, true));
+        assert!(!wallet_signed_amount_matches("PERSONAL", -125, 125, true));
+        assert!(!wallet_signed_amount_matches("CUSTODIAL", 125, 125, true));
+
+        // Repayments reverse the direction.
+        assert!(wallet_signed_amount_matches("PERSONAL", -75, 75, false));
+        assert!(wallet_signed_amount_matches("CUSTODIAL", 75, 75, false));
+        assert!(!wallet_signed_amount_matches("PERSONAL", 75, 75, false));
+        assert!(!wallet_signed_amount_matches("CUSTODIAL", -75, 75, false));
+    }
+
+    #[test]
+    fn rejects_unknown_wallet_types_and_unrepresentable_negative_amounts() {
+        assert!(!wallet_signed_amount_matches("UNKNOWN", 10, 10, true));
+        assert!(!wallet_signed_amount_matches("CUSTODIAL", 0, i64::MIN, true));
+    }
+}
+
 /// Deterministic identity for a wallet mutation. Optional dates and dimensions
 /// remain optional in the fingerprint, so retries without an explicit date do
 /// not change identity when the calendar day changes.
