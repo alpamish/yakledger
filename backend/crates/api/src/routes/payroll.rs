@@ -762,21 +762,32 @@ pub async fn reverse_employee_advance(
     .await?;
 
     if let Some(wallet_id) = advance.wallet_id {
-        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+        let mut originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String, Option<Uuid>)>(
             r#"
-            SELECT amount_minor, project_id, cost_center_id, description
+            SELECT amount_minor, project_id, cost_center_id, description, journal_id
             FROM wallets.wallet_transaction
             WHERE company_id = $1 AND wallet_id = $2
               AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $3
               AND transaction_type = 'ADVANCE'
+            FOR UPDATE
             "#,
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Conflict("employee advance wallet transaction is missing".into()))?;
+        .fetch_all(&mut *tx)
+        .await?;
+        if originals.len() != 1 {
+            return Err(AppError::Conflict(
+                "employee advance must have exactly one wallet transaction".into(),
+            ));
+        }
+        let original = originals.remove(0);
+        if original.4 != Some(journal_id) {
+            return Err(AppError::Conflict(
+                "employee advance wallet transaction does not reference its source journal; manual reconciliation required".into(),
+            ));
+        }
         sqlx::query(
             r#"
             INSERT INTO wallets.wallet_transaction
@@ -1131,21 +1142,32 @@ pub async fn reverse_employee_loan(
         reversal_date, &reason,
     ).await?;
     if let Some(wallet_id) = loan.wallet_id {
-        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+        let mut originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String, Option<Uuid>)>(
             r#"
-            SELECT amount_minor, project_id, cost_center_id, description
+            SELECT amount_minor, project_id, cost_center_id, description, journal_id
             FROM wallets.wallet_transaction
             WHERE company_id = $1 AND wallet_id = $2
               AND source_type = 'EMPLOYEE_LOAN' AND source_id = $3
               AND transaction_type = 'EMPLOYEE_LOAN'
+            FOR UPDATE
             "#,
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Conflict("employee loan wallet transaction is missing".into()))?;
+        .fetch_all(&mut *tx)
+        .await?;
+        if originals.len() != 1 {
+            return Err(AppError::Conflict(
+                "employee loan must have exactly one wallet transaction".into(),
+            ));
+        }
+        let original = originals.remove(0);
+        if original.4 != Some(original_journal_id) {
+            return Err(AppError::Conflict(
+                "employee loan wallet transaction does not reference its source journal; manual reconciliation required".into(),
+            ));
+        }
         sqlx::query(
             r#"
             INSERT INTO wallets.wallet_transaction
@@ -1467,21 +1489,32 @@ pub async fn reverse_employee_loan_repayment(
         reversal_date, &reason,
     ).await?;
     if let Some(wallet_id) = repayment.wallet_id {
-        let original = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+        let mut originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String, Option<Uuid>)>(
             r#"
-            SELECT amount_minor, project_id, cost_center_id, description
+            SELECT amount_minor, project_id, cost_center_id, description, journal_id
             FROM wallets.wallet_transaction
             WHERE company_id = $1 AND wallet_id = $2
               AND source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $3
               AND transaction_type = 'EMPLOYEE_LOAN_REPAYMENT'
+            FOR UPDATE
             "#,
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(repayment_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Conflict("employee loan repayment wallet transaction is missing".into()))?;
+        .fetch_all(&mut *tx)
+        .await?;
+        if originals.len() != 1 {
+            return Err(AppError::Conflict(
+                "employee loan repayment must have exactly one wallet transaction".into(),
+            ));
+        }
+        let original = originals.remove(0);
+        if original.4 != Some(original_journal_id) {
+            return Err(AppError::Conflict(
+                "employee loan repayment wallet transaction does not reference its source journal; manual reconciliation required".into(),
+            ));
+        }
         sqlx::query(
             r#"
             INSERT INTO wallets.wallet_transaction
