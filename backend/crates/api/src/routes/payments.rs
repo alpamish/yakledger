@@ -857,6 +857,24 @@ pub async fn reverse_payment(
         .journal_id
         .ok_or_else(|| AppError::Conflict("payment has no journal".to_string()))?;
 
+    let journal_matches_payment = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+            SELECT 1 FROM accounting.journal_entry
+            WHERE company_id = $1 AND id = $2
+              AND source_type = 'PAYMENT' AND source_id = $3 AND status = 'POSTED'
+        )",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .bind(payment.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !journal_matches_payment {
+        return Err(AppError::Conflict(
+            "payment journal does not match its source document; manual reconciliation required".into(),
+        ));
+    }
+
     let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
