@@ -1,0 +1,255 @@
+//! Company and permission scoping for CSV financial-report exports.
+
+use axum::{
+    body::to_bytes,
+    extract::{Query, State},
+    http::{header, StatusCode},
+};
+use chrono::NaiveDate;
+use rust_decimal::Decimal;
+use sqlx::{postgres::PgPoolOptions, PgPool};
+use uuid::Uuid;
+use yl_accounting::{
+    accounts,
+    posting::{self, JournalCommand, JournalLineCommand, JournalType},
+};
+use yl_api::{
+    app::AppState,
+    auth_ext::CurrentUser,
+    routes::reports::{self, DateRangeQuery},
+};
+use yl_core::{
+    account_role::AccountRole,
+    config::Config,
+    money::MoneyMinor,
+    session::{AuthUser, PermissionSet, ProjectScope},
+};
+
+async fn test_pool() -> Option<PgPool> {
+    let Some(url) = std::env::var("YL_TEST_DATABASE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+        {
+            panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
+        }
+        eprintln!("SKIP: no PostgreSQL test database configured");
+        return None;
+    };
+    Some(
+        PgPoolOptions::new()
+            .max_connections(4)
+            .connect(&url)
+            .await
+            .expect("connect isolated PostgreSQL test database"),
+    )
+}
+
+fn actor(company_id: Uuid, can_view_reports: bool, company_wide: bool) -> CurrentUser {
+    let permissions = if can_view_reports {
+        vec!["reports:view".to_string()]
+    } else {
+        Vec::new()
+    };
+    CurrentUser(AuthUser {
+        user_id: Uuid::now_v7(),
+        company_id,
+        email: "report-export-scope@test.invalid".to_string(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(permissions),
+        project_scope: ProjectScope {
+            all: company_wide,
+            ids: Vec::new(),
+        },
+    })
+}
+
+fn csv_query(date: NaiveDate) -> Query<DateRangeQuery> {
+    Query(DateRangeQuery {
+        from: Some(date),
+        to: Some(date),
+        format: Some("csv".to_string()),
+    })
+}
+
+async fn post_report_sentinel(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    suffix: &str,
+    date: NaiveDate,
+) -> String {
+    let code = format!("REPORT-SCOPE-{suffix}");
+    let account_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO accounting.account
+            (company_id, code, name, root_type, account_type, normal_balance, currency)
+        VALUES ($1, $2, 'Report Scope Sentinel', 'ASSET', 'CASH', 'DEBIT', 'AFN')
+        RETURNING id
+        "#,
+    )
+    .bind(company_id)
+    .bind(&code)
+    .fetch_one(&mut **tx)
+    .await
+    .expect("insert sentinel account");
+
+    let opening_equity = accounts::resolve_role(
+        &mut **tx,
+        company_id,
+        AccountRole::OpeningBalanceEquity,
+    )
+    .await
+    .expect("resolve opening balance equity account");
+
+    posting::post(
+        &mut **tx,
+        JournalCommand {
+            company_id,
+            entry_date: date,
+            reference: format!("REPORT-SCOPE-JE-{suffix}"),
+            description: "Report export tenant-scope sentinel".to_string(),
+            source_type: "REPORT_SCOPE_TEST".to_string(),
+            source_id: Uuid::now_v7(),
+            journal_type: JournalType::Manual,
+            lines: vec![
+                JournalLineCommand::debit(account_id, MoneyMinor::new(1_234)),
+                JournalLineCommand::credit(opening_equity.id, MoneyMinor::new(1_234)),
+            ],
+        },
+    )
+    .await
+    .expect("post report scope sentinel journal");
+
+    code
+}
+
+#[tokio::test]
+async fn trial_balance_csv_requires_report_permission_and_company_scope() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let date = NaiveDate::from_ymd_opt(2026, 2, 5).expect("valid report date");
+    let mut tx = pool.begin().await.expect("begin report fixture");
+
+    let local_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("REPORT-LOCAL-{suffix}"))
+    .bind("Local report company")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local company");
+
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name, base_currency) VALUES ($1, $2, 'AFN') RETURNING id",
+    )
+    .bind(format!("REPORT-FOREIGN-{suffix}"))
+    .bind("Foreign report company")
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign company");
+
+    let local_fiscal_year_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31') RETURNING id",
+    )
+    .bind(local_company_id)
+    .bind(format!("REPORT-LOCAL-FY-{suffix}"))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local fiscal year");
+
+    let foreign_fiscal_year_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("REPORT-FOREIGN-FY-{suffix}"))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign fiscal year");
+
+    for (company_id, fiscal_year_id) in [
+        (local_company_id, local_fiscal_year_id),
+        (foreign_company_id, foreign_fiscal_year_id),
+    ] {
+        sqlx::query(
+            "INSERT INTO accounting.accounting_period (company_id, fiscal_year_id, period_no, start_date, end_date) VALUES ($1, $2, 2, DATE '2026-02-01', DATE '2026-02-28')",
+        )
+        .bind(company_id)
+        .bind(fiscal_year_id)
+        .execute(&mut *tx)
+        .await
+        .expect("insert open report accounting period");
+    }
+
+    accounts::seed_chart(&mut tx, local_company_id)
+        .await
+        .expect("seed local chart");
+    accounts::seed_chart(&mut tx, foreign_company_id)
+        .await
+        .expect("seed foreign chart");
+
+    let local_code =
+        post_report_sentinel(&mut tx, local_company_id, &format!("LOCAL-{suffix}"), date).await;
+    let foreign_code =
+        post_report_sentinel(&mut tx, foreign_company_id, &format!("FOREIGN-{suffix}"), date).await;
+
+    tx.commit().await.expect("commit report fixture");
+
+    let state = AppState {
+        pool,
+        config: Config::default(),
+    };
+
+    let no_permission = reports::trial_balance(
+        State(state.clone()),
+        actor(local_company_id, false, true),
+        csv_query(date),
+    )
+    .await;
+    assert!(
+        no_permission.is_err(),
+        "CSV export must reject users without reports:view",
+    );
+
+    let project_scoped = reports::trial_balance(
+        State(state.clone()),
+        actor(local_company_id, true, false),
+        csv_query(date),
+    )
+    .await;
+    assert!(
+        project_scoped.is_err(),
+        "company-wide financial exports must reject project-scoped users",
+    );
+
+    let response = reports::trial_balance(
+        State(state),
+        actor(local_company_id, true, true),
+        csv_query(date),
+    )
+    .await
+    .expect("authorized company-wide CSV export");
+    assert_eq!(response.status(), StatusCode::OK);
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .expect("CSV content type")
+        .to_str()
+        .expect("valid content type");
+    assert!(content_type.starts_with("text/csv"));
+
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read trial balance CSV");
+    let csv = String::from_utf8(body.to_vec()).expect("CSV UTF-8");
+    assert!(csv.contains(&local_code), "local company account should be exported");
+    assert!(
+        !csv.contains(&foreign_code),
+        "foreign company account must not leak into CSV export",
+    );
+}
