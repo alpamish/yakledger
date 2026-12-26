@@ -96,7 +96,7 @@ async fn post_report_sentinel(
     .await
     .expect("insert sentinel account");
 
-    posting::post(
+    let _posted = posting::post(
         &mut **tx,
         actor_id,
         &JournalCommand {
