@@ -884,17 +884,17 @@ pub async fn reverse_advance(
     ).await?;
 
     let mut wallet_rows = sqlx::query_as::<_, (Uuid, i64, Option<Uuid>, String, Uuid, String)>(
-        "SELECT wallet.id, transaction.amount_minor, transaction.journal_id,
-                transaction.description, wallet.account_id, wallet.wallet_type
-         FROM wallets.wallet_transaction AS transaction
+        "SELECT wallet.id, wt.amount_minor, wt.journal_id,
+                wt.description, wallet.account_id, wallet.wallet_type
+         FROM wallets.wallet_transaction AS wt
          JOIN wallets.wallet AS wallet
-           ON wallet.company_id = transaction.company_id
-          AND wallet.id = transaction.wallet_id
-         WHERE transaction.company_id = $1
-           AND transaction.source_type = 'CONTRACTOR_ADVANCE'
-           AND transaction.source_id = $2
-           AND transaction.transaction_type = 'ADVANCE'
-         FOR UPDATE OF transaction, wallet",
+           ON wallet.company_id = wt.company_id
+          AND wallet.id = wt.wallet_id
+         WHERE wt.company_id = $1
+           AND wt.source_type = 'CONTRACTOR_ADVANCE'
+           AND wt.source_id = $2
+           AND wt.transaction_type = 'ADVANCE'
+         FOR UPDATE OF wt, wallet",
     )
     .bind(user.0.company_id)
     .bind(id)
