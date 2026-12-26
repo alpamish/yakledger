@@ -9,10 +9,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
-use yl_accounting::{
-    accounts,
-    posting::{self, JournalCommand, JournalLineCommand, JournalType},
-};
+use yl_accounting::{accounts, posting};
 use yl_api::{
     app::AppState,
     auth_ext::CurrentUser,
@@ -21,9 +18,11 @@ use yl_api::{
 use yl_core::{
     account_role::AccountRole,
     config::Config,
-    money::MoneyMinor,
+    money::Currency,
     session::{AuthUser, PermissionSet, ProjectScope},
+    MoneyMinor,
 };
+use yl_domain::{JournalCommand, JournalLineCommand, JournalType};
 
 async fn test_pool() -> Option<PgPool> {
     let Some(url) = std::env::var("YL_TEST_DATABASE_URL")
@@ -109,15 +108,19 @@ async fn post_report_sentinel(
         &mut **tx,
         JournalCommand {
             company_id,
-            entry_date: date,
-            reference: format!("REPORT-SCOPE-JE-{suffix}"),
-            description: "Report export tenant-scope sentinel".to_string(),
+            journal_type: JournalType::Manual,
+            posting_date: date,
             source_type: "REPORT_SCOPE_TEST".to_string(),
             source_id: Uuid::now_v7(),
-            journal_type: JournalType::Manual,
+            reversal_of_id: None,
+            description: format!("Report export tenant-scope sentinel {suffix}"),
+            currency: Currency::AFN,
             lines: vec![
-                JournalLineCommand::debit(account_id, MoneyMinor::new(1_234)),
-                JournalLineCommand::credit(opening_equity.id, MoneyMinor::new(1_234)),
+                JournalLineCommand::debit_account(account_id, MoneyMinor::new(1_234)),
+                JournalLineCommand::credit(
+                    AccountRole::OpeningBalanceEquity,
+                    MoneyMinor::new(1_234),
+                ),
             ],
         },
     )
