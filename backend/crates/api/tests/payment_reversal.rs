@@ -321,7 +321,11 @@ async fn source_document_wallet_transactions_cannot_be_reversed_directly() {
     for (transaction_type, source_type, source_id) in [
         ("PAYMENT", "PAYMENT", f.payment),
         ("ADVANCE", "CONTRACTOR_ADVANCE", Uuid::now_v7()),
-        ("TRANSFER", "WALLET_TRANSFER", Uuid::now_v7()),
+        ("ADVANCE", "EMPLOYEE_ADVANCE", Uuid::now_v7()),
+        ("EMPLOYEE_LOAN", "EMPLOYEE_LOAN", Uuid::now_v7()),
+        ("EMPLOYEE_LOAN_REPAYMENT", "EMPLOYEE_LOAN_REPAYMENT", Uuid::now_v7()),
+        ("PAYROLL_PAYMENT", "PAYROLL_PAYMENT", Uuid::now_v7()),
+        ("TRANSFER_OUT", "WALLET_TRANSFER", Uuid::now_v7()),
     ] {
         let suffix = Uuid::now_v7().simple().to_string();
         let wallet_account: Uuid = sqlx::query_scalar(
