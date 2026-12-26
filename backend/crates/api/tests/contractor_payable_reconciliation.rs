@@ -250,7 +250,7 @@ async fn posted_claim_deductions_reconcile_to_contractor_payable_before_and_afte
         })
     };
 
-    claims::submit_claim(
+    let _submitted = claims::submit_claim(
         State(state.clone()),
         actor(user_id, company_id, &email),
         Path(claim_id),
@@ -259,7 +259,7 @@ async fn posted_claim_deductions_reconcile_to_contractor_payable_before_and_afte
     .await
     .expect("submit claim");
 
-    claims::verify_claim(
+    let _verified = claims::verify_claim(
         State(state.clone()),
         actor(user_id, company_id, &email),
         Path(claim_id),
@@ -268,7 +268,7 @@ async fn posted_claim_deductions_reconcile_to_contractor_payable_before_and_afte
     .await
     .expect("verify claim");
 
-    claims::finance_review_claim(
+    let _finance_reviewed = claims::finance_review_claim(
         State(state.clone()),
         actor(user_id, company_id, &email),
         Path(claim_id),
