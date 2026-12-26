@@ -226,6 +226,11 @@
       "module": "contractors"
     },
     {
+      "name": "contractors:advances:reverse",
+      "label": "Reverse Contractor Advances",
+      "module": "contractors"
+    },
+    {
       "name": "contractors:advances:writeOff",
       "label": "Write Off Contractor Advances",
       "module": "contractors"
