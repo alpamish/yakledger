@@ -1186,6 +1186,217 @@ async fn reconciliation_is_consistent_and_exports_csv() {
 }
 
 
+
+
+/// Assert that one inventory role's signed stock-movement value equals its GL
+/// control-account balance at the current point in a posting/reversal lifecycle.
+async fn assert_inventory_role_reconciles(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    subledger: &str,
+    expected_minor: i64,
+) {
+    let lines = reconciliation::reconcile_inventory(conn, company_id)
+        .await
+        .expect("reconcile inventory roles");
+    let line = lines
+        .iter()
+        .find(|line| line.subledger == subledger)
+        .unwrap_or_else(|| panic!("missing inventory reconciliation line {subledger}"));
+    assert_eq!(line.subledger_balance_minor, expected_minor, "{line:?}");
+    assert_eq!(line.gl_balance_minor, expected_minor, "{line:?}");
+    assert_eq!(line.difference_minor, 0, "{line:?}");
+    assert!(line.reconciled, "{line:?}");
+}
+
+#[tokio::test]
+async fn inventory_receipt_issue_and_both_reversal_paths_reconcile_for_materials_and_fuel() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let warehouse_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.warehouse (company_id, code, name) VALUES ($1, $2, 'Lifecycle Reconciliation Warehouse') RETURNING id",
+    )
+    .bind(fx.company_id)
+    .bind(format!("RECON-LIFECYCLE-WH-{}", Uuid::now_v7().simple()))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert reconciliation warehouse");
+
+    for (item_role, inventory_account, expense_account, subledger, prefix) in [
+        (
+            "MATERIALS",
+            AccountRole::InventoryMaterials,
+            AccountRole::ConstructionCostMaterials,
+            "inventory_materials",
+            "MAT",
+        ),
+        (
+            "FUEL",
+            AccountRole::InventoryFuel,
+            AccountRole::ConstructionCostFuel,
+            "inventory_fuel",
+            "FUEL",
+        ),
+    ] {
+        let item_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO inventory.item (company_id, code, name, inventory_role) VALUES ($1, $2, $3, $4) RETURNING id",
+        )
+        .bind(fx.company_id)
+        .bind(format!("RECON-{prefix}-{}", Uuid::now_v7().simple()))
+        .bind(format!("{prefix} reconciliation lifecycle item"))
+        .bind(item_role)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("insert inventory item");
+
+        // Receipt: Dr inventory / Cr GR-IR; stock and GL both increase.
+        let receipt_source_id = Uuid::now_v7();
+        let receipt_command = JournalCommand {
+            source_id: receipt_source_id,
+            ..command(
+                &fx,
+                JournalType::Stock,
+                "GOODS_RECEIPT",
+                "Reconciliation lifecycle receipt",
+                vec![
+                    JournalLineCommand::debit(inventory_account, MoneyMinor::new(3_000)),
+                    JournalLineCommand::credit(AccountRole::GrIrClearing, MoneyMinor::new(3_000)),
+                ],
+            )
+        };
+        let receipt = posting::post(&mut *tx, fx.user_id, &receipt_command)
+            .await
+            .expect("post receipt journal");
+        sqlx::query(
+            r#"
+            INSERT INTO inventory.stock_move
+                (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+                 quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
+            VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'RECEIPT',
+                    3, 1000, 3000, $5, 'GOODS_RECEIPT', $6, 'Lifecycle receipt')
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(format!("RECON-{prefix}-RECEIPT-{}", Uuid::now_v7().simple()))
+        .bind(item_id)
+        .bind(warehouse_id)
+        .bind(receipt.entry.id)
+        .bind(receipt_source_id)
+        .execute(&mut *tx)
+        .await
+        .expect("insert receipt stock movement");
+        assert_inventory_role_reconciles(&mut *tx, fx.company_id, subledger, 3_000).await;
+
+        // Issue: Dr construction cost / Cr inventory; both ledgers decrease.
+        let issue_source_id = Uuid::now_v7();
+        let issue_command = JournalCommand {
+            source_id: issue_source_id,
+            ..command(
+                &fx,
+                JournalType::Stock,
+                "STOCK_ISSUE",
+                "Reconciliation lifecycle issue",
+                vec![
+                    JournalLineCommand::debit(expense_account, MoneyMinor::new(1_000)),
+                    JournalLineCommand::credit(inventory_account, MoneyMinor::new(1_000)),
+                ],
+            )
+        };
+        let issue = posting::post(&mut *tx, fx.user_id, &issue_command)
+            .await
+            .expect("post issue journal");
+        let issue_move_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO inventory.stock_move
+                (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+                 quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
+            VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'ISSUE',
+                    -1, 1000, -1000, $5, 'STOCK_ISSUE', $6, 'Lifecycle issue')
+            RETURNING id
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(format!("RECON-{prefix}-ISSUE-{}", Uuid::now_v7().simple()))
+        .bind(item_id)
+        .bind(warehouse_id)
+        .bind(issue.entry.id)
+        .bind(issue_source_id)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("insert issue stock movement");
+        assert_inventory_role_reconciles(&mut *tx, fx.company_id, subledger, 2_000).await;
+
+        // Reverse the issue through the accounting reversal plus an equal and
+        // opposite immutable stock movement.
+        let issue_reversal = posting::reverse(
+            &mut *tx,
+            fx.company_id,
+            fx.user_id,
+            issue.entry.id,
+            from_dmy(POSTING_DATE),
+            "Reconcile stock issue reversal",
+        )
+        .await
+        .expect("reverse issue journal");
+        sqlx::query(
+            r#"
+            INSERT INTO inventory.stock_move
+                (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+                 quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
+            VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'ADJUSTMENT_IN',
+                    1, 1000, 1000, $5, 'STOCK_MOVE_REVERSAL', $6, 'Issue reversal')
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(format!("RECON-{prefix}-ISSUE-REV-{}", Uuid::now_v7().simple()))
+        .bind(item_id)
+        .bind(warehouse_id)
+        .bind(issue_reversal.entry.id)
+        .bind(issue_move_id)
+        .execute(&mut *tx)
+        .await
+        .expect("insert issue reversal stock movement");
+        assert_inventory_role_reconciles(&mut *tx, fx.company_id, subledger, 3_000).await;
+
+        // Reverse the receipt through its source journal and a compensating
+        // negative movement; both subledger and GL return to zero.
+        let receipt_reversal = posting::reverse(
+            &mut *tx,
+            fx.company_id,
+            fx.user_id,
+            receipt.entry.id,
+            from_dmy(POSTING_DATE),
+            "Reconcile goods receipt reversal",
+        )
+        .await
+        .expect("reverse receipt journal");
+        sqlx::query(
+            r#"
+            INSERT INTO inventory.stock_move
+                (company_id, move_no, move_date, item_id, warehouse_id, movement_type,
+                 quantity, unit_cost, value_minor, journal_id, source_type, source_id, description)
+            VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'ADJUSTMENT_OUT',
+                    -3, 1000, -3000, $5, 'GOODS_RECEIPT_REVERSAL', $6, 'Receipt reversal')
+            "#,
+        )
+        .bind(fx.company_id)
+        .bind(format!("RECON-{prefix}-RECEIPT-REV-{}", Uuid::now_v7().simple()))
+        .bind(item_id)
+        .bind(warehouse_id)
+        .bind(receipt_reversal.entry.id)
+        .bind(receipt_source_id)
+        .execute(&mut *tx)
+        .await
+        .expect("insert receipt reversal stock movement");
+        assert_inventory_role_reconciles(&mut *tx, fx.company_id, subledger, 0).await;
+    }
+
+    tx.rollback().await.expect("rollback");
+}
+
+
 #[tokio::test]
 async fn employee_loan_issue_repayment_and_reversals_reconcile_at_each_stage() {
     let Some(mut conn) = maybe_connect().await else { return };
