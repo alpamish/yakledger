@@ -46,14 +46,14 @@ async fn test_pool() -> Option<PgPool> {
     )
 }
 
-fn actor(company_id: Uuid, can_view_reports: bool, company_wide: bool) -> CurrentUser {
+fn actor(company_id: Uuid, user_id: Uuid, can_view_reports: bool, company_wide: bool) -> CurrentUser {
     let permissions = if can_view_reports {
         vec!["reports:view".to_string()]
     } else {
         Vec::new()
     };
     CurrentUser(AuthUser {
-        user_id: Uuid::now_v7(),
+        user_id,
         company_id,
         email: "report-export-scope@test.invalid".to_string(),
         session_id: Uuid::now_v7(),
@@ -77,6 +77,7 @@ fn csv_query(date: NaiveDate) -> Query<DateRangeQuery> {
 async fn post_report_sentinel(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     company_id: Uuid,
+    actor_id: Uuid,
     suffix: &str,
     date: NaiveDate,
 ) -> String {
@@ -97,7 +98,8 @@ async fn post_report_sentinel(
 
     posting::post(
         &mut **tx,
-        JournalCommand {
+        actor_id,
+        &JournalCommand {
             company_id,
             journal_type: JournalType::Manual,
             posting_date: date,
@@ -148,6 +150,24 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
     .await
     .expect("insert foreign company");
 
+    let local_user_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.app_user (company_id, email, password_hash, full_name) VALUES ($1, $2, 'test-hash', 'Local Report User') RETURNING id",
+    )
+    .bind(local_company_id)
+    .bind(format!("report-local-{suffix}@test.invalid"))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local report user");
+
+    let foreign_user_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.app_user (company_id, email, password_hash, full_name) VALUES ($1, $2, 'test-hash', 'Foreign Report User') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("report-foreign-{suffix}@test.invalid"))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign report user");
+
     let local_fiscal_year_id: Uuid = sqlx::query_scalar(
         "INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31') RETURNING id",
     )
@@ -187,10 +207,22 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
         .await
         .expect("seed foreign chart");
 
-    let local_code =
-        post_report_sentinel(&mut tx, local_company_id, &format!("LOCAL-{suffix}"), date).await;
-    let foreign_code =
-        post_report_sentinel(&mut tx, foreign_company_id, &format!("FOREIGN-{suffix}"), date).await;
+    let local_code = post_report_sentinel(
+        &mut tx,
+        local_company_id,
+        local_user_id,
+        &format!("LOCAL-{suffix}"),
+        date,
+    )
+    .await;
+    let foreign_code = post_report_sentinel(
+        &mut tx,
+        foreign_company_id,
+        foreign_user_id,
+        &format!("FOREIGN-{suffix}"),
+        date,
+    )
+    .await;
 
     tx.commit().await.expect("commit report fixture");
 
@@ -201,7 +233,7 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
 
     let no_permission = reports::trial_balance(
         State(state.clone()),
-        actor(local_company_id, false, true),
+        actor(local_company_id, local_user_id, false, true),
         csv_query(date),
     )
     .await;
@@ -212,7 +244,7 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
 
     let project_scoped = reports::trial_balance(
         State(state.clone()),
-        actor(local_company_id, true, false),
+        actor(local_company_id, local_user_id, true, false),
         csv_query(date),
     )
     .await;
@@ -223,7 +255,7 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
 
     let response = reports::trial_balance(
         State(state),
-        actor(local_company_id, true, true),
+        actor(local_company_id, local_user_id, true, true),
         csv_query(date),
     )
     .await
