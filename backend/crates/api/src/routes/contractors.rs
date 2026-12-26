@@ -840,7 +840,7 @@ pub async fn reverse_advance(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<ContractorAdvance>> {
-    require(&user.0, "contractors:advance:reverse")?;
+    require(&user.0, "contractors:advances:reverse")?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
