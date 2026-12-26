@@ -3883,9 +3883,9 @@ pub async fn reverse_payroll_payment(
     }
 
     if let Some(wallet_id) = payment.wallet_id {
-        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, String)>(
+        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String)>(
             r#"
-            SELECT amount_minor, project_id, cost_center_id, description
+            SELECT amount_minor, journal_id, project_id, cost_center_id, description
             FROM wallets.wallet_transaction
             WHERE company_id = $1 AND wallet_id = $2
               AND source_type = 'PAYROLL_PAYMENT' AND source_id = $3
@@ -3903,7 +3903,12 @@ pub async fn reverse_payroll_payment(
                 "wallet ledger entries do not match payroll payment allocations".into(),
             ));
         }
-        for (amount_minor, project_id, cost_center_id, description) in wallet_rows {
+        if wallet_rows.iter().any(|(_, linked_journal_id, _, _, _)| *linked_journal_id != Some(journal_id)) {
+            return Err(AppError::Conflict(
+                "payroll payment wallet entries do not reference the payment journal; manual reconciliation required".into(),
+            ));
+        }
+        for (amount_minor, _linked_journal_id, project_id, cost_center_id, description) in wallet_rows {
             sqlx::query(
                 r#"
                 INSERT INTO wallets.wallet_transaction
