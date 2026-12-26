@@ -824,6 +824,9 @@ pub async fn reverse_depreciation_run(
     let journal_id = run
         .journal_id
         .ok_or_else(|| AppError::Conflict("depreciation run has no journal".to_string()))?;
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, journal_id, "DEPRECIATION_RUN", Some(run.id),
+    ).await?;
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
