@@ -78,6 +78,8 @@ async fn post_report_sentinel(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     company_id: Uuid,
     actor_id: Uuid,
+    project_id: Uuid,
+    cost_center_id: Uuid,
     suffix: &str,
     date: NaiveDate,
 ) -> String {
@@ -109,11 +111,13 @@ async fn post_report_sentinel(
             description: format!("Report export tenant-scope sentinel {suffix}"),
             currency: Currency::AFN,
             lines: vec![
-                JournalLineCommand::debit_account(account_id, MoneyMinor::new(1_234)),
+                JournalLineCommand::debit_account(account_id, MoneyMinor::new(1_234))
+                    .with_dimensions(Some(project_id), Some(cost_center_id)),
                 JournalLineCommand::credit(
                     AccountRole::OpeningBalanceEquity,
                     MoneyMinor::new(1_234),
-                ),
+                )
+                .with_dimensions(Some(project_id), Some(cost_center_id)),
             ],
         },
     )
@@ -168,6 +172,44 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
     .await
     .expect("insert foreign report user");
 
+    let local_cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Local Report Cost Center') RETURNING id",
+    )
+    .bind(local_company_id)
+    .bind(format!("REPORT-LOCAL-CC-{suffix}"))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local report cost center");
+
+    let foreign_cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Foreign Report Cost Center') RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("REPORT-FOREIGN-CC-{suffix}"))
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign report cost center");
+
+    let local_project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency, default_cost_center_id) VALUES ($1, $2, 'Local Report Project', 'AFN', $3) RETURNING id",
+    )
+    .bind(local_company_id)
+    .bind(format!("REPORT-LOCAL-P-{suffix}"))
+    .bind(local_cost_center_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert local report project");
+
+    let foreign_project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency, default_cost_center_id) VALUES ($1, $2, 'Foreign Report Project', 'AFN', $3) RETURNING id",
+    )
+    .bind(foreign_company_id)
+    .bind(format!("REPORT-FOREIGN-P-{suffix}"))
+    .bind(foreign_cost_center_id)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("insert foreign report project");
+
     let local_fiscal_year_id: Uuid = sqlx::query_scalar(
         "INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31') RETURNING id",
     )
@@ -211,6 +253,8 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
         &mut tx,
         local_company_id,
         local_user_id,
+        local_project_id,
+        local_cost_center_id,
         &format!("LOCAL-{suffix}"),
         date,
     )
@@ -219,6 +263,8 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
         &mut tx,
         foreign_company_id,
         foreign_user_id,
+        foreign_project_id,
+        foreign_cost_center_id,
         &format!("FOREIGN-{suffix}"),
         date,
     )
