@@ -25,6 +25,40 @@ pub mod projects;
 pub mod reports;
 pub mod wallets;
 
+/// Fail closed when a source-document reversal is pointed at a journal that
+/// belongs to another document, another source family, or is no longer posted.
+pub(crate) async fn ensure_journal_source(
+    conn: &mut sqlx::PgConnection,
+    company_id: uuid::Uuid,
+    journal_id: uuid::Uuid,
+    source_type: &str,
+    source_id: Option<uuid::Uuid>,
+) -> yl_core::errors::AppResult<()> {
+    let matches = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+            SELECT 1
+            FROM accounting.journal_entry
+            WHERE company_id = $1 AND id = $2
+              AND source_type = $3
+              AND ($4::uuid IS NULL OR source_id = $4)
+              AND status = 'POSTED'
+        )",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .bind(source_type)
+    .bind(source_id)
+    .fetch_one(conn)
+    .await?;
+
+    if !matches {
+        return Err(yl_core::errors::AppError::Conflict(format!(
+            "journal does not match expected source document {source_type}; manual reconciliation required"
+        )));
+    }
+    Ok(())
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         // AI assistant conversations (provider and data tools are separate checkpoints)
