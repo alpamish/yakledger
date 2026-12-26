@@ -284,13 +284,6 @@ async fn direct_wallet_reversal_links_to_the_reversal_journal() {
 #[tokio::test]
 async fn source_document_wallet_transactions_cannot_be_reversed_directly() {
     let Some(f) = fixture(500).await else { return };
-    let wallet_actor = CurrentUser(AuthUser {
-        user_id: f.user, company_id: f.company, email: "wallet-source-test@test.invalid".into(),
-        session_id: Uuid::now_v7(), is_super_admin: false,
-        permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
-        project_scope: ProjectScope { all: true, ids: Vec::new() },
-    });
-
     for (transaction_type, source_type, source_id) in [
         ("PAYMENT", "PAYMENT", f.payment),
         ("ADVANCE", "CONTRACTOR_ADVANCE", Uuid::now_v7()),
@@ -321,8 +314,14 @@ async fn source_document_wallet_transactions_cannot_be_reversed_directly() {
             .bind(f.cost_center).bind(source_type).bind(source_id).bind(f.user)
             .fetch_one(&f.pool).await.unwrap();
 
+        let wallet_actor = CurrentUser(AuthUser {
+            user_id: f.user, company_id: f.company, email: "wallet-source-test@test.invalid".into(),
+            session_id: Uuid::now_v7(), is_super_admin: false,
+            permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
+            project_scope: ProjectScope { all: true, ids: Vec::new() },
+        });
         let result = wallets::reverse_wallet_transaction(
-            state(f.pool.clone()), wallet_actor.clone(), Path(wallet), Path(transaction), payload(),
+            state(f.pool.clone()), wallet_actor, Path(wallet), Path(transaction), payload(),
         ).await;
         assert!(
             matches!(result, Err(AppError::Conflict(_))),
