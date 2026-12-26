@@ -179,20 +179,22 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .bind(project_id).bind(cost_center_id).bind(stock_journal.entry.id).bind(stock_source_id)
     .fetch_one(&mut *tx).await.expect("insert stock movement");
 
+    // The source journal must identify the exact claim row it posts.
+    let first_claim_id = Uuid::now_v7();
     let first_claim_journal = posting::post(
         &mut tx,
         user_id,
         &journal_command(
-            company_id, project_id, cost_center_id, "EQUIPMENT_API_CLAIM", Uuid::now_v7(),
+            company_id, project_id, cost_center_id, "CLAIM", first_claim_id,
             JournalType::Claim, AccountRole::ConstructionCostFuel, AccountRole::AccountsPayableContractor,
         ),
     ).await.expect("post first claim journal");
-    let first_claim_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.claim (company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, deductions_minor, net_minor, journal_id) VALUES ($1, $2, $3, $4, $5, $6, DATE '2026-02-01', DATE '2026-02-28', 'POSTED', 5000, 1200, 3800, $7) RETURNING id",
+    sqlx::query(
+        "INSERT INTO contractors.claim (id, company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, deductions_minor, net_minor, journal_id) VALUES ($1, $2, $3, $4, $5, $6, $7, DATE '2026-02-01', DATE '2026-02-28', 'POSTED', 5000, 1200, 3800, $8)",
     )
-    .bind(company_id).bind(format!("EQ-API-CLM1-{suffix}")).bind(contract_id)
+    .bind(first_claim_id).bind(company_id).bind(format!("EQ-API-CLM1-{suffix}")).bind(contract_id)
     .bind(contractor_id).bind(project_id).bind(cost_center_id).bind(first_claim_journal.entry.id)
-    .fetch_one(&mut *tx).await.expect("insert posted first claim");
+    .execute(&mut *tx).await.expect("insert posted first claim");
 
     let issue_id: Uuid = sqlx::query_scalar(
         "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, settled_claim_id, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', $4, 'CONTRACTOR_DEDUCTION', 1200, 'NONE', $5, $6) RETURNING id",
