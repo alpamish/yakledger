@@ -1191,6 +1191,13 @@ pub async fn reverse_stock_movement(
         )));
     }
 
+    crate::routes::ensure_journal_source(
+        &mut tx,
+        user.0.company_id,
+        journal_id,
+        &original.source_type,
+        Some(original.source_id),
+    ).await?;
     let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
