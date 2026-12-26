@@ -250,7 +250,7 @@ async fn assert_fuel_balance(fx: &Fixture, expected_quantity: i64, expected_valu
 }
 
 async fn reverse_move(fx: &Fixture, movement_id: Uuid, reason: &str) {
-    inventory::reverse_stock_movement(
+    let _reversed = inventory::reverse_stock_movement(
         State(fx.state.clone()),
         actor(fx),
         Path(movement_id),
