@@ -817,8 +817,9 @@ pub async fn reverse_wallet_transaction(
     let _wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
 
     let trx = sqlx::query_as::<_, WalletTransaction>(
-        "SELECT * FROM wallets.wallet_transaction WHERE id = $1 AND wallet_id = $2",
+        "SELECT * FROM wallets.wallet_transaction WHERE company_id = $1 AND id = $2 AND wallet_id = $3 FOR UPDATE",
     )
+    .bind(user.0.company_id)
     .bind(transaction_id)
     .bind(wallet_id)
     .fetch_optional(&mut *tx)
