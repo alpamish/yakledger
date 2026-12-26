@@ -368,5 +368,6 @@ async fn posted_claim_deductions_reconcile_to_contractor_payable_before_and_afte
         "a reversed claim must not be reversed twice: {duplicate_reversal:?}",
     );
 
+    drop(recon_conn);
     pool.close().await;
 }
