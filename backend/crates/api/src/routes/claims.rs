@@ -69,6 +69,7 @@ pub struct ClaimDeduction {
     pub amount_minor: i64,
     pub cost_center_id: Option<Uuid>,
     pub equipment_issue_id: Option<Uuid>,
+    pub reversed_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,7 +236,7 @@ async fn claim_deductions(
         SELECT jd.id, jd.claim_id, jd.line_no, jd.account_id,
                a.code AS account_code, a.name AS account_name,
                jd.description, jd.amount_minor, jd.cost_center_id,
-               jd.equipment_issue_id
+               jd.equipment_issue_id, jd.reversed_at
         FROM contractors.claim_deduction jd
         JOIN accounting.account a ON a.id = jd.account_id
         WHERE jd.claim_id = $1
