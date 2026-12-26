@@ -68,7 +68,6 @@ pub struct ClaimDeduction {
     pub description: Option<String>,
     pub amount_minor: i64,
     pub cost_center_id: Option<Uuid>,
-    pub equipment_issue_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
