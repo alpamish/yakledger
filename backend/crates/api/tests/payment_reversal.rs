@@ -3,7 +3,7 @@ use axum::{extract::{Path, State}, Json};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
-use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals::ReverseJournal, payments, wallets}};
+use yl_api::{app::AppState, auth_ext::CurrentUser, routes::{journals, journals::ReverseJournal, payments, wallets}};
 use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSet, ProjectScope}};
 
 struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid, cost_center: Uuid }
@@ -136,6 +136,33 @@ async fn concurrent_reversal_is_exactly_once_and_releases_invoice_balance() {
     let (journal_status,reversals):(String,i64)=sqlx::query_as("SELECT status,(SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.reversal_of_id=je.id) FROM accounting.journal_entry je WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(f.journal).fetch_one(&f.pool).await.unwrap();
     assert_eq!(journal_status,"REVERSED"); assert_eq!(reversals,1);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn generic_journal_reversal_cannot_bypass_payment_source_workflow() {
+    let Some(f) = fixture(500).await else { return };
+    let journal_actor = CurrentUser(AuthUser {
+        user_id: f.user, company_id: f.company, email: "journal-test@test.invalid".into(),
+        session_id: Uuid::now_v7(), is_super_admin: false,
+        permissions: PermissionSet(["accounting:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let result = journals::reverse_journal(
+        state(f.pool.clone()), journal_actor, Path(f.journal), payload(),
+    ).await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "generic journal reversal must reject a payment-owned journal: {result:?}"
+    );
+    let (payment_status, journal_status, paid): (String, String, i64) = sqlx::query_as(
+        "SELECT p.status, je.status, i.paid_minor FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id JOIN procurement.supplier_invoice i ON i.company_id=p.company_id AND i.id=$3 WHERE p.company_id=$1 AND p.id=$2"
+    )
+        .bind(f.company).bind(f.payment).bind(f.invoice)
+        .fetch_one(&f.pool).await.unwrap();
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(paid, 500);
     f.pool.close().await;
 }
 
