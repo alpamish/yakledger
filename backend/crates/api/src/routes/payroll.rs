@@ -748,6 +748,12 @@ pub async fn reverse_employee_advance(
 
     let journal_id = advance.journal_id
         .ok_or_else(|| AppError::Conflict("employee advance has no journal".into()))?;
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, journal_id, "EMPLOYEE_ADVANCE", Some(advance.id),
+    ).await?;
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", None,
+    ).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -1120,6 +1126,13 @@ pub async fn reverse_employee_loan(
     }
     let original_journal_id = loan.journal_id
         .ok_or_else(|| AppError::Conflict("employee loan has no journal".into()))?;
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, original_journal_id, "EMPLOYEE_LOAN", Some(loan.id),
+    ).await?;
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, original_journal_id,
+        "EMPLOYEE_LOAN_REPAYMENT", Some(repayment.id),
+    ).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx, user.0.company_id, user.0.user_id, original_journal_id,
         reversal_date, &reason,
@@ -3283,6 +3296,9 @@ pub async fn reverse_payroll_run(
 
     let journal_id = run.journal_id.ok_or_else(|| AppError::Conflict("run has no journal".into()))?;
 
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, journal_id, "PAYROLL_RUN", Some(run.id),
+    ).await?;
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
