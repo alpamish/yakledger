@@ -160,6 +160,18 @@ pub struct WalletTransaction {
     pub occurred_at: chrono::DateTime<Utc>,
 }
 
+/// Only wallet-native documents can be reversed through this endpoint.
+/// Payments, contractor advances, and transfers have other source-document
+/// state that must be compensated by their owning workflow.
+fn is_directly_reversible_wallet_transaction(transaction_type: &str, source_type: &str) -> bool {
+    matches!(
+        (transaction_type, source_type),
+        ("FUNDING", "WALLET_FUNDING")
+            | ("REIMBURSEMENT", "WALLET_REIMBURSEMENT")
+            | ("ADJUSTMENT", "WALLET_ADJUSTMENT")
+    )
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateWallet {
     pub name: String,
@@ -813,9 +825,35 @@ pub async fn reverse_wallet_transaction(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("wallet transaction {transaction_id}")))?;
 
+    if !is_directly_reversible_wallet_transaction(&trx.transaction_type, &trx.source_type) {
+        return Err(AppError::Conflict(format!(
+            "wallet transaction {} is owned by source document {} and must be reversed through that document's workflow",
+            trx.transaction_type, trx.source_type
+        )));
+    }
+
     let journal_id = trx
         .journal_id
         .ok_or_else(|| AppError::Conflict("wallet transaction has no journal".into()))?;
+
+    let journal_matches_source = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+            SELECT 1 FROM accounting.journal_entry
+            WHERE company_id = $1 AND id = $2
+              AND source_type = $3 AND source_id = $4 AND status = 'POSTED'
+        )",
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .bind(&trx.source_type)
+    .bind(trx.source_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !journal_matches_source {
+        return Err(AppError::Conflict(
+            "wallet transaction journal does not match its source document; manual reconciliation required".into(),
+        ));
+    }
 
     let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
