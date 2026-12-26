@@ -756,8 +756,9 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .await
     .expect("insert contractor advance wallet");
 
+    let mut advance_tx = pool.begin().await.expect("begin contractor advance journal");
     let advance_journal = yl_accounting::posting::post(
-        &mut pool.begin().await.expect("begin contractor advance journal"),
+        &mut advance_tx,
         user_id,
         &JournalCommand {
             company_id,
@@ -778,6 +779,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     )
     .await
     .expect("post contractor advance journal");
+    advance_tx.commit().await.expect("commit contractor advance journal");
     sqlx::query(
         "INSERT INTO contractors.contractor_advance (id, company_id, contractor_id, contract_id, project_id, cost_center_id, advance_no, advance_date, amount_minor, recovered_minor, status, cash_account_id, wallet_id, journal_id, created_by, posted_at) VALUES ($1, $2, $3, $4, $5, $6, $7, DATE '2026-02-05', 1200, 1000, 'PARTIALLY_RECOVERED', $8, $9, $10, $11, now())",
     )
