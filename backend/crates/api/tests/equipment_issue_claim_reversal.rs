@@ -826,7 +826,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         email: format!("equipment-api-{suffix}@test.invalid"),
         session_id: Uuid::now_v7(),
         is_super_admin: false,
-        permissions: PermissionSet(vec!["contractors:advance:reverse".to_string()]),
+        permissions: PermissionSet(vec!["contractors:advances:reverse".to_string()]),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     });
     let blocked_advance_reversal = contractors::reverse_advance(
