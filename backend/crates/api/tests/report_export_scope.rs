@@ -6,7 +6,6 @@ use axum::{
     http::{header, StatusCode},
 };
 use chrono::NaiveDate;
-use rust_decimal::Decimal;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
 use yl_accounting::{accounts, posting};
@@ -95,14 +94,6 @@ async fn post_report_sentinel(
     .fetch_one(&mut **tx)
     .await
     .expect("insert sentinel account");
-
-    let opening_equity = accounts::resolve_role(
-        &mut **tx,
-        company_id,
-        AccountRole::OpeningBalanceEquity,
-    )
-    .await
-    .expect("resolve opening balance equity account");
 
     posting::post(
         &mut **tx,
