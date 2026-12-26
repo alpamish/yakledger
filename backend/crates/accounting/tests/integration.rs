@@ -1678,10 +1678,6 @@ async fn inactive_personal_wallet_reconciles_liability_sign_and_reversal() {
     )
     .await
     .expect("resolve salary payable account");
-    let cash_account = accounts::resolve_role(&mut *tx, fx.company_id, AccountRole::Cash)
-        .await
-        .expect("resolve cash account");
-
     let wallet_id: Uuid = sqlx::query_scalar(
         r#"
         INSERT INTO wallets.wallet
@@ -2897,13 +2893,6 @@ async fn contractor_contract_and_advance_references_cannot_cross_company() {
     .bind(foreign_company_id)
     .bind(format!("FCP-{}", Uuid::now_v7().simple()))
     .fetch_one(&mut *tx).await.expect("insert foreign project");
-
-    let foreign_cost_center_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'Foreign Cost Center') RETURNING id",
-    )
-    .bind(foreign_company_id)
-    .bind(format!("FCCC-{}", Uuid::now_v7().simple()))
-    .fetch_one(&mut *tx).await.expect("insert foreign cost center");
 
     let foreign_account_id: Uuid = sqlx::query_scalar(
         r#"
