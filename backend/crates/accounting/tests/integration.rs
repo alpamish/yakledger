@@ -1261,8 +1261,10 @@ async fn inventory_receipt_issue_and_both_reversal_paths_reconcile_for_materials
                 "GOODS_RECEIPT",
                 "Reconciliation lifecycle receipt",
                 vec![
-                    JournalLineCommand::debit(inventory_account, MoneyMinor::new(3_000)),
-                    JournalLineCommand::credit(AccountRole::GrIrClearing, MoneyMinor::new(3_000)),
+                    JournalLineCommand::debit(inventory_account, MoneyMinor::new(3_000))
+                        .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+                    JournalLineCommand::credit(AccountRole::GrIrClearing, MoneyMinor::new(3_000))
+                        .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
                 ],
             )
         };
@@ -1299,8 +1301,10 @@ async fn inventory_receipt_issue_and_both_reversal_paths_reconcile_for_materials
                 "STOCK_ISSUE",
                 "Reconciliation lifecycle issue",
                 vec![
-                    JournalLineCommand::debit(expense_account, MoneyMinor::new(1_000)),
-                    JournalLineCommand::credit(inventory_account, MoneyMinor::new(1_000)),
+                    JournalLineCommand::debit(expense_account, MoneyMinor::new(1_000))
+                        .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
+                    JournalLineCommand::credit(inventory_account, MoneyMinor::new(1_000))
+                        .with_dimensions(Some(fx.project_id), Some(fx.cost_center_id)),
                 ],
             )
         };
