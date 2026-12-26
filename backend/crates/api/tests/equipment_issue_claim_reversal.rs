@@ -741,5 +741,164 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .expect("verify project-scope denial has no side effects");
     assert_eq!(issue_count, 1, "project-scope denials must not create duplicate equipment issues");
 
+    // Contractor advances use a dedicated source-document reversal. A
+    // live claim recovery blocks reversal; after the owning recovery is marked
+    // reversed, the journal and wallet mirror are compensated atomically.
+    let contractor_advance_id = Uuid::now_v7();
+    let wallet_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet (company_id, code, name, wallet_type, holder_type, holder_name, account_id, created_by) VALUES ($1, $2, 'Contractor advance test wallet', 'CUSTODIAL', 'OTHER', 'Contractor advance test holder', $3, $4) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("EQ-API-WALLET-{suffix}"))
+    .bind(cash.id)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert contractor advance wallet");
+
+    let advance_journal = yl_accounting::posting::post(
+        &mut pool.begin().await.expect("begin contractor advance journal"),
+        user_id,
+        &JournalCommand {
+            company_id,
+            journal_type: JournalType::Advance,
+            posting_date: NaiveDate::from_ymd_opt(2026, 2, 5).unwrap(),
+            source_type: "CONTRACTOR_ADVANCE".to_string(),
+            source_id: contractor_advance_id,
+            reversal_of_id: None,
+            description: "Contractor advance reversal integration fixture".to_string(),
+            currency: Currency::AFN,
+            lines: vec![
+                JournalLineCommand::debit(AccountRole::ContractorAdvance, MoneyMinor::new(1_200))
+                    .with_dimensions(Some(project_id), Some(cost_center_id)),
+                JournalLineCommand::credit_account(cash.id, MoneyMinor::new(1_200))
+                    .with_dimensions(Some(project_id), Some(cost_center_id)),
+            ],
+        },
+    )
+    .await
+    .expect("post contractor advance journal");
+    sqlx::query(
+        "INSERT INTO contractors.contractor_advance (id, company_id, contractor_id, contract_id, project_id, cost_center_id, advance_no, advance_date, amount_minor, recovered_minor, status, cash_account_id, wallet_id, journal_id, created_by, posted_at) VALUES ($1, $2, $3, $4, $5, $6, $7, DATE '2026-02-05', 1200, 1000, 'PARTIALLY_RECOVERED', $8, $9, $10, $11, now())",
+    )
+    .bind(contractor_advance_id)
+    .bind(company_id)
+    .bind(contractor_id)
+    .bind(contract_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .bind(format!("EQ-API-ADV-{suffix}"))
+    .bind(cash.id)
+    .bind(wallet_id)
+    .bind(advance_journal.entry.id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("insert partially recovered contractor advance");
+    sqlx::query(
+        "INSERT INTO contractors.claim_advance_recovery (company_id, claim_id, advance_id, amount_minor) VALUES ($1, $2, $3, 1000)",
+    )
+    .bind(company_id)
+    .bind(second_claim_id)
+    .bind(contractor_advance_id)
+    .execute(&pool)
+    .await
+    .expect("insert active contractor advance recovery");
+    sqlx::query(
+        "INSERT INTO wallets.wallet_transaction (company_id, wallet_id, transaction_type, amount_minor, journal_id, project_id, cost_center_id, description, source_type, source_id, created_by) VALUES ($1, $2, 'ADVANCE', -1200, $3, $4, $5, 'Contractor advance fixture', 'CONTRACTOR_ADVANCE', $6, $7)",
+    )
+    .bind(company_id)
+    .bind(wallet_id)
+    .bind(advance_journal.entry.id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .bind(contractor_advance_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("insert contractor advance wallet mirror");
+
+    let advance_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-api-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec!["contractors:advance:reverse".to_string()]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let blocked_advance_reversal = contractors::reverse_advance(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(advance_actor.0.clone()),
+        Path(contractor_advance_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()),
+            reason: Some("must reverse claim recovery first".to_string()),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(blocked_advance_reversal, Err(AppError::Conflict(_))),
+        "active claim recovery must block advance reversal: {blocked_advance_reversal:?}"
+    );
+    let blocked_journal_status: String = sqlx::query_scalar(
+        "SELECT status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(advance_journal.entry.id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify blocked contractor advance journal");
+    assert_eq!(blocked_journal_status, "POSTED");
+
+    sqlx::query(
+        "UPDATE contractors.claim_advance_recovery SET reversed_at = now() WHERE company_id = $1 AND claim_id = $2 AND advance_id = $3 AND reversed_at IS NULL",
+    )
+    .bind(company_id)
+    .bind(second_claim_id)
+    .bind(contractor_advance_id)
+    .execute(&pool)
+    .await
+    .expect("mark owning recovery reversed");
+    sqlx::query(
+        "UPDATE contractors.contractor_advance SET recovered_minor = 0, status = 'OPEN', version = version + 1 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(contractor_advance_id)
+    .execute(&pool)
+    .await
+    .expect("restore advance balance after claim reversal");
+
+    let reversed_advance = contractors::reverse_advance(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        advance_actor,
+        Path(contractor_advance_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 21).unwrap()),
+            reason: Some("reverse unrecovered contractor advance".to_string()),
+        }),
+    )
+    .await
+    .expect("reverse contractor advance through actual route handler");
+    assert_eq!(reversed_advance.0.status, "REVERSED");
+
+    let (advance_journal_status, wallet_net, wallet_reversals): (String, i64, i64) =
+        sqlx::query_as(
+            "SELECT je.status,
+                    (SELECT COALESCE(SUM(wt.amount_minor), 0)::bigint FROM wallets.wallet_transaction wt WHERE wt.company_id = $1 AND wt.wallet_id = $3 AND wt.source_id = $4),
+                    (SELECT COUNT(*)::bigint FROM wallets.wallet_transaction wt WHERE wt.company_id = $1 AND wt.wallet_id = $3 AND wt.source_type = 'CONTRACTOR_ADVANCE_REVERSAL' AND wt.source_id = $4)
+             FROM accounting.journal_entry je WHERE je.company_id = $1 AND je.id = $2",
+        )
+        .bind(company_id)
+        .bind(advance_journal.entry.id)
+        .bind(wallet_id)
+        .bind(contractor_advance_id)
+        .fetch_one(&pool)
+        .await
+        .expect("verify contractor advance journal and wallet compensation");
+    assert_eq!(advance_journal_status, "REVERSED");
+    assert_eq!(wallet_net, 0, "wallet mirror and its compensation must net to zero");
+    assert_eq!(wallet_reversals, 1, "exactly one wallet compensation must be recorded");
+
     pool.close().await;
 }
