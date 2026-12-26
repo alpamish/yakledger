@@ -1190,6 +1190,10 @@ pub async fn reverse_claim(
         let release_journal_id = release
             .journal_id
             .ok_or_else(|| AppError::Conflict("retention release has no journal".into()))?;
+        crate::routes::ensure_journal_source(
+            &mut tx, user.0.company_id, release_journal_id,
+            "RETENTION_RELEASE", Some(release.id),
+        ).await?;
         let reversal = yl_accounting::posting::reverse(
             &mut tx,
             user.0.company_id,
@@ -1221,6 +1225,9 @@ pub async fn reverse_claim(
     let journal_id = claim
         .journal_id
         .ok_or_else(|| AppError::Conflict("claim has no journal".into()))?;
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, journal_id, "CLAIM", Some(claim.id),
+    ).await?;
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
