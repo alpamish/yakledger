@@ -890,31 +890,39 @@ pub async fn reverse_payment(
         #[derive(sqlx::FromRow)]
         struct WalletTx {
             amount_minor: i64,
+            journal_id: Option<Uuid>,
             project_id: Option<Uuid>,
             cost_center_id: Option<Uuid>,
             description: String,
             source_id: Uuid,
         }
 
-        let original = sqlx::query_as::<_, WalletTx>(
-            "SELECT amount_minor, project_id, cost_center_id, description, source_id \
+        let mut originals = sqlx::query_as::<_, WalletTx>(
+            "SELECT amount_minor, journal_id, project_id, cost_center_id, description, source_id \
              FROM wallets.wallet_transaction \
              WHERE company_id = $1 AND wallet_id = $2 AND transaction_type = 'PAYMENT' \
-               AND source_id = $3 \
-             ORDER BY occurred_at DESC LIMIT 1",
+               AND source_type = 'PAYMENT' AND source_id = $3 \
+             FOR UPDATE",
         )
         .bind(user.0.company_id)
         .bind(wallet_id)
         .bind(payment.id)
-        .fetch_optional(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
 
-        let original = original.ok_or_else(|| {
-            AppError::Conflict(format!(
-                "payment {} references wallet {} but has no original wallet transaction",
-                payment.payment_no, wallet_id
-            ))
-        })?;
+        if originals.len() != 1 {
+            return Err(AppError::Conflict(format!(
+                "payment {} must have exactly one original wallet transaction; found {}",
+                payment.payment_no,
+                originals.len()
+            )));
+        }
+        let original = originals.remove(0);
+        if original.journal_id != Some(journal_id) {
+            return Err(AppError::Conflict(
+                "payment wallet transaction does not reference the payment journal; manual reconciliation required".into(),
+            ));
+        }
 
         sqlx::query(
             r#"
