@@ -277,6 +277,44 @@ async fn wallet_payment_without_original_wallet_transaction_cannot_be_reversed()
 }
 
 #[tokio::test]
+async fn wallet_payment_reversal_rejects_a_mismatched_wallet_journal_link() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let wallet_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Mismatched Wallet','ASSET','CASH','DEBIT') RETURNING id"
+    )
+        .bind(f.company).bind(format!("WALLET-MISMATCH-ACCT-{suffix}"))
+        .fetch_one(&f.pool).await.unwrap();
+    let wallet: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Mismatched Wallet','CUSTODIAL','OTHER','Test Holder',$3,'AFN') RETURNING id"
+    )
+        .bind(f.company).bind(format!("WALLET-MISMATCH-{suffix}")).bind(wallet_account)
+        .fetch_one(&f.pool).await.unwrap();
+    sqlx::query("UPDATE payments.payment SET wallet_id=$1 WHERE company_id=$2 AND id=$3")
+        .bind(wallet).bind(f.company).bind(f.payment).execute(&f.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'PAYMENT',-500,NULL,$3,'Unlinked payment wallet row','PAYMENT',$4,$5)"
+    )
+        .bind(f.company).bind(wallet).bind(f.cost_center).bind(f.payment).bind(f.user)
+        .execute(&f.pool).await.unwrap();
+
+    let result = payments::reverse_payment(
+        state(f.pool.clone()), actor(f.user, f.company), Path(f.payment), payload(),
+    ).await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "wallet subledger rows must reference the same payment journal: {result:?}"
+    );
+    let (payment_status, journal_status): (String, String) = sqlx::query_as(
+        "SELECT p.status, je.status FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id WHERE p.company_id=$1 AND p.id=$2"
+    )
+        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    f.pool.close().await;
+}
+
+#[tokio::test]
 async fn wallet_reversal_links_to_the_reversal_journal_and_mirrors_amount() {
     let Some(f) = fixture(500).await else { return };
     let suffix = Uuid::now_v7().simple().to_string();
