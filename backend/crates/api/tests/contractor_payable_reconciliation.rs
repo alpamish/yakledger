@@ -369,5 +369,4 @@ async fn posted_claim_deductions_reconcile_to_contractor_payable_before_and_afte
     );
 
     drop(recon_conn);
-    pool.close().await;
 }
