@@ -1271,6 +1271,9 @@ pub async fn reverse_goods_receipt(
         ensure_receipt_quantity_available(on_hand, *required_quantity)?;
     }
 
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, journal_id, "GOODS_RECEIPT", Some(grn.id),
+    ).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -1773,6 +1776,9 @@ pub async fn reverse_supplier_invoice(
     let journal_id = invoice
         .journal_id
         .ok_or_else(|| AppError::Conflict("supplier invoice has no journal".to_string()))?;
+    crate::routes::ensure_journal_source(
+        &mut tx, user.0.company_id, journal_id, "SUPPLIER_INVOICE", Some(invoice.id),
+    ).await?;
     yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
