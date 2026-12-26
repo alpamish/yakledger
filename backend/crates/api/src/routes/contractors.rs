@@ -883,34 +883,60 @@ pub async fn reverse_advance(
         &mut tx, user.0.company_id, journal_id, "CONTRACTOR_ADVANCE", Some(advance.id),
     ).await?;
 
-    let wallet_original = if let Some(wallet_id) = advance.wallet_id {
-        let mut rows = sqlx::query_as::<_, (i64, Option<Uuid>, String)>(
-            "SELECT amount_minor, journal_id, description
-             FROM wallets.wallet_transaction
-             WHERE company_id = $1 AND wallet_id = $2
-               AND source_type = 'CONTRACTOR_ADVANCE' AND source_id = $3
-               AND transaction_type = 'ADVANCE'
-             FOR UPDATE",
-        )
-        .bind(user.0.company_id)
-        .bind(wallet_id)
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
-        if rows.len() != 1 {
-            return Err(AppError::Conflict(
-                "contractor advance must have exactly one wallet transaction; manual reconciliation required".into(),
-            ));
+    let mut wallet_rows = sqlx::query_as::<_, (Uuid, i64, Option<Uuid>, String, Uuid, String)>(
+        "SELECT wallet.id, transaction.amount_minor, transaction.journal_id,
+                transaction.description, wallet.account_id, wallet.wallet_type
+         FROM wallets.wallet_transaction AS transaction
+         JOIN wallets.wallet AS wallet
+           ON wallet.company_id = transaction.company_id
+          AND wallet.id = transaction.wallet_id
+         WHERE transaction.company_id = $1
+           AND transaction.source_type = 'CONTRACTOR_ADVANCE'
+           AND transaction.source_id = $2
+           AND transaction.transaction_type = 'ADVANCE'
+         FOR UPDATE OF transaction, wallet",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let wallet_original = match advance.wallet_id {
+        Some(expected_wallet_id) => {
+            if wallet_rows.len() != 1 {
+                return Err(AppError::Conflict(
+                    "contractor advance must have exactly one wallet transaction; manual reconciliation required".into(),
+                ));
+            }
+            let row = wallet_rows.remove(0);
+            let expected_amount = if row.5 == "PERSONAL" {
+                advance.amount_minor
+            } else if row.5 == "CUSTODIAL" {
+                -advance.amount_minor
+            } else {
+                return Err(AppError::Conflict(
+                    "contractor advance wallet has an unsupported wallet type; manual reconciliation required".into(),
+                ));
+            };
+            if row.0 != expected_wallet_id
+                || row.1 != expected_amount
+                || row.2 != Some(journal_id)
+                || row.4 != advance.cash_account_id
+            {
+                return Err(AppError::Conflict(
+                    "contractor advance wallet transaction does not reconcile to its source journal, funding account, and amount; manual reconciliation required".into(),
+                ));
+            }
+            Some((expected_wallet_id, row.1, row.3))
         }
-        let row = rows.remove(0);
-        if row.1 != Some(journal_id) {
-            return Err(AppError::Conflict(
-                "contractor advance wallet transaction does not reference its source journal; manual reconciliation required".into(),
-            ));
+        None => {
+            if !wallet_rows.is_empty() {
+                return Err(AppError::Conflict(
+                    "contractor advance has an unexpected wallet transaction; manual reconciliation required".into(),
+                ));
+            }
+            None
         }
-        Some((wallet_id, row.0, row.2))
-    } else {
-        None
     };
 
     let reversal = yl_accounting::posting::reverse(
