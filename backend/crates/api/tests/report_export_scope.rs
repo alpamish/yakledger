@@ -299,8 +299,45 @@ async fn trial_balance_csv_requires_report_permission_and_company_scope() {
         "company-wide financial exports must reject project-scoped users",
     );
 
+
+    let scoped_actor = || actor(local_company_id, local_user_id, true, false);
+    let date_range = || {
+        Query(DateRangeQuery {
+            from: Some(date),
+            to: Some(date),
+            format: None,
+        })
+    };
+    let as_of = || {
+        Query(reports::AsOfQuery {
+            as_of: Some(date),
+            format: None,
+        })
+    };
+    let general_ledger = || {
+        Query(reports::GeneralLedgerQuery {
+            from: Some(date),
+            to: Some(date),
+            account_id: None,
+        })
+    };
+
+    assert!(reports::income_statement(State(state.clone()), scoped_actor(), date_range()).await.is_err());
+    assert!(reports::balance_sheet(State(state.clone()), scoped_actor(), as_of()).await.is_err());
+    assert!(reports::project_pnl(State(state.clone()), scoped_actor(), date_range()).await.is_err());
+    assert!(reports::general_ledger(State(state.clone()), scoped_actor(), general_ledger()).await.is_err());
+    assert!(reports::kpis(State(state.clone()), scoped_actor(), date_range()).await.is_err());
+    assert!(reports::reconciliation_full(State(state.clone()), scoped_actor(), as_of()).await.is_err());
+    assert!(reports::reconciliation_supplier(State(state.clone()), scoped_actor()).await.is_err());
+    assert!(reports::reconciliation_contractor(State(state.clone()), scoped_actor()).await.is_err());
+    assert!(reports::reconciliation_retention(State(state.clone()), scoped_actor()).await.is_err());
+    assert!(reports::reconciliation_salary(State(state.clone()), scoped_actor()).await.is_err());
+    assert!(reports::reconciliation_employee_loans(State(state.clone()), scoped_actor()).await.is_err());
+    assert!(reports::reconciliation_advances(State(state.clone()), scoped_actor()).await.is_err());
+    assert!(reports::reconciliation_wallets(State(state.clone()), scoped_actor()).await.is_err());
+
     let response = reports::trial_balance(
-        State(state),
+        State(state.clone()),
         actor(local_company_id, local_user_id, true, true),
         csv_query(date),
     )
