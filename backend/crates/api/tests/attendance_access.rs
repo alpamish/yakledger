@@ -7,6 +7,7 @@ use yl_api::{
     app::AppState,
     auth_ext::{require_attendance_employee_access, CurrentUser},
     routes::attendance_access::{self, GrantAttendanceAccess},
+    routes::payroll::{self, CreateEmployeeProjectAssignment, EndEmployeeProjectAssignment},
 };
 use yl_core::config::Config;
 use yl_core::{
@@ -99,6 +100,43 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         .bind(user_id).bind(company_id).bind(owned)
         .execute(&pool).await.expect("assign employee owner");
     let scoped = actor(company_id, user_id, vec![project_a, project_c], &[]);
+
+    // Rust employee-project assignments are managed transactionally and are
+    // the same scope primitive consumed by attendance authorization.
+    let assignment_target = insert_employee(&pool, company_id, None, "ATT-ASSIGNMENT-API").await;
+    sqlx::query("INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'ENGINEER')")
+        .bind(project_b).bind(user_id)
+        .execute(&pool).await.expect("insert assignment project membership");
+    let assignment_actor = CurrentUser(actor(
+        company_id,
+        user_id,
+        vec![project_b],
+        &["employees:edit"],
+    ));
+    let app_state = State(AppState { pool: pool.clone(), config: Config::default() });
+    let today = chrono::Utc::now().date_naive();
+    let assignment = payroll::create_employee_project_assignment(
+        app_state.clone(),
+        assignment_actor.clone(),
+        Path(assignment_target),
+        Json(CreateEmployeeProjectAssignment {
+            project_id: project_b,
+            start_date: today - chrono::Days::new(10),
+            end_date: None,
+        }),
+    ).await.expect("create employee project assignment").1.0;
+    let assignment_scoped = actor(company_id, user_id, vec![project_b], &[]);
+    assert!(require_attendance_employee_access(&pool, &assignment_scoped, assignment_target, false).await.is_ok());
+    payroll::end_employee_project_assignment(
+        app_state,
+        assignment_actor,
+        Path((assignment_target, assignment.id)),
+        Json(EndEmployeeProjectAssignment { end_date: today - chrono::Days::new(1) }),
+    ).await.expect("end employee project assignment");
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &assignment_scoped, assignment_target, false).await,
+        Err(AppError::NotFound(_))
+    ));
 
     assert!(require_attendance_employee_access(&pool, &scoped, owned, false).await.is_ok());
     assert!(require_attendance_employee_access(&pool, &scoped, owned, true).await.is_ok());
