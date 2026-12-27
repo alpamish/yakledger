@@ -1307,6 +1307,62 @@ pub async fn reverse_goods_receipt(
         return Err(AppError::Conflict("goods receipt has no source lines to reverse".into()));
     }
 
+    // The stock ledger is an independent source of truth. Require its original
+    // receipt movements to reconcile line-by-line (aggregated by item/warehouse)
+    // and to point to the same posted journal before creating compensation.
+    let mut expected_stock_moves = BTreeMap::<(Uuid, Uuid), (Decimal, i64, i64)>::new();
+    for line in &lines {
+        let entry = expected_stock_moves
+            .entry((line.item_id, grn.warehouse_id))
+            .or_insert((Decimal::ZERO, 0, 0));
+        entry.0 = entry.0.checked_add(line.quantity).ok_or_else(|| {
+            AppError::Validation("goods receipt source movement quantity overflow".into())
+        })?;
+        entry.1 = entry.1.checked_add(line.value_minor).ok_or_else(|| {
+            AppError::Validation("goods receipt source movement value overflow".into())
+        })?;
+        entry.2 = entry.2.checked_add(1).ok_or_else(|| {
+            AppError::Validation("goods receipt source movement count overflow".into())
+        })?;
+    }
+    let source_stock_moves = sqlx::query_as::<_, (Uuid, Uuid, Decimal, i64, i64, bool)>(
+        r#"
+        SELECT item_id, warehouse_id, COALESCE(SUM(quantity), 0)::numeric,
+               COALESCE(SUM(value_minor), 0)::bigint, COUNT(*)::bigint,
+               BOOL_AND(journal_id IS NOT DISTINCT FROM $3)
+          FROM inventory.stock_move
+         WHERE company_id = $1
+           AND source_type = 'GOODS_RECEIPT'
+           AND source_id = $2
+         GROUP BY item_id, warehouse_id
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(grn.id)
+    .bind(journal_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if source_stock_moves.len() != expected_stock_moves.len() {
+        return Err(AppError::Conflict(
+            "goods receipt stock movements do not reconcile with its source lines".into(),
+        ));
+    }
+    for (item_id, warehouse_id, quantity, value_minor, move_count, journal_matches) in source_stock_moves {
+        if !journal_matches
+            || expected_stock_moves.remove(&(item_id, warehouse_id))
+                != Some((quantity, value_minor, move_count))
+        {
+            return Err(AppError::Conflict(
+                "goods receipt stock movement identity or value is inconsistent; manual reconciliation required".into(),
+            ));
+        }
+    }
+    if !expected_stock_moves.is_empty() {
+        return Err(AppError::Conflict(
+            "goods receipt is missing one or more original stock movements".into(),
+        ));
+    }
+
     // Reconcile purchase-order received quantities before posting the journal
     // reversal. Lock PO lines in stable order and reject stale/corrupt totals
     // instead of clamping them to zero during reversal.
