@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope, approvedOnly } from "@/lib/access-control";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { computeTimesheetRevenue, resolveTimesheetHourlyRate } from "@/lib/contractor-rate";
 import { CATEGORY_LABELS, CATEGORY_COLORS } from "@/types/expense";
 import { PROJECT_COST_COLORS, FUEL_TYPE_LABELS } from "@/types/project-cost";
@@ -76,13 +77,22 @@ export async function GET(request: NextRequest) {
       { status: 403 }
     );
   }
+  const canViewAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canViewAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance read permission is required for attendance-based salary costs" },
+      { status: 403 }
+    );
+  }
 
   try {
     const { searchParams } = new URL(request.url);
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
 
-    const [expenseScope, fuelScope, timesheetScope, cashScope, assetScope, employeeScope, contractorScope, attendanceScope, machineryScope, machineryRateScope] =
+    const [expenseScope, fuelScope, timesheetScope, cashScope, assetScope, employeeScope, contractorScope, attendanceAccess, machineryScope, machineryRateScope] =
       await Promise.all([
         buildAccessScope(user, "expense"),
         buildAccessScope(user, "fuelTransaction"),
@@ -91,10 +101,12 @@ export async function GET(request: NextRequest) {
         buildAccessScope(user, "asset"),
         buildAccessScope(user, "employee"),
         buildAccessScope(user, "contractor"),
-        buildAccessScope(user, "attendance"),
+        buildAttendanceEmployeeScope(user, "read"),
         buildAccessScope(user, "machinery"),
         buildAccessScope(user, "machineryRate"),
       ]);
+    const attendanceScope = attendanceAccess.scope;
+    const employeeAttendanceScope = withScope(employeeScope, attendanceScope);
 
     const dateFilter = buildDateFilter(dateFrom, dateTo, "expenseDate");
     const fuelDateFilter = buildDateFilter(dateFrom, dateTo, "date");
@@ -216,7 +228,7 @@ export async function GET(request: NextRequest) {
       }),
 
       db.employee.findMany({
-        where: withScope({ status: "ACTIVE" }, employeeScope) as never,
+        where: withScope({ status: "ACTIVE" }, employeeAttendanceScope) as never,
         select: { id: true, fullName: true, salary: true },
       }),
 
@@ -224,11 +236,11 @@ export async function GET(request: NextRequest) {
         where: withScope(
           {
             ...approvedOnly(),
-            employee: { status: "ACTIVE" },
+            employee: { is: attendanceScope, status: "ACTIVE" },
             ...timesheetDateFilter,
             status: { in: ["PRESENT", "HALF_DAY"] },
           },
-          attendanceScope
+          {}
         ) as never,
         select: { employeeId: true, status: true, date: true },
       }),
