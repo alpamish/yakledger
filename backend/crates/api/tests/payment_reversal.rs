@@ -1362,6 +1362,56 @@ async fn supplier_invoice_reversal_reconciles_posted_payment_allocations() {
 }
 
 
+
+#[tokio::test]
+async fn supplier_invoice_reversal_blocks_draft_payment_allocations() {
+    let Some(f) = fixture(0).await else { return };
+    sqlx::query(
+        "UPDATE payments.payment SET status = 'DRAFT' WHERE company_id = $1 AND id = $2",
+    )
+    .bind(f.company)
+    .bind(f.payment)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    let invoice_actor = CurrentUser(AuthUser {
+        user_id: f.user,
+        company_id: f.company,
+        email: "supplier-invoice-draft-reversal@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["procurement:invoices:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let result = procurement::reverse_supplier_invoice(
+        state(f.pool.clone()),
+        invoice_actor,
+        Path(f.invoice),
+        payload(),
+    ).await;
+    match result {
+        Err(AppError::Conflict(message)) => assert!(
+            message.contains("draft payment allocations"),
+            "expected draft-payment allocation error, got: {message}"
+        ),
+        other => panic!("invoice reversal must fail closed while a draft payment references it: {other:?}"),
+    }
+
+    let (invoice_status, payment_status): (String, String) = sqlx::query_as(
+        "SELECT i.status, p.status FROM procurement.supplier_invoice i CROSS JOIN payments.payment p WHERE i.company_id=$1 AND i.id=$2 AND p.company_id=$1 AND p.id=$3",
+    )
+    .bind(f.company)
+    .bind(f.invoice)
+    .bind(f.payment)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(invoice_status, "POSTED");
+    assert_eq!(payment_status, "DRAFT");
+    f.pool.close().await;
+}
+
 #[tokio::test]
 async fn employee_advance_wallet_reversal_compensates_ledger_and_links_new_journal() {
     let Some(f) = fixture(500).await else { return };
