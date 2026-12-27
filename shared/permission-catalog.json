@@ -426,6 +426,11 @@
       "module": "cashAdvance"
     },
     {
+      "name": "cashAdvance:reverse",
+      "label": "Reverse unrecovered employee advances and loans",
+      "module": "cashAdvance"
+    },
+    {
       "name": "wallets:view",
       "label": "View Wallets",
       "module": "wallets"
