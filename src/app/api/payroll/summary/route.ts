@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope } from "@/lib/access-control";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { db } from "@/lib/db";
 
 // Dashboard headline figure: outstanding unpaid salary liability
@@ -11,9 +11,18 @@ export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:view");
   if ("status" in result) return result;
   const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance read permission is required for payroll summary" },
+      { status: 403 }
+    );
+  }
 
   try {
-    const scope = await buildAccessScope(user, "employee");
+    const { scope } = await buildAttendanceEmployeeScope(user, "read");
     const where: any = { status: { in: ["APPROVED", "PARTIALLY_PAID"] } };
     if (Object.keys(scope).length > 0) {
       const scopedEmployeeIds = await db.employee
