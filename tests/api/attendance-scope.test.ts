@@ -135,6 +135,20 @@ describe("Attendance employee scoping", () => {
     expect(saved.status).toBe("PRESENT");
   });
 
+  it("allows an employee owner to manage attendance without a project assignment or explicit grant", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage");
+    const owned = await makeEmployee(s.user.id, "Owner Only Attendance Employee");
+
+    const res = await postOne(s.userToken, {
+      employeeId: owned.id,
+      date: "2026-09-22",
+      status: "PRESENT",
+    });
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).data.employeeId).toBe(owned.id);
+  });
+
   it("allows project-assigned employees and explicit edit grants for scoped attendance managers", async () => {
     const owned = await makeEmployee(s.user.id, "Owned Attendance Employee");
     const granted = await makeEmployee(s.admin.id, "Granted Attendance Employee");
