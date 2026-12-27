@@ -521,6 +521,20 @@ pub async fn load_lines(
 
 /// Reverse a posted journal by posting an equal-and-opposite journal. The
 /// original stays visible with status REVERSED.
+fn validate_journal_totals(
+    header_debit: i64,
+    header_credit: i64,
+    line_debit: i64,
+    line_credit: i64,
+) -> AppResult<()> {
+    if header_debit != line_debit || header_credit != line_credit {
+        return Err(AppError::Conflict(
+            "posted journal header totals do not reconcile with its immutable journal lines; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn reverse(
     conn: &mut PgConnection,
     company_id: Uuid,
@@ -589,6 +603,23 @@ pub async fn reverse(
     if lines.is_empty() {
         return Err(AppError::Validation("journal has no lines".to_string()));
     }
+    let (line_debit, line_credit) = lines.iter().try_fold(
+        (0_i64, 0_i64),
+        |(debit, credit), line| {
+            Some((
+                debit.checked_add(line.debit_minor)?,
+                credit.checked_add(line.credit_minor)?,
+            ))
+        },
+    ).ok_or_else(|| AppError::Conflict(
+        "journal line totals overflow; manual reconciliation required".into(),
+    ))?;
+    validate_journal_totals(
+        original.total_debit_minor,
+        original.total_credit_minor,
+        line_debit,
+        line_credit,
+    )?;
 
     let mut reverse_lines: Vec<ResolvedLine> = Vec::with_capacity(lines.len());
     for l in &lines {
@@ -653,4 +684,16 @@ pub async fn reverse(
     yl_core::audit::record(&mut *conn, company_id, Some(actor_id), audit).await?;
 
     load(conn, company_id, reversal.id).await
+}
+
+#[cfg(test)]
+mod reversal_integrity_tests {
+    use super::validate_journal_totals;
+
+    #[test]
+    fn reversal_rejects_header_totals_that_disagree_with_journal_lines() {
+        assert!(validate_journal_totals(100, 100, 100, 100).is_ok());
+        assert!(validate_journal_totals(101, 101, 100, 100).is_err());
+        assert!(validate_journal_totals(100, 100, 100, 99).is_err());
+    }
 }
