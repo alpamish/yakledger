@@ -46,6 +46,30 @@ async fn verify_source_journal(
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
+pub struct EmployeeProjectAssignment {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub employee_id: Uuid,
+    pub project_id: Uuid,
+    pub start_date: NaiveDate,
+    pub end_date: Option<NaiveDate>,
+    pub assigned_by: Option<Uuid>,
+    pub created_at: chrono::DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateEmployeeProjectAssignment {
+    pub project_id: Uuid,
+    pub start_date: NaiveDate,
+    pub end_date: Option<NaiveDate>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EndEmployeeProjectAssignment {
+    pub end_date: NaiveDate,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Employee {
     pub id: Uuid,
     pub company_id: Uuid,
@@ -1810,6 +1834,181 @@ pub async fn get_employee(
     Ok(Json(row))
 }
 
+
+pub async fn list_employee_project_assignments(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(employee_id): Path<Uuid>,
+) -> AppResult<Json<Vec<EmployeeProjectAssignment>>> {
+    require(&user.0, "employees:view")?;
+    require_company_wide_project_scope(&user.0)?;
+    let employee_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2)",
+    )
+    .bind(user.0.company_id)
+    .bind(employee_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if !employee_exists {
+        return Err(AppError::NotFound(format!("employee {employee_id}")));
+    }
+    let rows = sqlx::query_as::<_, EmployeeProjectAssignment>(
+        r#"
+        SELECT id, company_id, employee_id, project_id, start_date, end_date,
+               assigned_by, created_at
+          FROM payroll.employee_project_assignment
+         WHERE company_id = $1 AND employee_id = $2
+         ORDER BY start_date DESC, created_at DESC
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(employee_id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_employee_project_assignment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(employee_id): Path<Uuid>,
+    Json(payload): Json<CreateEmployeeProjectAssignment>,
+) -> AppResult<(StatusCode, Json<EmployeeProjectAssignment>)> {
+    require(&user.0, "employees:edit")?;
+    if payload.end_date.is_some_and(|end| end < payload.start_date) {
+        return Err(AppError::Validation("assignment end_date must be on or after start_date".into()));
+    }
+    if !user.0.project_scope.allows(payload.project_id) {
+        return Err(AppError::NotFound(format!("project {}", payload.project_id)));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    let dimensions_exist: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+              FROM payroll.employee e
+              JOIN projects.project p
+                ON p.id = $3 AND p.company_id = e.company_id
+             WHERE e.company_id = $1 AND e.id = $2
+        )
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(employee_id)
+    .bind(payload.project_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !dimensions_exist {
+        return Err(AppError::NotFound("employee or project not found".into()));
+    }
+
+    let assignment = sqlx::query_as::<_, EmployeeProjectAssignment>(
+        r#"
+        INSERT INTO payroll.employee_project_assignment
+            (company_id, employee_id, project_id, start_date, end_date, assigned_by)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING id, company_id, employee_id, project_id, start_date, end_date,
+                  assigned_by, created_at
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(employee_id)
+    .bind(payload.project_id)
+    .bind(payload.start_date)
+    .bind(payload.end_date)
+    .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, after)
+        VALUES ($1, $2, 'EMPLOYEE_PROJECT_ASSIGNED', 'EMPLOYEE_PROJECT_ASSIGNMENT', $3,
+                jsonb_build_object('employee_id', $4, 'project_id', $5,
+                                   'start_date', $6, 'end_date', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(assignment.id)
+    .bind(employee_id)
+    .bind(payload.project_id)
+    .bind(payload.start_date)
+    .bind(payload.end_date)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(assignment)))
+}
+
+pub async fn end_employee_project_assignment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((employee_id, assignment_id)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<EndEmployeeProjectAssignment>,
+) -> AppResult<Json<EmployeeProjectAssignment>> {
+    require(&user.0, "employees:edit")?;
+    let existing = sqlx::query_as::<_, EmployeeProjectAssignment>(
+        r#"
+        SELECT id, company_id, employee_id, project_id, start_date, end_date,
+               assigned_by, created_at
+          FROM payroll.employee_project_assignment
+         WHERE company_id = $1 AND employee_id = $2 AND id = $3
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(employee_id)
+    .bind(assignment_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("employee project assignment {assignment_id}")))?;
+    if payload.end_date < existing.start_date {
+        return Err(AppError::Validation("assignment end_date must be on or after start_date".into()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    let updated = sqlx::query_as::<_, EmployeeProjectAssignment>(
+        r#"
+        UPDATE payroll.employee_project_assignment
+           SET end_date = $1
+         WHERE company_id = $2 AND employee_id = $3 AND id = $4
+        RETURNING id, company_id, employee_id, project_id, start_date, end_date,
+                  assigned_by, created_at
+        "#,
+    )
+    .bind(payload.end_date)
+    .bind(user.0.company_id)
+    .bind(employee_id)
+    .bind(assignment_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("employee project assignment {assignment_id}")))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'EMPLOYEE_PROJECT_ASSIGNMENT_ENDED', 'EMPLOYEE_PROJECT_ASSIGNMENT', $3,
+                jsonb_build_object('end_date', $4),
+                jsonb_build_object('end_date', $5))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(assignment_id)
+    .bind(existing.end_date)
+    .bind(payload.end_date)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(Json(updated))
+}
 
 fn attendance_record_select() -> &'static str {
     r#"
