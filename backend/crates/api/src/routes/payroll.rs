@@ -128,6 +128,9 @@ pub struct EmployeeAdvance {
     pub cash_account_id: Uuid,
     pub wallet_id: Option<Uuid>,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<chrono::DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
     pub reference: Option<String>,
     pub idempotency_key: Option<String>,
     pub created_by: Option<Uuid>,
@@ -745,11 +748,14 @@ pub async fn reverse_employee_advance(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<EmployeeAdvance>> {
-    require(&user.0, "cashAdvance:approve")?;
+    require(&user.0, "cashAdvance:reverse")?;
     require_company_wide_project_scope(&user.0)?;
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
     let mut tx = state.pool.begin().await?;
 
     let advance = sqlx::query_as::<_, EmployeeAdvance>(
@@ -816,6 +822,8 @@ pub async fn reverse_employee_advance(
             || !crate::routes::wallets::wallet_signed_amount_matches(
                 &originals[0].5, originals[0].0, advance.amount_minor, true,
             )
+            || originals[0].2 != advance.project_id
+            || originals[0].3 != advance.cost_center_id
         {
             return Err(AppError::Conflict(
                 "employee advance wallet ledger does not contain exactly one matching original entry".into(),
@@ -850,14 +858,39 @@ pub async fn reverse_employee_advance(
     let updated = sqlx::query_as::<_, EmployeeAdvance>(
         r#"
         UPDATE payroll.employee_advance
-        SET status = 'REVERSED', version = version + 1
+        SET status = 'REVERSED', reversal_journal_id = $3,
+            reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
+          AND status = 'OPEN' AND recovered_minor = 0
         RETURNING *
         "#,
     )
     .bind(user.0.company_id)
     .bind(id)
-    .fetch_one(&mut *tx)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("employee advance changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'EMPLOYEE_ADVANCE_REVERSED', 'EMPLOYEE_ADVANCE', $3,
+                jsonb_build_object('status', $4, 'recovered_minor', $5, 'journal_id', $6),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $7, 'reason', $8))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(advance.id)
+    .bind(&advance.status)
+    .bind(advance.recovered_minor)
+    .bind(journal_id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;
@@ -1137,10 +1170,13 @@ pub async fn reverse_employee_loan(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<EmployeeLoan>> {
-    require(&user.0, "cashAdvance:approve")?;
+    require(&user.0, "cashAdvance:reverse")?;
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
     let mut tx = state.pool.begin().await?;
     let loan = sqlx::query_as::<_, EmployeeLoan>(
         "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
@@ -1200,6 +1236,8 @@ pub async fn reverse_employee_loan(
             || !crate::routes::wallets::wallet_signed_amount_matches(
                 &originals[0].5, originals[0].0, loan.principal_minor, true,
             )
+            || originals[0].2 != loan.project_id
+            || originals[0].3 != loan.cost_center_id
         {
             return Err(AppError::Conflict(
                 "employee loan wallet ledger does not contain exactly one matching original entry".into(),
@@ -1242,9 +1280,31 @@ pub async fn reverse_employee_loan(
     .bind(user.0.company_id)
     .bind(id)
     .bind(reversal.entry.id)
-    .bind(reason)
+    .bind(&reason)
     .fetch_one(&mut *tx)
     .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'EMPLOYEE_LOAN_REVERSED', 'EMPLOYEE_LOAN', $3,
+                jsonb_build_object('status', $4, 'balance_minor', $5, 'journal_id', $6),
+                jsonb_build_object('status', 'CANCELLED', 'balance_minor', 0,
+                                   'reversal_journal_id', $7, 'reason', $8))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(loan.id)
+    .bind(&loan.status)
+    .bind(loan.balance_minor)
+    .bind(original_journal_id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await?;
+
     tx.commit().await?;
     Ok(Json(updated))
 }
