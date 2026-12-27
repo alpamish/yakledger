@@ -56,6 +56,21 @@ beforeAll(async () => {
       createdById: tokens.manager.id,
     },
   });
+  await db.userProjectAccess.upsert({
+    where: {
+      userId_project: {
+        userId: tokens.manager.id,
+        project: "Manager HR Project",
+      },
+    },
+    create: {
+      userId: tokens.manager.id,
+      project: "Manager HR Project",
+      accessLevel: "MANAGE",
+      grantedById: tokens.admin.id,
+    },
+    update: { accessLevel: "MANAGE" },
+  });
 });
 
 describe("HR sub-resource permission gates (USER lacks sensitive perms)", () => {
