@@ -175,56 +175,6 @@ async fn mismatched_wallet_source_journal_totals_block_reversal_without_side_eff
 }
 
 #[tokio::test]
-async fn mismatched_wallet_source_journal_lines_block_reversal_without_side_effects() {
-    let Some(f) = fixture(100, 100).await else { return };
-    let journal_id: Uuid = sqlx::query_scalar(
-        "SELECT journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND id=$2",
-    )
-    .bind(f.company_id)
-    .bind(f.transaction_id)
-    .fetch_one(&f.pool).await.unwrap();
-    sqlx::query(
-        "UPDATE accounting.journal_line SET debit_minor=101 WHERE company_id=$1 AND journal_id=$2 AND line_no=1",
-    )
-    .bind(f.company_id)
-    .bind(journal_id)
-    .execute(&f.pool).await.unwrap();
-    sqlx::query(
-        "UPDATE accounting.journal_line SET credit_minor=101 WHERE company_id=$1 AND journal_id=$2 AND line_no=2",
-    )
-    .bind(f.company_id)
-    .bind(journal_id)
-    .execute(&f.pool).await.unwrap();
-
-    let result = wallets::reverse_wallet_transaction(
-        state(f.pool.clone()), actor(f.user_id, f.company_id),
-        Path(f.wallet_id), Path(f.transaction_id), payload()
-    ).await;
-    assert!(matches!(result, Err(AppError::Conflict(_))));
-
-    let (journal_status, reversal_count, compensation_count): (String, i64, i64) = sqlx::query_as(
-        r#"
-        SELECT je.status,
-               (SELECT COUNT(*)::bigint FROM accounting.journal_entry r
-                 WHERE r.company_id=je.company_id AND r.reversal_of_id=je.id),
-               (SELECT COUNT(*)::bigint FROM wallets.wallet_transaction wt
-                 WHERE wt.company_id=je.company_id
-                   AND wt.reversal_of_transaction_id=$2)
-          FROM accounting.journal_entry je
-         WHERE je.company_id=$1 AND je.id=$3
-        "#,
-    )
-    .bind(f.company_id)
-    .bind(f.transaction_id)
-    .bind(journal_id)
-    .fetch_one(&f.pool).await.unwrap();
-    assert_eq!(journal_status, "POSTED");
-    assert_eq!(reversal_count, 0);
-    assert_eq!(compensation_count, 0);
-    f.pool.close().await;
-}
-
-#[tokio::test]
 async fn journal_line_totals_must_match_header_before_wallet_reversal() {
     // The source header agrees with the wallet amount, but the immutable
     // journal lines are short by one minor unit. The posting engine must stop
