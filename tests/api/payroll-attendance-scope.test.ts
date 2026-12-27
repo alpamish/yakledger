@@ -1,0 +1,123 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { db } from "@/lib/db";
+import { GET as listPayroll } from "@/app/api/payroll/route";
+import { GET as employeePayroll } from "@/app/api/employees/[id]/payroll/route";
+import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN } from "../helpers";
+
+let s: SeedResult;
+let assignedEmployeeId = "";
+let outsideEmployeeId = "";
+let assignedPayrollId = "";
+
+async function makeEmployee(name: string, createdBy: string) {
+  return db.employee.create({
+    data: {
+      fullName: name,
+      fatherName: "Attendance Scope",
+      phoneNumber: `07${Math.floor(Math.random() * 1_000_000_000).toString().padStart(9, "0")}`,
+      jobTitle: "Worker",
+      department: "LABOR",
+      hireDate: new Date("2026-01-01"),
+      createdBy,
+      baseSalaryMinor: 100000,
+    },
+  });
+}
+
+beforeAll(async () => {
+  s = await seedUsers();
+  const assigned = await makeEmployee("Payroll Attendance Assigned", TEST_ADMIN.id);
+  const outside = await makeEmployee("Payroll Attendance Outside", TEST_ADMIN.id);
+  assignedEmployeeId = assigned.id;
+  outsideEmployeeId = outside.id;
+
+  await db.employeeProjectAssignment.create({
+    data: {
+      employeeId: assignedEmployeeId,
+      project: "Payroll Attendance Scope Project",
+      startDate: new Date("2026-01-01"),
+      createdById: s.manager.id,
+    },
+  });
+
+  const assignedPayroll = await db.payroll.create({
+    data: {
+      employeeId: assignedEmployeeId,
+      periodStart: new Date("2026-09-01"),
+      periodEnd: new Date("2026-09-30"),
+      status: "APPROVED",
+      type: "STANDARD",
+      createdById: TEST_ADMIN.id,
+      approvedById: TEST_ADMIN.id,
+      approvedAt: new Date(),
+      lines: {
+        create: {
+          employeeId: assignedEmployeeId,
+          grossPayMinor: 100000,
+          netPayableMinor: 100000,
+          netPayMinor: 100000,
+          paymentStatus: "UNPAID",
+          attendanceDays: 20,
+        },
+      },
+    },
+  });
+  assignedPayrollId = assignedPayroll.id;
+
+  await db.payroll.create({
+    data: {
+      employeeId: outsideEmployeeId,
+      periodStart: new Date("2026-09-01"),
+      periodEnd: new Date("2026-09-30"),
+      status: "APPROVED",
+      type: "STANDARD",
+      createdById: TEST_ADMIN.id,
+      approvedById: TEST_ADMIN.id,
+      approvedAt: new Date(),
+      lines: {
+        create: {
+          employeeId: outsideEmployeeId,
+          grossPayMinor: 200000,
+          netPayableMinor: 200000,
+          netPayMinor: 200000,
+          paymentStatus: "UNPAID",
+          attendanceDays: 30,
+        },
+      },
+    },
+  });
+});
+
+afterAll(async () => {
+  if (assignedEmployeeId) {
+    await db.payroll.deleteMany({ where: { employeeId: { in: [assignedEmployeeId, outsideEmployeeId] } } });
+    await db.employeeProjectAssignment.deleteMany({ where: { employeeId: assignedEmployeeId } });
+    await db.employee.deleteMany({ where: { id: { in: [assignedEmployeeId, outsideEmployeeId] } } });
+  }
+});
+
+describe("Payroll attendance-derived data access", () => {
+  it("limits payroll list rows and line details to attendance-readable employees", async () => {
+    const response = await listPayroll(buildRequest("/api/payroll", { token: s.managerToken }));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    const employeeIds = body.data.data.map((row: { employeeId: string }) => row.employeeId);
+    expect(employeeIds).toContain(assignedEmployeeId);
+    expect(employeeIds).not.toContain(outsideEmployeeId);
+  });
+
+  it("limits employee payroll history to attendance-readable employees", async () => {
+    const allowed = await employeePayroll(
+      buildRequest(`/api/employees/${assignedEmployeeId}/payroll`, { token: s.managerToken }),
+      { params: Promise.resolve({ id: assignedEmployeeId }) }
+    );
+    expect(allowed.status).toBe(200);
+    expect((await allowed.json()).data).toHaveLength(1);
+
+    const denied = await employeePayroll(
+      buildRequest(`/api/employees/${outsideEmployeeId}/payroll`, { token: s.managerToken }),
+      { params: Promise.resolve({ id: outsideEmployeeId }) }
+    );
+    expect(denied.status).toBe(404);
+  });
+});
