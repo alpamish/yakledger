@@ -48,6 +48,14 @@ beforeAll(async () => {
     },
   });
   mgrEmpId = mgrEmp.id;
+  await db.employeeProjectAssignment.create({
+    data: {
+      employeeId: mgrEmpId,
+      project: "Manager HR Project",
+      startDate: new Date("2026-01-01"),
+      createdById: tokens.manager.id,
+    },
+  });
 });
 
 describe("HR sub-resource permission gates (USER lacks sensitive perms)", () => {
