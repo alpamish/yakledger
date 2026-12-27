@@ -799,6 +799,19 @@ pub async fn reverse_employee_advance(
     )
     .await?;
 
+    let advance_wallet_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $2 AND transaction_type = 'ADVANCE'",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if advance_wallet_rows != i64::from(advance.wallet_id.is_some()) {
+        return Err(AppError::Conflict(
+            "employee advance wallet ledger cardinality does not match its source document".into(),
+        ));
+    }
+
     if let Some(wallet_id) = advance.wallet_id {
         let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
@@ -1213,6 +1226,19 @@ pub async fn reverse_employee_loan(
         &mut tx, user.0.company_id, user.0.user_id, original_journal_id,
         reversal_date, &reason,
     ).await?;
+    let loan_wallet_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_LOAN' AND source_id = $2 AND transaction_type = 'EMPLOYEE_LOAN'",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if loan_wallet_rows != i64::from(loan.wallet_id.is_some()) {
+        return Err(AppError::Conflict(
+            "employee loan wallet ledger cardinality does not match its source document".into(),
+        ));
+    }
+
     if let Some(wallet_id) = loan.wallet_id {
         let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
@@ -4020,6 +4046,9 @@ pub async fn reverse_payroll_payment(
 
     let reversal_date = payload.action_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
     let mut tx = state.pool.begin().await?;
 
     let payment = sqlx::query_as::<_, PayrollPayment>(
@@ -4030,8 +4059,8 @@ pub async fn reverse_payroll_payment(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("payroll payment {id}")))?;
-    if payment.status == "REVERSED" {
-        return Err(AppError::Conflict("payroll payment is already reversed".into()));
+    if payment.status != "POSTED" || payment.reversal_journal_id.is_some() {
+        return Err(AppError::Conflict("only a posted payroll payment without an existing reversal can be reversed".into()));
     }
 
     let run = sqlx::query_as::<_, PayrollRun>(
@@ -4147,6 +4176,19 @@ pub async fn reverse_payroll_payment(
             .await?;
     }
 
+    let payment_wallet_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'PAYROLL_PAYMENT' AND source_id = $2 AND transaction_type = 'PAYROLL_PAYMENT'",
+    )
+    .bind(user.0.company_id)
+    .bind(payment.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if payment_wallet_rows != if payment.wallet_id.is_some() { allocations.len() as i64 } else { 0 } {
+        return Err(AppError::Conflict(
+            "payroll payment wallet ledger cardinality does not match its source document and allocations".into(),
+        ));
+    }
+
     if let Some(wallet_id) = payment.wallet_id {
         let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
@@ -4213,14 +4255,36 @@ pub async fn reverse_payroll_payment(
         SET status = 'REVERSED', reversal_journal_id = $3,
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
+          AND status = 'POSTED' AND reversal_journal_id IS NULL
         RETURNING *
         "#,
     )
     .bind(user.0.company_id)
     .bind(payment.id)
     .bind(reversal.entry.id)
-    .bind(reason)
-    .fetch_one(&mut *tx)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("payroll payment changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'PAYROLL_PAYMENT_REVERSED', 'PAYROLL_PAYMENT', $3,
+                jsonb_build_object('status', $4, 'amount_minor', $5, 'journal_id', $6),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $7, 'reason', $8))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(payment.id)
+    .bind(&payment.status)
+    .bind(payment.amount_minor)
+    .bind(journal_id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
 
     let run_paid: i64 = sqlx::query_scalar(
