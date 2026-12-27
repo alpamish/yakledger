@@ -11,7 +11,7 @@ SET reversal_journal_id = r.id,
             AND ae.entity_type = 'CONTRACTOR_ADVANCE'
             AND ae.entity_id = d.id
             AND ae.action = 'CONTRACTOR_ADVANCE_REVERSED'
-          ORDER BY ae.created_at DESC LIMIT 1),
+          ORDER BY ae.occurred_at DESC LIMIT 1),
         r.description
     )
 FROM accounting.journal_entry o
@@ -34,7 +34,7 @@ SET reversal_journal_id = r.id,
             AND ae.entity_type = 'EMPLOYEE_ADVANCE'
             AND ae.entity_id = d.id
             AND ae.action = 'EMPLOYEE_ADVANCE_REVERSED'
-          ORDER BY ae.created_at DESC LIMIT 1),
+          ORDER BY ae.occurred_at DESC LIMIT 1),
         r.description
     )
 FROM accounting.journal_entry o
@@ -57,7 +57,7 @@ SET reversal_journal_id = r.id,
             AND ae.entity_type = 'EMPLOYEE_LOAN'
             AND ae.entity_id = d.id
             AND ae.action = 'EMPLOYEE_LOAN_REVERSED'
-          ORDER BY ae.created_at DESC LIMIT 1),
+          ORDER BY ae.occurred_at DESC LIMIT 1),
         r.description
     )
 FROM accounting.journal_entry o
@@ -80,7 +80,7 @@ SET reversal_journal_id = r.id,
             AND ae.entity_type = 'EMPLOYEE_LOAN_REPAYMENT'
             AND ae.entity_id = d.id
             AND ae.action = 'EMPLOYEE_LOAN_REPAYMENT_REVERSED'
-          ORDER BY ae.created_at DESC LIMIT 1),
+          ORDER BY ae.occurred_at DESC LIMIT 1),
         r.description
     )
 FROM accounting.journal_entry o
@@ -103,7 +103,7 @@ SET reversal_journal_id = r.id,
             AND ae.entity_type = 'PAYROLL_PAYMENT'
             AND ae.entity_id = d.id
             AND ae.action = 'PAYROLL_PAYMENT_REVERSED'
-          ORDER BY ae.created_at DESC LIMIT 1),
+          ORDER BY ae.occurred_at DESC LIMIT 1),
         r.description
     )
 FROM accounting.journal_entry o
@@ -126,7 +126,7 @@ SET reversal_journal_id = r.id,
             AND ae.entity_type = 'PAYROLL_RUN'
             AND ae.entity_id = d.id
             AND ae.action = 'PAYROLL_RUN_REVERSED'
-          ORDER BY ae.created_at DESC LIMIT 1),
+          ORDER BY ae.occurred_at DESC LIMIT 1),
         r.description
     )
 FROM accounting.journal_entry o
