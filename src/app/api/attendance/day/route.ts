@@ -4,7 +4,7 @@ import { requireAnyPermission } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { isValidDateOnly, parseDateOnly } from "@/lib/attendance-date";
 
-const VIEW_PERMISSIONS = ["employees:view", "employees:attendance:view"];
+const VIEW_PERMISSIONS = ["employees:attendance:view", "employees:attendance:view_all"];
 
 /**
  * GET /api/attendance/day?date=YYYY-MM-DD
