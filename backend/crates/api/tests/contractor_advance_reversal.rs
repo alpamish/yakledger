@@ -112,8 +112,8 @@ async fn fixture(recovered_minor: i64) -> Option<Fixture> {
      .bind(period).bind(advance_id).bind(user_id)
      .fetch_one(&pool).await.expect("insert posted source journal");
     sqlx::query(
-        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,description,currency) VALUES ($1,$2,1,$3,1000,0,'Advance receivable','AFN'),($1,$2,2,$4,0,1000,'Cash paid','AFN')",
-    ).bind(company_id).bind(journal_id).bind(advance_account).bind(cash_account)
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,description,currency) VALUES ($1,$2,1,$3,1000,0,$5,'Advance receivable','AFN'),($1,$2,2,$4,0,1000,$5,'Cash paid','AFN')",
+    ).bind(company_id).bind(journal_id).bind(advance_account).bind(cash_account).bind(project_id)
      .execute(&pool).await.expect("insert journal lines");
     sqlx::query(
         r#"
