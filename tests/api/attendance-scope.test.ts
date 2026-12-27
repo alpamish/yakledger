@@ -5,6 +5,7 @@ import { GET as listAttendance, POST as createAttendance } from "@/app/api/atten
 import { POST as bulkAttendance } from "@/app/api/attendance/bulk/route";
 import { GET as getSummary } from "@/app/api/attendance/summary/route";
 import { PUT as updateAttendance } from "@/app/api/attendance/[id]/route";
+import { DELETE as revokeEmployeeAssignment } from "@/app/api/employees/[id]/assignments/[assignmentId]/route";
 
 async function makeEmployee(userId: string, name: string) {
   return db.employee.create({
@@ -87,7 +88,7 @@ describe("Attendance employee scoping", () => {
   afterEach(async () => {
     await db.userProjectAccess.deleteMany({ where: { userId: s.user.id } });
     await db.userPermission.deleteMany({
-      where: { permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all"] } } },
+      where: { permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all", "employees:edit"] } } },
     });
   });
 
@@ -170,6 +171,49 @@ describe("Attendance employee scoping", () => {
     });
     expect(grantedRes.status).toBe(200);
     expect((await grantedRes.json()).data.approvalStatus).toBe("PENDING");
+  });
+
+  it("revokes an employee-project assignment and immediately removes its attendance scope", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage");
+    await grantAttendancePermission(s.user.id, "employees:edit");
+    const employee = await makeEmployee(s.admin.id, "Revoked Assignment Attendance");
+    const project = "Revoked Assignment Attendance Project";
+    const assignment = await db.employeeProjectAssignment.create({
+      data: {
+        employeeId: employee.id,
+        project,
+        startDate: new Date("2026-01-01"),
+        createdById: s.admin.id,
+      },
+    });
+    await db.userProjectAccess.upsert({
+      where: { userId_project: { userId: s.user.id, project } },
+      create: { userId: s.user.id, project, accessLevel: "MANAGE", grantedById: s.admin.id },
+      update: { accessLevel: "MANAGE" },
+    });
+
+    const allowed = await postOne(s.userToken, {
+      employeeId: employee.id,
+      date: "2026-09-29",
+      status: "PRESENT",
+    });
+    expect(allowed.status).toBe(200);
+
+    const revoked = await revokeEmployeeAssignment(
+      buildRequest("/api/employees/" + employee.id + "/assignments/" + assignment.id, {
+        token: s.userToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: employee.id, assignmentId: assignment.id }) }
+    );
+    expect(revoked.status).toBe(200);
+
+    const denied = await postOne(s.userToken, {
+      employeeId: employee.id,
+      date: "2026-09-30",
+      status: "PRESENT",
+    });
+    expect(denied.status).toBe(404);
   });
 
   it("protects single-record history edits with employee MANAGE grants", async () => {
