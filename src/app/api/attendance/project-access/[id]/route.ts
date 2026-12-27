@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
+import { lockAttendanceEmployees, lockAttendanceProject } from "@/lib/attendance-access";
 
 export async function DELETE(
   request: NextRequest,
@@ -11,7 +12,20 @@ export async function DELETE(
 
   try {
     const { id } = await params;
+    const existingGrant = await db.userProjectAccess.findUnique({ where: { id } });
+    if (!existingGrant) {
+      return NextResponse.json(
+        { success: false, error: "Attendance project access grant not found" },
+        { status: 404 }
+      );
+    }
     const revoked = await db.$transaction(async (tx) => {
+      await lockAttendanceProject(tx, existingGrant.project);
+      const assignments = await tx.employeeProjectAssignment.findMany({
+        where: { project: existingGrant.project },
+        select: { employeeId: true },
+      });
+      await lockAttendanceEmployees(tx, assignments.map((assignment) => assignment.employeeId));
       const existing = await tx.userProjectAccess.findUnique({ where: { id } });
       if (!existing) return null;
       await tx.userProjectAccess.delete({ where: { id } });
