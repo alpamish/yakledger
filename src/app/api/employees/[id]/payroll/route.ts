@@ -59,6 +59,15 @@ export async function POST(
   const result = await requirePermission(request, "employees:payroll:manage");
   if ("status" in result) return result;
   const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance read permission is required for payroll actions" },
+      { status: 403 }
+    );
+  }
 
   try {
     const body = await request.json().catch(() => ({}));
@@ -68,7 +77,7 @@ export async function POST(
       reason?: string;
     };
     if ((action === "approve" || action === "revert") && payrollId) {
-      const scope = await buildAccessScope(user, "employee");
+      const { scope } = await buildAttendanceEmployeeScope(user, "read");
       const employee = await db.employee.findFirst({
         where: withScope({ id }, scope),
         select: { id: true },
