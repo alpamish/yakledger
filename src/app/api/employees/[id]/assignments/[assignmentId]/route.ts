@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
+
+class EmployeeAssignmentScopeError extends Error {}
 import {
   buildAttendanceEmployeeScope,
   lockAttendanceEmployee,
@@ -16,9 +18,14 @@ export async function DELETE(
   if ("status" in result) return result;
   const user = result.user;
   const { id, assignmentId } = await params;
+  const canManageAll = await checkUserPermission(
+    user.id,
+    user.role,
+    "employees:attendance:manage_all"
+  );
   const canManageAttendance =
-    (await checkUserPermission(user.id, user.role, "employees:attendance:manage")) ||
-    (await checkUserPermission(user.id, user.role, "employees:attendance:manage_all"));
+    canManageAll ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:manage"));
   if (!canManageAttendance) {
     return NextResponse.json({ success: false, error: "Attendance manage permission is required" }, { status: 403 });
   }
@@ -49,6 +56,27 @@ export async function DELETE(
       // and project access are granted.
       await lockAttendanceProject(tx, existing.project);
       await lockAttendanceEmployee(tx, id);
+      const canManageAllInTransaction = await checkUserPermission(
+        user.id,
+        user.role,
+        "employees:attendance:manage_all",
+        tx
+      );
+      const canManageInTransaction =
+        canManageAllInTransaction ||
+        (await checkUserPermission(user.id, user.role, "employees:attendance:manage", tx));
+      if (!canManageInTransaction) {
+        throw new EmployeeAssignmentScopeError("Attendance manage permission is required");
+      }
+      if (!canManageAllInTransaction) {
+        const projectAccess = await tx.userProjectAccess.findUnique({
+          where: { userId_project: { userId: user.id, project: existing.project } },
+          select: { accessLevel: true },
+        });
+        if (projectAccess?.accessLevel !== "MANAGE") {
+          throw new EmployeeAssignmentScopeError("Project manage access is required to revoke employee assignments");
+        }
+      }
       const { scope: lockedEmployeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
       const current = await tx.employeeProjectAssignment.findFirst({
         where: withScope(
@@ -97,6 +125,9 @@ export async function DELETE(
     }
     return NextResponse.json({ success: true, data: { revoked: true, assignmentId } });
   } catch (error) {
+    if (error instanceof EmployeeAssignmentScopeError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 403 });
+    }
     console.error("DELETE employee project assignment error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to revoke employee project assignment" },
