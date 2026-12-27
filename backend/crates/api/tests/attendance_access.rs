@@ -77,16 +77,24 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     let grantee_id = insert_user(&pool, company_id).await;
     let project_a = insert_project(&pool, company_id, "ATT-A").await;
     let project_b = insert_project(&pool, company_id, "ATT-B").await;
-    sqlx::query("INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'ENGINEER')")
-        .bind(project_a).bind(user_id).execute(&pool).await.expect("insert project membership");
+    let project_c = insert_project(&pool, company_id, "ATT-C").await;
+    sqlx::query("INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'ENGINEER'), ($3, $2, 'VIEWER')")
+        .bind(project_a).bind(user_id).bind(project_c)
+        .execute(&pool).await.expect("insert project memberships");
 
     let assigned = insert_employee(&pool, company_id, Some(project_a), "ATT-ASSIGNED").await;
     let outside = insert_employee(&pool, company_id, Some(project_b), "ATT-OUTSIDE").await;
+    let viewer_employee = insert_employee(&pool, company_id, Some(project_c), "ATT-VIEWER").await;
     let unassigned = insert_employee(&pool, company_id, None, "ATT-UNASSIGNED").await;
-    let scoped = actor(company_id, user_id, vec![project_a], &[]);
+    let scoped = actor(company_id, user_id, vec![project_a, project_c], &[]);
 
     assert!(require_attendance_employee_access(&pool, &scoped, assigned, false).await.is_ok());
     assert!(require_attendance_employee_access(&pool, &scoped, assigned, true).await.is_ok());
+    assert!(require_attendance_employee_access(&pool, &scoped, viewer_employee, false).await.is_ok());
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &scoped, viewer_employee, true).await,
+        Err(AppError::NotFound(_))
+    ));
     assert!(matches!(
         require_attendance_employee_access(&pool, &scoped, outside, false).await,
         Err(AppError::NotFound(_))
