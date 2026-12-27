@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { assignmentSchema } from "@/lib/validations/hr";
-import { lockAttendanceEmployee, lockAttendanceProject } from "@/lib/attendance-access";
+import {
+  buildAttendanceEmployeeScope,
+  lockAttendanceEmployee,
+  lockAttendanceProject,
+} from "@/lib/attendance-access";
 
 class EmployeeAssignmentScopeError extends Error {}
 
@@ -14,9 +18,15 @@ export async function GET(
   const { id } = await params;
   const result = await requirePermission(request, "employees:view");
   if ("status" in result) return result;
+  const canViewAttendance =
+    (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view_all"));
+  if (!canViewAttendance) {
+    return NextResponse.json({ success: false, error: "Attendance read permission is required" }, { status: 403 });
+  }
 
   try {
-    const scope = await buildAccessScope(result.user, "employee");
+    const { scope } = await buildAttendanceEmployeeScope(result.user, "read");
     const employee = await db.employee.findFirst({
       where: withScope({ id }, scope),
       select: { id: true },
@@ -49,6 +59,12 @@ export async function POST(
   const result = await requirePermission(request, "employees:edit");
   if ("status" in result) return result;
   const user = result.user;
+  const canManageAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:manage")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:manage_all"));
+  if (!canManageAttendance) {
+    return NextResponse.json({ success: false, error: "Attendance manage permission is required" }, { status: 403 });
+  }
 
   try {
     const body = await request.json();
@@ -60,10 +76,10 @@ export async function POST(
       );
     }
     const d = parsed.data;
-    const employeeScope = await buildAccessScope(user, "employee");
     const created = await db.$transaction(async (tx) => {
       await lockAttendanceProject(tx, d.project);
       await lockAttendanceEmployee(tx, id);
+      const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
       const employee = await tx.employee.findFirst({
         where: withScope({ id }, employeeScope),
         select: { id: true },
