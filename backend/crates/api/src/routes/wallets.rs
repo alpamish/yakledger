@@ -86,18 +86,30 @@ pub(crate) async fn verify_wallet_journal_totals(
     let expected = amount_minor.checked_abs().ok_or_else(|| {
         AppError::Conflict("wallet source amount is outside the supported reversal range".into())
     })?;
-    let journal = sqlx::query_as::<_, (String, i64, i64)>(
-        "SELECT status, total_debit_minor, total_credit_minor
-           FROM accounting.journal_entry
-          WHERE company_id = $1 AND id = $2
-          FOR UPDATE",
+    let journal = sqlx::query_as::<_, (String, i64, i64, i64, i64)>(
+        r#"
+        SELECT je.status, je.total_debit_minor, je.total_credit_minor,
+               COALESCE((SELECT SUM(jl.debit_minor)::bigint
+                           FROM accounting.journal_line jl
+                          WHERE jl.company_id = je.company_id AND jl.journal_id = je.id), 0),
+               COALESCE((SELECT SUM(jl.credit_minor)::bigint
+                           FROM accounting.journal_line jl
+                          WHERE jl.company_id = je.company_id AND jl.journal_id = je.id), 0)
+          FROM accounting.journal_entry je
+         WHERE je.company_id = $1 AND je.id = $2
+         FOR UPDATE
+        "#
     )
     .bind(company_id)
     .bind(journal_id)
     .fetch_optional(&mut *conn)
     .await?;
-    if !journal.is_some_and(|(status, debit, credit)| {
-        status == "POSTED" && debit == expected && credit == expected
+    if !journal.is_some_and(|(status, debit, credit, line_debit, line_credit)| {
+        status == "POSTED"
+            && debit == expected
+            && credit == expected
+            && line_debit == debit
+            && line_credit == credit
     }) {
         return Err(AppError::Conflict(
             "wallet source journal totals do not reconcile to the wallet transaction amount; manual reconciliation required".into(),
