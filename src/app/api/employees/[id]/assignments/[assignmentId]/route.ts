@@ -39,8 +39,12 @@ export async function DELETE(
       // and project access are granted.
       await lockAttendanceProject(tx, existing.project);
       await lockAttendanceEmployee(tx, id);
+      const lockedEmployeeScope = await buildAccessScope(user, "employee", tx);
       const current = await tx.employeeProjectAssignment.findFirst({
-        where: { id: assignmentId, employeeId: id },
+        where: withScope(
+          { id: assignmentId, employeeId: id },
+          { employee: { is: lockedEmployeeScope } }
+        ),
         select: { id: true, startDate: true, endDate: true },
       });
       if (!current) return false;
