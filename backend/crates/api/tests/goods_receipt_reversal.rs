@@ -195,7 +195,7 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
         .expect("insert duplicate receipt line");
     }
     sqlx::query(
-        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'RECEIPT', 6, 1, 600, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Fixture receipt line 1', $9), ($1, $10, DATE '2026-01-15', $3, $4, 'RECEIPT', 6, 1, 600, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Fixture receipt line 2', $9), ($1, $11, DATE '2026-01-16', $3, $4, 'ISSUE', -3, 1, -300, $5, $6, $7, 'STOCK_ISSUE', $8, 'Fixture partial issue', $9)",
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'RECEIPT', 6, 1, 600, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Fixture receipt line 1', $9), ($1, $10, DATE '2026-01-15', $3, $4, 'RECEIPT', 6, 1, 600, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Fixture receipt line 2', $9), ($1, $11, DATE '2026-01-16', $3, $4, 'ISSUE', -3, 1, -300, $5, $6, NULL, 'STOCK_ISSUE', $8, 'Fixture partial issue', $9)",
     )
     .bind(company_id)
     .bind(format!("SM-GRN-R1-{suffix}"))
