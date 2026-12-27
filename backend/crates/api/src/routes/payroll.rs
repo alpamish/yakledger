@@ -2064,8 +2064,9 @@ pub async fn reject_attendance_record(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
-    require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let mut tx = state.pool.begin().await?;
+    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let changed = sqlx::query(
         r#"
         UPDATE payroll.attendance_record
