@@ -17,7 +17,7 @@ import {
   parseDateOnly,
   toAttendanceInstant,
 } from "@/lib/attendance-date";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { buildAttendanceEmployeeScope, lockAttendanceEmployee } from "@/lib/attendance-access";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 
@@ -177,12 +177,13 @@ export async function POST(request: NextRequest) {
     }
 
     const day = parseDateOnly(date)!;
-    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage");
     const canEdit = await canAny(user, EDIT_PERMISSIONS);
 
     const { record, existingApprovalStatus } = await db.$transaction(async (tx) => {
+      await lockAttendanceEmployee(tx, employeeId);
+      const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
       // Resolve the employee under the caller's attendance/employee scope
-      // before computing hours or touching attendance rows.
+      // after acquiring the same lock used by grant/revoke operations.
       const employee = await tx.employee.findFirst({
         where: withScope({ id: employeeId }, employeeScope),
         select: {
