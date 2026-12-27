@@ -39,6 +39,14 @@ beforeAll(async () => {
       createdById: s.manager.id,
     },
   });
+  await db.userProjectAccess.create({
+    data: {
+      userId: s.manager.id,
+      project: "Payroll Attendance Scope Project",
+      accessLevel: "MANAGE",
+      grantedById: s.admin.id,
+    },
+  });
 
   const assignedPayroll = await db.payroll.create({
     data: {
@@ -90,6 +98,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (assignedEmployeeId) {
+    await db.userProjectAccess.deleteMany({
+      where: { userId: s.manager.id, project: "Payroll Attendance Scope Project" },
+    });
     await db.payroll.deleteMany({ where: { employeeId: { in: [assignedEmployeeId, outsideEmployeeId] } } });
     await db.employeeProjectAssignment.deleteMany({ where: { employeeId: assignedEmployeeId } });
     await db.employee.deleteMany({ where: { id: { in: [assignedEmployeeId, outsideEmployeeId] } } });
