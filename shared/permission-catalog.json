@@ -121,6 +121,16 @@
       "module": "employees"
     },
     {
+      "name": "employees:attendance:manage_all",
+      "label": "Manage Company-Wide Attendance",
+      "module": "employees"
+    },
+    {
+      "name": "employees:attendance:view_all",
+      "label": "View Company-Wide Attendance",
+      "module": "employees"
+    },
+    {
       "name": "contractors:view",
       "label": "View Contractors",
       "module": "contractors"
