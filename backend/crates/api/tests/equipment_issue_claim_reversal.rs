@@ -332,6 +332,47 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .await
     .expect("remove extra deduction fixture");
 
+    // Draft allocations are reservations too: they must not be left
+    // pointing at a claim that has already been reversed.
+    let draft_payment_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO payments.payment (company_id, payment_no, direction, party_type, party_id, payment_date, cash_account_id, total_minor, unallocated_minor, currency, method, status, created_by) VALUES ($1, $2, 'PAY', 'CONTRACTOR', $3, DATE '2026-02-15', $4, 500, 0, 'AFN', 'CASH', 'DRAFT', $5) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("EQ-API-DRAFT-PAY-{suffix}"))
+    .bind(contractor_id)
+    .bind(cash.id)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert draft payment with claim allocation");
+    sqlx::query(
+        "INSERT INTO payments.payment_allocation (payment_id, target_type, target_id, amount_minor) VALUES ($1, 'CLAIM', $2, 500)",
+    )
+    .bind(draft_payment_id)
+    .bind(first_claim_id)
+    .execute(&pool)
+    .await
+    .expect("insert draft claim payment allocation");
+    let draft_payment_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()),
+        Path(first_claim_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()),
+            reason: Some("reject draft claim payment allocation".to_string()),
+        }),
+    ).await;
+    assert!(
+        matches!(draft_payment_mismatch, Err(AppError::Conflict(_))),
+        "claim reversal must reject draft payment allocations: {draft_payment_mismatch:?}",
+    );
+    sqlx::query("DELETE FROM payments.payment WHERE company_id = $1 AND id = $2")
+        .bind(company_id)
+        .bind(draft_payment_id)
+        .execute(&pool)
+        .await
+        .expect("remove draft payment mismatch fixture");
+
     // A posted payment allocation must block claim reversal even if the
     // denormalized claim.paid_minor balance is stale and still says zero.
     let mismatched_payment_id: Uuid = sqlx::query_scalar(
