@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAnyPermission } from "@/lib/permissions";
 import {
-  buildAccessScope,
   withScope,
   resolveApprovalStatusOnEdit,
   APPROVED,
@@ -12,12 +11,13 @@ import {
   recalculatePayrollsForAttendance,
 } from "@/services/hr.service";
 import { formatDateOnly, toAttendanceInstant } from "@/lib/attendance-date";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 const VALID_STATUSES = new Set(ATTENDANCE_STATUSES);
 
-const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:edit"];
-const DELETE_PERMISSIONS = ["employees:attendance:manage", "employees:delete"];
+const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:attendance:manage_all"];
+const DELETE_PERMISSIONS = ["employees:attendance:manage", "employees:attendance:manage_all"];
 
 // PUT /api/attendance/[id] - Update attendance record
 export async function PUT(
@@ -50,8 +50,9 @@ export async function PUT(
       }
     }
 
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage");
     const existing = await db.attendance.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "attendance")),
+      where: withScope({ id }, { employee: { is: employeeScope } }),
       select: {
         approvalStatus: true,
         employeeId: true,
@@ -174,8 +175,9 @@ export async function DELETE(
 
     const { id } = await params;
 
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage");
     const existing = await db.attendance.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "attendance")),
+      where: withScope({ id }, { employee: { is: employeeScope } }),
       select: { id: true, approvalStatus: true, employeeId: true, date: true },
     });
     if (!existing) {
