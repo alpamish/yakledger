@@ -96,10 +96,10 @@ describe("API session refresh", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const { expensesApi } = await import("@/services/api");
-    const first = await expensesApi.list();
-    const sameSession = await expensesApi.list();
+    const first = await expensesApi.getAll();
+    const sameSession = await expensesApi.getAll();
     localStorage.setItem("auth_token", "session-token-user-b");
-    const second = await expensesApi.list();
+    const second = await expensesApi.getAll();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(sameSession).toEqual(first);
