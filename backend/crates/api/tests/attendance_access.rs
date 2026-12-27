@@ -121,7 +121,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         Path(assignment_target),
         Json(CreateEmployeeProjectAssignment {
             project_id: project_b,
-            start_date: today - chrono::Days::new(10),
+            start_date: today - chrono::Duration::days(10),
             end_date: None,
         }),
     ).await.expect("create employee project assignment").1.0;
@@ -131,7 +131,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         app_state,
         assignment_actor,
         Path((assignment_target, assignment.id)),
-        Json(EndEmployeeProjectAssignment { end_date: today - chrono::Days::new(1) }),
+        Json(EndEmployeeProjectAssignment { end_date: today - chrono::Duration::days(1) }),
     ).await.expect("end employee project assignment");
     assert!(matches!(
         require_attendance_employee_access(&pool, &assignment_scoped, assignment_target, false).await,
