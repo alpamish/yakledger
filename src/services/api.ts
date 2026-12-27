@@ -41,13 +41,15 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
-function getCacheKey(endpoint: string, method: string): string {
-  return `${method}:${endpoint}`;
+function getCacheKey(endpoint: string, method: string, sessionToken: string): string {
+  // Authorization-sensitive responses must never be shared between sessions.
+  // The token is kept only in this in-memory key and is never persisted/logged.
+  return `${method}:${sessionToken}:${endpoint}`;
 }
 
-function getCached<T>(endpoint: string, method: string): T | null {
+function getCached<T>(endpoint: string, method: string, sessionToken: string): T | null {
   if (method !== "GET") return null;
-  const key = getCacheKey(endpoint, method);
+  const key = getCacheKey(endpoint, method, sessionToken);
   const entry = cache.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expiresAt) {
@@ -57,9 +59,9 @@ function getCached<T>(endpoint: string, method: string): T | null {
   return entry.data as T;
 }
 
-function setCache(endpoint: string, method: string, data: unknown, ttlMs: number): void {
+function setCache(endpoint: string, method: string, sessionToken: string, data: unknown, ttlMs: number): void {
   if (method !== "GET") return;
-  const key = getCacheKey(endpoint, method);
+  const key = getCacheKey(endpoint, method, sessionToken);
   cache.set(key, { data, expiresAt: Date.now() + ttlMs });
   if (cache.size > 500) {
     const oldest = cache.entries().next().value;
@@ -189,12 +191,14 @@ export async function request<T>(
   authOptions: { skipRefresh?: boolean } = {},
 ): Promise<T> {
   const method = options.method || "GET";
+  const token = getToken();
 
-  const skipCache = options.cache === "no-store";
-  const cached = skipCache ? null : getCached<T>(endpoint, method);
+  // Cookie-only sessions have no stable client-visible identity here. Avoid
+  // caching their responses rather than risk sharing data across account switches.
+  const skipCache = options.cache === "no-store" || !token;
+  const cached = skipCache ? null : getCached<T>(endpoint, method, token);
   if (cached !== null) return cached;
 
-  const token = getToken();
   const requestSessionGeneration = sessionGeneration;
 
   const headers: Record<string, string> = {
@@ -282,9 +286,9 @@ export async function request<T>(
 
   const data = await response.json() as T;
 
-  if (method === "GET" && !skipCache) {
+  if (method === "GET" && !skipCache && token && token === getToken()) {
     const ttl = computeTTL(endpoint);
-    setCache(endpoint, method, data, ttl);
+    setCache(endpoint, method, token, data, ttl);
   }
 
   return data;
