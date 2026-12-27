@@ -90,16 +90,15 @@ pub async fn grant_employee_access(
         return Err(AppError::NotFound("employee or target user not found".into()));
     }
 
+    let mut tx = state.pool.begin().await?;
     let previous: Option<String> = sqlx::query_scalar(
-        "SELECT access_level FROM payroll.attendance_access_grant WHERE company_id = $1 AND employee_id = $2 AND user_id = $3",
+        "SELECT access_level FROM payroll.attendance_access_grant WHERE company_id = $1 AND employee_id = $2 AND user_id = $3 FOR UPDATE",
     )
     .bind(user.0.company_id)
     .bind(employee_id)
     .bind(payload.user_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
-
-    let mut tx = state.pool.begin().await?;
     let grant = sqlx::query_as::<_, AttendanceAccessGrant>(
         r#"
         INSERT INTO payroll.attendance_access_grant
