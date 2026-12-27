@@ -908,6 +908,12 @@ pub async fn reverse_payment(
         ));
     }
 
+    if payment.wallet_id.is_some() {
+        crate::routes::wallets::verify_wallet_journal_totals(
+            &mut tx, user.0.company_id, journal_id, payment.total_minor,
+        ).await?;
+    }
+
     let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
