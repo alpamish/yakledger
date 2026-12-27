@@ -1,3 +1,4 @@
+import { afterAll } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers, TEST_MANAGER, type SeedResult } from "../helpers";
 import { buildRequest } from "../helpers";
@@ -70,6 +71,12 @@ beforeAll(async () => {
       grantedById: tokens.admin.id,
     },
     update: { accessLevel: "MANAGE" },
+  });
+});
+
+afterAll(async () => {
+  await db.userProjectAccess.deleteMany({
+    where: { userId: tokens.manager.id, project: "Manager HR Project" },
   });
 });
 
