@@ -149,6 +149,14 @@ describe("/api/attendance/bulk", () => {
       email: dataEntry.email,
       role: dataEntry.role,
     });
+    await db.employeeProjectAssignment.create({
+      data: {
+        employeeId: emp.id,
+        project: "Attendance Bulk Project",
+        startDate: new Date("2026-01-01"),
+        createdById: dataEntry.id,
+      },
+    });
 
     const res = await post(token, [
       { employeeId: emp.id, date: "2026-09-15", status: "PRESENT" },
@@ -173,7 +181,7 @@ describe("/api/attendance/bulk", () => {
     const res = await post(s.userToken, [
       { employeeId: emp.id, date: "2026-09-16", status: "ABSENT" },
     ]);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
 
     const saved = await db.attendance.findFirstOrThrow({ where: { employeeId: emp.id } });
     expect(saved.status).toBe("PRESENT");
