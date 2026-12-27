@@ -1429,7 +1429,7 @@ async fn employee_advance_wallet_reversal_compensates_ledger_and_links_new_journ
         email: "employee-advance-reversal@test.invalid".into(),
         session_id: Uuid::now_v7(),
         is_super_admin: false,
-        permissions: PermissionSet(["cashAdvance:approve".to_string()].into_iter().collect()),
+        permissions: PermissionSet(["cashAdvance:reverse".to_string()].into_iter().collect()),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     });
     let result = payroll::reverse_employee_advance(
@@ -1583,7 +1583,7 @@ async fn employee_loan_wallet_reversal_compensates_ledger_and_links_new_journal(
         email: "employee-loan-reversal@test.invalid".into(),
         session_id: Uuid::now_v7(),
         is_super_admin: false,
-        permissions: PermissionSet(["cashAdvance:approve".to_string()].into_iter().collect()),
+        permissions: PermissionSet(["cashAdvance:reverse".to_string()].into_iter().collect()),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     });
     let result = payroll::reverse_employee_loan(
