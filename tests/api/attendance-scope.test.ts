@@ -256,7 +256,7 @@ describe("Attendance employee scoping", () => {
       date: "2026-09-25",
       status: "ABSENT",
     });
-    expect(managedWrite.status).toBe(201);
+    expect(managedWrite.status).toBe(200);
   });
 
   it("allows an explicit READ grant to view attendance but not manage it", async () => {
