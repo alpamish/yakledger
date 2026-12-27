@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { getAuthenticatedUser } from "./auth-middleware";
 import { db } from "./db";
 import {
@@ -41,7 +42,8 @@ function resolvedRolePermissions(role: string): string[] {
 export async function checkUserPermission(
   userId: string,
   role: string,
-  permission: string
+  permission: string,
+  client: typeof db | Prisma.TransactionClient = db
 ): Promise<boolean> {
   if (ADMIN_ROLES.includes(role)) return true;
 
@@ -52,10 +54,10 @@ export async function checkUserPermission(
 
   const hasByRole = rolePerms.includes(permission);
 
-  const perm = await db.permission.findUnique({ where: { name: permission } });
+  const perm = await client.permission.findUnique({ where: { name: permission } });
   if (!perm) return hasByRole;
 
-  const override = await db.userPermission.findUnique({
+  const override = await client.userPermission.findUnique({
     where: { userId_permissionId: { userId, permissionId: perm.id } },
   });
 
