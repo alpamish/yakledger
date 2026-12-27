@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_attendance_employee_access, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
+use crate::auth_ext::{require, lock_attendance_employee_access, require_attendance_employee_access, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 async fn verify_source_journal(
@@ -1833,13 +1833,13 @@ pub async fn create_attendance_record(
     {
         return Err(AppError::Forbidden);
     }
-    require_attendance_employee_access(&state.pool, &user.0, payload.employee_id, true).await?;
-
     let status = payload.status.trim().to_ascii_uppercase();
     if !matches!(status.as_str(), "PRESENT" | "SICK" | "HALF_DAY" | "HOLIDAY" | "OFF_DAY" | "ABSENT" | "LEAVE") {
         return Err(AppError::Validation("unsupported attendance status for policy version 1".into()));
     }
     let mut tx = state.pool.begin().await?;
+    lock_attendance_employee_access(&mut tx, user.0.company_id, payload.employee_id).await?;
+    require_attendance_employee_access(&state.pool, &user.0, payload.employee_id, true).await?;
     let employee_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2 AND status <> 'TERMINATED')",
     )
@@ -1960,12 +1960,13 @@ pub async fn revise_rejected_attendance_record(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
+    let mut tx = state.pool.begin().await?;
+    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
     require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let status = payload.status.trim().to_ascii_uppercase();
     if !matches!(status.as_str(), "PRESENT" | "SICK" | "HALF_DAY" | "HOLIDAY" | "OFF_DAY" | "ABSENT" | "LEAVE") {
         return Err(AppError::Validation("unsupported attendance status for policy version 1".into()));
     }
-    let mut tx = state.pool.begin().await?;
     let changed = sqlx::query(
         r#"
         UPDATE payroll.attendance_record
@@ -2014,8 +2015,9 @@ pub async fn approve_attendance_record(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
-    require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let mut tx = state.pool.begin().await?;
+    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let changed = sqlx::query(
         r#"
         UPDATE payroll.attendance_record
