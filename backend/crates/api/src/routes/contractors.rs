@@ -812,6 +812,7 @@ pub async fn create_advance(
         .bind(payload.cost_center_id)
         .bind(&desc)
         .bind(advance.id)
+        .bind(original.6)
         .bind(user.0.user_id)
         .execute(&mut *tx)
         .await?;
@@ -966,10 +967,10 @@ pub async fn reverse_advance(
     }
 
     let wallet_original = if let Some(wallet_id) = advance.wallet_id {
-        let rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
+        let rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String, Uuid)>(
             r#"
             SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
-                   wt.description, w.wallet_type
+                   wt.description, w.wallet_type, wt.id
             FROM wallets.wallet_transaction wt
             JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id
             WHERE wt.company_id = $1 AND wt.wallet_id = $2
@@ -1018,8 +1019,9 @@ pub async fn reverse_advance(
             r#"
             INSERT INTO wallets.wallet_transaction
                 (company_id, wallet_id, transaction_type, amount_minor, journal_id,
-                 project_id, cost_center_id, description, source_type, source_id, created_by)
-            VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'CONTRACTOR_ADVANCE_REVERSAL', $8, $9)
+                 project_id, cost_center_id, description, source_type, source_id,
+                 reversal_of_transaction_id, created_by)
+            VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'CONTRACTOR_ADVANCE_REVERSAL', $8, $9, $10)
             "#,
         )
         .bind(user.0.company_id)
