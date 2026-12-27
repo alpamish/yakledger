@@ -902,6 +902,29 @@ async fn direct_wallet_reversal_cannot_reverse_only_one_leg_of_a_transfer() {
     assert_eq!(legs, 2);
     assert_eq!(total_amount, 0);
     assert_eq!(wallet_count, 2);
+    let marked_legs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id=$1 AND source_type='WALLET_TRANSFER_REVERSAL' AND source_id=$2 AND reversal_of_transaction_id IN (SELECT id FROM wallets.wallet_transaction WHERE company_id=$1 AND source_type='WALLET_TRANSFER' AND source_id=$2)",
+    )
+    .bind(f.company)
+    .bind(transfer_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(marked_legs, 2, "both compensation legs must identify their original ledger rows");
+
+    let duplicate = wallets::reverse_wallet_transfer(
+        state(f.pool.clone()),
+        CurrentUser(AuthUser {
+            user_id: f.user, company_id: f.company, email: "wallet-transfer-reversal@test.invalid".into(),
+            session_id: Uuid::now_v7(), is_super_admin: false,
+            permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
+            project_scope: ProjectScope { all: true, ids: Vec::new() },
+        }),
+        Path(transfer_id),
+        payload(),
+    ).await;
+    assert!(matches!(duplicate, Err(AppError::Conflict(_))), "paired transfer reversal must be idempotent");
+
     let reversal_journal: Uuid = sqlx::query_scalar(
         "SELECT journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND source_type='WALLET_TRANSFER_REVERSAL' AND source_id=$2 LIMIT 1",
     )
