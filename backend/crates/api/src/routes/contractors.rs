@@ -953,7 +953,7 @@ pub async fn reverse_advance(
     }
 
     let wallet_source_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'CONTRACTOR_ADVANCE' AND source_id = $2 AND transaction_type = 'ADVANCE'",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'CONTRACTOR_ADVANCE' AND source_id = $2",
     )
     .bind(user.0.company_id)
     .bind(id)
