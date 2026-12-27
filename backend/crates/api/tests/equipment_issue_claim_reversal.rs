@@ -242,7 +242,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         }),
     ).await;
     assert!(
-        matches!(protected_reversal, Err(AppError::Conflict(_))),
+        matches!(&protected_reversal, Err(AppError::Conflict(_))),
         "equipment-linked stock movement reversal must conflict: {protected_reversal:?}"
     );
     let (protected_status, protected_reversals): (String, i64) = sqlx::query_as(
@@ -320,7 +320,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         }),
     ).await;
     assert!(
-        matches!(inconsistent, Err(AppError::Conflict(_))),
+        matches!(&inconsistent, Err(AppError::Conflict(_))),
         "claim reversal must reject a deduction ledger mismatch: {inconsistent:?}",
     );
     sqlx::query(
@@ -363,7 +363,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         }),
     ).await;
     assert!(
-        matches!(draft_payment_mismatch, Err(AppError::Conflict(_))),
+        matches!(&draft_payment_mismatch, Err(AppError::Conflict(_))),
         "claim reversal must reject draft payment allocations: {draft_payment_mismatch:?}",
     );
     sqlx::query("DELETE FROM payments.payment WHERE company_id = $1 AND id = $2")
@@ -404,7 +404,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         }),
     ).await;
     assert!(
-        matches!(payment_mismatch, Err(AppError::Conflict(_))),
+        matches!(&payment_mismatch, Err(AppError::Conflict(_))),
         "claim reversal must reject posted payment allocations missing from paid_minor: {payment_mismatch:?}",
     );
     sqlx::query("DELETE FROM payments.payment WHERE company_id = $1 AND id = $2")
