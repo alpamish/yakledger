@@ -839,6 +839,12 @@ pub async fn reverse_employee_advance(
     let journal_id = advance.journal_id
         .ok_or_else(|| AppError::Conflict("employee advance has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, journal_id, "EMPLOYEE_ADVANCE", advance.id).await?;
+    if advance.wallet_id.is_some() {
+        crate::routes::wallets::verify_wallet_journal_totals(
+            &mut tx, user.0.company_id, journal_id, advance.amount_minor,
+        ).await?;
+    }
+
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
