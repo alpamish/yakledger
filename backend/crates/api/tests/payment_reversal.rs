@@ -164,9 +164,14 @@ async fn concurrent_reversal_is_exactly_once_and_releases_invoice_balance() {
     );
     assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()),1,"one reversal succeeds: {a:?}; {b:?}");
     assert_eq!(usize::from(matches!(a,Err(AppError::Conflict(_)))) + usize::from(matches!(b,Err(AppError::Conflict(_)))),1,"second reversal conflicts");
-    let (status,version):(String,i32)=sqlx::query_as("SELECT status,version FROM payments.payment WHERE company_id=$1 AND id=$2")
-        .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
+    let (status,version,reversal_journal_id,reversed_at,reversal_reason):
+        (String,i32,Option<Uuid>,Option<chrono::DateTime<chrono::Utc>>,Option<String>) =
+        sqlx::query_as("SELECT status,version,reversal_journal_id,reversed_at,reversal_reason FROM payments.payment WHERE company_id=$1 AND id=$2")
+            .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
     assert_eq!((status.as_str(),version),("REVERSED",2));
+    assert!(reversal_journal_id.is_some());
+    assert!(reversed_at.is_some());
+    assert_eq!(reversal_reason.as_deref(), Some("payment reversal integration test"));
     let paid:i64=sqlx::query_scalar("SELECT paid_minor FROM procurement.supplier_invoice WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(f.invoice).fetch_one(&f.pool).await.unwrap();
     assert_eq!(paid,0);
