@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { withScope } from "@/lib/access-control";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { db } from "@/lib/db";
 import { EmployeeStatus } from "@prisma/client";
 import { toMinor } from "@/lib/money";
@@ -19,6 +20,15 @@ export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:view");
   if ("status" in result) return result;
   const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance view permission is required for payroll records" },
+      { status: 403 }
+    );
+  }
 
   try {
     const { searchParams } = new URL(request.url);
@@ -29,7 +39,7 @@ export async function GET(request: NextRequest) {
       Math.max(1, parseInt(searchParams.get("pageSize") || "10"))
     );
 
-    const scope = await buildAccessScope(user, "employee");
+    const { scope } = await buildAttendanceEmployeeScope(user, "read");
     const employeeIds =
       Object.keys(scope).length > 0
         ? await db.employee
@@ -149,6 +159,15 @@ export async function POST(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:manage");
   if ("status" in result) return result;
   const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance view permission is required for payroll generation" },
+      { status: 403 }
+    );
+  }
 
   try {
     const body = await request.json();
@@ -164,7 +183,7 @@ export async function POST(request: NextRequest) {
     // Resolve every target employee under the caller's access scope before
     // starting any payroll generation. Explicit IDs must not bypass the
     // same record-level boundary used by the implicit "all accessible" path.
-    const scope = await buildAccessScope(user, "employee");
+    const { scope } = await buildAttendanceEmployeeScope(user, "read");
     let employeeIds: string[] = [...new Set(d.employeeIds ?? [])];
     if (employeeIds.length === 0) {
       const all = await db.employee.findMany({
