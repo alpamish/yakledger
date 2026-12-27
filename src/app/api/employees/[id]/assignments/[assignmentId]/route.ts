@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
-import { lockAttendanceEmployee, lockAttendanceProject } from "@/lib/attendance-access";
+import {
+  buildAttendanceEmployeeScope,
+  lockAttendanceEmployee,
+  lockAttendanceProject,
+} from "@/lib/attendance-access";
 
 export async function DELETE(
   request: NextRequest,
@@ -12,9 +16,15 @@ export async function DELETE(
   if ("status" in result) return result;
   const user = result.user;
   const { id, assignmentId } = await params;
+  const canManageAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:manage")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:manage_all"));
+  if (!canManageAttendance) {
+    return NextResponse.json({ success: false, error: "Attendance manage permission is required" }, { status: 403 });
+  }
 
   try {
-    const employeeScope = await buildAccessScope(user, "employee");
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage");
     const existing = await db.employeeProjectAssignment.findFirst({
       where: withScope(
         { id: assignmentId, employeeId: id },
@@ -39,7 +49,7 @@ export async function DELETE(
       // and project access are granted.
       await lockAttendanceProject(tx, existing.project);
       await lockAttendanceEmployee(tx, id);
-      const lockedEmployeeScope = await buildAccessScope(user, "employee", tx);
+      const { scope: lockedEmployeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
       const current = await tx.employeeProjectAssignment.findFirst({
         where: withScope(
           { id: assignmentId, employeeId: id },
