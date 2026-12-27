@@ -62,6 +62,41 @@ describe("API session refresh", () => {
     expect(localStorage.getItem("auth_token")).toBeNull();
   });
 
+  it("isolates cached GET responses when the authenticated bearer session changes", async () => {
+    installBrowserStorage("session-token-user-a");
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      return jsonResponse({
+        success: true,
+        data: [{ session: headers.get("Authorization") }],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { employeesApi } = await import("@/services/api");
+    const first = await employeesApi.list();
+    localStorage.setItem("auth_token", "session-token-user-b");
+    const second = await employeesApi.list();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(first).not.toEqual(second);
+  });
+
+  it("does not cache cookie-only GET responses without a stable client session identity", async () => {
+    installBrowserStorage(null);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: [{ value: 1 }] }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: [{ value: 2 }] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { employeesApi } = await import("@/services/api");
+    const first = await employeesApi.list();
+    const second = await employeesApi.list();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(first).not.toEqual(second);
+  });
+
   it("does not hard-reload the login page when the initial session check is unauthenticated", async () => {
     installBrowserStorage(null);
     const fetchMock = vi.fn()
