@@ -26,13 +26,19 @@ async function makeEmployee(userId: string, name: string) {
 
 
 async function assignEmployeeToUser(employeeId: string, userId: string) {
+  const project = "Attendance Scope Project";
   await db.employeeProjectAssignment.create({
     data: {
       employeeId,
-      project: "Attendance Scope Project",
+      project,
       startDate: new Date("2026-01-01"),
       createdById: userId,
     },
+  });
+  await db.userProjectAccess.upsert({
+    where: { userId_project: { userId, project } },
+    create: { userId, project, accessLevel: "MANAGE", grantedById: userId },
+    update: { accessLevel: "MANAGE" },
   });
 }
 
