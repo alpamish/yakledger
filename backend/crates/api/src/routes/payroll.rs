@@ -806,7 +806,7 @@ pub async fn reverse_employee_advance(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    if advance_wallet_rows != i64::from(advance.wallet_id.is_some()) {
+    if advance_wallet_rows != if advance.wallet_id.is_some() { 1_i64 } else { 0_i64 } {
         return Err(AppError::Conflict(
             "employee advance wallet ledger cardinality does not match its source document".into(),
         ));
@@ -1233,7 +1233,7 @@ pub async fn reverse_employee_loan(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    if loan_wallet_rows != i64::from(loan.wallet_id.is_some()) {
+    if loan_wallet_rows != if loan.wallet_id.is_some() { 1_i64 } else { 0_i64 } {
         return Err(AppError::Conflict(
             "employee loan wallet ledger cardinality does not match its source document".into(),
         ));
@@ -4183,7 +4183,7 @@ pub async fn reverse_payroll_payment(
     .bind(payment.id)
     .fetch_one(&mut *tx)
     .await?;
-    if payment_wallet_rows != if payment.wallet_id.is_some() { allocations.len() as i64 } else { 0 } {
+    if payment_wallet_rows != (if payment.wallet_id.is_some() { allocations.len() as i64 } else { 0 }) {
         return Err(AppError::Conflict(
             "payroll payment wallet ledger cardinality does not match its source document and allocations".into(),
         ));
