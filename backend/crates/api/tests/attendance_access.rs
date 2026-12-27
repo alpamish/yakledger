@@ -1,8 +1,14 @@
 //! PostgreSQL regression coverage for the approved attendance roster policy.
 
+use axum::{extract::{Path, State}, Json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
-use yl_api::auth_ext::require_attendance_employee_access;
+use yl_api::{
+    app::AppState,
+    auth_ext::{require_attendance_employee_access, CurrentUser},
+    routes::attendance_access::{self, GrantAttendanceAccess},
+};
+use yl_core::config::Config;
 use yl_core::{
     errors::AppError,
     session::{AuthUser, PermissionSet, ProjectScope},
@@ -68,6 +74,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     .bind(format!("ATT-{}", Uuid::now_v7().simple()))
     .fetch_one(&pool).await.expect("insert company");
     let user_id = insert_user(&pool, company_id).await;
+    let grantee_id = insert_user(&pool, company_id).await;
     let project_a = insert_project(&pool, company_id, "ATT-A").await;
     let project_b = insert_project(&pool, company_id, "ATT-B").await;
     sqlx::query("INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'ENGINEER')")
@@ -116,6 +123,53 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     let manage_all = actor(company_id, user_id, vec![], &["employees:attendance:manage_all"]);
     assert!(require_attendance_employee_access(&pool, &manage_all, unassigned, true).await.is_ok());
 
+    // The grant-management API is separately permissioned and records each
+    // grant/revocation in the audit stream.
+    let grantor = CurrentUser(actor(
+        company_id,
+        user_id,
+        vec![],
+        &["employees:attendance:access:manage"],
+    ));
+    let app_state = State(AppState { pool: pool.clone(), config: Config::default() });
+    let created = attendance_access::grant_employee_access(
+        app_state.clone(),
+        grantor.clone(),
+        Path(unassigned),
+        Json(GrantAttendanceAccess { user_id: grantee_id, access_level: "READ".into() }),
+    ).await.expect("create explicit READ grant");
+    let grant_id = created.0.id;
+    let grantee = actor(company_id, grantee_id, vec![], &[]);
+    assert!(require_attendance_employee_access(&pool, &grantee, unassigned, false).await.is_ok());
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &grantee, unassigned, true).await,
+        Err(AppError::NotFound(_))
+    ));
+
+    let listed = attendance_access::list_employee_access_grants(
+        app_state.clone(), grantor.clone(), Path(unassigned),
+    ).await.expect("list employee access grants");
+    assert_eq!(listed.0.len(), 1);
+    assert_eq!(listed.0[0].access_level, "READ");
+
+    attendance_access::grant_employee_access(
+        app_state.clone(),
+        grantor.clone(),
+        Path(unassigned),
+        Json(GrantAttendanceAccess { user_id: grantee_id, access_level: "MANAGE".into() }),
+    ).await.expect("upgrade explicit grant");
+    assert!(require_attendance_employee_access(&pool, &grantee, unassigned, true).await.is_ok());
+
+    attendance_access::revoke_employee_access_grant(
+        app_state,
+        grantor,
+        Path(grant_id),
+    ).await.expect("revoke explicit grant");
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &grantee, unassigned, false).await,
+        Err(AppError::NotFound(_))
+    ));
+
     sqlx::query("DELETE FROM payroll.attendance_access_grant WHERE company_id = $1")
         .bind(company_id).execute(&pool).await.expect("cleanup attendance grants");
     sqlx::query("DELETE FROM payroll.employee WHERE company_id = $1")
@@ -124,8 +178,11 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         .bind(company_id).execute(&pool).await.expect("cleanup project memberships");
     sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
         .bind(company_id).execute(&pool).await.expect("cleanup projects");
-    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
-        .bind(user_id).execute(&pool).await.expect("cleanup user");
+    sqlx::query("DELETE FROM core.audit_event WHERE company_id = $1 AND actor_id IN ($2, $3)")
+        .bind(company_id).bind(user_id).bind(grantee_id)
+        .execute(&pool).await.expect("cleanup attendance grant audit events");
+    sqlx::query("DELETE FROM core.app_user WHERE id IN ($1, $2)")
+        .bind(user_id).bind(grantee_id).execute(&pool).await.expect("cleanup users");
     sqlx::query("DELETE FROM core.company WHERE id = $1")
         .bind(company_id).execute(&pool).await.expect("cleanup test company");
 }
