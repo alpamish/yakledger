@@ -12,7 +12,7 @@ async fn test_pool() -> Option<PgPool> {
     let url = std::env::var("YL_TEST_DATABASE_URL").ok()
         .filter(|value| !value.trim().is_empty());
     let Some(url) = url else {
-        if std::env::var("YL_TEST_DATABASE_REQUIRED").as_deref() == Ok("1") {
+        if std::env::var("YL_TEST_DATABASE_REQUIRED").map(|value| value == "1").unwrap_or(false) {
             panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
         }
         eprintln!("SKIP: no PostgreSQL test database configured");
