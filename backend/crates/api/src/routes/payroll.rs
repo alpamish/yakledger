@@ -3526,6 +3526,16 @@ pub async fn reverse_payroll_run(
     if run.paid_minor != 0 {
         return Err(AppError::Conflict("payroll run has payments; reverse payments first".into()));
     }
+    let unreversed_payments: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM payroll.payroll_payment WHERE company_id = $1 AND run_id = $2 AND status <> 'REVERSED'",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if unreversed_payments != 0 {
+        return Err(AppError::Conflict("payroll run still has unreversed payment source documents".into()));
+    }
 
     let journal_id = run.journal_id.ok_or_else(|| AppError::Conflict("run has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_RUN", run.id).await?;
