@@ -207,6 +207,51 @@ describe("Attendance employee scoping", () => {
     expect(employeeIds).not.toContain(outside.id);
   });
 
+  it("uses project membership READ and MANAGE levels for employee assignments", async () => {
+    const employee = await makeEmployee(s.admin.id, "Project Membership Attendance");
+    const project = "Project Membership Attendance Roster";
+    await db.employeeProjectAssignment.create({
+      data: {
+        employeeId: employee.id,
+        project,
+        startDate: new Date("2026-01-01"),
+        createdById: s.admin.id,
+      },
+    });
+    await db.userProjectAccess.create({
+      data: { userId: s.user.id, project, accessLevel: "READ", grantedById: s.admin.id },
+    });
+    await postOne(s.adminToken, {
+      employeeId: employee.id,
+      date: "2026-09-26",
+      status: "PRESENT",
+    });
+
+    const list = await listAttendance(buildRequest("/api/attendance", { token: s.userToken }));
+    expect(list.status).toBe(200);
+    expect((await list.json()).data.data.some(
+      (row: { employeeId: string }) => row.employeeId === employee.id
+    )).toBe(true);
+
+    const readOnlyWrite = await postOne(s.userToken, {
+      employeeId: employee.id,
+      date: "2026-09-25",
+      status: "ABSENT",
+    });
+    expect(readOnlyWrite.status).toBe(404);
+
+    await db.userProjectAccess.update({
+      where: { userId_project: { userId: s.user.id, project } },
+      data: { accessLevel: "MANAGE" },
+    });
+    const managedWrite = await postOne(s.userToken, {
+      employeeId: employee.id,
+      date: "2026-09-25",
+      status: "ABSENT",
+    });
+    expect(managedWrite.status).toBe(201);
+  });
+
   it("allows an explicit READ grant to view attendance but not manage it", async () => {
     const employee = await makeEmployee(s.admin.id, "Read Only Attendance Grant");
     await db.recordAccess.create({
