@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest, grantRecordAccess, type SeedResult } from "../helpers";
+import { seedUsers, buildRequest, type SeedResult } from "../helpers";
 import { POST as createAttendance } from "@/app/api/attendance/route";
 import { POST as bulkAttendance } from "@/app/api/attendance/bulk/route";
 import { GET as getSummary } from "@/app/api/attendance/summary/route";
@@ -44,18 +44,6 @@ async function grantAttendancePermission(userId: string, name: string) {
   });
 }
 
-async function revokeAttendanceManage(userId: string) {
-  const permission = await db.permission.findUniqueOrThrow({
-    where: { name: "employees:attendance:manage" },
-  });
-  await db.userPermission.upsert({
-    where: {
-      userId_permissionId: { userId, permissionId: permission.id },
-    },
-    create: { userId, permissionId: permission.id, granted: false },
-    update: { granted: false },
-  });
-}
 
 const postOne = (token: string, body: Record<string, unknown>) =>
   createAttendance(
@@ -95,7 +83,7 @@ describe("Attendance employee scoping", () => {
     });
   });
 
-  it("rejects a single create for an employee outside a non-manager's scope", async () => {
+  it("rejects a single create for an employee outside the caller's roster scope", async () => {
     const foreign = await makeEmployee(s.admin.id, "Foreign Attendance Single");
 
     const res = await postOne(s.userToken, {
@@ -111,7 +99,7 @@ describe("Attendance employee scoping", () => {
     ).toBe(0);
   });
 
-  it("rejects a single overwrite of a foreign employee without revealing or changing the record", async () => {
+  it("rejects a single overwrite of an employee outside the caller's roster scope", async () => {
     const foreign = await makeEmployee(s.admin.id, "Foreign Attendance Existing");
     const seeded = await postOne(s.adminToken, {
       employeeId: foreign.id,
@@ -252,7 +240,7 @@ describe("Attendance employee scoping", () => {
     expect(saved.status).toBe("PRESENT");
   });
 
-  it("scopes attendance summary employee lookups for non-managers", async () => {
+  it("scopes attendance summary employee lookups to assigned or granted employees", async () => {
     const owned = await makeEmployee(s.user.id, "Summary Owned Attendance");
     await assignEmployeeToUser(owned.id, s.user.id);
     const foreign = await makeEmployee(s.admin.id, "Summary Foreign Attendance");
