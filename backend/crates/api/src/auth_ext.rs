@@ -69,7 +69,9 @@ pub async fn lock_attendance_employee_access(
     company_id: uuid::Uuid,
     employee_id: uuid::Uuid,
 ) -> AppResult<()> {
-    let lock_key = format!("attendance:{company_id}:{employee_id}");
+    // Keep the lock namespace identical to Next.js so both backends
+    // serialize writes and employee-grant changes for the same UUID.
+    let lock_key = format!("yakledger:attendance:{employee_id}");
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(lock_key)
         .execute(&mut **tx)
