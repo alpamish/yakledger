@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
 import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
-import { findScopedPayroll } from "@/lib/payroll-access";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
@@ -120,9 +120,22 @@ export async function DELETE(
   const result = await requirePermission(request, "employees:payroll:manage");
   if ("status" in result) return result;
   const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance read permission is required for payroll deletion" },
+      { status: 403 }
+    );
+  }
 
   try {
-    const payroll = await findScopedPayroll(user, id);
+    const { scope } = await buildAttendanceEmployeeScope(user, "read");
+    const payroll = await db.payroll.findFirst({
+      where: { id, employee: { is: withScope({}, scope) } },
+      select: { id: true, employeeId: true, status: true, walletId: true },
+    });
     if (!payroll) {
       return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     }
