@@ -100,8 +100,27 @@ pub async fn require_attendance_employee_access(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("employee {employee_id}")))?;
 
-    if project_id.is_some_and(|id| user.project_scope.ids.contains(&id)) {
-        return Ok(());
+    if let Some(project_id) = project_id {
+        let project_role: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT pm.role
+              FROM projects.project_member pm
+              JOIN projects.project p
+                ON p.id = pm.project_id AND p.company_id = $3
+             WHERE pm.project_id = $1 AND pm.user_id = $2
+            "#,
+        )
+        .bind(project_id)
+        .bind(user.user_id)
+        .bind(user.company_id)
+        .fetch_optional(pool)
+        .await?;
+        let project_access = project_role.is_some_and(|role| {
+            !manage || matches!(role.as_str(), "MANAGER" | "ENGINEER")
+        });
+        if project_access {
+            return Ok(());
+        }
     }
 
     let grant_level = if manage { "MANAGE" } else { "READ" };
