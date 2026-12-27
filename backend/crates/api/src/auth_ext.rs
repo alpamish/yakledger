@@ -121,7 +121,7 @@ pub async fn require_attendance_employee_access(
                     OR EXISTS (
                         SELECT 1
                           FROM payroll.employee_project_assignment a
-                          JOIN projects.project_member pm
+                          LEFT JOIN projects.project_member pm
                             ON pm.project_id = a.project_id
                            AND pm.user_id = $3
                           JOIN projects.project p
