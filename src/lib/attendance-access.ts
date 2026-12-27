@@ -46,22 +46,18 @@ export async function buildAttendanceEmployeeScope(
   const projects = memberships.map((membership) => membership.project);
 
   const now = new Date();
-  const assignmentAccess: Record<string, unknown>[] = [
-    { createdById: user.id },
-  ];
-  if (projects.length > 0) assignmentAccess.push({ project: { in: projects } });
-
-  const assignedEmployees = {
-    assignments: {
-      some: {
-        startDate: { lte: now },
-        OR: [{ endDate: null }, { endDate: { gte: now } }],
-        AND: [{ OR: assignmentAccess }],
+  const or: Record<string, unknown>[] = [];
+  if (projects.length > 0) {
+    or.push({
+      assignments: {
+        some: {
+          project: { in: projects },
+          startDate: { lte: now },
+          OR: [{ endDate: null }, { endDate: { gte: now } }],
+        },
       },
-    },
-  };
-
-  const or: Record<string, unknown>[] = [assignedEmployees];
+    });
+  }
   if (grantedIds.length > 0) or.push({ id: { in: grantedIds } });
 
   return { shared: false, scope: { OR: or } };
