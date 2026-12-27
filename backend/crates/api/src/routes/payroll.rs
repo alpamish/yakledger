@@ -49,6 +49,7 @@ async fn verify_source_journal(
 pub struct Employee {
     pub id: Uuid,
     pub company_id: Uuid,
+    pub owner_user_id: Option<Uuid>,
     pub code: String,
     pub full_name: String,
     pub father_name: Option<String>,
@@ -516,14 +517,15 @@ pub async fn create_employee(
     let employee = sqlx::query_as::<_, Employee>(
         r#"
         INSERT INTO payroll.employee
-            (company_id, code, full_name, father_name, position, department,
+            (company_id, owner_user_id, code, full_name, father_name, position, department,
              phone, national_id, bank_account, salary_minor, currency, project_id,
              cost_center_id, hire_date, status)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'ACTIVE')
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'ACTIVE')
         RETURNING *
         "#,
     )
     .bind(user.0.company_id)
+    .bind(user.0.user_id)
     .bind(&code)
     .bind(&payload.full_name)
     .bind(&payload.father_name)
@@ -539,6 +541,24 @@ pub async fn create_employee(
     .bind(payload.hire_date)
     .fetch_one(&mut *tx)
     .await?;
+
+    if let Some(project_id) = payload.project_id {
+        sqlx::query(
+            r#"
+            INSERT INTO payroll.employee_project_assignment
+                (company_id, employee_id, project_id, start_date, assigned_by)
+            VALUES ($1, $2, $3, COALESCE($4, CURRENT_DATE), $5)
+            ON CONFLICT (company_id, employee_id, project_id, start_date) DO NOTHING
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(employee.id)
+        .bind(project_id)
+        .bind(payload.hire_date)
+        .bind(user.0.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(employee)))
@@ -1886,7 +1906,16 @@ pub async fn list_attendance_records(
           AND ($5::text IS NULL OR ar.approval_status = $5)
           AND (
               $6::boolean
-              OR e.project_id = ANY($7::uuid[])
+              OR e.owner_user_id = $8
+              OR EXISTS (
+                  SELECT 1
+                    FROM payroll.employee_project_assignment a
+                   WHERE a.company_id = e.company_id
+                     AND a.employee_id = e.id
+                     AND a.project_id = ANY($7::uuid[])
+                     AND a.start_date <= CURRENT_DATE
+                     AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
+              )
               OR EXISTS (
                   SELECT 1 FROM payroll.attendance_access_grant g
                   WHERE g.company_id = ar.company_id
