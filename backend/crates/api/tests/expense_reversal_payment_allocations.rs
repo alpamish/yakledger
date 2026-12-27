@@ -1,7 +1,7 @@
 //! PostgreSQL regression coverage for expense/payment reversal ordering.
 use axum::{extract::{Path, State}, Json};
 use chrono::NaiveDate;
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 use yl_api::{
     app::AppState,
