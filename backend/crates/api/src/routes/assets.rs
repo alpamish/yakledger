@@ -63,9 +63,11 @@ pub struct FixedAsset {
     pub cash_account_id: Option<Uuid>,
     pub supplier_id: Option<Uuid>,
     pub acquisition_journal_id: Option<Uuid>,
+    pub acquisition_reversal_reason: Option<String>,
     pub disposed_at: Option<NaiveDate>,
     pub disposal_proceeds_minor: Option<i64>,
     pub disposal_journal_id: Option<Uuid>,
+    pub disposal_reversal_reason: Option<String>,
     pub notes: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -76,8 +78,8 @@ pub struct FixedAsset {
 const ASSET_COLUMNS: &str = "id, company_id, asset_no, name, category_id, serial_no, \
     acquisition_date, cost_minor, salvage_minor, useful_life_months, \
     accumulated_depreciation_minor, status, project_id, cost_center_id, funding_type, \
-    cash_account_id, supplier_id, acquisition_journal_id, disposed_at, \
-    disposal_proceeds_minor, disposal_journal_id, notes, created_by, created_at, \
+    cash_account_id, supplier_id, acquisition_journal_id, acquisition_reversal_reason, disposed_at, \
+    disposal_proceeds_minor, disposal_journal_id, disposal_reversal_reason, notes, created_by, created_at, \
     updated_at, version";
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -1128,6 +1130,9 @@ pub async fn reverse_asset_acquisition(
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
     let mut tx = state.pool.begin().await?;
 
     let asset = sqlx::query_as::<_, FixedAsset>(&format!(
@@ -1207,13 +1212,21 @@ pub async fn reverse_asset_acquisition(
     .await?;
 
     let updated = sqlx::query_as::<_, FixedAsset>(&format!(
-        "UPDATE assets.fixed_asset SET status = 'REVERSED', acquisition_reversal_journal_id = $3, acquisition_reversed_at = now(), updated_at = now(), version = version + 1 WHERE company_id = $1 AND id = $2 RETURNING {ASSET_COLUMNS}"
+        "UPDATE assets.fixed_asset
+         SET status = 'REVERSED', acquisition_reversal_journal_id = $3,
+             acquisition_reversed_at = now(), acquisition_reversal_reason = $4,
+             updated_at = now(), version = version + 1
+         WHERE company_id = $1 AND id = $2 AND status = 'ACTIVE'
+           AND acquisition_reversal_journal_id IS NULL AND acquisition_reversed_at IS NULL
+         RETURNING {ASSET_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(id)
     .bind(reversal.entry.id)
-    .fetch_one(&mut *tx)
-    .await?;
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("asset acquisition changed while reversal was being posted".into()))?;
 
     sqlx::query(
         r#"
@@ -1251,6 +1264,9 @@ pub async fn reverse_asset_disposal(
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
     let mut tx = state.pool.begin().await?;
 
     let asset = sqlx::query_as::<_, FixedAsset>(&format!(
@@ -1303,11 +1319,18 @@ pub async fn reverse_asset_disposal(
     .await?;
 
     let updated = sqlx::query_as::<_, FixedAsset>(&format!(
-        "UPDATE assets.fixed_asset SET status = 'ACTIVE', disposed_at = NULL, disposal_proceeds_minor = NULL, disposal_reversal_journal_id = $3, disposal_reversed_at = now(), updated_at = now(), version = version + 1 WHERE company_id = $1 AND id = $2 AND status = 'DISPOSED' RETURNING {ASSET_COLUMNS}"
+        "UPDATE assets.fixed_asset
+         SET status = 'ACTIVE', disposed_at = NULL, disposal_proceeds_minor = NULL,
+             disposal_reversal_journal_id = $3, disposal_reversed_at = now(),
+             disposal_reversal_reason = $4, updated_at = now(), version = version + 1
+         WHERE company_id = $1 AND id = $2 AND status = 'DISPOSED'
+           AND disposal_reversal_journal_id IS NULL
+         RETURNING {ASSET_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(id)
     .bind(reversal.entry.id)
+    .bind(&reason)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::Conflict("asset changed while disposal reversal was being posted".into()))?;
