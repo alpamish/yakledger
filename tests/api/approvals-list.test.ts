@@ -144,11 +144,12 @@ describe("/api/approvals — GET with pagination", () => {
 
     const res = await GET(buildApprovalRequest(
       tokens.userToken,
-      "/api/approvals?status=PENDING&entity=attendance"
+      "/api/approvals?status=PENDING"
     ));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.data.counts.attendance).toBe(1);
+    expect(body.data.counts.expense).toBe(0);
     expect(body.data.total).toBe(1);
     expect(body.data.items.map((item: { id: string }) => item.id)).toEqual([ownedRecord.id]);
     expect(body.data.items.some((item: { id: string }) => item.id === foreignRecord.id)).toBe(false);
