@@ -353,7 +353,10 @@ describe("Attendance employee scoping", () => {
     );
     expect(
       await db.attendance.count({
-        where: { date: new Date("2026-09-25") },
+        where: {
+          employeeId: { in: [owned.id, foreign.id] },
+          date: new Date("2026-09-25"),
+        },
       })
     ).toBe(0);
   });
