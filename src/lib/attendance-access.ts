@@ -16,6 +16,15 @@ export async function lockAttendanceEmployee(
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
 }
 
+/** Serialize project membership changes with assignment changes for that project. */
+export async function lockAttendanceProject(
+  tx: Prisma.TransactionClient,
+  project: string
+): Promise<void> {
+  const lockKey = `yakledger:attendance:project:${project}`;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+}
+
 /** Lock multiple employee rosters in stable order to avoid batch deadlocks. */
 export async function lockAttendanceEmployees(
   tx: Prisma.TransactionClient,
