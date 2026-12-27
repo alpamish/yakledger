@@ -8,6 +8,16 @@ CREATE UNIQUE INDEX uq_wallet_transaction_company_id_id
     ON wallets.wallet_transaction(company_id, id);
 
 ALTER TABLE wallets.wallet_transaction
+    ADD CONSTRAINT wallet_transaction_reversal_identity_check
+    CHECK (
+        reversal_of_transaction_id IS NULL
+        OR (
+            reversal_of_transaction_id <> id
+            AND transaction_type = 'REVERSAL'
+        )
+    );
+
+ALTER TABLE wallets.wallet_transaction
     ADD CONSTRAINT wallet_transaction_reversal_of_tenant_fkey
     FOREIGN KEY (company_id, reversal_of_transaction_id)
     REFERENCES wallets.wallet_transaction(company_id, id);
