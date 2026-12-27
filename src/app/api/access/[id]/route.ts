@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
 import { canManageAccessForRecord } from "@/lib/record-access";
+import { lockAttendanceEmployee } from "@/lib/attendance-access";
 
 // DELETE /api/access/[id] - Revoke an access grant
 export async function DELETE(
@@ -30,6 +31,9 @@ export async function DELETE(
     }
 
     const revoked = await db.$transaction(async (tx) => {
+      if (grant.entity === "employee") {
+        await lockAttendanceEmployee(tx, grant.entityId);
+      }
       const deleted = await tx.recordAccess.deleteMany({
         where: {
           id,
