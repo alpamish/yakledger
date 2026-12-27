@@ -11,7 +11,7 @@ import {
   recalculatePayrollsForAttendance,
 } from "@/services/hr.service";
 import { formatDateOnly, toAttendanceInstant } from "@/lib/attendance-date";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { buildAttendanceEmployeeScope, lockAttendanceEmployee } from "@/lib/attendance-access";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 const VALID_STATUSES = new Set(ATTENDANCE_STATUSES);
@@ -63,6 +63,7 @@ export async function PUT(
         workedHours: true,
         checkInTime: true,
         checkOutTime: true,
+        updatedAt: true,
       },
     });
     if (!existing) {
@@ -134,10 +135,36 @@ export async function PUT(
     updateData.approvedById = approvalStatus === APPROVED ? user.id : null;
     updateData.approvedAt = approvalStatus === APPROVED ? new Date() : null;
 
-    const record = await db.attendance.update({
-      where: { id },
-      data: updateData,
+    const outcome = await db.$transaction(async (tx) => {
+      await lockAttendanceEmployee(tx, existing.employeeId);
+      const { scope } = await buildAttendanceEmployeeScope(user, "manage", tx);
+      const current = await tx.attendance.findFirst({
+        where: withScope({ id }, { employee: { is: scope } }),
+        select: { id: true, updatedAt: true },
+      });
+      if (!current) return { record: null, conflict: false };
+      if (current.updatedAt.getTime() !== existing.updatedAt.getTime()) {
+        return { record: null, conflict: true };
+      }
+      const updated = await tx.attendance.update({
+        where: { id },
+        data: updateData,
+      });
+      return { record: updated, conflict: false };
     });
+    if (outcome.conflict) {
+      return NextResponse.json(
+        { success: false, error: "Attendance record changed during update; retry the action" },
+        { status: 409 }
+      );
+    }
+    if (!outcome.record) {
+      return NextResponse.json(
+        { success: false, error: "Attendance record not found" },
+        { status: 404 }
+      );
+    }
+    const record = outcome.record;
 
     // Approved attendance automatically recalculates the affected payrolls —
     // including when an approved record is edited or its approval revoked.
@@ -187,7 +214,23 @@ export async function DELETE(
       );
     }
 
-    await db.attendance.delete({ where: { id } });
+    const deleted = await db.$transaction(async (tx) => {
+      await lockAttendanceEmployee(tx, existing.employeeId);
+      const { scope } = await buildAttendanceEmployeeScope(user, "manage", tx);
+      const current = await tx.attendance.findFirst({
+        where: withScope({ id }, { employee: { is: scope } }),
+        select: { id: true },
+      });
+      if (!current) return false;
+      await tx.attendance.delete({ where: { id } });
+      return true;
+    });
+    if (!deleted) {
+      return NextResponse.json(
+        { success: false, error: "Attendance record not found" },
+        { status: 404 }
+      );
+    }
 
     // Removing approved attendance changes the payroll's attendance figures
     // too, so the affected payrolls are brought up to date.
