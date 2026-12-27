@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
-import { POST as createAttendance } from "@/app/api/attendance/route";
+import { GET as listAttendance, POST as createAttendance } from "@/app/api/attendance/route";
 import { POST as bulkAttendance } from "@/app/api/attendance/bulk/route";
 import { GET as getSummary } from "@/app/api/attendance/summary/route";
 
@@ -148,6 +148,48 @@ describe("Attendance employee scoping", () => {
     });
     expect(grantedRes.status).toBe(200);
     expect((await grantedRes.json()).data.approvalStatus).toBe("PENDING");
+  });
+
+  it("limits attendance list records to employees in the read scope", async () => {
+    const assigned = await makeEmployee(s.admin.id, "List Assigned Attendance");
+    const outside = await makeEmployee(s.admin.id, "List Outside Attendance");
+    await assignEmployeeToUser(assigned.id, s.user.id);
+    await postOne(s.adminToken, { employeeId: assigned.id, date: "2026-09-28", status: "PRESENT" });
+    await postOne(s.adminToken, { employeeId: outside.id, date: "2026-09-28", status: "ABSENT" });
+
+    const res = await listAttendance(buildRequest("/api/attendance", { token: s.userToken }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const employeeIds = body.data.data.map((row: { employeeId: string }) => row.employeeId);
+    expect(employeeIds).toContain(assigned.id);
+    expect(employeeIds).not.toContain(outside.id);
+  });
+
+  it("allows an explicit READ grant to view attendance but not manage it", async () => {
+    const employee = await makeEmployee(s.admin.id, "Read Only Attendance Grant");
+    await db.recordAccess.create({
+      data: {
+        entity: "employee",
+        entityId: employee.id,
+        userId: s.user.id,
+        grantedBy: s.admin.id,
+        accessType: "view",
+      },
+    });
+    await postOne(s.adminToken, { employeeId: employee.id, date: "2026-09-29", status: "PRESENT" });
+
+    const list = await listAttendance(buildRequest("/api/attendance", { token: s.userToken }));
+    expect(list.status).toBe(200);
+    const body = await list.json();
+    expect(body.data.data.some((row: { employeeId: string }) => row.employeeId === employee.id)).toBe(true);
+
+    const write = await postOne(s.userToken, {
+      employeeId: employee.id,
+      date: "2026-09-30",
+      status: "ABSENT",
+    });
+    expect(write.status).toBe(404);
+    expect(await db.attendance.count({ where: { employeeId: employee.id, date: new Date("2026-09-30") } })).toBe(0);
   });
 
   it("rejects a missing employee on single create with 404 instead of a database failure", async () => {
