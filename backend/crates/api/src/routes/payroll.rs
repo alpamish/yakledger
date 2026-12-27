@@ -1585,10 +1585,13 @@ pub async fn reverse_employee_loan_repayment(
     Path((loan_id, repayment_id)): Path<(Uuid, Uuid)>,
     Json(payload): Json<ReverseJournal>,
 ) -> AppResult<Json<EmployeeLoanRepayment>> {
-    require(&user.0, "cashAdvance:approve")?;
+    require(&user.0, "cashAdvance:reverse")?;
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
     let mut tx = state.pool.begin().await?;
     let repayment = sqlx::query_as::<_, EmployeeLoanRepayment>(
         "SELECT * FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND id = $3 FOR UPDATE",
@@ -1624,6 +1627,19 @@ pub async fn reverse_employee_loan_repayment(
         &mut tx, user.0.company_id, user.0.user_id, original_journal_id,
         reversal_date, &reason,
     ).await?;
+    let repayment_wallet_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(repayment_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if repayment_wallet_rows != (if repayment.wallet_id.is_some() { 1_i64 } else { 0_i64 }) {
+        return Err(AppError::Conflict(
+            "employee loan repayment wallet ledger cardinality does not match its source document".into(),
+        ));
+    }
+
     if let Some(wallet_id) = repayment.wallet_id {
         let originals = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
@@ -1647,6 +1663,8 @@ pub async fn reverse_employee_loan_repayment(
             || !crate::routes::wallets::wallet_signed_amount_matches(
                 &originals[0].5, originals[0].0, repayment.amount_minor, false,
             )
+            || originals[0].2 != loan.project_id
+            || originals[0].3 != loan.cost_center_id
         {
             return Err(AppError::Conflict(
                 "employee loan repayment wallet ledger does not contain exactly one matching original entry".into(),
@@ -1693,6 +1711,7 @@ pub async fn reverse_employee_loan_repayment(
         SET status = 'REVERSED', reversal_journal_id = $4, reversed_at = now(),
             reversal_reason = $5, version = version + 1
         WHERE company_id = $1 AND employee_loan_id = $2 AND id = $3
+          AND status = 'POSTED' AND reversal_journal_id IS NULL AND reversed_at IS NULL
         RETURNING *
         "#,
     )
@@ -1700,9 +1719,31 @@ pub async fn reverse_employee_loan_repayment(
     .bind(loan_id)
     .bind(repayment_id)
     .bind(reversal.entry.id)
-    .bind(reason)
-    .fetch_one(&mut *tx)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("employee loan repayment changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'EMPLOYEE_LOAN_REPAYMENT_REVERSED', 'EMPLOYEE_LOAN_REPAYMENT', $3,
+                jsonb_build_object('status', $4, 'amount_minor', $5, 'journal_id', $6),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $7, 'reason', $8))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(repayment.id)
+    .bind(&repayment.status)
+    .bind(repayment.amount_minor)
+    .bind(original_journal_id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
+
     tx.commit().await?;
     Ok(Json(updated))
 }
