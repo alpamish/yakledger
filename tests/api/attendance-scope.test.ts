@@ -4,6 +4,7 @@ import { seedUsers, buildRequest, type SeedResult } from "../helpers";
 import { GET as listAttendance, POST as createAttendance } from "@/app/api/attendance/route";
 import { POST as bulkAttendance } from "@/app/api/attendance/bulk/route";
 import { GET as getSummary } from "@/app/api/attendance/summary/route";
+import { PUT as updateAttendance } from "@/app/api/attendance/[id]/route";
 
 async function makeEmployee(userId: string, name: string) {
   return db.employee.create({
@@ -148,6 +149,47 @@ describe("Attendance employee scoping", () => {
     });
     expect(grantedRes.status).toBe(200);
     expect((await grantedRes.json()).data.approvalStatus).toBe("PENDING");
+  });
+
+  it("protects single-record history edits with employee MANAGE grants", async () => {
+    const employee = await makeEmployee(s.admin.id, "Single Record Scope");
+    const created = await postOne(s.adminToken, {
+      employeeId: employee.id,
+      date: "2026-09-27",
+      status: "PRESENT",
+    });
+    const recordId = (await created.json()).data.id;
+
+    const denied = await updateAttendance(
+      buildRequest(`/api/attendance/${recordId}`, {
+        token: s.userToken,
+        method: "PUT",
+        body: { status: "ABSENT" },
+      }),
+      { params: Promise.resolve({ id: recordId }) }
+    );
+    expect(denied.status).toBe(404);
+
+    await db.recordAccess.create({
+      data: {
+        entity: "employee",
+        entityId: employee.id,
+        userId: s.user.id,
+        grantedBy: s.admin.id,
+        accessType: "edit",
+      },
+    });
+    const allowed = await updateAttendance(
+      buildRequest(`/api/attendance/${recordId}`, {
+        token: s.userToken,
+        method: "PUT",
+        body: { status: "ABSENT" },
+      }),
+      { params: Promise.resolve({ id: recordId }) }
+    );
+    expect(allowed.status).toBe(200);
+    const saved = await db.attendance.findUniqueOrThrow({ where: { id: recordId } });
+    expect(saved.status).toBe("ABSENT");
   });
 
   it("limits attendance list records to employees in the read scope", async () => {
