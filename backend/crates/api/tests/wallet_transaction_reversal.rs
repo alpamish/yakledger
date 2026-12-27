@@ -141,9 +141,9 @@ fn payload() -> Json<ReverseJournal> {
 
 #[tokio::test]
 async fn mismatched_wallet_source_journal_totals_block_reversal_without_side_effects() {
-    // The journal header is balanced but records 101 while both its lines and
-    // wallet transaction record 100. Reversal must not mirror the bad header.
-    let Some(f) = fixture(101, 100).await else { return };
+    // The journal header and balanced journal lines record 101 while the
+    // wallet transaction records 100. Reversal must not mirror the mismatch.
+    let Some(f) = fixture(101, 101).await else { return };
     let result = wallets::reverse_wallet_transaction(
         state(f.pool.clone()), actor(f.user_id, f.company_id),
         Path(f.wallet_id), Path(f.transaction_id), payload()
