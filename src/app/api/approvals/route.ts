@@ -22,6 +22,8 @@ const APPROVE_PERMISSIONS = [
   "timesheets:approve",
   "fuelUsage:approve",
   "cashAdvance:approve",
+  "employees:attendance:manage",
+  "employees:attendance:manage_all",
   "assets:approve",
   "contractors:claims:approve",
 ];
