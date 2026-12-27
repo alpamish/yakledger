@@ -218,12 +218,23 @@ describe("/api/attendance/day", () => {
     });
   });
 
-  it("requires the separate company-wide manage permission for a shared roster", async () => {
+  it("keeps company-wide attendance read and manage permissions independent", async () => {
     await grantAttendancePermission(s.user.id, "employees:attendance:manage_all");
     const shared = await makeEmployee(s.admin.id, "Roster Shared Attendance");
-    const res = await roster(s.userToken, "date=2026-10-19");
-    expect(res.status).toBe(200);
-    const body = await res.json();
+
+    const manageOnly = await roster(s.userToken, "date=2026-10-19");
+    expect(manageOnly.status).toBe(200);
+    const manageOnlyBody = await manageOnly.json();
+    expect(
+      manageOnlyBody.data.rows.some(
+        (row: { employee: { id: string } }) => row.employee.id === shared.id
+      )
+    ).toBe(false);
+
+    await grantAttendancePermission(s.user.id, "employees:attendance:view_all");
+    const readAndManage = await roster(s.userToken, "date=2026-10-19");
+    expect(readAndManage.status).toBe(200);
+    const body = await readAndManage.json();
     expect(
       body.data.rows.some(
         (row: { employee: { id: string } }) => row.employee.id === shared.id
