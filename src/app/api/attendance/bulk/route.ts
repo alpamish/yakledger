@@ -19,7 +19,7 @@ import {
   parseDateOnly,
   toAttendanceInstant,
 } from "@/lib/attendance-date";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { buildAttendanceEmployeeScope, lockAttendanceEmployees } from "@/lib/attendance-access";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 const isAttendanceStatus = (value: string): value is AttendanceStatus =>
@@ -178,12 +178,13 @@ export async function POST(request: NextRequest) {
     const rows = Array.from(deduped.values());
     const employeeIds = Array.from(new Set(rows.map((r) => r.employeeId)));
 
-    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage");
     const canEdit = await canAny(user, EDIT_PERMISSIONS);
 
     const { created, updated, affected } = await db.$transaction(async (tx) => {
+      await lockAttendanceEmployees(tx, employeeIds);
+      const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
       // Load every referenced employee under the caller's attendance/employee
-      // scope before validating or writing any row in this batch.
+      // scope after acquiring all roster locks in stable order.
       const employees = await tx.employee.findMany({
         where: withScope({ id: { in: employeeIds } }, employeeScope),
         select: EMPLOYEE_SCHEDULE_SELECT,
