@@ -63,7 +63,6 @@ export async function PUT(
         workedHours: true,
         checkInTime: true,
         checkOutTime: true,
-        updatedAt: true,
       },
     });
     if (!existing) {
@@ -140,10 +139,29 @@ export async function PUT(
       const { scope } = await buildAttendanceEmployeeScope(user, "manage", tx);
       const current = await tx.attendance.findFirst({
         where: withScope({ id }, { employee: { is: scope } }),
-        select: { id: true, updatedAt: true },
+        select: {
+          id: true,
+          status: true,
+          approvalStatus: true,
+          notes: true,
+          overtimeHours: true,
+          workedHours: true,
+          checkInTime: true,
+          checkOutTime: true,
+        },
       });
       if (!current) return { record: null, conflict: false };
-      if (current.updatedAt.getTime() !== existing.updatedAt.getTime()) {
+      const sameTime = (left: Date | null, right: Date | null) =>
+        (left?.getTime() ?? null) === (right?.getTime() ?? null);
+      if (
+        current.status !== existing.status ||
+        current.approvalStatus !== existing.approvalStatus ||
+        current.notes !== existing.notes ||
+        current.overtimeHours !== existing.overtimeHours ||
+        current.workedHours !== existing.workedHours ||
+        !sameTime(current.checkInTime, existing.checkInTime) ||
+        !sameTime(current.checkOutTime, existing.checkOutTime)
+      ) {
         return { record: null, conflict: true };
       }
       const updated = await tx.attendance.update({
