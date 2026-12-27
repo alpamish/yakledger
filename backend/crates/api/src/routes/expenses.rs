@@ -46,6 +46,9 @@ pub struct Expense {
     pub description: String,
     pub status: String,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub posted_at: Option<DateTime<Utc>>,
@@ -57,7 +60,7 @@ pub struct Expense {
 
 const EXPENSE_COLUMNS: &str = "id, company_id, expense_no, expense_date, expense_account_id, \
     amount_minor, currency, project_id, cost_center_id, payee_type, payee_id, description, \
-    status, journal_id, created_by, created_at, posted_at, version";
+    status, journal_id, reversal_journal_id, reversed_at, reversal_reason, created_by, created_at, posted_at, version";
 
 #[derive(Debug, Deserialize)]
 pub struct CreateExpense {
@@ -451,6 +454,9 @@ pub async fn reverse_expense(
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
 
     let mut tx = state.pool.begin().await?;
 
@@ -491,7 +497,7 @@ pub async fn reverse_expense(
         ));
     }
 
-    yl_accounting::posting::reverse(
+    let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
         user.0.user_id,
@@ -503,13 +509,37 @@ pub async fn reverse_expense(
 
     let expense = sqlx::query_as::<_, Expense>(&format!(
         "UPDATE expenses.expense \
-         SET status = 'REVERSED', version = version + 1 \
-         WHERE company_id = $1 AND id = $2 \
+         SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
+             reversal_reason = $4, version = version + 1 \
+         WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
          RETURNING {EXPENSE_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(expense_id)
-    .fetch_one(&mut *tx)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("expense changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'EXPENSE_REVERSED', 'EXPENSE', $3,
+                jsonb_build_object('status', 'POSTED', 'journal_id', $4, 'amount_minor', $5),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $6, 'reason', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(expense_id)
+    .bind(journal_id)
+    .bind(expense.amount_minor)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;
