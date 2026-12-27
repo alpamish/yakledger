@@ -1001,6 +1001,12 @@ pub async fn reverse_advance(
         None
     };
 
+    if advance.wallet_id.is_some() {
+        crate::routes::wallets::verify_wallet_journal_totals(
+            &mut tx, user.0.company_id, journal_id, advance.amount_minor,
+        ).await?;
+    }
+
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
