@@ -3,6 +3,7 @@ import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { assignmentSchema } from "@/lib/validations/hr";
+import { lockAttendanceEmployee, lockAttendanceProject } from "@/lib/attendance-access";
 
 class EmployeeAssignmentScopeError extends Error {}
 
@@ -61,6 +62,8 @@ export async function POST(
     const d = parsed.data;
     const employeeScope = await buildAccessScope(user, "employee");
     const created = await db.$transaction(async (tx) => {
+      await lockAttendanceProject(tx, d.project);
+      await lockAttendanceEmployee(tx, id);
       const employee = await tx.employee.findFirst({
         where: withScope({ id }, employeeScope),
         select: { id: true },
