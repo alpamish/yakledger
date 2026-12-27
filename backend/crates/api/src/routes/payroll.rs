@@ -1883,7 +1883,7 @@ pub async fn create_employee_project_assignment(
     }
 
     let mut tx = state.pool.begin().await?;
-    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    lock_attendance_employee_access(&mut tx, employee_id).await?;
     let dimensions_exist: bool = sqlx::query_scalar(
         r#"
         SELECT EXISTS (
@@ -1971,7 +1971,7 @@ pub async fn end_employee_project_assignment(
     }
 
     let mut tx = state.pool.begin().await?;
-    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    lock_attendance_employee_access(&mut tx, employee_id).await?;
     let updated = sqlx::query_as::<_, EmployeeProjectAssignment>(
         r#"
         UPDATE payroll.employee_project_assignment
@@ -2037,7 +2037,7 @@ pub async fn create_attendance_record(
         return Err(AppError::Validation("unsupported attendance status for policy version 1".into()));
     }
     let mut tx = state.pool.begin().await?;
-    lock_attendance_employee_access(&mut tx, user.0.company_id, payload.employee_id).await?;
+    lock_attendance_employee_access(&mut tx, payload.employee_id).await?;
     require_attendance_employee_access(&state.pool, &user.0, payload.employee_id, true).await?;
     let employee_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2 AND status <> 'TERMINATED')",
@@ -2160,7 +2160,7 @@ pub async fn revise_rejected_attendance_record(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
     let mut tx = state.pool.begin().await?;
-    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    lock_attendance_employee_access(&mut tx, employee_id).await?;
     require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let status = payload.status.trim().to_ascii_uppercase();
     if !matches!(status.as_str(), "PRESENT" | "SICK" | "HALF_DAY" | "HOLIDAY" | "OFF_DAY" | "ABSENT" | "LEAVE") {
@@ -2215,7 +2215,7 @@ pub async fn approve_attendance_record(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
     let mut tx = state.pool.begin().await?;
-    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    lock_attendance_employee_access(&mut tx, employee_id).await?;
     require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let changed = sqlx::query(
         r#"
@@ -2264,7 +2264,7 @@ pub async fn reject_attendance_record(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
     let mut tx = state.pool.begin().await?;
-    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    lock_attendance_employee_access(&mut tx, employee_id).await?;
     require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let changed = sqlx::query(
         r#"
