@@ -12,7 +12,7 @@ use yl_core::errors::{AppError, AppResult};
 use yl_core::session::AuthUser;
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, require_cost_center_in_company, require_active_leaf_cost_center, CurrentUser};
+use crate::auth_ext::{lock_attendance_project_memberships, require, require_company_wide_project_scope, require_cost_center_in_company, require_active_leaf_cost_center, CurrentUser};
 
 // ── Models ──────────────────────────────────────────────────────────────
 
@@ -599,6 +599,7 @@ pub async fn upsert_project_member(
     }
 
     let mut tx = state.pool.begin().await?;
+    lock_attendance_project_memberships(&mut tx, user.0.company_id, project_id).await?;
     scoped_project(&mut tx, &user.0, project_id).await?;
 
     let target_status: Option<String> = sqlx::query_scalar(
@@ -687,6 +688,7 @@ pub async fn remove_project_member(
 ) -> AppResult<StatusCode> {
     require(&user.0, "projects:members:manage")?;
     let mut tx = state.pool.begin().await?;
+    lock_attendance_project_memberships(&mut tx, user.0.company_id, project_id).await?;
     scoped_project(&mut tx, &user.0, project_id).await?;
 
     let previous_role: Option<String> = sqlx::query_scalar(
