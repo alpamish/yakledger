@@ -174,6 +174,43 @@ async fn mismatched_wallet_source_journal_totals_block_reversal_without_side_eff
     f.pool.close().await;
 }
 
+
+#[tokio::test]
+async fn accounting_reversal_engine_rejects_journal_lines_that_disagree_with_header() {
+    let Some(f) = fixture(100, 99).await else { return };
+    let journal_id: Uuid = sqlx::query_scalar(
+        "SELECT journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company_id)
+    .bind(f.transaction_id)
+    .fetch_one(&f.pool).await.unwrap();
+
+    let mut tx = f.pool.begin().await.unwrap();
+    let result = yl_accounting::posting::reverse(
+        &mut tx,
+        f.company_id,
+        f.user_id,
+        journal_id,
+        NaiveDate::from_ymd_opt(2026, 1, 20).unwrap(),
+        "journal line reconciliation test",
+    ).await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "posting engine must reject journal lines that do not match header totals: {result:?}"
+    );
+    tx.rollback().await.unwrap();
+
+    let (status, reversal_count): (String, i64) = sqlx::query_as(
+        "SELECT je.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id=je.company_id AND r.reversal_of_id=je.id) FROM accounting.journal_entry je WHERE je.company_id=$1 AND je.id=$2",
+    )
+    .bind(f.company_id)
+    .bind(journal_id)
+    .fetch_one(&f.pool).await.unwrap();
+    assert_eq!(status, "POSTED");
+    assert_eq!(reversal_count, 0);
+    f.pool.close().await;
+}
+
 #[tokio::test]
 async fn journal_line_totals_must_match_header_before_wallet_reversal() {
     // The source header agrees with the wallet amount, but the immutable
