@@ -603,17 +603,17 @@ pub async fn reverse(
     if lines.is_empty() {
         return Err(AppError::Validation("journal has no lines".to_string()));
     }
-    let (line_debit, line_credit) = lines.iter().try_fold(
-        (0_i64, 0_i64),
-        |(debit, credit), line| {
+    let (line_debit, line_credit) = lines
+        .iter()
+        .try_fold((0_i64, 0_i64), |(debit, credit), line| {
             Some((
                 debit.checked_add(line.debit_minor)?,
                 credit.checked_add(line.credit_minor)?,
             ))
-        },
-    ).ok_or_else(|| AppError::Conflict(
-        "journal line totals overflow; manual reconciliation required".into(),
-    ))?;
+        })
+        .ok_or_else(|| {
+            AppError::Conflict("journal line totals overflow; manual reconciliation required".into())
+        })?;
     validate_journal_totals(
         original.total_debit_minor,
         original.total_credit_minor,
