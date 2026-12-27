@@ -1439,7 +1439,11 @@ async fn employee_advance_wallet_reversal_compensates_ledger_and_links_new_journ
         payload(),
     ).await;
     assert!(result.is_ok(), "employee advance source reversal should succeed: {result:?}");
-    assert_eq!(result.unwrap().0.status, "REVERSED");
+    let reversed = result.unwrap().0;
+    assert_eq!(reversed.status, "REVERSED");
+    assert!(reversed.reversal_journal_id.is_some());
+    assert!(reversed.reversed_at.is_some());
+    assert_eq!(reversed.reversal_reason.as_deref(), Some("payment reversal integration test"));
 
     let wallet_rows: Vec<(String, i64, Uuid)> = sqlx::query_as(
         "SELECT transaction_type,amount_minor,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND source_id=$3 ORDER BY created_at,id",
