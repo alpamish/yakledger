@@ -73,6 +73,76 @@ describe("record access grant authorization", () => {
     expect(audit).toBeTruthy();
   });
 
+  it("requires the dedicated attendance grant permission before sharing employee records", async () => {
+    await grantPermission("expenses:edit");
+    const employee = await db.employee.create({
+      data: {
+        fullName: "Employee Attendance Grant Permission Test",
+        fatherName: "Test",
+        phoneNumber: "0700000015",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        hireDate: new Date("2026-01-01"),
+        createdBy: TEST_USER.id,
+      },
+    });
+    const payload = {
+      entity: "employee",
+      entityId: employee.id,
+      userId: TEST_ADMIN.id,
+      accessType: "view",
+    };
+
+    try {
+      const denied = await POST(buildRequest("/api/access", {
+        token: tokens.userToken,
+        method: "POST",
+        body: payload,
+      }));
+      expect(denied.status).toBe(403);
+      expect(await db.recordAccess.findUnique({
+        where: {
+          entity_entityId_userId: {
+            entity: "employee",
+            entityId: employee.id,
+            userId: TEST_ADMIN.id,
+          },
+        },
+      })).toBeNull();
+
+      await grantPermission("employees:attendance:access:manage");
+      const allowed = await POST(buildRequest("/api/access", {
+        token: tokens.userToken,
+        method: "POST",
+        body: payload,
+      }));
+      expect(allowed.status).toBe(201);
+
+      const grant = await db.recordAccess.findUniqueOrThrow({
+        where: {
+          entity_entityId_userId: {
+            entity: "employee",
+            entityId: employee.id,
+            userId: TEST_ADMIN.id,
+          },
+        },
+      });
+      const revoked = await DELETE(
+        buildRequest(`/api/access/${grant.id}`, {
+          token: tokens.userToken,
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: grant.id }) }
+      );
+      expect(revoked.status).toBe(200);
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { entity: "employee", entityId: employee.id },
+      });
+      await db.employee.delete({ where: { id: employee.id } });
+    }
+  });
+
   it("does not let a non-owner with expenses:edit revoke another owner's grant", async () => {
     await grantPermission("expenses:edit");
     const grant = await db.recordAccess.findUniqueOrThrow({
