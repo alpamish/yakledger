@@ -91,7 +91,7 @@ pub async fn grant_employee_access(
     }
 
     let mut tx = state.pool.begin().await?;
-    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
+    lock_attendance_employee_access(&mut tx, employee_id).await?;
     let previous: Option<String> = sqlx::query_scalar(
         "SELECT access_level FROM payroll.attendance_access_grant WHERE company_id = $1 AND employee_id = $2 AND user_id = $3 FOR UPDATE",
     )
@@ -162,7 +162,7 @@ pub async fn revoke_employee_access_grant(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attendance access grant {grant_id}")))?;
 
-    lock_attendance_employee_access(&mut tx, user.0.company_id, grant.employee_id).await?;
+    lock_attendance_employee_access(&mut tx, grant.employee_id).await?;
 
     sqlx::query(
         "DELETE FROM payroll.attendance_access_grant WHERE company_id = $1 AND id = $2",
