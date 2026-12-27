@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, lock_attendance_employee_access, require_attendance_employee_access, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
+use crate::auth_ext::{require, lock_attendance_employee_access, lock_attendance_project_memberships, require_attendance_employee_access, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 async fn verify_source_journal(
@@ -1884,6 +1884,7 @@ pub async fn create_employee_project_assignment(
     }
 
     let mut tx = state.pool.begin().await?;
+    lock_attendance_project_memberships(&mut tx, user.0.company_id, payload.project_id).await?;
     lock_attendance_employee_access(&mut tx, employee_id).await?;
     let dimensions_exist: bool = sqlx::query_scalar(
         r#"
@@ -1973,6 +1974,7 @@ pub async fn end_employee_project_assignment(
     }
 
     let mut tx = state.pool.begin().await?;
+    lock_attendance_project_memberships(&mut tx, user.0.company_id, existing.project_id).await?;
     lock_attendance_employee_access(&mut tx, employee_id).await?;
     let updated = sqlx::query_as::<_, EmployeeProjectAssignment>(
         r#"
