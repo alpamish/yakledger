@@ -2107,13 +2107,19 @@ pub async fn list_attendance_records(
           AND ($5::text IS NULL OR ar.approval_status = $5)
           AND (
               $6::boolean
-              OR e.owner_user_id = $8
+              OR e.owner_user_id = $7
               OR EXISTS (
                   SELECT 1
                     FROM payroll.employee_project_assignment a
+                    LEFT JOIN projects.project_member pm
+                      ON pm.project_id = a.project_id
+                     AND pm.user_id = $7
+                    JOIN projects.project p
+                      ON p.id = a.project_id
+                     AND p.company_id = a.company_id
                    WHERE a.company_id = e.company_id
                      AND a.employee_id = e.id
-                     AND ($9::boolean OR a.project_id = ANY($7::uuid[]))
+                     AND ($8::boolean OR pm.user_id IS NOT NULL)
                      AND a.start_date <= CURRENT_DATE
                      AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
               )
@@ -2121,7 +2127,7 @@ pub async fn list_attendance_records(
                   SELECT 1 FROM payroll.attendance_access_grant g
                   WHERE g.company_id = ar.company_id
                     AND g.employee_id = ar.employee_id
-                    AND g.user_id = $8
+                    AND g.user_id = $7
                     AND g.access_level IN ('READ', 'MANAGE')
               )
           )
@@ -2135,7 +2141,6 @@ pub async fn list_attendance_records(
         .bind(query.period_end)
         .bind(query.approval_status)
         .bind(user.0.has_permission("employees:attendance:view_all"))
-        .bind(&user.0.project_scope.ids)
         .bind(user.0.user_id)
         .bind(user.0.project_scope.all)
         .fetch_all(&state.pool)
