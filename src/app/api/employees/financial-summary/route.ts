@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { Category, CashTransactionType, AttendanceStatus } from "@prisma/client";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,20 +24,34 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
+    const canViewAttendance =
+      (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+      (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+    if (!canViewAttendance) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: attendance read permission required" },
+        { status: 403 }
+      );
+    }
 
-    const [employeeScope, expenseScope, cashTransactionScope, attendanceScope] =
+    const [employeeScope, expenseScope, cashTransactionScope, attendanceAccess] =
       await Promise.all([
         buildAccessScope(user, "employee"),
         buildAggregateScope(user, "expense"),
         buildAggregateScope(user, "cashTransaction"),
-        buildAggregateScope(user, "attendance"),
+        buildAttendanceEmployeeScope(user, "read"),
       ]);
+    const attendanceScope = attendanceAccess.scope;
 
     const { ids } = await request.json();
 
-    const employeeWhere = Array.isArray(ids) && ids.length > 0
-      ? withScope({ id: { in: ids } }, employeeScope)
-      : employeeScope;
+    const baseEmployeeWhere = Array.isArray(ids) && ids.length > 0
+      ? { id: { in: ids } }
+      : {};
+    const employeeWhere = withScope(
+      withScope(baseEmployeeWhere, employeeScope),
+      attendanceScope
+    );
 
     const employees = await db.employee.findMany({
       where: employeeWhere,
@@ -127,7 +142,7 @@ export async function POST(request: NextRequest) {
               },
               status: { in: [AttendanceStatus.PRESENT, AttendanceStatus.HALF_DAY] },
             },
-            attendanceScope
+            { employee: { is: attendanceScope } }
           ),
           select: { status: true, date: true, overtimeHours: true },
         });
