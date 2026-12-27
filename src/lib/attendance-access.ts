@@ -6,10 +6,10 @@ export type AttendanceAccessMode = "read" | "manage";
 
 /**
  * Attendance visibility is based on active employee-project assignments
- * belonging to projects the caller can access, assignments created by the
- * caller, or explicit employee RecordAccess grants. Project READ membership
- * and employee READ grants cannot authorize writes. Company-wide access is
- * controlled by dedicated permissions, not ordinary attendance-manage.
+ * belonging to projects the caller can access, or explicit employee
+ * RecordAccess grants. Project READ membership and employee READ grants
+ * cannot authorize writes. Company-wide access is controlled by dedicated
+ * permissions, not ordinary attendance-manage.
  */
 export async function buildAttendanceEmployeeScope(
   user: AuthUser,
