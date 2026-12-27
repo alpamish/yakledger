@@ -70,6 +70,40 @@ pub(crate) fn wallet_signed_amount_matches(
         negative
     };
     actual_minor == expected
+
+}
+
+/// Verify that the posted source journal header agrees with the wallet
+/// subledger amount before reversing it. The reversal engine mirrors journal
+/// header totals, so a balanced-but-wrong header could otherwise create a
+/// reversal whose GL amount differs from the wallet compensation row.
+pub(crate) async fn verify_wallet_journal_totals(
+    conn: &mut sqlx::PgConnection,
+    company_id: Uuid,
+    journal_id: Uuid,
+    amount_minor: i64,
+) -> AppResult<()> {
+    let expected = amount_minor.checked_abs().ok_or_else(|| {
+        AppError::Conflict("wallet source amount is outside the supported reversal range".into())
+    })?;
+    let journal = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT status, total_debit_minor, total_credit_minor
+           FROM accounting.journal_entry
+          WHERE company_id = $1 AND id = $2
+          FOR UPDATE",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if !journal.is_some_and(|(status, debit, credit)| {
+        status == "POSTED" && debit == expected && credit == expected
+    }) {
+        return Err(AppError::Conflict(
+            "wallet source journal totals do not reconcile to the wallet transaction amount; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -915,6 +949,8 @@ pub async fn reverse_wallet_transaction(
         ));
     }
 
+    verify_wallet_journal_totals(&mut tx, user.0.company_id, journal_id, trx.amount_minor).await?;
+
     let reversal_journal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -1686,6 +1722,8 @@ pub async fn reverse_wallet_transfer(
             "wallet transfer journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
+
+    verify_wallet_journal_totals(&mut tx, user.0.company_id, journal_id, out_leg.3).await?;
 
     let existing_reversals: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'WALLET_TRANSFER_REVERSAL' AND source_id = $2 AND transaction_type = 'REVERSAL'",
