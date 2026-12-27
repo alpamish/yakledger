@@ -1281,6 +1281,7 @@ pub struct EquipmentIssue {
     pub created_at: DateTime<Utc>,
     pub reversed_at: Option<DateTime<Utc>>,
     pub reversal_journal_id: Option<Uuid>,
+    pub reversal_reason: Option<String>,
     pub version: i32,
 }
 
@@ -1309,7 +1310,7 @@ pub struct CreateEquipmentIssue {
 const EQUIPMENT_ISSUE_COLUMNS: &str = "id, company_id, stock_move_id, fixed_asset_id, \
     issue_date, usage_kind, usage_reading, usage_delta, contractor_id, settlement_mode, \
     recoverable_minor, settled_claim_id, notes, created_by, created_at, reversed_at, \
-    reversal_journal_id, version";
+    reversal_journal_id, reversal_reason, version";
 
 pub async fn list_equipment_issues(
     State(state): State<AppState>,
@@ -1998,11 +1999,12 @@ pub async fn reverse_equipment_issue(
     let _ = reversal_move;
 
     let updated = sqlx::query_as::<_, EquipmentIssue>(&format!(
-        "UPDATE inventory.equipment_issue SET reversal_journal_id = $3 WHERE company_id = $1 AND id = $2 AND reversed_at IS NOT NULL AND reversal_journal_id IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
+        "UPDATE inventory.equipment_issue SET reversal_journal_id = $3, reversal_reason = $4 WHERE company_id = $1 AND id = $2 AND reversed_at IS NOT NULL AND reversal_journal_id IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(issue_id)
     .bind(reversal.entry.id)
+    .bind(payload.reason.trim())
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::Conflict("equipment issue reversal marker changed while posting".into()))?;
