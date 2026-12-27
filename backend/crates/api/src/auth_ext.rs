@@ -62,9 +62,11 @@ pub fn require_optional_project_scope(
 }
 
 
-/// Enforce the attendance roster policy for one employee. Project membership
-/// provides scoped default access; explicit employee grants distinguish READ
-/// from MANAGE. Company-wide attendance access requires its dedicated permission.
+/// Enforce the shared attendance roster policy for one employee.
+///
+/// Access is granted by employee ownership, an active employee-project assignment
+/// combined with the caller's project membership, or an explicit employee grant.
+/// Company-wide access is checked only through its dedicated permission.
 pub async fn require_attendance_employee_access(
     pool: &sqlx::PgPool,
     user: &AuthUser,
@@ -91,59 +93,54 @@ pub async fn require_attendance_employee_access(
         };
     }
 
-    let project_id = sqlx::query_scalar::<_, Option<uuid::Uuid>>(
-        "SELECT project_id FROM payroll.employee WHERE company_id = $1 AND id = $2",
-    )
-    .bind(user.company_id)
-    .bind(employee_id)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("employee {employee_id}")))?;
-
-    if let Some(project_id) = project_id {
-        let project_role: Option<String> = sqlx::query_scalar(
-            r#"
-            SELECT pm.role
-              FROM projects.project_member pm
-              JOIN projects.project p
-                ON p.id = pm.project_id AND p.company_id = $3
-             WHERE pm.project_id = $1 AND pm.user_id = $2
-            "#,
-        )
-        .bind(project_id)
-        .bind(user.user_id)
-        .bind(user.company_id)
-        .fetch_optional(pool)
-        .await?;
-        let project_access = project_role.is_some_and(|role| {
-            !manage || matches!(role.as_str(), "MANAGER" | "ENGINEER")
-        });
-        if project_access {
-            return Ok(());
-        }
-    }
-
-    let grant_level = if manage { "MANAGE" } else { "READ" };
-    let granted: bool = sqlx::query_scalar(
+    let accessible: bool = sqlx::query_scalar(
         r#"
         SELECT EXISTS (
             SELECT 1
-              FROM payroll.attendance_access_grant
-             WHERE company_id = $1
-               AND employee_id = $2
-               AND user_id = $3
-               AND (access_level = $4 OR ($4 = 'READ' AND access_level = 'MANAGE'))
+              FROM payroll.employee e
+             WHERE e.company_id = $1
+               AND e.id = $2
+               AND (
+                    e.owner_user_id = $3
+                    OR EXISTS (
+                        SELECT 1
+                          FROM payroll.employee_project_assignment a
+                          JOIN projects.project_member pm
+                            ON pm.project_id = a.project_id
+                           AND pm.user_id = $3
+                          JOIN projects.project p
+                            ON p.id = a.project_id
+                           AND p.company_id = a.company_id
+                         WHERE a.company_id = e.company_id
+                           AND a.employee_id = e.id
+                           AND a.start_date <= CURRENT_DATE
+                           AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
+                           AND (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                          FROM payroll.attendance_access_grant g
+                         WHERE g.company_id = e.company_id
+                           AND g.employee_id = e.id
+                           AND g.user_id = $3
+                           AND (
+                                g.access_level = $5
+                                OR ($5 = 'READ' AND g.access_level = 'MANAGE')
+                           )
+                    )
+               )
         )
         "#,
     )
     .bind(user.company_id)
     .bind(employee_id)
     .bind(user.user_id)
-    .bind(grant_level)
+    .bind(manage)
+    .bind(if manage { "MANAGE" } else { "READ" })
     .fetch_one(pool)
     .await?;
 
-    if granted {
+    if accessible {
         Ok(())
     } else {
         Err(AppError::NotFound(format!("employee {employee_id}")))
