@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import {
-  buildListScope,
-  buildAccessScope,
   withScope,
   resolveApprovalStatusOnCreate,
   resolveApprovalStatusOnEdit,
@@ -25,9 +23,9 @@ const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY"
 
 const VALID_STATUSES = new Set(ATTENDANCE_STATUSES);
 
-const VIEW_PERMISSIONS = ["employees:view", "employees:attendance:view"];
-const WRITE_PERMISSIONS = ["employees:attendance:manage", "employees:create"];
-const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:edit"];
+const VIEW_PERMISSIONS = ["employees:attendance:view", "employees:attendance:view_all"];
+const WRITE_PERMISSIONS = ["employees:attendance:manage", "employees:attendance:manage_all"];
+const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:attendance:manage_all"];
 
 class AttendanceRouteError extends Error {
   status: number;
@@ -94,7 +92,12 @@ export async function GET(request: NextRequest) {
       where.date = dateFilter;
     }
 
-    const scopedWhere = withScope(where, await buildListScope(user, "attendance"));
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "read");
+    const employeeWhere: Record<string, unknown> = search
+      ? { fullName: { contains: search } }
+      : {};
+    where.employee = { is: withScope(employeeWhere, employeeScope) };
+    const scopedWhere = where;
 
     const [records, total] = await Promise.all([
       db.attendance.findMany({
@@ -174,8 +177,7 @@ export async function POST(request: NextRequest) {
     }
 
     const day = parseDateOnly(date)!;
-    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
-    const attendanceScope = await buildAccessScope(user, "attendance");
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage");
     const canEdit = await canAny(user, EDIT_PERMISSIONS);
 
     const { record, existingApprovalStatus } = await db.$transaction(async (tx) => {
@@ -215,16 +217,6 @@ export async function POST(request: NextRequest) {
           throw new AttendanceRouteError(
             "This day is already marked; editing attendance requires the manage permission",
             403
-          );
-        }
-        const existingScoped = await tx.attendance.findFirst({
-          where: withScope({ id: existing.id }, attendanceScope),
-          select: { id: true },
-        });
-        if (!existingScoped) {
-          throw new AttendanceRouteError(
-            "Attendance record not found or no access",
-            404
           );
         }
         const approvalStatus = resolveApprovalStatusOnEdit(user, existing.approvalStatus);
