@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     app::AppState,
-    auth_ext::{require, CurrentUser},
+    auth_ext::{lock_attendance_employee_access, require, CurrentUser},
 };
 use yl_core::errors::{AppError, AppResult};
 
@@ -91,6 +91,7 @@ pub async fn grant_employee_access(
     }
 
     let mut tx = state.pool.begin().await?;
+    lock_attendance_employee_access(&mut tx, user.0.company_id, employee_id).await?;
     let previous: Option<String> = sqlx::query_scalar(
         "SELECT access_level FROM payroll.attendance_access_grant WHERE company_id = $1 AND employee_id = $2 AND user_id = $3 FOR UPDATE",
     )
@@ -161,6 +162,8 @@ pub async fn revoke_employee_access_grant(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attendance access grant {grant_id}")))?;
+
+    lock_attendance_employee_access(&mut tx, user.0.company_id, grant.employee_id).await?;
 
     sqlx::query(
         "DELETE FROM payroll.attendance_access_grant WHERE company_id = $1 AND id = $2",
