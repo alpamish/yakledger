@@ -63,7 +63,10 @@ CREATE INDEX IF NOT EXISTS idx_employee_project_assignment_project
 -- available and the employee creation date otherwise. Do not fabricate owners.
 INSERT INTO payroll.employee_project_assignment
     (company_id, employee_id, project_id, start_date)
-SELECT company_id, id, project_id, COALESCE(hire_date, created_at::date)
-  FROM payroll.employee
- WHERE project_id IS NOT NULL
+SELECT e.company_id, e.id, e.project_id, COALESCE(e.hire_date, e.created_at::date)
+  FROM payroll.employee e
+  JOIN projects.project p
+    ON p.id = e.project_id
+   AND p.company_id = e.company_id
+ WHERE e.project_id IS NOT NULL
 ON CONFLICT (company_id, employee_id, project_id, start_date) DO NOTHING;
