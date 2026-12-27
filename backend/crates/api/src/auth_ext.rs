@@ -78,6 +78,37 @@ pub async fn lock_attendance_employee_access(
     Ok(())
 }
 
+/// Serialize project membership mutations with attendance writes for every
+/// employee currently assigned to the project.
+pub async fn lock_attendance_project_memberships(
+    tx: &mut Transaction<'_, Postgres>,
+    company_id: uuid::Uuid,
+    project_id: uuid::Uuid,
+) -> AppResult<()> {
+    let lock_key = format!("yakledger:attendance:project:{project_id}");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(lock_key)
+        .execute(&mut **tx)
+        .await?;
+
+    let employee_ids: Vec<uuid::Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT employee_id
+          FROM payroll.employee_project_assignment
+         WHERE company_id = $1 AND project_id = $2
+         ORDER BY employee_id
+        "#,
+    )
+    .bind(company_id)
+    .bind(project_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for employee_id in employee_ids {
+        lock_attendance_employee_access(tx, employee_id).await?;
+    }
+    Ok(())
+}
+
 /// Enforce the shared attendance roster policy for one employee.
 ///
 /// Access is granted by employee ownership, an active employee-project assignment
