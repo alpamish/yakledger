@@ -1683,6 +1683,12 @@ pub async fn reverse_employee_loan_repayment(
     let original_journal_id = repayment.journal_id
         .ok_or_else(|| AppError::Conflict("loan repayment has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, original_journal_id, "EMPLOYEE_LOAN_REPAYMENT", repayment.id).await?;
+    if repayment.wallet_id.is_some() {
+        crate::routes::wallets::verify_wallet_journal_totals(
+            &mut tx, user.0.company_id, original_journal_id, repayment.amount_minor,
+        ).await?;
+    }
+
     let reversal = yl_accounting::posting::reverse(
         &mut tx, user.0.company_id, user.0.user_id, original_journal_id,
         reversal_date, &reason,
