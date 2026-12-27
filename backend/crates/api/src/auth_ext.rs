@@ -131,7 +131,10 @@ pub async fn require_attendance_employee_access(
                            AND a.employee_id = e.id
                            AND a.start_date <= CURRENT_DATE
                            AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
-                           AND (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
+                           AND (
+                                $6::boolean
+                                OR (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
+                           )
                     )
                     OR EXISTS (
                         SELECT 1
@@ -153,6 +156,7 @@ pub async fn require_attendance_employee_access(
     .bind(user.user_id)
     .bind(manage)
     .bind(if manage { "MANAGE" } else { "READ" })
+    .bind(user.project_scope.all)
     .fetch_one(pool)
     .await?;
 
