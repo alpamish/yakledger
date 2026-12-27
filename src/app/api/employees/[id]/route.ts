@@ -5,6 +5,7 @@ import { Department, EmploymentType, EmployeeStatus } from "@prisma/client";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, buildListScope, buildAggregateScope, withScope } from "@/lib/access-control";
 import { sanitizeSalaryFields } from "@/services/hr.service";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 const updateEmployeeSchema = z.object({
   fullName: z.string().min(1).optional(),
@@ -46,9 +47,22 @@ export async function GET(
 
     const { id } = await params;
 
-    const expenseListScope = await buildListScope(user, "expense");
-    const expenseScope = await buildAggregateScope(user, "expense");
-    const attendanceScope = await buildAggregateScope(user, "attendance");
+    const canViewAttendance =
+      (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+      (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+    if (!canViewAttendance) {
+      return NextResponse.json(
+        { success: false, error: "Attendance read permission is required for employee attendance totals" },
+        { status: 403 }
+      );
+    }
+
+    const [expenseListScope, expenseScope, attendanceAccess] = await Promise.all([
+      buildListScope(user, "expense"),
+      buildAggregateScope(user, "expense"),
+      buildAttendanceEmployeeScope(user, "read"),
+    ]);
+    const attendanceScope = attendanceAccess.scope;
 
     const employee = await db.employee.findFirst({
       where: withScope({ id }, await buildAccessScope(user, "employee")),
@@ -96,7 +110,7 @@ export async function GET(
       db.attendance.aggregate({
         where: withScope(
           { employeeId: id },
-          attendanceScope
+          { employee: { is: attendanceScope } }
         ),
         _sum: { overtimeHours: true },
       }),
