@@ -183,7 +183,13 @@ async fn mismatched_wallet_source_journal_lines_block_reversal_without_side_effe
     .bind(f.transaction_id)
     .fetch_one(&f.pool).await.unwrap();
     sqlx::query(
-        "UPDATE accounting.journal_line SET debit_minor=101, credit_minor=101 WHERE company_id=$1 AND journal_id=$2",
+        "UPDATE accounting.journal_line SET debit_minor=101 WHERE company_id=$1 AND journal_id=$2 AND line_no=1",
+    )
+    .bind(f.company_id)
+    .bind(journal_id)
+    .execute(&f.pool).await.unwrap();
+    sqlx::query(
+        "UPDATE accounting.journal_line SET credit_minor=101 WHERE company_id=$1 AND journal_id=$2 AND line_no=2",
     )
     .bind(f.company_id)
     .bind(journal_id)
