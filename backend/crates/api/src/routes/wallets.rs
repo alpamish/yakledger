@@ -532,7 +532,7 @@ pub async fn list_wallet_transactions(
         r#"
         SELECT id, wallet_id, transaction_type, amount_minor, journal_id,
                project_id, cost_center_id, description, source_type, source_id,
-               occurred_at
+               reversal_of_transaction_id, occurred_at
         FROM wallets.wallet_transaction
         WHERE wallet_id = $1
         ORDER BY occurred_at DESC, id DESC
