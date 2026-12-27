@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
 import { canManageAccessForRecord } from "@/lib/record-access";
 import { lockAttendanceEmployee } from "@/lib/attendance-access";
@@ -22,6 +22,15 @@ export async function DELETE(
     }
     if (!RECORD_ENTITIES.includes(grant.entity as (typeof RECORD_ENTITIES)[number])) {
       return NextResponse.json({ success: false, error: "Grant not found" }, { status: 404 });
+    }
+    if (
+      grant.entity === "employee" &&
+      !(await checkUserPermission(user.id, user.role, "employees:attendance:access:manage"))
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Attendance access-grant permission is required" },
+        { status: 403 }
+      );
     }
 
     // A grant can be revoked only by the record owner or an administrator.
