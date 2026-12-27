@@ -4463,6 +4463,12 @@ pub async fn reverse_payroll_payment(
         AppError::Conflict("payroll payment journal source identity is missing; manual reconciliation required".into())
     })?;
     verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", journal_source_id).await?;
+    if payment.wallet_id.is_some() {
+        crate::routes::wallets::verify_wallet_journal_totals(
+            &mut tx, user.0.company_id, journal_id, payment.amount_minor,
+        ).await?;
+    }
+
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
