@@ -117,7 +117,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     let today = chrono::Utc::now().date_naive();
     let assignment = payroll::create_employee_project_assignment(
         app_state.clone(),
-        assignment_actor.clone(),
+        CurrentUser(actor(company_id, user_id, vec![project_b], &["employees:edit"])),
         Path(assignment_target),
         Json(CreateEmployeeProjectAssignment {
             project_id: project_b,
