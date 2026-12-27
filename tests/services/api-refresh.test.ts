@@ -62,7 +62,7 @@ describe("API session refresh", () => {
     expect(localStorage.getItem("auth_token")).toBeNull();
   });
 
-  it("isolates cached GET responses when the authenticated bearer session changes", async () => {
+  it("does not reuse authorization-sensitive employee GET responses across session changes", async () => {
     installBrowserStorage("session-token-user-a");
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
@@ -75,11 +75,35 @@ describe("API session refresh", () => {
 
     const { employeesApi } = await import("@/services/api");
     const first = await employeesApi.list();
+    const sameSession = await employeesApi.list();
     localStorage.setItem("auth_token", "session-token-user-b");
     const second = await employeesApi.list();
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(first).not.toEqual(second);
+    expect(sameSession).not.toEqual(second);
+  });
+
+  it("keys cacheable GET responses by authenticated bearer session", async () => {
+    installBrowserStorage("session-token-user-a");
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      return jsonResponse({
+        success: true,
+        data: [{ session: headers.get("Authorization") }],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { expensesApi } = await import("@/services/api");
+    const first = await expensesApi.list();
+    const sameSession = await expensesApi.list();
+    localStorage.setItem("auth_token", "session-token-user-b");
+    const second = await expensesApi.list();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sameSession).toEqual(first);
+    expect(second).not.toEqual(first);
   });
 
   it("does not cache cookie-only GET responses without a stable client session identity", async () => {
