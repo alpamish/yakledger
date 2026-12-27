@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { approvePayroll, revertPayroll } from "@/services/hr.service";
 
 export async function GET(
@@ -11,8 +12,17 @@ export async function GET(
   const { id } = await params;
   const result = await requirePermission(request, "employees:payroll:view");
   if ("status" in result) return result;
+  const canReadAttendance =
+    (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance view permission is required for employee payroll history" },
+      { status: 403 }
+    );
+  }
   try {
-    const scope = await buildAccessScope(result.user, "employee");
+    const { scope } = await buildAttendanceEmployeeScope(result.user, "read");
     const employee = await db.employee.findFirst({
       where: withScope({ id }, scope),
       select: { id: true },
