@@ -208,6 +208,7 @@ pub struct WalletTransaction {
     pub description: String,
     pub source_type: String,
     pub source_id: Uuid,
+    pub reversal_of_transaction_id: Option<Uuid>,
     pub occurred_at: chrono::DateTime<Utc>,
 }
 
@@ -883,6 +884,16 @@ pub async fn reverse_wallet_transaction(
             "source-linked and paired wallet transactions must be reversed through their source-document workflow".into(),
         ));
     }
+    let already_reversed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM wallets.wallet_transaction WHERE company_id = $1 AND reversal_of_transaction_id = $2)",
+    )
+    .bind(user.0.company_id)
+    .bind(trx.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if already_reversed {
+        return Err(AppError::Conflict("wallet transaction has already been reversed".into()));
+    }
 
     let journal_id = trx
         .journal_id
@@ -924,8 +935,8 @@ pub async fn reverse_wallet_transaction(
         INSERT INTO wallets.wallet_transaction
             (company_id, wallet_id, transaction_type, amount_minor, journal_id,
              project_id, cost_center_id, description, source_type, source_id,
-             idempotency_key, created_by)
-        VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             idempotency_key, reversal_of_transaction_id, created_by)
+        VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(user.0.company_id)
@@ -938,6 +949,7 @@ pub async fn reverse_wallet_transaction(
     .bind("WALLET_REVERSAL")
     .bind(trx.source_id)
     .bind(None::<String>)
+    .bind(trx.id)
     .bind(user.0.user_id)
     .execute(&mut *tx)
     .await?;
@@ -1703,9 +1715,10 @@ pub async fn reverse_wallet_transfer(
             r#"
             INSERT INTO wallets.wallet_transaction
                 (company_id, wallet_id, transaction_type, amount_minor, journal_id,
-                 project_id, cost_center_id, description, source_type, source_id, created_by)
+                 project_id, cost_center_id, description, source_type, source_id,
+                 reversal_of_transaction_id, created_by)
             VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7,
-                    'WALLET_TRANSFER_REVERSAL', $8, $9)
+                    'WALLET_TRANSFER_REVERSAL', $8, $9, $10)
             "#,
         )
         .bind(user.0.company_id)
@@ -1716,6 +1729,7 @@ pub async fn reverse_wallet_transfer(
         .bind(leg.6)
         .bind(format!("Reversal of wallet transfer {transfer_id} — {}", reason.trim()))
         .bind(transfer_id)
+        .bind(leg.0)
         .bind(user.0.user_id)
         .execute(&mut *tx)
         .await?;
