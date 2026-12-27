@@ -78,6 +78,7 @@ export async function buildAttendanceEmployeeScope(
   const projects = memberships.map((membership) => membership.project);
 
   const now = new Date();
+  now.setUTCHours(0, 0, 0, 0);
   const or: Record<string, unknown>[] = [{ createdBy: user.id }];
   if (projects.length > 0) {
     or.push({
