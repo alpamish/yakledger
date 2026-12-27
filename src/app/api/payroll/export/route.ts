@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { withScope } from "@/lib/access-control";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { db } from "@/lib/db";
 import { parsePayrollQuery, buildPayrollWhere, buildPayrollOrderBy } from "@/lib/payroll-filters";
 
@@ -49,12 +50,21 @@ export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:view");
   if ("status" in result) return result;
   const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance view permission is required for payroll export" },
+      { status: 403 }
+    );
+  }
   const { searchParams } = new URL(request.url);
   const q = parsePayrollQuery(searchParams);
   const format = searchParams.get("format") || "csv";
 
   try {
-    const employeeScope = await buildAccessScope(user, "employee");
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "read");
     const where = withScope(buildPayrollWhere(q), {
       employee: { is: withScope({}, employeeScope) },
     });
