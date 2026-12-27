@@ -5,11 +5,11 @@ import { db } from "./db";
 export type AttendanceAccessMode = "read" | "manage";
 
 /**
- * Attendance visibility is based on an active employee-project assignment
- * created by the caller, or an explicit employee RecordAccess grant. READ
- * grants cannot authorize writes; EDIT grants support both read and manage.
- * Company-wide access is controlled by dedicated permissions, not the
- * ordinary attendance-manage permission.
+ * Attendance visibility is based on active employee-project assignments
+ * belonging to projects the caller can access, assignments created by the
+ * caller, or explicit employee RecordAccess grants. Project READ membership
+ * and employee READ grants cannot authorize writes. Company-wide access is
+ * controlled by dedicated permissions, not ordinary attendance-manage.
  */
 export async function buildAttendanceEmployeeScope(
   user: AuthUser,
@@ -25,23 +25,38 @@ export async function buildAttendanceEmployeeScope(
     return { shared: true, scope: {} };
   }
 
-  const grants = await db.recordAccess.findMany({
-    where: {
-      entity: "employee",
-      userId: user.id,
-      accessType: mode === "manage" ? "edit" : { in: ["view", "edit"] },
-    },
-    select: { entityId: true },
-  });
+  const [grants, memberships] = await Promise.all([
+    db.recordAccess.findMany({
+      where: {
+        entity: "employee",
+        userId: user.id,
+        accessType: mode === "manage" ? "edit" : { in: ["view", "edit"] },
+      },
+      select: { entityId: true },
+    }),
+    db.userProjectAccess.findMany({
+      where: {
+        userId: user.id,
+        accessLevel: mode === "manage" ? "MANAGE" : { in: ["READ", "MANAGE"] },
+      },
+      select: { project: true },
+    }),
+  ]);
   const grantedIds = grants.map((grant) => grant.entityId);
+  const projects = memberships.map((membership) => membership.project);
 
   const now = new Date();
+  const assignmentAccess: Record<string, unknown>[] = [
+    { createdById: user.id },
+  ];
+  if (projects.length > 0) assignmentAccess.push({ project: { in: projects } });
+
   const assignedEmployees = {
     assignments: {
       some: {
-        createdById: user.id,
         startDate: { lte: now },
         OR: [{ endDate: null }, { endDate: { gte: now } }],
+        AND: [{ OR: assignmentAccess }],
       },
     },
   };
