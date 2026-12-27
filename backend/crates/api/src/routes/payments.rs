@@ -202,6 +202,28 @@ fn parse_party(party_type: Option<&str>, party_id: Option<Uuid>) -> AppResult<Op
     }))
 }
 
+fn validate_expense_outstanding(
+    expense_total_minor: i64,
+    active_allocations_minor: i64,
+    requested_minor: i64,
+) -> AppResult<()> {
+    if expense_total_minor <= 0 || active_allocations_minor < 0 || requested_minor <= 0 {
+        return Err(AppError::Conflict(
+            "expense payable balance is invalid; manual reconciliation required".into(),
+        ));
+    }
+    let outstanding = expense_total_minor.checked_sub(active_allocations_minor)
+        .ok_or_else(|| AppError::Conflict(
+            "expense payment allocations exceed the expense total; manual reconciliation required".into(),
+        ))?;
+    if requested_minor > outstanding {
+        return Err(AppError::Validation(format!(
+            "expense payment exceeds outstanding ({outstanding})"
+        )));
+    }
+    Ok(())
+}
+
 fn ensure_unique_allocation_targets(allocations: &[AllocationRequest]) -> AppResult<()> {
     let mut seen = std::collections::HashSet::with_capacity(allocations.len());
     for allocation in allocations {
@@ -484,12 +506,12 @@ pub async fn create_payment(
         let target = allocation.target_type.trim().to_ascii_uppercase();
         match target.as_str() {
             "EXPENSE" => {
-                let (project_id, cost_center_id, status) = sqlx::query_as::<
+                let (project_id, cost_center_id, status, expense_total_minor) = sqlx::query_as::<
                     _,
-                    (Option<Uuid>, Option<Uuid>, String),
+                    (Option<Uuid>, Option<Uuid>, String, i64),
                 >(
                     r#"
-                    SELECT project_id, cost_center_id, status
+                    SELECT project_id, cost_center_id, status, amount_minor
                     FROM expenses.expense
                     WHERE company_id = $1 AND id = $2
                     FOR UPDATE
@@ -506,6 +528,28 @@ pub async fn create_payment(
                         allocation.target_id
                     )));
                 }
+                // The expense row lock serializes all payment creators for this
+                // expense. Count both draft reservations and posted settlements;
+                // reversed payments no longer consume the payable balance.
+                let active_allocations_minor: i64 = sqlx::query_scalar(
+                    r#"
+                    SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint
+                    FROM payments.payment_allocation pa
+                    JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id
+                    WHERE pa.target_type = 'EXPENSE'
+                      AND pa.target_id = $2
+                      AND p.status IN ('DRAFT', 'POSTED')
+                    "#,
+                )
+                .bind(user.0.company_id)
+                .bind(allocation.target_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                validate_expense_outstanding(
+                    expense_total_minor,
+                    active_allocations_minor,
+                    allocation.amount_minor,
+                )?;
                 if dimensions.0.is_none() && dimensions.1.is_none() {
                     dimensions = (project_id, cost_center_id);
                 }
@@ -1185,6 +1229,21 @@ mod allocation_validation_tests {
         let error = validate_supported_payment_shape("PAY", &allocations)
             .expect_err("one payment cannot post different payable account families");
         assert!(error.to_string().contains("cannot mix allocation target types"));
+    }
+
+    #[test]
+    fn expense_outstanding_rejects_overpayment_and_accepts_exact_balance() {
+        assert!(super::validate_expense_outstanding(500, 300, 200).is_ok());
+        let error = super::validate_expense_outstanding(500, 300, 201)
+            .expect_err("allocation above the remaining expense payable must fail");
+        assert!(error.to_string().contains("exceeds outstanding (200)"));
+    }
+
+    #[test]
+    fn expense_outstanding_fails_closed_on_inconsistent_or_overflowed_balances() {
+        assert!(super::validate_expense_outstanding(500, 501, 1).is_err());
+        assert!(super::validate_expense_outstanding(500, -1, 1).is_err());
+        assert!(super::validate_expense_outstanding(500, 0, 0).is_err());
     }
 
     #[test]
