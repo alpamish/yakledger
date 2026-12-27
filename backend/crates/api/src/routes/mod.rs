@@ -256,6 +256,15 @@ pub fn router() -> Router<AppState> {
         )
         .route("/payroll/employees/{id}", get(payroll::get_employee))
         .route(
+            "/payroll/employees/{employee_id}/assignments",
+            get(payroll::list_employee_project_assignments)
+                .post(payroll::create_employee_project_assignment),
+        )
+        .route(
+            "/payroll/employees/{employee_id}/assignments/{assignment_id}/end",
+            post(payroll::end_employee_project_assignment),
+        )
+        .route(
             "/payroll/runs",
             get(payroll::list_payroll_runs).post(payroll::create_payroll_run),
         )
