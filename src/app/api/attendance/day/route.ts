@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { requireAnyPermission } from "@/lib/permissions";
+import { withScope } from "@/lib/access-control";
 import { isValidDateOnly, parseDateOnly } from "@/lib/attendance-date";
 
 const VIEW_PERMISSIONS = ["employees:view", "employees:attendance:view"];
@@ -41,47 +41,42 @@ export async function GET(request: NextRequest) {
     if (department) employeeWhere.department = department;
     if (search) employeeWhere.fullName = { contains: search };
 
-    // Attendance managers need a shared company roster to mark attendance
-    // for employees they do not own. Read-only viewers follow the normal
-    // employee record-access scope (creator or explicit grant).
-    const canManageSharedRoster = await checkUserPermission(
-      user.id,
-      user.role,
-      "employees:attendance:manage"
-    );
-    const scopedEmployeeWhere = canManageSharedRoster
-      ? employeeWhere
-      : withScope(employeeWhere, await buildAccessScope(user, "employee"));
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "read");
+    const scopedEmployeeWhere = withScope(employeeWhere, employeeScope);
 
-    const [employees, records] = await Promise.all([
-      db.employee.findMany({
-        where: scopedEmployeeWhere,
-        select: {
-          id: true,
-          fullName: true,
-          jobTitle: true,
-          department: true,
-          workStartTime: true,
-          workEndTime: true,
-        },
-        orderBy: [{ department: "asc" }, { fullName: "asc" }],
-      }),
-      db.attendance.findMany({
-        where: withScope({ date: day }, await buildAccessScope(user, "attendance")),
-        select: {
-          id: true,
-          employeeId: true,
-          date: true,
-          status: true,
-          notes: true,
-          overtimeHours: true,
-          workedHours: true,
-          checkInTime: true,
-          checkOutTime: true,
-          approvalStatus: true,
-        },
-      }),
-    ]);
+    const employees = await db.employee.findMany({
+      where: scopedEmployeeWhere,
+      select: {
+        id: true,
+        fullName: true,
+        jobTitle: true,
+        department: true,
+        workStartTime: true,
+        workEndTime: true,
+      },
+      orderBy: [{ department: "asc" }, { fullName: "asc" }],
+    });
+
+    const records = employees.length
+      ? await db.attendance.findMany({
+          where: {
+            date: day,
+            employeeId: { in: employees.map((employee) => employee.id) },
+          },
+          select: {
+            id: true,
+            employeeId: true,
+            date: true,
+            status: true,
+            notes: true,
+            overtimeHours: true,
+            workedHours: true,
+            checkInTime: true,
+            checkOutTime: true,
+            approvalStatus: true,
+          },
+        })
+      : [];
 
     const recordByEmployee = new Map<string, (typeof records)[number]>(
       records.map((r) => [r.employeeId, r] as const)
