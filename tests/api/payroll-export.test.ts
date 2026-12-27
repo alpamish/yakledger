@@ -176,6 +176,32 @@ describe("GET /api/payroll/export", () => {
       await db.employee.update({ where: { id: tokens.employee.id }, data: { fullName: original.fullName } });
     }
   });
+  it("denies payroll export when payroll is visible but attendance is not", async () => {
+    const payrollView = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:payroll:view" },
+    });
+    const attendanceView = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:attendance:view" },
+    });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: payrollView.id } },
+      create: { userId: tokens.user.id, permissionId: payrollView.id, granted: true },
+      update: { granted: true },
+    });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: attendanceView.id } },
+      create: { userId: tokens.user.id, permissionId: attendanceView.id, granted: false },
+      update: { granted: false },
+    });
+    const res = await GET(
+      buildRequest("/api/payroll/export?format=json", { token: tokens.userToken })
+    );
+    expect(res.status).toBe(403);
+    await db.userPermission.deleteMany({
+      where: { userId: tokens.user.id, permissionId: { in: [payrollView.id, attendanceView.id] } },
+    });
+  });
+
   it("denies a user without payroll view permission", async () => {
     const res = await GET(
       buildRequest("/api/payroll/export?format=json", { token: tokens.userToken })
