@@ -37,8 +37,22 @@ export async function GET(
         { status: 404 }
       );
 
+    const canViewAll = await checkUserPermission(
+      result.user.id,
+      result.user.role,
+      "employees:attendance:view_all"
+    );
+    const accessibleProjects = canViewAll
+      ? null
+      : await db.userProjectAccess.findMany({
+          where: { userId: result.user.id },
+          select: { project: true },
+        });
     const assignments = await db.employeeProjectAssignment.findMany({
-      where: { employeeId: id },
+      where: {
+        employeeId: id,
+        ...(accessibleProjects ? { project: { in: accessibleProjects.map((entry) => entry.project) } } : {}),
+      },
       orderBy: { startDate: "desc" },
       include: { createdBy: { select: { id: true, name: true } } },
     });
@@ -59,9 +73,14 @@ export async function POST(
   const result = await requirePermission(request, "employees:edit");
   if ("status" in result) return result;
   const user = result.user;
+  const canManageAll = await checkUserPermission(
+    user.id,
+    user.role,
+    "employees:attendance:manage_all"
+  );
   const canManageAttendance =
-    (await checkUserPermission(user.id, user.role, "employees:attendance:manage")) ||
-    (await checkUserPermission(user.id, user.role, "employees:attendance:manage_all"));
+    canManageAll ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:manage"));
   if (!canManageAttendance) {
     return NextResponse.json({ success: false, error: "Attendance manage permission is required" }, { status: 403 });
   }
@@ -79,6 +98,27 @@ export async function POST(
     const created = await db.$transaction(async (tx) => {
       await lockAttendanceProject(tx, d.project);
       await lockAttendanceEmployee(tx, id);
+      const canManageAllInTransaction = await checkUserPermission(
+        user.id,
+        user.role,
+        "employees:attendance:manage_all",
+        tx
+      );
+      const canManageInTransaction =
+        canManageAllInTransaction ||
+        (await checkUserPermission(user.id, user.role, "employees:attendance:manage", tx));
+      if (!canManageInTransaction) {
+        throw new EmployeeAssignmentScopeError("Attendance manage permission is required");
+      }
+      if (!canManageAllInTransaction) {
+        const projectAccess = await tx.userProjectAccess.findUnique({
+          where: { userId_project: { userId: user.id, project: d.project } },
+          select: { accessLevel: true },
+        });
+        if (projectAccess?.accessLevel !== "MANAGE") {
+          throw new EmployeeAssignmentScopeError("Project manage access is required to change employee assignments");
+        }
+      }
       const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
       const employee = await tx.employee.findFirst({
         where: withScope({ id }, employeeScope),
