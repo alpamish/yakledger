@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
+use crate::auth_ext::{require, require_attendance_employee_access, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 async fn verify_source_journal(
@@ -1670,8 +1670,12 @@ pub async fn create_attendance_record(
     user: CurrentUser,
     Json(payload): Json<CreateAttendanceRecord>,
 ) -> AppResult<(StatusCode, Json<AttendanceRecord>)> {
-    require(&user.0, "employees:payroll:manage")?;
-    require_company_wide_project_scope(&user.0)?;
+    if !user.0.has_permission("employees:attendance:manage")
+        && !user.0.has_permission("employees:attendance:manage_all")
+    {
+        return Err(AppError::Forbidden);
+    }
+    require_attendance_employee_access(&state.pool, &user.0, payload.employee_id, true).await?;
 
     let status = payload.status.trim().to_ascii_uppercase();
     if !matches!(status.as_str(), "PRESENT" | "SICK" | "HALF_DAY" | "HOLIDAY" | "OFF_DAY" | "ABSENT" | "LEAVE") {
@@ -1724,8 +1728,11 @@ pub async fn list_attendance_records(
     user: CurrentUser,
     Query(query): Query<AttendanceListQuery>,
 ) -> AppResult<Json<Vec<AttendanceRecord>>> {
-    require(&user.0, "employees:payroll:view")?;
-    require_company_wide_project_scope(&user.0)?;
+    if !user.0.has_permission("employees:attendance:view")
+        && !user.0.has_permission("employees:attendance:view_all")
+    {
+        return Err(AppError::Forbidden);
+    }
     if query.period_start.zip(query.period_end).is_some_and(|(start, end)| end < start) {
         return Err(AppError::Validation("period_end must be >= period_start".into()));
     }
@@ -1733,11 +1740,23 @@ pub async fn list_attendance_records(
         return Err(AppError::Validation("invalid attendance approval_status".into()));
     }
     let sql = format!(
-        "{} WHERE ar.company_id = $1
+        "{} JOIN payroll.employee e ON e.company_id = ar.company_id AND e.id = ar.employee_id
+          WHERE ar.company_id = $1
           AND ($2::uuid IS NULL OR ar.employee_id = $2)
           AND ($3::date IS NULL OR ar.attendance_date >= $3)
           AND ($4::date IS NULL OR ar.attendance_date <= $4)
           AND ($5::text IS NULL OR ar.approval_status = $5)
+          AND (
+              $6::boolean
+              OR e.project_id = ANY($7::uuid[])
+              OR EXISTS (
+                  SELECT 1 FROM payroll.attendance_access_grant g
+                  WHERE g.company_id = ar.company_id
+                    AND g.employee_id = ar.employee_id
+                    AND g.user_id = $8
+                    AND g.access_level IN ('READ', 'MANAGE')
+              )
+          )
           ORDER BY ar.attendance_date DESC, ar.employee_id",
         attendance_record_select()
     );
@@ -1747,6 +1766,9 @@ pub async fn list_attendance_records(
         .bind(query.period_start)
         .bind(query.period_end)
         .bind(query.approval_status)
+        .bind(user.0.has_permission("employees:attendance:view_all"))
+        .bind(&user.0.project_scope.ids)
+        .bind(user.0.user_id)
         .fetch_all(&state.pool)
         .await?;
     Ok(Json(rows))
@@ -1758,8 +1780,20 @@ pub async fn revise_rejected_attendance_record(
     Path(id): Path<Uuid>,
     Json(payload): Json<ReviseAttendanceRecord>,
 ) -> AppResult<Json<AttendanceRecord>> {
-    require(&user.0, "employees:payroll:manage")?;
-    require_company_wide_project_scope(&user.0)?;
+    if !user.0.has_permission("employees:attendance:manage")
+        && !user.0.has_permission("employees:attendance:manage_all")
+    {
+        return Err(AppError::Forbidden);
+    }
+    let employee_id: Uuid = sqlx::query_scalar(
+        "SELECT employee_id FROM payroll.attendance_record WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
+    require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let status = payload.status.trim().to_ascii_uppercase();
     if !matches!(status.as_str(), "PRESENT" | "SICK" | "HALF_DAY" | "HOLIDAY" | "OFF_DAY" | "ABSENT" | "LEAVE") {
         return Err(AppError::Validation("unsupported attendance status for policy version 1".into()));
@@ -1800,8 +1834,20 @@ pub async fn approve_attendance_record(
     Path(id): Path<Uuid>,
     Json(payload): Json<AttendanceApproval>,
 ) -> AppResult<Json<AttendanceRecord>> {
-    require(&user.0, "employees:payroll:manage")?;
-    require_company_wide_project_scope(&user.0)?;
+    if !user.0.has_permission("employees:attendance:manage")
+        && !user.0.has_permission("employees:attendance:manage_all")
+    {
+        return Err(AppError::Forbidden);
+    }
+    let employee_id: Uuid = sqlx::query_scalar(
+        "SELECT employee_id FROM payroll.attendance_record WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
+    require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let mut tx = state.pool.begin().await?;
     let changed = sqlx::query(
         r#"
@@ -1836,8 +1882,20 @@ pub async fn reject_attendance_record(
     Path(id): Path<Uuid>,
     Json(payload): Json<AttendanceApproval>,
 ) -> AppResult<Json<AttendanceRecord>> {
-    require(&user.0, "employees:payroll:manage")?;
-    require_company_wide_project_scope(&user.0)?;
+    if !user.0.has_permission("employees:attendance:manage")
+        && !user.0.has_permission("employees:attendance:manage_all")
+    {
+        return Err(AppError::Forbidden);
+    }
+    let employee_id: Uuid = sqlx::query_scalar(
+        "SELECT employee_id FROM payroll.attendance_record WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("attendance record {id}")))?;
+    require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
     let mut tx = state.pool.begin().await?;
     let changed = sqlx::query(
         r#"
