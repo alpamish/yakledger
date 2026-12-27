@@ -2111,7 +2111,7 @@ pub async fn list_attendance_records(
                     FROM payroll.employee_project_assignment a
                    WHERE a.company_id = e.company_id
                      AND a.employee_id = e.id
-                     AND a.project_id = ANY($7::uuid[])
+                     AND ($9::boolean OR a.project_id = ANY($7::uuid[]))
                      AND a.start_date <= CURRENT_DATE
                      AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
               )
@@ -2135,6 +2135,7 @@ pub async fn list_attendance_records(
         .bind(user.0.has_permission("employees:attendance:view_all"))
         .bind(&user.0.project_scope.ids)
         .bind(user.0.user_id)
+        .bind(user.0.project_scope.all)
         .fetch_all(&state.pool)
         .await?;
     Ok(Json(rows))
