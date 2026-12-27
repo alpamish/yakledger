@@ -108,28 +108,76 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
     .fetch_one(&pool)
     .await
     .expect("insert accounting period");
-    // The stock guard runs before accounting::reverse. A draft journal is
-    // sufficient as the existing receipt's FK target for this rejection case.
+    let cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id, code, name) VALUES ($1, $2, 'GRN Reversal Cost Center') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("CC-GRN-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert cost center");
+    let project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id, code, name, currency, default_cost_center_id) VALUES ($1, $2, 'GRN Reversal Project', 'AFN', $3) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("PRJ-GRN-{suffix}"))
+    .bind(cost_center_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert project");
+    let inventory_account_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, 'GRN Inventory', 'ASSET', 'STOCK', 'DEBIT') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("INV-GRN-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert inventory account");
+    let clearing_account_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id, code, name, root_type, account_type, normal_balance) VALUES ($1, $2, 'GRN Clearing', 'LIABILITY', 'PAYABLE', 'CREDIT') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("GRIR-GRN-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert GRIR account");
+
+    let grn_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, description, currency) VALUES ($1, $2, 'STOCK', DATE '2026-01-15', $3, 'DRAFT', 'Fixture receipt journal', 'AFN') RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, source_type, source_id, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1, $2, 'STOCK', DATE '2026-01-15', $3, 'POSTED', 'GOODS_RECEIPT', $4, 'Fixture receipt journal', 'AFN', 1200, 1200, now(), $5) RETURNING id",
     )
     .bind(company_id)
     .bind(format!("JE-GRN-{suffix}"))
     .bind(period_id)
+    .bind(grn_id)
+    .bind(user_id)
     .fetch_one(&pool)
     .await
-    .expect("insert fixture journal");
-
-    let grn_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO procurement.goods_receipt (company_id, grn_no, supplier_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, DATE '2026-01-15', 'POSTED', 1200, $5, $6) RETURNING id",
+    .expect("insert posted fixture journal");
+    sqlx::query(
+        "INSERT INTO accounting.journal_line (company_id, journal_id, line_no, account_id, debit_minor, credit_minor, project_id, cost_center_id, description, currency) VALUES ($1, $2, 1, $3, 1200, 0, $5, $6, 'GRN inventory debit', 'AFN'), ($1, $2, 2, $4, 0, 1200, $5, $6, 'GRN clearing credit', 'AFN')",
     )
+    .bind(company_id)
+    .bind(journal_id)
+    .bind(inventory_account_id)
+    .bind(clearing_account_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .execute(&pool)
+    .await
+    .expect("insert balanced fixture journal lines");
+
+    sqlx::query(
+        "INSERT INTO procurement.goods_receipt (id, company_id, grn_no, supplier_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-15', 'POSTED', 1200, $6, $7)",
+    )
+    .bind(grn_id)
     .bind(company_id)
     .bind(format!("GRN-{suffix}"))
     .bind(supplier_id)
     .bind(warehouse_id)
     .bind(journal_id)
     .bind(user_id)
-    .fetch_one(&pool)
+    .execute(&pool)
     .await
     .expect("insert posted goods receipt");
 
@@ -147,15 +195,18 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
         .expect("insert duplicate receipt line");
     }
     sqlx::query(
-        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'RECEIPT', 12, 1, 1200, $5, 'GOODS_RECEIPT', $6, 'Fixture receipt', $7), ($1, $8, DATE '2026-01-16', $3, $4, 'ISSUE', -3, 1, -300, $5, 'STOCK_ISSUE', $6, 'Fixture partial issue', $7)",
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-15', $3, $4, 'RECEIPT', 6, 1, 600, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Fixture receipt line 1', $9), ($1, $10, DATE '2026-01-15', $3, $4, 'RECEIPT', 6, 1, 600, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Fixture receipt line 2', $9), ($1, $11, DATE '2026-01-16', $3, $4, 'ISSUE', -3, 1, -300, $5, $6, $7, 'STOCK_ISSUE', $8, 'Fixture partial issue', $9)",
     )
     .bind(company_id)
-    .bind(format!("SM-GRN-R-{suffix}"))
+    .bind(format!("SM-GRN-R1-{suffix}"))
     .bind(item_id)
     .bind(warehouse_id)
+    .bind(project_id)
+    .bind(cost_center_id)
     .bind(journal_id)
     .bind(grn_id)
     .bind(user_id)
+    .bind(format!("SM-GRN-R2-{suffix}"))
     .bind(format!("SM-GRN-I-{suffix}"))
     .execute(&pool)
     .await
