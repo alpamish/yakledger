@@ -37,6 +37,14 @@ describe("Attendance routes recalculate affected payrolls (Plan-payroll.pdf §1)
   beforeEach(async () => {
     s = await seedUsers();
     emp = await makeEmployee(s.admin.id);
+    await db.employeeProjectAssignment.create({
+      data: {
+        employeeId: emp.id,
+        project: "Attendance Payroll Recalculation Project",
+        startDate: new Date("2026-01-01"),
+        createdById: s.user.id,
+      },
+    });
     await db.salaryHistory.create({
       data: {
         employeeId: emp.id,
