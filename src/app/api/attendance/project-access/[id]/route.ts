@@ -11,8 +11,26 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const deleted = await db.userProjectAccess.deleteMany({ where: { id } });
-    if (deleted.count === 0) {
+    const revoked = await db.$transaction(async (tx) => {
+      const existing = await tx.userProjectAccess.findUnique({ where: { id } });
+      if (!existing) return null;
+      await tx.userProjectAccess.delete({ where: { id } });
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE",
+          entity: "USER_PROJECT_ACCESS",
+          entityId: id,
+          userId: result.user.id,
+          details: JSON.stringify({
+            project: existing.project,
+            targetUserId: existing.userId,
+            accessLevel: existing.accessLevel,
+          }),
+        },
+      });
+      return existing;
+    });
+    if (!revoked) {
       return NextResponse.json(
         { success: false, error: "Attendance project access grant not found" },
         { status: 404 }
