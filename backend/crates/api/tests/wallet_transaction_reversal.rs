@@ -83,7 +83,7 @@ async fn fixture() -> Option<Fixture> {
 
     let transaction_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'WALLET_ADJUSTMENT',DATE '2026-01-16',$3,'POSTED','WALLET_ADJUSTMENT',$4,'Test wallet adjustment','AFN',100,100,now(),$5) RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'MANUAL',DATE '2026-01-16',$3,'POSTED','WALLET_ADJUSTMENT',$4,'Test wallet adjustment','AFN',100,100,now(),$5) RETURNING id",
     )
     .bind(company_id)
     .bind(format!("WJE-{suffix}"))
