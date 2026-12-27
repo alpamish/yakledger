@@ -28,8 +28,8 @@ const isAttendanceStatus = (value: string): value is AttendanceStatus =>
 
 const MAX_RECORDS = 500;
 
-const WRITE_PERMISSIONS = ["employees:attendance:manage", "employees:create"];
-const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:edit"];
+const WRITE_PERMISSIONS = ["employees:attendance:manage", "employees:attendance:manage_all"];
+const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:attendance:manage_all"];
 
 const EMPLOYEE_SCHEDULE_SELECT = {
   id: true,
@@ -179,8 +179,7 @@ export async function POST(request: NextRequest) {
     const rows = Array.from(deduped.values());
     const employeeIds = Array.from(new Set(rows.map((r) => r.employeeId)));
 
-    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
-    const scope = await buildAccessScope(user, "attendance");
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage");
     const canEdit = await canAny(user, EDIT_PERMISSIONS);
 
     const { created, updated, affected } = await db.$transaction(async (tx) => {
@@ -200,12 +199,9 @@ export async function POST(request: NextRequest) {
       }
 
       const existing = await tx.attendance.findMany({
-        where: withScope(
-          {
-            OR: rows.map((r) => ({ employeeId: r.employeeId, date: r.day })),
-          },
-          scope
-        ),
+        where: {
+          OR: rows.map((r) => ({ employeeId: r.employeeId, date: r.day })),
+        },
         select: {
           id: true,
           employeeId: true,
@@ -224,27 +220,6 @@ export async function POST(request: NextRequest) {
         string,
         (typeof existing)[number]
       >(existing.map((e) => [`${e.employeeId}|${formatDateOnly(e.date)}`, e] as const));
-
-      // Any row missing from the scoped existing set must either be new or
-      // collide with a record outside the caller's attendance scope. Refuse
-      // the whole batch in the latter case without overwriting the record.
-      const unmatched = rows.filter(
-        (r) => !existingByKey.has(`${r.employeeId}|${r.date}`)
-      );
-      if (unmatched.length > 0) {
-        const duplicatesOutsideScope = await tx.attendance.findMany({
-          where: {
-            OR: unmatched.map((r) => ({ employeeId: r.employeeId, date: r.day })),
-          },
-          select: { id: true },
-        });
-        if (duplicatesOutsideScope.length > 0) {
-          throw new AttendanceBulkError(
-            "Some attendance rows are not accessible",
-            403
-          );
-        }
-      }
 
       // Any row that would overwrite an existing record needs edit rights.
       const editingExisting = rows.some((r) =>
