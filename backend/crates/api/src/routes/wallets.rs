@@ -70,7 +70,6 @@ pub(crate) fn wallet_signed_amount_matches(
         negative
     };
     actual_minor == expected
-
 }
 
 /// Verify that the posted source journal header agrees with the wallet
