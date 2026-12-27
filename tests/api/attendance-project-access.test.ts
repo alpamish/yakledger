@@ -15,6 +15,9 @@ describe("Attendance project access administration", () => {
     await db.userProjectAccess.deleteMany({
       where: { OR: [{ userId: s.user.id }, { grantedById: s.admin.id }] },
     });
+    await db.auditLog.deleteMany({
+      where: { entity: "USER_PROJECT_ACCESS", userId: s.admin.id },
+    });
   });
 
   it("creates, lists, and revokes project READ/MANAGE access grants", async () => {
