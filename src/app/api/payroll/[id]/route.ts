@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
@@ -7,6 +7,7 @@ import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
 import { findScopedPayroll } from "@/lib/payroll-access";
 import { companyWalletService } from "@/services/company-wallet.service";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 export async function PATCH(
   request: NextRequest,
@@ -38,7 +39,21 @@ export async function PATCH(
       );
     }
 
-    const scope = await buildAccessScope(result.user, "employee");
+    let scope: Record<string, unknown>;
+    if (d.overtimeHours !== undefined) {
+      const canManageAttendance =
+        (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:manage")) ||
+        (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:manage_all"));
+      if (!canManageAttendance) {
+        return NextResponse.json(
+          { success: false, error: "Attendance manage permission is required to change overtime hours" },
+          { status: 403 }
+        );
+      }
+      scope = (await buildAttendanceEmployeeScope(result.user, "manage")).scope;
+    } else {
+      scope = await buildAccessScope(result.user, "employee");
+    }
     const employee = await db.employee.findFirst({
       where: withScope({ id: line.payroll.employeeId }, scope),
       select: { id: true },
