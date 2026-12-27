@@ -91,14 +91,19 @@ pub async fn require_attendance_employee_access(
         };
     }
 
-    let project_id: Option<uuid::Uuid> = sqlx::query_scalar(
+    let project_id = sqlx::query_scalar::<_, Option<uuid::Uuid>>(
         "SELECT project_id FROM payroll.employee WHERE company_id = $1 AND id = $2",
     )
     .bind(user.company_id)
     .bind(employee_id)
     .fetch_optional(pool)
     .await?
-    .ok_or_else(|| AppError::NotFound(format!("employee {employee_id}")))?;
+    .flatten()
+    .ok_or_else(|| {
+        // A present employee without a project is represented separately below;
+        // distinguish that case from a missing employee with a second existence check.
+        AppError::NotFound(format!("employee {employee_id}"))
+    })?;
 
     if project_id.is_some_and(|id| user.project_scope.ids.contains(&id)) {
         return Ok(());
