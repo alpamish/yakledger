@@ -364,6 +364,18 @@ CREATE TABLE "EmployeeProjectAssignment" (
 );
 
 -- CreateTable
+CREATE TABLE "UserProjectAccess" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "project" TEXT NOT NULL,
+    "accessLevel" TEXT NOT NULL DEFAULT 'READ',
+    "grantedById" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "UserProjectAccess_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "Payroll" (
     "id" TEXT NOT NULL,
     "employeeId" TEXT NOT NULL,
@@ -1722,6 +1734,12 @@ CREATE INDEX "EmployeeProjectAssignment_employeeId_startDate_idx" ON "EmployeePr
 CREATE INDEX "EmployeeProjectAssignment_project_idx" ON "EmployeeProjectAssignment"("project");
 
 -- CreateIndex
+CREATE INDEX "UserProjectAccess_project_idx" ON "UserProjectAccess"("project");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "UserProjectAccess_userId_project_key" ON "UserProjectAccess"("userId", "project");
+
+-- CreateIndex
 CREATE INDEX "Payroll_employeeId_periodStart_idx" ON "Payroll"("employeeId", "periodStart");
 
 -- CreateIndex
@@ -2542,6 +2560,12 @@ ALTER TABLE "EmployeeProjectAssignment" ADD CONSTRAINT "EmployeeProjectAssignmen
 
 -- AddForeignKey
 ALTER TABLE "EmployeeProjectAssignment" ADD CONSTRAINT "EmployeeProjectAssignment_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "UserProjectAccess" ADD CONSTRAINT "UserProjectAccess_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "UserProjectAccess" ADD CONSTRAINT "UserProjectAccess_grantedById_fkey" FOREIGN KEY ("grantedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "Payroll" ADD CONSTRAINT "Payroll_employeeId_fkey" FOREIGN KEY ("employeeId") REFERENCES "Employee"("id") ON DELETE CASCADE ON UPDATE CASCADE;
