@@ -245,6 +245,22 @@ describe("Attendance employee scoping", () => {
     expect((await res.json()).error).toBe("Employee not found");
   });
 
+  it("does not let company-wide READ permission authorize attendance writes", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:view_all");
+    const shared = await makeEmployee(s.admin.id, "Read Only Shared Attendance");
+    const res = await postOne(s.userToken, {
+      employeeId: shared.id,
+      date: "2026-10-20",
+      status: "PRESENT",
+    });
+    expect(res.status).toBe(404);
+    expect(
+      await db.attendance.count({
+        where: { employeeId: shared.id, date: new Date("2026-10-20") },
+      })
+    ).toBe(0);
+  });
+
   it("requires the separate company-wide manage permission for a shared roster", async () => {
     await grantAttendancePermission(s.user.id, "employees:attendance:manage_all");
     const shared = await makeEmployee(s.admin.id, "Shared Attendance Employee");
