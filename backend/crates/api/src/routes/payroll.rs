@@ -770,6 +770,9 @@ pub async fn reverse_employee_advance(
     if advance.status != "OPEN" {
         return Err(AppError::Conflict("only an open employee advance can be reversed".into()));
     }
+    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() {
+        return Err(AppError::Conflict("employee advance already has reversal identity".into()));
+    }
     if advance.recovered_minor != 0 {
         return Err(AppError::Conflict(
             "reverse payroll recoveries before reversing this employee advance".into(),
@@ -1202,6 +1205,9 @@ pub async fn reverse_employee_loan(
     if loan.status != "ACTIVE" || loan.balance_minor != loan.principal_minor {
         return Err(AppError::Conflict("employee loan with repayments or payroll recoveries cannot be reversed".into()));
     }
+    if loan.reversal_journal_id.is_some() || loan.reversed_at.is_some() {
+        return Err(AppError::Conflict("employee loan already has reversal identity".into()));
+    }
     let active_allocations: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'ACTIVE'",
     )
@@ -1300,6 +1306,7 @@ pub async fn reverse_employee_loan(
         SET status = 'CANCELLED', balance_minor = 0, reversal_journal_id = $3,
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
+          AND status = 'ACTIVE' AND reversal_journal_id IS NULL AND reversed_at IS NULL
         RETURNING *
         "#,
     )
@@ -1307,8 +1314,9 @@ pub async fn reverse_employee_loan(
     .bind(id)
     .bind(reversal.entry.id)
     .bind(&reason)
-    .fetch_one(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("employee loan changed while reversal was being posted".into()))?;
 
     sqlx::query(
         r#"
