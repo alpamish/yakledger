@@ -946,6 +946,19 @@ pub async fn reverse_advance(
         ));
     }
 
+    let wallet_source_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'CONTRACTOR_ADVANCE' AND source_id = $2 AND transaction_type = 'ADVANCE'",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if wallet_source_rows != (if advance.wallet_id.is_some() { 1_i64 } else { 0_i64 }) {
+        return Err(AppError::Conflict(
+            "contractor advance wallet ledger cardinality does not match its source document".into(),
+        ));
+    }
+
     let wallet_original = if let Some(wallet_id) = advance.wallet_id {
         let rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
             r#"
