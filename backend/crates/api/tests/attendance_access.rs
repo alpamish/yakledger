@@ -46,11 +46,19 @@ async fn insert_project(pool: &PgPool, company_id: Uuid, code: &str) -> Uuid {
 }
 
 async fn insert_employee(pool: &PgPool, company_id: Uuid, project_id: Option<Uuid>, code: &str) -> Uuid {
-    sqlx::query_scalar(
+    let employee_id: Uuid = sqlx::query_scalar(
         "INSERT INTO payroll.employee (company_id, code, full_name, project_id) VALUES ($1, $2, $3, $4) RETURNING id"
     )
     .bind(company_id).bind(code).bind(format!("Employee {code}")).bind(project_id)
-    .fetch_one(pool).await.expect("insert employee")
+    .fetch_one(pool).await.expect("insert employee");
+    if let Some(project_id) = project_id {
+        sqlx::query(
+            "INSERT INTO payroll.employee_project_assignment (company_id, employee_id, project_id, start_date) VALUES ($1, $2, $3, CURRENT_DATE)"
+        )
+        .bind(company_id).bind(employee_id).bind(project_id)
+        .execute(pool).await.expect("insert employee project assignment");
+    }
+    employee_id
 }
 
 fn actor(company_id: Uuid, user_id: Uuid, projects: Vec<Uuid>, permissions: &[&str]) -> AuthUser {
@@ -86,7 +94,14 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     let outside = insert_employee(&pool, company_id, Some(project_b), "ATT-OUTSIDE").await;
     let viewer_employee = insert_employee(&pool, company_id, Some(project_c), "ATT-VIEWER").await;
     let unassigned = insert_employee(&pool, company_id, None, "ATT-UNASSIGNED").await;
+    let owned = insert_employee(&pool, company_id, None, "ATT-OWNED").await;
+    sqlx::query("UPDATE payroll.employee SET owner_user_id = $1 WHERE company_id = $2 AND id = $3")
+        .bind(user_id).bind(company_id).bind(owned)
+        .execute(&pool).await.expect("assign employee owner");
     let scoped = actor(company_id, user_id, vec![project_a, project_c], &[]);
+
+    assert!(require_attendance_employee_access(&pool, &scoped, owned, false).await.is_ok());
+    assert!(require_attendance_employee_access(&pool, &scoped, owned, true).await.is_ok());
 
     assert!(require_attendance_employee_access(&pool, &scoped, assigned, false).await.is_ok());
     assert!(require_attendance_employee_access(&pool, &scoped, assigned, true).await.is_ok());
