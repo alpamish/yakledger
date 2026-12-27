@@ -1,4 +1,6 @@
 -- Attendance roster access is independent of general payroll/project-wide access.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_app_user_company_id_id
+    ON core.app_user(company_id, id);
 -- Project membership grants scoped default access; explicit employee grants can
 -- narrow access to READ or MANAGE. Company-wide attendance capabilities are
 -- separate permissions and are never inferred from payroll permissions.
@@ -13,7 +15,13 @@ CREATE TABLE payroll.attendance_access_grant (
     UNIQUE (company_id, employee_id, user_id),
     CONSTRAINT fk_attendance_access_employee_tenant
         FOREIGN KEY (company_id, employee_id)
-        REFERENCES payroll.employee(company_id, id) ON DELETE CASCADE
+        REFERENCES payroll.employee(company_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_attendance_access_user_tenant
+        FOREIGN KEY (company_id, user_id)
+        REFERENCES core.app_user(company_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_attendance_access_grantor_tenant
+        FOREIGN KEY (company_id, granted_by)
+        REFERENCES core.app_user(company_id, id)
 );
 CREATE INDEX idx_attendance_access_user
     ON payroll.attendance_access_grant(company_id, user_id, access_level);
