@@ -840,6 +840,7 @@
       "cashAdvance:create",
       "cashAdvance:edit",
       "cashAdvance:approve",
+      "cashAdvance:reverse",
       "wallets:view",
       "wallets:manage",
       "reports:view",
