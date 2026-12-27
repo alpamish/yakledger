@@ -90,6 +90,9 @@ pub struct ContractorAdvance {
     pub cash_account_id: Uuid,
     pub wallet_id: Option<Uuid>,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
     pub reference: Option<String>,
     pub created_at: DateTime<Utc>,
     pub posted_at: Option<DateTime<Utc>>,
@@ -898,6 +901,9 @@ pub async fn reverse_advance(
             "only an open contractor advance with no recovered amount can be reversed; reverse its claims first".into(),
         ));
     }
+    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() {
+        return Err(AppError::Conflict("contractor advance already has reversal identity".into()));
+    }
 
     let active_recoveries = sqlx::query_as::<_, (Uuid, i64)>(
         r#"
@@ -1032,13 +1038,17 @@ pub async fn reverse_advance(
     let updated = sqlx::query_as::<_, ContractorAdvance>(
         r#"
         UPDATE contractors.contractor_advance
-        SET status = 'REVERSED', version = version + 1
-        WHERE company_id = $1 AND id = $2 AND status = 'OPEN' AND recovered_minor = 0
+        SET status = 'REVERSED', reversal_journal_id = $3,
+            reversed_at = now(), reversal_reason = $4, version = version + 1
+        WHERE company_id = $1 AND id = $2 AND status = 'OPEN'
+          AND recovered_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL
         RETURNING *
         "#,
     )
     .bind(user.0.company_id)
     .bind(id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::Conflict("contractor advance changed while reversal was being posted".into()))?;
