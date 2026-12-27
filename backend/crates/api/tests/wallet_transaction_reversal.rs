@@ -149,7 +149,7 @@ async fn mismatched_wallet_source_journal_totals_block_reversal_without_side_eff
         Path(f.wallet_id), Path(f.transaction_id), payload()
     ).await;
     assert!(
-        matches!(result, Err(AppError::Conflict(_))),
+        matches!(&result, Err(AppError::Conflict(_))),
         "mismatched source journal totals must block reversal: {result:?}"
     );
 
@@ -195,7 +195,7 @@ async fn accounting_reversal_engine_rejects_journal_lines_that_disagree_with_hea
         "journal line reconciliation test",
     ).await;
     assert!(
-        matches!(result, Err(AppError::Conflict(_))),
+        matches!(&result, Err(AppError::Conflict(_))),
         "posting engine must reject journal lines that do not match header totals: {result:?}"
     );
     tx.rollback().await.unwrap();
@@ -222,7 +222,7 @@ async fn journal_line_totals_must_match_header_before_wallet_reversal() {
         Path(f.wallet_id), Path(f.transaction_id), payload()
     ).await;
     assert!(
-        matches!(result, Err(AppError::Conflict(_))),
+        matches!(&result, Err(AppError::Conflict(_))),
         "journal line/header mismatch must block reversal: {result:?}"
     );
 
