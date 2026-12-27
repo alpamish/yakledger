@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
 import { POST as createAttendance } from "@/app/api/attendance/route";
@@ -68,7 +68,13 @@ describe("Attendance routes recalculate affected payrolls (Plan-payroll.pdf §1)
         effectiveFrom: new Date("2026-01-01"),
       },
     });
-  });
+  })
+
+  afterEach(async () => {
+    await db.userProjectAccess.deleteMany({
+      where: { project: "Attendance Payroll Recalculation Project" },
+    });
+  });;
 
   async function juneDraft() {
     const { payroll } = await generatePayroll({
