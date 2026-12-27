@@ -200,7 +200,7 @@ pub struct GoodsReceipt {
 }
 
 const GRN_COLUMNS: &str = "id, company_id, grn_no, supplier_id, po_id, warehouse_id, \
-    receipt_date, status, total_value_minor, journal_id, notes, created_by, created_at, version";
+    receipt_date, status, total_value_minor, journal_id, reversal_journal_id, reversed_at, reversal_reason, notes, created_by, created_at, version";
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct GoodsReceiptLine {
@@ -236,6 +236,9 @@ pub struct SupplierInvoice {
     pub paid_minor: i64,
     pub tolerance_percent: Decimal,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
     pub notes: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -245,7 +248,7 @@ pub struct SupplierInvoice {
 
 const INVOICE_COLUMNS: &str = "id, company_id, invoice_no, supplier_invoice_no, supplier_id, \
     po_id, invoice_date, due_date, status, subtotal_minor, tax_minor, total_minor, paid_minor, \
-    tolerance_percent, journal_id, notes, created_by, created_at, posted_at, version";
+    tolerance_percent, journal_id, reversal_journal_id, reversed_at, reversal_reason, notes, created_by, created_at, posted_at, version";
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct SupplierInvoiceLine {
@@ -1219,6 +1222,9 @@ pub async fn reverse_goods_receipt(
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
 
     let mut tx = state.pool.begin().await?;
 
@@ -1426,12 +1432,37 @@ pub async fn reverse_goods_receipt(
     }
 
     let grn = sqlx::query_as::<_, GoodsReceipt>(&format!(
-        "UPDATE procurement.goods_receipt SET status = 'REVERSED', version = version + 1 \
-         WHERE company_id = $1 AND id = $2 RETURNING {GRN_COLUMNS}"
+        "UPDATE procurement.goods_receipt \
+         SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
+             reversal_reason = $4, version = version + 1 \
+         WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+         RETURNING {GRN_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(id)
-    .fetch_one(&mut *tx)
+    .bind(reversal_journal_id)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("goods receipt changed while reversal was being posted".into()))?;
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'GOODS_RECEIPT_REVERSED', 'GOODS_RECEIPT', $3,
+                jsonb_build_object('status', 'POSTED', 'journal_id', $4, 'total_value_minor', $5),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $6, 'reason', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(id)
+    .bind(journal_id)
+    .bind(grn.total_value_minor)
+    .bind(reversal_journal_id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
     if let Some(po_id) = grn.po_id {
         refresh_po_status(&mut tx, user.0.company_id, po_id).await?;
@@ -1855,6 +1886,9 @@ pub async fn reverse_supplier_invoice(
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
 
     let mut tx = state.pool.begin().await?;
     let invoice = sqlx::query_as::<_, SupplierInvoice>(&format!(
@@ -1914,7 +1948,7 @@ pub async fn reverse_supplier_invoice(
             "supplier invoice journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
-    yl_accounting::posting::reverse(
+    let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
         user.0.user_id,
@@ -1924,12 +1958,38 @@ pub async fn reverse_supplier_invoice(
     )
     .await?;
     let invoice = sqlx::query_as::<_, SupplierInvoice>(&format!(
-        "UPDATE procurement.supplier_invoice SET status = 'REVERSED', version = version + 1 \
-         WHERE company_id = $1 AND id = $2 RETURNING {INVOICE_COLUMNS}"
+        "UPDATE procurement.supplier_invoice \
+         SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
+             reversal_reason = $4, version = version + 1 \
+         WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+         RETURNING {INVOICE_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(id)
-    .fetch_one(&mut *tx)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("supplier invoice changed while reversal was being posted".into()))?;
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'SUPPLIER_INVOICE_REVERSED', 'SUPPLIER_INVOICE', $3,
+                jsonb_build_object('status', 'POSTED', 'journal_id', $4, 'total_minor', $5, 'paid_minor', $6),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $7, 'reason', $8))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(id)
+    .bind(journal_id)
+    .bind(invoice.total_minor)
+    .bind(invoice.paid_minor)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
     let lines = invoice_lines(&mut tx, user.0.company_id, id).await?;
     tx.commit().await?;
