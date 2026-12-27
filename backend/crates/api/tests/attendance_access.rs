@@ -155,14 +155,14 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     ));
 
     let listed = attendance_access::list_employee_access_grants(
-        app_state.clone(), grantor.clone(), Path(unassigned),
+        app_state.clone(), grantor(), Path(unassigned),
     ).await.expect("list employee access grants");
     assert_eq!(listed.0.len(), 1);
     assert_eq!(listed.0[0].access_level, "READ");
 
     attendance_access::grant_employee_access(
         app_state.clone(),
-        grantor.clone(),
+        grantor(),
         Path(unassigned),
         Json(GrantAttendanceAccess { user_id: grantee_id, access_level: "MANAGE".into() }),
     ).await.expect("upgrade explicit grant");
