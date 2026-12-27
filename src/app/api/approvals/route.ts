@@ -44,10 +44,25 @@ export async function GET(request: NextRequest) {
     if ("status" in result) return result;
 
     const user = result.user;
-    const canManageAttendance =
-      (await checkUserPermission(user.id, user.role, "employees:attendance:manage")) ||
-      (await checkUserPermission(user.id, user.role, "employees:attendance:manage_all"));
-    const attendanceScope = canManageAttendance
+    const [
+      canApproveExpense,
+      canApproveTimesheet,
+      canApproveFuelUsage,
+      canApproveCashAdvance,
+      canApproveAttendance,
+      canApproveAssetLog,
+      canApproveClaims,
+    ] = await Promise.all([
+      checkUserPermission(user.id, user.role, "expenses:approve"),
+      checkUserPermission(user.id, user.role, "timesheets:approve"),
+      checkUserPermission(user.id, user.role, "fuelUsage:approve"),
+      checkUserPermission(user.id, user.role, "cashAdvance:approve"),
+      checkUserPermission(user.id, user.role, "employees:attendance:manage")
+        .then(async (scoped) => scoped || checkUserPermission(user.id, user.role, "employees:attendance:manage_all")),
+      checkUserPermission(user.id, user.role, "assets:approve"),
+      checkUserPermission(user.id, user.role, "contractors:claims:approve"),
+    ]);
+    const attendanceScope = canApproveAttendance
       ? (await buildAttendanceEmployeeScope(user, "manage")).scope
       : { id: { in: [] } };
 
@@ -60,7 +75,7 @@ export async function GET(request: NextRequest) {
 
     const where = { approvalStatus: status } as const;
 
-    const fetchExpenses = entityFilter && entityFilter !== "expense"
+    const fetchExpenses = !canApproveExpense || (entityFilter && entityFilter !== "expense")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.expense.count({ where }),
@@ -85,7 +100,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchTimesheets = entityFilter && entityFilter !== "timesheet"
+    const fetchTimesheets = !canApproveTimesheet || (entityFilter && entityFilter !== "timesheet")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.timesheet.count({ where }),
@@ -114,7 +129,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchFuelUsage = entityFilter && entityFilter !== "fuelUsage"
+    const fetchFuelUsage = !canApproveFuelUsage || (entityFilter && entityFilter !== "fuelUsage")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.fuelUsage.count({ where }),
@@ -142,7 +157,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchCashTransactions = entityFilter && entityFilter !== "cashTransaction"
+    const fetchCashTransactions = !canApproveCashAdvance || (entityFilter && entityFilter !== "cashTransaction")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.cashTransaction.count({ where }),
@@ -170,7 +185,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchTransfers = entityFilter && entityFilter !== "transfer"
+    const fetchTransfers = !canApproveCashAdvance || (entityFilter && entityFilter !== "transfer")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.transfer.count({ where }),
@@ -202,7 +217,7 @@ export async function GET(request: NextRequest) {
     const attendanceWhere = withScope(where, {
       employee: { is: attendanceScope },
     });
-    const fetchAttendance = !canManageAttendance || (entityFilter && entityFilter !== "attendance")
+    const fetchAttendance = !canApproveAttendance || (entityFilter && entityFilter !== "attendance")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.attendance.count({ where: attendanceWhere }),
@@ -229,7 +244,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchAssetLogs = entityFilter && entityFilter !== "assetLog"
+    const fetchAssetLogs = !canApproveAssetLog || (entityFilter && entityFilter !== "assetLog")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.assetLog.count({ where }),
@@ -256,7 +271,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchLoans = entityFilter && entityFilter !== "loan"
+    const fetchLoans = !canApproveCashAdvance || (entityFilter && entityFilter !== "loan")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.loan.count({ where }),
@@ -284,7 +299,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchContractorClaims = entityFilter && entityFilter !== "contractorClaim"
+    const fetchContractorClaims = !canApproveClaims || (entityFilter && entityFilter !== "contractorClaim")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.contractorClaim.count({
