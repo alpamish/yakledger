@@ -125,7 +125,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
 
     // The grant-management API is separately permissioned and records each
     // grant/revocation in the audit stream.
-    let grantor = CurrentUser(actor(
+    let grantor = || CurrentUser(actor(
         company_id,
         user_id,
         vec![],
@@ -134,7 +134,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     let app_state = State(AppState { pool: pool.clone(), config: Config::default() });
     let created = attendance_access::grant_employee_access(
         app_state.clone(),
-        grantor.clone(),
+        grantor(),
         Path(unassigned),
         Json(GrantAttendanceAccess { user_id: grantee_id, access_level: "READ".into() }),
     ).await.expect("create explicit READ grant");
@@ -162,7 +162,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
 
     attendance_access::revoke_employee_access_grant(
         app_state,
-        grantor,
+        grantor(),
         Path(grant_id),
     ).await.expect("revoke explicit grant");
     assert!(matches!(
