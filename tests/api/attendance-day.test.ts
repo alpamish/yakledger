@@ -63,6 +63,7 @@ describe("/api/attendance/day", () => {
 
   afterEach(async () => {
     if (!s?.user?.id) return;
+    await db.userProjectAccess.deleteMany({ where: { userId: s.user.id } });
     await db.userPermission.deleteMany({
       where: {
         userId: s.user.id,
