@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
-import { buildAggregateScope, withScope } from "@/lib/access-control";
+import { requireAnyPermission } from "@/lib/permissions";
+import { withScope } from "@/lib/access-control";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 // GET /api/attendance/summary?employeeId=X&dateFrom=Y&dateTo=Z
 export async function GET(request: NextRequest) {
   try {
-    const result = await requirePermission(request, "employees:view");
+    const result = await requireAnyPermission(request, ["employees:attendance:view", "employees:attendance:view_all"]);
     if ("status" in result) return result;
     const user = result.user;
 
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "read");
     const employee = await db.employee.findFirst({
       where: withScope({ id: employeeId }, employeeScope),
       select: { id: true },
@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
     }
 
     const records = await db.attendance.findMany({
-      where: withScope(where, await buildAggregateScope(user, "attendance")),
+      where,
       select: { status: true, overtimeHours: true },
     });
 
