@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { withScope } from "@/lib/access-control";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { db } from "@/lib/db";
 import { approvePayroll } from "@/services/hr.service";
 
@@ -25,6 +26,15 @@ export async function POST(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:manage");
   if ("status" in result) return result;
   const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance read permission is required for payroll approval" },
+      { status: 403 }
+    );
+  }
 
   try {
     const body = await request.json().catch(() => ({}));
@@ -55,7 +65,7 @@ export async function POST(request: NextRequest) {
       where: { id: { in: ids } },
       select: { id: true, employeeId: true, status: true },
     });
-    const employeeScope = await buildAccessScope(user, "employee");
+    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "read");
     const requestedEmployeeIds = [
       ...new Set(requestedPayrolls.map((payroll) => payroll.employeeId)),
     ];
