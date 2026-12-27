@@ -60,5 +60,10 @@ export async function buildAttendanceEmployeeScope(
   }
   if (grantedIds.length > 0) or.push({ id: { in: grantedIds } });
 
+  // Prisma's empty OR can behave like an omitted filter in composed queries.
+  // Use an explicit empty ID set so a user with no grants/projects is denied.
+  if (or.length === 0) {
+    return { shared: false, scope: { id: { in: [] } } };
+  }
   return { shared: false, scope: { OR: or } };
 }
