@@ -4306,7 +4306,6 @@ pub async fn pay_payroll(
             .bind(allocation.cost_center_id)
             .bind(format!("Payroll payment {payment_no} — {}", allocation.full_name))
             .bind(payment.id)
-            .bind(original_wallet_transaction_id)
             .bind(user.0.user_id)
             .execute(&mut *tx)
             .await?;
@@ -4582,6 +4581,7 @@ pub async fn reverse_payroll_payment(
             .bind(cost_center_id)
             .bind(format!("Reversal of payroll payment {} — {}", payment.payment_no, description))
             .bind(payment.id)
+            .bind(original_wallet_transaction_id)
             .bind(user.0.user_id)
             .execute(&mut *tx)
             .await?;
