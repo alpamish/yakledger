@@ -202,6 +202,7 @@ describe("GET /api/project-cost/summary (Reports → Cost Summary)", () => {
     });
     await setUserPermission(TEST_USER.id, "projectCost:view", true);
     await setUserPermission(TEST_USER.id, "employees:salary:view", true);
+    await setUserPermission(TEST_USER.id, "employees:attendance:view", true);
     try {
       const response = await GET_SUMMARY(
         buildRequest("/api/project-cost/summary", { token: tokens.userToken })
@@ -214,6 +215,7 @@ describe("GET /api/project-cost/summary (Reports → Cost Summary)", () => {
     } finally {
       await setUserPermission(TEST_USER.id, "projectCost:view", false);
       await setUserPermission(TEST_USER.id, "employees:salary:view", false);
+      await setUserPermission(TEST_USER.id, "employees:attendance:view", false);
       await db.employee.delete({ where: { id: hiddenEmployee.id } });
     }
   });
@@ -328,6 +330,7 @@ describe("GET /api/project-cost (Project Cost page)", () => {
     });
     await setUserPermission(TEST_USER.id, "projectCost:view", true);
     await setUserPermission(TEST_USER.id, "employees:salary:view", true);
+    await setUserPermission(TEST_USER.id, "employees:attendance:view", true);
     const probe = await db.expense.create({
       data: {
         title: "Scoped contractor leakage probe",
@@ -369,6 +372,7 @@ describe("GET /api/project-cost (Project Cost page)", () => {
       await db.employee.delete({ where: { id: hiddenEmployee.id } });
       await setUserPermission(TEST_USER.id, "projectCost:view", false);
       await setUserPermission(TEST_USER.id, "employees:salary:view", false);
+      await setUserPermission(TEST_USER.id, "employees:attendance:view", false);
     }
   });
 });
