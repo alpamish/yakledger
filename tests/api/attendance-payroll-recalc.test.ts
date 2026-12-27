@@ -68,7 +68,7 @@ describe("Attendance routes recalculate affected payrolls (Plan-payroll.pdf §1)
         effectiveFrom: new Date("2026-01-01"),
       },
     });
-  })
+  });
 
   afterEach(async () => {
     await db.userProjectAccess.deleteMany({
