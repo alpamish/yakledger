@@ -13,7 +13,7 @@ export async function lockAttendanceEmployee(
   employeeId: string
 ): Promise<void> {
   const lockKey = `yakledger:attendance:${employeeId}`;
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+  await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))) AS lock_result`;
 }
 
 /** Serialize project membership changes with assignment changes for that project. */
@@ -22,7 +22,7 @@ export async function lockAttendanceProject(
   project: string
 ): Promise<void> {
   const lockKey = `yakledger:attendance:project:${project}`;
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+  await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))) AS lock_result`;
 }
 
 /** Lock multiple employee rosters in stable order to avoid batch deadlocks. */
