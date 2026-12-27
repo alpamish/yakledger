@@ -41,6 +41,9 @@ pub struct Payment {
     pub reference: Option<String>,
     pub status: String,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
     pub idempotency_key: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -95,7 +98,7 @@ pub struct PaymentWithAllocations {
 
 const PAYMENT_COLUMNS: &str = "id, company_id, payment_no, direction, party_type, party_id, \
     payment_date, cash_account_id, wallet_id, total_minor, unallocated_minor, currency, method, \
-    reference, status, journal_id, idempotency_key, created_by, created_at, posted_at, version";
+    reference, status, journal_id, reversal_journal_id, reversed_at, reversal_reason, idempotency_key, created_by, created_at, posted_at, version";
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct AllocationRequest {
@@ -863,6 +866,9 @@ pub async fn reverse_payment(
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
 
     let mut tx = state.pool.begin().await?;
 
@@ -1037,12 +1043,39 @@ pub async fn reverse_payment(
         }
     }
 
-    sqlx::query(
-        "UPDATE payments.payment SET status = 'REVERSED', version = version + 1 \
-         WHERE company_id = $1 AND id = $2",
+    let updated = sqlx::query(
+        "UPDATE payments.payment \
+         SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
+             reversal_reason = $4, version = version + 1 \
+         WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL",
     )
     .bind(user.0.company_id)
     .bind(payment_id)
+    .bind(reversal_journal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(AppError::Conflict("payment changed while reversal was being posted".into()));
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'PAYMENT_REVERSED', 'PAYMENT', $3,
+                jsonb_build_object('status', 'POSTED', 'journal_id', $4, 'total_minor', $5),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $6, 'reason', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(payment_id)
+    .bind(journal_id)
+    .bind(payment.total_minor)
+    .bind(reversal_journal.entry.id)
+    .bind(&reason)
     .execute(&mut *tx)
     .await?;
 
