@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
 import { findScopedRecord, canShareOrRevokeRecord } from "@/lib/record-access";
+import { lockAttendanceEmployee } from "@/lib/attendance-access";
 
 const createAccessSchema = z.object({
   entity: z.string().min(1, "Entity is required"),
@@ -95,6 +96,9 @@ export async function POST(request: NextRequest) {
     }
 
     const grant = await db.$transaction(async (tx) => {
+      if (data.entity === "employee") {
+        await lockAttendanceEmployee(tx, data.entityId);
+      }
       const saved = await tx.recordAccess.upsert({
         where: {
           entity_entityId_userId: {
