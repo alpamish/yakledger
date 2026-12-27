@@ -195,7 +195,12 @@ export async function request<T>(
 
   // Cookie-only sessions have no stable client-visible identity here. Avoid
   // caching their responses rather than risk sharing data across account switches.
-  const skipCache = options.cache === "no-store" || !token;
+  // Attendance, payroll, employee, approval, and project-cost responses are
+  // authorization-sensitive; do not retain them across grant/revoke changes.
+  const isAuthorizationSensitiveGet =
+    method === "GET" &&
+    /^\/?(?:api\/)?(?:attendance|approvals|payroll|employees|project-cost)(?:\/|\?|$)/.test(endpoint);
+  const skipCache = options.cache === "no-store" || !token || isAuthorizationSensitiveGet;
   const cached = skipCache ? null : getCached<T>(endpoint, method, token);
   if (cached !== null) return cached;
 
