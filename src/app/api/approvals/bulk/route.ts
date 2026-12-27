@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, requireAnyPermission } from "@/lib/permissions";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { APPROVED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim } from "@/services/contractor-claim.service";
+import { recalculatePayrollsForAttendance } from "@/services/hr.service";
 
 const bulkApproveSchema = z.object({
   items: z
@@ -20,7 +22,7 @@ const bulkApproveSchema = z.object({
 type ApprovalModel = {
   findUnique: (args: { where: { id: string } }) => Promise<Record<string, unknown> | null>;
   updateMany: (args: {
-    where: { id: string; approvalStatus?: string };
+    where: Record<string, unknown>;
     data: Record<string, unknown>;
   }) => Promise<{ count: number }>;
 };
@@ -53,13 +55,21 @@ export async function POST(request: NextRequest) {
         }
 
         const cfg = ENTITY_CONFIG[entity];
-        const result = await requirePermission(request, cfg.permission);
+        const result = entity === "attendance"
+          ? await requireAnyPermission(request, [
+              "employees:attendance:manage",
+              "employees:attendance:manage_all",
+            ])
+          : await requirePermission(request, cfg.permission);
         if ("status" in result) {
           skipped++;
           errors.push(`${entity}:${id} - insufficient permissions`);
           continue;
         }
         const user = result.user;
+        const attendanceScope = entity === "attendance"
+          ? (await buildAttendanceEmployeeScope(user, "manage")).scope
+          : null;
 
         // Claims go through their posting flow, not the generic status update.
         if (entity === "contractorClaim") {
@@ -79,7 +89,13 @@ export async function POST(request: NextRequest) {
             ? (await db.cashTransaction.findFirst({
                 where: withScope({ id }, cashTransactionScope ?? {}),
               })) as unknown as Record<string, unknown> | null
-            : await model.findUnique({ where: { id } });
+            : entity === "attendance"
+              ? (await db.attendance.findFirst({
+                  where: withScope({ id }, {
+                    employee: { is: attendanceScope ?? { id: { in: [] } } },
+                  }),
+                })) as unknown as Record<string, unknown> | null
+              : await model.findUnique({ where: { id } });
         if (!record) {
           skipped++;
           errors.push(`${entity}:${id} - not found`);
@@ -122,13 +138,19 @@ export async function POST(request: NextRequest) {
           // approval can move the record out of the observed status, so wallet
           // effects below run exactly once.
           const expectedStatus = currentRecord.approvalStatus;
+          const conditionalWhere: Record<string, unknown> = {
+            id,
+            ...(typeof expectedStatus === "string"
+              ? { approvalStatus: expectedStatus }
+              : {}),
+          };
+          if (entity === "attendance") {
+            conditionalWhere.employee = {
+              is: attendanceScope ?? { id: { in: [] } },
+            };
+          }
           const conditional = await txModel.updateMany({
-            where: {
-              id,
-              ...(typeof expectedStatus === "string"
-                ? { approvalStatus: expectedStatus }
-                : {}),
-            },
+            where: conditionalWhere,
             data: {
               approvalStatus: APPROVED,
               approvedById: user.id,
@@ -153,6 +175,23 @@ export async function POST(request: NextRequest) {
 
           await applyWalletEffect(entity, result, user.id, tx);
         });
+        if (entity === "attendance") {
+          const attendance = record as unknown as {
+            employeeId?: string;
+            date?: Date | string | null;
+          };
+          if (attendance.employeeId && attendance.date) {
+            try {
+              await recalculatePayrollsForAttendance({
+                employeeId: attendance.employeeId,
+                dates: [attendance.date],
+                userId: user.id,
+              });
+            } catch (error) {
+              console.error("Bulk attendance payroll recalculation error:", error);
+            }
+          }
+        }
         approved++;
       } catch (err) {
         console.error(`Bulk approval failed for ${entity}:${id}:`, err);
