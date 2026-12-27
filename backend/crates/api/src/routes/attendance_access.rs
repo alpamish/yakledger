@@ -154,7 +154,6 @@ pub async fn revoke_employee_access_grant(
         SELECT id, company_id, employee_id, user_id, access_level, granted_by, created_at
           FROM payroll.attendance_access_grant
          WHERE company_id = $1 AND id = $2
-         FOR UPDATE
         "#,
     )
     .bind(user.0.company_id)
