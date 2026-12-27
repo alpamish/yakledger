@@ -1,5 +1,5 @@
 //! PostgreSQL route-level regression coverage for goods-receipt reversal.
-//! Exercises duplicate-line aggregation and verifies a rejected reversal is atomic.
+//! Exercises source-stock reconciliation, duplicate-line aggregation, and atomic rejection.
 
 use axum::{extract::{Path, State}, http::StatusCode, Json};
 use chrono::NaiveDate;
@@ -283,7 +283,7 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
     .fetch_one(&pool)
     .await
     .expect("read original journal");
-    assert_eq!(journal_status, "DRAFT");
+    assert_eq!(journal_status, "POSTED");
 
     pool.close().await;
 }
