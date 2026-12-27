@@ -126,6 +126,11 @@
       "module": "employees"
     },
     {
+      "name": "employees:attendance:access:manage",
+      "label": "Manage Employee Attendance Access Grants",
+      "module": "employees"
+    },
+    {
       "name": "employees:attendance:view_all",
       "label": "View Company-Wide Attendance",
       "module": "employees"
@@ -763,7 +768,8 @@
     "ADMIN": [
       "*",
       "projects:costCenters:edit",
-      "projects:costCenters:archive"
+      "projects:costCenters:archive",
+      "employees:attendance:access:manage"
     ],
     "MANAGER": [
       "dashboard:view",
