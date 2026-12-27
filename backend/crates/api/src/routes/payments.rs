@@ -492,6 +492,7 @@ pub async fn create_payment(
                     SELECT project_id, cost_center_id, status
                     FROM expenses.expense
                     WHERE company_id = $1 AND id = $2
+                    FOR UPDATE
                     "#,
                 )
                 .bind(user.0.company_id)
