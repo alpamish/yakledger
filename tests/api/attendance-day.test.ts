@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { db } from "@/lib/db";
 import { EmployeeStatus, Department } from "@prisma/client";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
@@ -24,6 +24,27 @@ async function makeEmployee(
   });
 }
 
+
+async function assignEmployeeToUser(employeeId: string, userId: string) {
+  await db.employeeProjectAssignment.create({
+    data: {
+      employeeId,
+      project: "Attendance Day Test Project",
+      startDate: new Date("2026-01-01"),
+      createdById: userId,
+    },
+  });
+}
+
+async function grantAttendancePermission(userId: string, name: string) {
+  const permission = await db.permission.findUniqueOrThrow({ where: { name } });
+  await db.userPermission.upsert({
+    where: { userId_permissionId: { userId, permissionId: permission.id } },
+    create: { userId, permissionId: permission.id, granted: true },
+    update: { granted: true },
+  });
+}
+
 const roster = (token: string, query: string) =>
   getDay(buildRequest(`/api/attendance/day?${query}`, { token }));
 
@@ -32,6 +53,16 @@ describe("/api/attendance/day", () => {
 
   beforeEach(async () => {
     s = await seedUsers();
+  });
+
+  afterEach(async () => {
+    if (!s?.user?.id) return;
+    await db.userPermission.deleteMany({
+      where: {
+        userId: s.user.id,
+        permission: { name: { in: ["employees:attendance:manage_all"] } },
+      },
+    });
   });
 
   it("requires a valid date", async () => {
@@ -96,6 +127,7 @@ describe("/api/attendance/day", () => {
 
   it("lets an admin see a pending record created by a non-admin", async () => {
     const emp = await makeEmployee(s.admin.id, "Roster Pending");
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage_all");
     await createAttendance(
       buildRequest("/api/attendance", {
         token: s.userToken,
@@ -120,6 +152,7 @@ describe("/api/attendance/day", () => {
 
   it("limits read-only attendance viewers to employees they own or are granted", async () => {
     const owned = await makeEmployee(s.user.id, "Roster Owned By Viewer");
+    await assignEmployeeToUser(owned.id, s.user.id);
     const unrelated = await makeEmployee(s.admin.id, "Roster Outside Viewer Scope");
     const permission = await db.permission.findUnique({
       where: { name: "employees:attendance:manage" },
@@ -185,7 +218,8 @@ describe("/api/attendance/day", () => {
     });
   });
 
-  it("preserves the company-wide shared roster for attendance managers with manage permission", async () => {
+  it("requires the separate company-wide manage permission for a shared roster", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage_all");
     const shared = await makeEmployee(s.admin.id, "Roster Shared Attendance");
     const res = await roster(s.userToken, "date=2026-10-19");
     expect(res.status).toBe(200);
