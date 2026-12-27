@@ -3,6 +3,7 @@
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 
+use sqlx::{Postgres, Transaction};
 use yl_core::errors::{AppError, AppResult};
 use yl_core::session::AuthUser;
 
@@ -61,6 +62,20 @@ pub fn require_optional_project_scope(
     }
 }
 
+
+/// Serialize attendance writes with grant/revoke changes for the same employee.
+pub async fn lock_attendance_employee_access(
+    tx: &mut Transaction<'_, Postgres>,
+    company_id: uuid::Uuid,
+    employee_id: uuid::Uuid,
+) -> AppResult<()> {
+    let lock_key = format!("attendance:{company_id}:{employee_id}");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(lock_key)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
 
 /// Enforce the shared attendance roster policy for one employee.
 ///
