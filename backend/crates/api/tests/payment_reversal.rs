@@ -267,15 +267,16 @@ async fn wallet_reversal_links_to_the_reversal_journal_and_mirrors_amount() {
         .bind(f.company).bind(format!("WALLET-{suffix}")).bind(wallet_account).fetch_one(&f.pool).await.unwrap();
     sqlx::query("UPDATE payments.payment SET wallet_id=$1 WHERE company_id=$2 AND id=$3")
         .bind(wallet).bind(f.company).bind(f.payment).execute(&f.pool).await.unwrap();
-    sqlx::query("INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'PAYMENT',-500,$3,$4,'Original wallet payment','PAYMENT',$5,$6)")
-        .bind(f.company).bind(wallet).bind(f.journal).bind(f.cost_center).bind(f.payment).bind(f.user).execute(&f.pool).await.unwrap();
+    let original_wallet_transaction_id: Uuid = sqlx::query_scalar("INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'PAYMENT',-500,$3,$4,'Original wallet payment','PAYMENT',$5,$6) RETURNING id")
+        .bind(f.company).bind(wallet).bind(f.journal).bind(f.cost_center).bind(f.payment).bind(f.user).fetch_one(&f.pool).await.unwrap();
 
     let result = payments::reverse_payment(state(f.pool.clone()),actor(f.user,f.company),Path(f.payment),payload()).await;
     assert!(result.is_ok(),"wallet payment reversal should succeed: {result:?}");
-    let (amount,reversal_journal):(i64,Uuid)=sqlx::query_as("SELECT amount_minor,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL' AND source_type='PAYMENT_REVERSAL' AND source_id=$3")
+    let (amount,reversal_journal,reversal_of_transaction):(i64,Uuid,Option<Uuid>)=sqlx::query_as("SELECT amount_minor,journal_id,reversal_of_transaction_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL' AND source_type='PAYMENT_REVERSAL' AND source_id=$3")
         .bind(f.company).bind(wallet).bind(f.payment).fetch_one(&f.pool).await.unwrap();
     assert_eq!(amount,500,"custodial wallet outflow must be mirrored by an equal inflow");
     assert_ne!(reversal_journal,f.journal,"wallet reversal must reference the reversal journal, not the original journal");
+    assert_eq!(reversal_of_transaction,Some(original_wallet_transaction_id),"wallet compensation must identify the exact original ledger row");
     let reversal_of:Option<Uuid>=sqlx::query_scalar("SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(reversal_journal).fetch_one(&f.pool).await.unwrap();
     assert_eq!(reversal_of,Some(f.journal));
@@ -336,17 +337,35 @@ async fn direct_wallet_reversal_links_to_the_reversal_journal() {
     ).await;
     assert!(result.is_ok(), "direct wallet reversal should succeed: {result:?}");
 
-    let (amount, reversal_journal): (i64, Uuid) = sqlx::query_as(
-        "SELECT amount_minor,journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL' AND source_type='WALLET_REVERSAL' AND source_id=$3"
+    let (amount, reversal_journal, reversal_of_transaction): (i64, Uuid, Option<Uuid>) = sqlx::query_as(
+        "SELECT amount_minor,journal_id,reversal_of_transaction_id FROM wallets.wallet_transaction WHERE company_id=$1 AND wallet_id=$2 AND transaction_type='REVERSAL' AND source_type='WALLET_REVERSAL' AND source_id=$3"
     )
         .bind(f.company).bind(wallet).bind(source_id).fetch_one(&f.pool).await.unwrap();
     assert_eq!(amount, -500, "wallet reversal must mirror the original transaction sign");
     assert_ne!(reversal_journal, journal, "wallet reversal must link to the new reversal journal");
+    assert_eq!(reversal_of_transaction, Some(transaction), "wallet compensation must identify the original ledger row");
     let reversal_of: Option<Uuid> = sqlx::query_scalar(
         "SELECT reversal_of_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2"
     )
         .bind(f.company).bind(reversal_journal).fetch_one(&f.pool).await.unwrap();
     assert_eq!(reversal_of, Some(journal));
+
+    let duplicate = wallets::reverse_wallet_transaction(
+        state(f.pool.clone()),
+        CurrentUser(AuthUser {
+            user_id: f.user, company_id: f.company, email: "wallet-test@test.invalid".into(),
+            session_id: Uuid::now_v7(), is_super_admin: false,
+            permissions: PermissionSet(["wallets:reverse".to_string()].into_iter().collect()),
+            project_scope: ProjectScope { all: true, ids: Vec::new() },
+        }),
+        Path(wallet), Path(transaction), payload(),
+    ).await;
+    assert!(matches!(duplicate, Err(AppError::Conflict(_))), "a second wallet reversal must be rejected");
+    let reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id=$1 AND reversal_of_transaction_id=$2"
+    )
+        .bind(f.company).bind(transaction).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(reversal_count, 1);
     f.pool.close().await;
 }
 
