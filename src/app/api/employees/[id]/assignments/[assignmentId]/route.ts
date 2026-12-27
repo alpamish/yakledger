@@ -1,0 +1,92 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requirePermission } from "@/lib/permissions";
+import { buildAccessScope, withScope } from "@/lib/access-control";
+import { db } from "@/lib/db";
+import { lockAttendanceEmployee, lockAttendanceProject } from "@/lib/attendance-access";
+
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string; assignmentId: string }> }
+) {
+  const result = await requirePermission(request, "employees:edit");
+  if ("status" in result) return result;
+  const user = result.user;
+  const { id, assignmentId } = await params;
+
+  try {
+    const employeeScope = await buildAccessScope(user, "employee");
+    const existing = await db.employeeProjectAssignment.findFirst({
+      where: withScope(
+        { id: assignmentId, employeeId: id },
+        { employee: { is: employeeScope } }
+      ),
+      select: { id: true, employeeId: true, project: true, startDate: true, endDate: true },
+    });
+    if (!existing) {
+      return NextResponse.json(
+        { success: false, error: "Employee project assignment not found" },
+        { status: 404 }
+      );
+    }
+
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const yesterday = new Date(today);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+
+    const revoked = await db.$transaction(async (tx) => {
+      // Match the same project-then-employee lock order used when assignments
+      // and project access are granted.
+      await lockAttendanceProject(tx, existing.project);
+      await lockAttendanceEmployee(tx, id);
+      const current = await tx.employeeProjectAssignment.findFirst({
+        where: { id: assignmentId, employeeId: id },
+        select: { id: true, startDate: true, endDate: true },
+      });
+      if (!current) return false;
+
+      if (current.endDate && current.endDate.getTime() < today.getTime()) {
+        return true; // already inactive; make revocation idempotent
+      }
+
+      if (current.startDate.getTime() >= today.getTime()) {
+        await tx.employeeProjectAssignment.delete({ where: { id: assignmentId } });
+      } else {
+        await tx.employeeProjectAssignment.update({
+          where: { id: assignmentId },
+          data: { endDate: yesterday },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          action: "REVOKE",
+          entity: "EMPLOYEE_PROJECT_ASSIGNMENT",
+          entityId: assignmentId,
+          userId: user.id,
+          details: JSON.stringify({
+            employeeId: id,
+            project: existing.project,
+            previousEndDate: current.endDate?.toISOString() ?? null,
+            revokedAt: new Date().toISOString(),
+          }),
+        },
+      });
+      return true;
+    });
+
+    if (!revoked) {
+      return NextResponse.json(
+        { success: false, error: "Employee project assignment not found" },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json({ success: true, data: { revoked: true, assignmentId } });
+  } catch (error) {
+    console.error("DELETE employee project assignment error:", error);
+    return NextResponse.json(
+      { success: false, error: "Failed to revoke employee project assignment" },
+      { status: 500 }
+    );
+  }
+}
