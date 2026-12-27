@@ -61,6 +61,76 @@ pub fn require_optional_project_scope(
     }
 }
 
+
+/// Enforce the attendance roster policy for one employee. Project membership
+/// provides scoped default access; explicit employee grants distinguish READ
+/// from MANAGE. Company-wide attendance access requires its dedicated permission.
+pub async fn require_attendance_employee_access(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    employee_id: uuid::Uuid,
+    manage: bool,
+) -> AppResult<()> {
+    let global_permission = if manage {
+        "employees:attendance:manage_all"
+    } else {
+        "employees:attendance:view_all"
+    };
+    if user.has_permission(global_permission) {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2)",
+        )
+        .bind(user.company_id)
+        .bind(employee_id)
+        .fetch_one(pool)
+        .await?;
+        return if exists {
+            Ok(())
+        } else {
+            Err(AppError::NotFound(format!("employee {employee_id}")))
+        };
+    }
+
+    let project_id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT project_id FROM payroll.employee WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.company_id)
+    .bind(employee_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("employee {employee_id}")))?;
+
+    if project_id.is_some_and(|id| user.project_scope.ids.contains(&id)) {
+        return Ok(());
+    }
+
+    let grant_level = if manage { "MANAGE" } else { "READ" };
+    let granted: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+              FROM payroll.attendance_access_grant
+             WHERE company_id = $1
+               AND employee_id = $2
+               AND user_id = $3
+               AND (access_level = $4 OR ($4 = 'READ' AND access_level = 'MANAGE'))
+        )
+        "#,
+    )
+    .bind(user.company_id)
+    .bind(employee_id)
+    .bind(user.user_id)
+    .bind(grant_level)
+    .fetch_one(pool)
+    .await?;
+
+    if granted {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(format!("employee {employee_id}")))
+    }
+}
+
 /// Require company-wide project visibility for reports that aggregate across
 /// projects and cannot safely be filtered to a caller's project snapshot.
 pub fn require_company_wide_project_scope(user: &AuthUser) -> AppResult<()> {
