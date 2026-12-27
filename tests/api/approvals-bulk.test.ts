@@ -150,6 +150,89 @@ describe("/api/approvals/bulk — concurrency and scope", () => {
     expect(txns[0].amount).toBe(-120);
   });
 
+  it("bulk-approves only attendance records in the caller's roster scope", async () => {
+    const permission = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:attendance:manage" },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: tokens.user.id,
+          permissionId: permission.id,
+        },
+      },
+      create: { userId: tokens.user.id, permissionId: permission.id, granted: true },
+      update: { granted: true },
+    });
+    const owned = await db.employee.create({
+      data: {
+        fullName: "Bulk Approval Owned Employee",
+        fatherName: "F",
+        phoneNumber: "0700000013",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        hireDate: new Date("2026-01-01"),
+        createdBy: tokens.user.id,
+      },
+    });
+    const foreign = await db.employee.create({
+      data: {
+        fullName: "Bulk Approval Foreign Employee",
+        fatherName: "F",
+        phoneNumber: "0700000014",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        hireDate: new Date("2026-01-01"),
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    const ownedRecord = await db.attendance.create({
+      data: {
+        employeeId: owned.id,
+        date: new Date("2026-11-02"),
+        status: "PRESENT",
+        createdBy: TEST_ADMIN.id,
+        approvalStatus: "PENDING",
+      },
+    });
+    const foreignRecord = await db.attendance.create({
+      data: {
+        employeeId: foreign.id,
+        date: new Date("2026-11-02"),
+        status: "ABSENT",
+        createdBy: TEST_ADMIN.id,
+        approvalStatus: "PENDING",
+      },
+    });
+
+    try {
+      const response = await BULK_POST(
+        buildApprovalRequest(tokens.userToken, {
+          items: [
+            { entity: "attendance", id: ownedRecord.id },
+            { entity: "attendance", id: foreignRecord.id },
+          ],
+        })
+      );
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.data.approved).toBe(1);
+      expect(body.data.skipped).toBe(1);
+      expect((await db.attendance.findUniqueOrThrow({ where: { id: ownedRecord.id } })).approvalStatus).toBe("APPROVED");
+      expect((await db.attendance.findUniqueOrThrow({ where: { id: foreignRecord.id } })).approvalStatus).toBe("PENDING");
+    } finally {
+      await db.attendance.deleteMany({
+        where: { id: { in: [ownedRecord.id, foreignRecord.id] } },
+      });
+      await db.employee.deleteMany({
+        where: { id: { in: [owned.id, foreign.id] } },
+      });
+      await db.userPermission.deleteMany({
+        where: { userId: tokens.user.id, permissionId: permission.id },
+      });
+    }
+  });
+
   it("does not bulk-approve a cash transaction outside the caller's record scope", async () => {
     const advance = await db.cashTransaction.create({
       data: {
