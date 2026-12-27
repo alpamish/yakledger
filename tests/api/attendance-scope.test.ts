@@ -79,7 +79,7 @@ describe("Attendance employee scoping", () => {
 
   afterEach(async () => {
     await db.userPermission.deleteMany({
-      where: { permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all"] } } },
+      where: { permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all"] } } },
     });
   });
 
