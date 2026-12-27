@@ -5437,6 +5437,7 @@ mod attendance_payroll_policy_tests {
             permissions: PermissionSet(vec![
                 "cashAdvance:create".into(),
                 "cashAdvance:approve".into(),
+                "cashAdvance:reverse".into(),
             ]),
             project_scope: ProjectScope { all: true, ids: Vec::new() },
         };
