@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { db } from "@/lib/db";
 import { generateToken } from "@/lib/auth";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
@@ -40,6 +40,10 @@ describe("/api/attendance/bulk", () => {
   beforeEach(async () => {
     s = await seedUsers();
     emp = await makeEmployee(s.admin.id);
+  });
+
+  afterEach(async () => {
+    await db.userProjectAccess.deleteMany({ where: { project: "Attendance Bulk Project" } });
   });
 
   it("marks a past date (the old today-only rule is gone)", async () => {
