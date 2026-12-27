@@ -107,17 +107,23 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     sqlx::query("INSERT INTO projects.project_member (project_id, user_id, role) VALUES ($1, $2, 'ENGINEER')")
         .bind(project_b).bind(user_id)
         .execute(&pool).await.expect("insert assignment project membership");
-    let assignment_actor = CurrentUser(actor(
+    let mut assignment_actor_user = actor(
         company_id,
         user_id,
         vec![project_b],
         &["employees:edit"],
-    ));
+    );
+    assignment_actor_user.project_scope.all = true;
+    let assignment_actor = CurrentUser(assignment_actor_user);
     let app_state = State(AppState { pool: pool.clone(), config: Config::default() });
     let today = chrono::Utc::now().date_naive();
     let assignment = payroll::create_employee_project_assignment(
         app_state.clone(),
-        CurrentUser(actor(company_id, user_id, vec![project_b], &["employees:edit"])),
+        CurrentUser({
+            let mut actor = actor(company_id, user_id, vec![project_b], &["employees:edit"]);
+            actor.project_scope.all = true;
+            actor
+        }),
         Path(assignment_target),
         Json(CreateEmployeeProjectAssignment {
             project_id: project_b,
