@@ -157,6 +157,16 @@ describe("/api/attendance/bulk", () => {
         createdById: dataEntry.id,
       },
     });
+    await db.userProjectAccess.upsert({
+      where: { userId_project: { userId: dataEntry.id, project: "Attendance Bulk Project" } },
+      create: {
+        userId: dataEntry.id,
+        project: "Attendance Bulk Project",
+        accessLevel: "MANAGE",
+        grantedById: dataEntry.id,
+      },
+      update: { accessLevel: "MANAGE" },
+    });
 
     const res = await post(token, [
       { employeeId: emp.id, date: "2026-09-15", status: "PRESENT" },
