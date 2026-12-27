@@ -2,7 +2,7 @@ CREATE TABLE "UserProjectAccess" (
     "id" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
     "project" TEXT NOT NULL,
-    "accessLevel" TEXT NOT NULL DEFAULT 'MANAGE',
+    "accessLevel" TEXT NOT NULL DEFAULT 'READ',
     "grantedById" TEXT NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "UserProjectAccess_pkey" PRIMARY KEY ("id"),
