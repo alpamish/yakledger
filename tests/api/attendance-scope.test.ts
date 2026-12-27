@@ -85,6 +85,7 @@ describe("Attendance employee scoping", () => {
   });
 
   afterEach(async () => {
+    await db.userProjectAccess.deleteMany({ where: { userId: s.user.id } });
     await db.userPermission.deleteMany({
       where: { permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all"] } } },
     });
