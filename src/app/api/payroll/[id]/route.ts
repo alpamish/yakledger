@@ -7,7 +7,6 @@ import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { companyWalletService } from "@/services/company-wallet.service";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 export async function PATCH(
   request: NextRequest,
