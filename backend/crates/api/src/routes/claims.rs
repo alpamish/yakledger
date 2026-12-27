@@ -41,6 +41,9 @@ pub struct Claim {
     pub paid_minor: i64,
     pub retention_released_minor: i64,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -1122,6 +1125,9 @@ pub async fn reverse_claim(
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
     let mut tx = state.pool.begin().await?;
 
     lock_claim(&mut tx, user.0.company_id, id).await?;
@@ -1156,8 +1162,8 @@ pub async fn reverse_claim(
         )
         .await?;
     }
-    if claim.status != "POSTED" {
-        return Err(AppError::Conflict("only posted claims can be reversed".into()));
+    if claim.status != "POSTED" || claim.reversal_journal_id.is_some() || claim.reversed_at.is_some() {
+        return Err(AppError::Conflict("only a posted claim without an existing reversal can be reversed".into()));
     }
     if claim.paid_minor > 0 {
         return Err(AppError::Conflict("claim has payments; reverse payments first".into()));
@@ -1226,13 +1232,14 @@ pub async fn reverse_claim(
         let updated = sqlx::query(
             r#"
             UPDATE contractors.retention_release
-            SET reversed_at = now(), reversal_journal_id = $1
-            WHERE company_id = $2 AND id = $3 AND reversed_at IS NULL
+            SET reversed_at = now(), reversal_journal_id = $1, reversal_reason = $4
+            WHERE company_id = $2 AND id = $3 AND reversed_at IS NULL AND reversal_journal_id IS NULL
             "#,
         )
         .bind(reversal.entry.id)
         .bind(user.0.company_id)
         .bind(release.id)
+        .bind(&reason)
         .execute(&mut *tx)
         .await?;
         if updated.rows_affected() != 1 {
@@ -1261,7 +1268,7 @@ pub async fn reverse_claim(
             "claim journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
-    yl_accounting::posting::reverse(
+    let claim_reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
         user.0.user_id,
@@ -1404,14 +1411,39 @@ pub async fn reverse_claim(
         -- the active released-retention balance returns to zero because its
         -- release journals have just been reversed.
         SET status = 'REVERSED', retention_released_minor = 0,
+            reversal_journal_id = $3, reversed_at = now(), reversal_reason = $4,
             updated_at = now(), version = version + 1
         WHERE company_id = $1 AND id = $2 AND status = 'POSTED'
+          AND reversal_journal_id IS NULL AND reversed_at IS NULL
         RETURNING *
         "#,
     )
     .bind(user.0.company_id)
     .bind(claim.id)
-    .fetch_one(&mut *tx)
+    .bind(claim_reversal.entry.id)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("claim changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'CONTRACTOR_CLAIM_REVERSED', 'CONTRACTOR_CLAIM', $3,
+                jsonb_build_object('status', $4, 'paid_minor', $5, 'journal_id', $6),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $7, 'reason', $8))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(claim.id)
+    .bind(&claim.status)
+    .bind(claim.paid_minor)
+    .bind(journal_id)
+    .bind(claim_reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;
