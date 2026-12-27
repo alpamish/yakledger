@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireAnyPermission } from "@/lib/permissions";
+import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { withScope } from "@/lib/access-control";
 
 interface ApprovalItem {
   entity: string;
@@ -20,7 +22,6 @@ const APPROVE_PERMISSIONS = [
   "timesheets:approve",
   "fuelUsage:approve",
   "cashAdvance:approve",
-  "employees:approve",
   "assets:approve",
   "contractors:claims:approve",
 ];
@@ -39,6 +40,14 @@ export async function GET(request: NextRequest) {
   try {
     const result = await requireAnyPermission(request, APPROVE_PERMISSIONS);
     if ("status" in result) return result;
+
+    const user = result.user;
+    const canManageAttendance =
+      (await checkUserPermission(user.id, user.role, "employees:attendance:manage")) ||
+      (await checkUserPermission(user.id, user.role, "employees:attendance:manage_all"));
+    const attendanceScope = canManageAttendance
+      ? (await buildAttendanceEmployeeScope(user, "manage")).scope
+      : { id: { in: [] } };
 
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") || "PENDING";
@@ -188,12 +197,15 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchAttendance = entityFilter && entityFilter !== "attendance"
+    const attendanceWhere = withScope(where, {
+      employee: { is: attendanceScope },
+    });
+    const fetchAttendance = !canManageAttendance || (entityFilter && entityFilter !== "attendance")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
-          db.attendance.count({ where }),
+          db.attendance.count({ where: attendanceWhere }),
           db.attendance.findMany({
-            where,
+            where: attendanceWhere,
             include: {
               creator: { select: { id: true, name: true } },
               employee: { select: { fullName: true } },
