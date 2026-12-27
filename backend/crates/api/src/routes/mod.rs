@@ -10,6 +10,7 @@ use crate::auth;
 
 pub mod accounts;
 pub mod ai;
+pub mod attendance_access;
 pub mod assets;
 pub mod claims;
 pub mod company;
@@ -218,6 +219,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/payroll/attendance",
             get(payroll::list_attendance_records).post(payroll::create_attendance_record),
+        )
+        .route(
+            "/payroll/attendance/{employee_id}/access-grants",
+            get(attendance_access::list_employee_access_grants).post(attendance_access::grant_employee_access),
+        )
+        .route(
+            "/payroll/attendance/access-grants/{id}",
+            delete(attendance_access::revoke_employee_access_grant),
         )
         .route("/payroll/attendance/{id}", patch(payroll::revise_rejected_attendance_record))
         .route("/payroll/attendance/{id}/approve", post(payroll::approve_attendance_record))
