@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
 import { findScopedRecord, canShareOrRevokeRecord } from "@/lib/record-access";
 import { lockAttendanceEmployee } from "@/lib/attendance-access";
@@ -31,6 +31,15 @@ export async function GET(request: NextRequest) {
     }
     if (!RECORD_ENTITIES.includes(entity as (typeof RECORD_ENTITIES)[number])) {
       return NextResponse.json({ success: false, error: "Unknown entity" }, { status: 400 });
+    }
+    if (
+      entity === "employee" &&
+      !(await checkUserPermission(user.id, user.role, "employees:attendance:access:manage"))
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Attendance access-grant permission is required" },
+        { status: 403 }
+      );
     }
 
     const record = await findScopedRecord(entity, entityId, user);
@@ -73,6 +82,15 @@ export async function POST(request: NextRequest) {
     const data = parsed.data;
     if (!RECORD_ENTITIES.includes(data.entity as (typeof RECORD_ENTITIES)[number])) {
       return NextResponse.json({ success: false, error: "Unknown entity" }, { status: 400 });
+    }
+    if (
+      data.entity === "employee" &&
+      !(await checkUserPermission(user.id, user.role, "employees:attendance:access:manage"))
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Attendance access-grant permission is required" },
+        { status: 403 }
+      );
     }
     if (data.userId === user.id) {
       return NextResponse.json(
