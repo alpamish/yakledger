@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireAnyPermission } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { isValidDateOnly, parseDateOnly } from "@/lib/attendance-date";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 const VIEW_PERMISSIONS = ["employees:attendance:view", "employees:attendance:view_all"];
 
