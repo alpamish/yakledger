@@ -62,6 +62,34 @@ pub fn require_optional_project_scope(
 }
 
 
+/// Verify that a source document still owns the exact posted journal being
+/// reversed. The row lock prevents a concurrent source mutation or reversal
+/// from racing this identity check.
+pub async fn verify_posted_source_journal(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: uuid::Uuid,
+    journal_id: uuid::Uuid,
+    source_type: &str,
+    source_id: uuid::Uuid,
+) -> AppResult<()> {
+    let identity: Option<(String, Option<uuid::Uuid>, String)> = sqlx::query_as(
+        "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    match identity {
+        Some((actual_type, Some(actual_id), status))
+            if actual_type == source_type && actual_id == source_id && status == "POSTED" =>
+        {
+            Ok(())
+        }
+        _ => Err(AppError::Conflict("source document journal identity is invalid or no longer posted".into())),
+    }
+}
+
 /// Enforce the attendance roster policy for one employee. Project membership
 /// provides scoped default access; explicit employee grants distinguish READ
 /// from MANAGE. Company-wide attendance access requires its dedicated permission.
