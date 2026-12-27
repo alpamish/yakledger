@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { approvePayroll, revertPayroll } from "@/services/hr.service";
