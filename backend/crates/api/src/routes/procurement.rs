@@ -1965,12 +1965,14 @@ pub async fn reverse_supplier_invoice(
             invoice.invoice_no, invoice.status
         )));
     }
-    let posted_payment_allocations: i64 = sqlx::query_scalar(
+    let (posted_payment_allocations, draft_payment_allocations): (i64, i64) = sqlx::query_as(
         r#"
-        SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint
+        SELECT
+            COALESCE(SUM(pa.amount_minor) FILTER (WHERE p.status = 'POSTED'), 0)::bigint,
+            COUNT(*) FILTER (WHERE p.status = 'DRAFT')::bigint
         FROM payments.payment_allocation pa
         JOIN payments.payment p
-          ON p.company_id = $1 AND p.id = pa.payment_id AND p.status = 'POSTED'
+          ON p.company_id = $1 AND p.id = pa.payment_id
         WHERE pa.target_type = 'INVOICE' AND pa.target_id = $2
         "#,
     )
@@ -1978,6 +1980,11 @@ pub async fn reverse_supplier_invoice(
     .bind(invoice.id)
     .fetch_one(&mut *tx)
     .await?;
+    if draft_payment_allocations > 0 {
+        return Err(AppError::Conflict(
+            "supplier invoice has draft payment allocations; remove or reallocate them before reversing the invoice".into(),
+        ));
+    }
     if posted_payment_allocations != invoice.paid_minor {
         return Err(AppError::Conflict(
             "supplier invoice paid balance does not reconcile with posted payment allocations; manual reconciliation required".into(),
