@@ -812,7 +812,6 @@ pub async fn create_advance(
         .bind(payload.cost_center_id)
         .bind(&desc)
         .bind(advance.id)
-        .bind(original.6)
         .bind(user.0.user_id)
         .execute(&mut *tx)
         .await?;
@@ -1032,6 +1031,7 @@ pub async fn reverse_advance(
         .bind(original.3)
         .bind(format!("Reversal of contractor advance {} — {}", advance.advance_no, reason))
         .bind(advance.id)
+        .bind(original.6)
         .bind(user.0.user_id)
         .execute(&mut *tx)
         .await?;
