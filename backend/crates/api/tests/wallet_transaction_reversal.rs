@@ -14,7 +14,7 @@ struct Fixture {
     transaction_id: Uuid,
 }
 
-async fn fixture() -> Option<Fixture> {
+async fn fixture(journal_total_minor: i64) -> Option<Fixture> {
     let Some(url) = std::env::var("YL_TEST_DATABASE_URL").ok().filter(|v| !v.trim().is_empty()) else {
         if std::env::var("YL_TEST_DATABASE_REQUIRED").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false) {
             panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
@@ -83,12 +83,13 @@ async fn fixture() -> Option<Fixture> {
 
     let transaction_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'MANUAL',DATE '2026-01-16',$3,'POSTED','WALLET_ADJUSTMENT',$4,'Test wallet adjustment','AFN',100,100,now(),$5) RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'MANUAL',DATE '2026-01-16',$3,'POSTED','WALLET_ADJUSTMENT',$4,'Test wallet adjustment','AFN',$5,$5,now(),$6) RETURNING id",
     )
     .bind(company_id)
     .bind(format!("WJE-{suffix}"))
     .bind(period_id)
     .bind(transaction_id)
+    .bind(journal_total_minor)
     .bind(user_id)
     .fetch_one(&pool).await.unwrap();
     sqlx::query(
@@ -138,8 +139,43 @@ fn payload() -> Json<ReverseJournal> {
 }
 
 #[tokio::test]
+async fn mismatched_wallet_source_journal_totals_block_reversal_without_side_effects() {
+    // The journal header is balanced but records 101 while both its lines and
+    // wallet transaction record 100. Reversal must not mirror the bad header.
+    let Some(f) = fixture(101).await else { return };
+    let result = wallets::reverse_wallet_transaction(
+        state(f.pool.clone()), actor(f.user_id, f.company_id),
+        Path(f.wallet_id), Path(f.transaction_id), payload()
+    ).await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "mismatched source journal totals must block reversal: {result:?}"
+    );
+
+    let (journal_status, reversal_journals, compensation_rows): (String, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT je.status,
+               (SELECT COUNT(*)::bigint FROM accounting.journal_entry r
+                 WHERE r.company_id = je.company_id AND r.reversal_of_id = je.id),
+               (SELECT COUNT(*)::bigint FROM wallets.wallet_transaction wt
+                 WHERE wt.company_id = je.company_id
+                   AND wt.reversal_of_transaction_id = $2)
+          FROM accounting.journal_entry je
+         WHERE je.company_id = $1 AND je.source_id = $2
+        "#,
+    )
+    .bind(f.company_id)
+    .bind(f.transaction_id)
+    .fetch_one(&f.pool).await.unwrap();
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(reversal_journals, 0);
+    assert_eq!(compensation_rows, 0);
+    f.pool.close().await;
+}
+
+#[tokio::test]
 async fn concurrent_wallet_transaction_reversal_creates_one_compensation_row() {
-    let Some(f) = fixture().await else { return };
+    let Some(f) = fixture(100).await else { return };
     let (first, second) = tokio::join!(
         wallets::reverse_wallet_transaction(
             state(f.pool.clone()), actor(f.user_id, f.company_id),
