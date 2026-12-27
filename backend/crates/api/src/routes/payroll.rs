@@ -4306,6 +4306,7 @@ pub async fn pay_payroll(
             .bind(allocation.cost_center_id)
             .bind(format!("Payroll payment {payment_no} — {}", allocation.full_name))
             .bind(payment.id)
+            .bind(original_wallet_transaction_id)
             .bind(user.0.user_id)
             .execute(&mut *tx)
             .await?;
@@ -4527,7 +4528,7 @@ pub async fn reverse_payroll_payment(
     }
 
     if let Some(wallet_id) = payment.wallet_id {
-        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
+        let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String, Uuid)>(
             r#"
             SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
                    wt.description, w.wallet_type, wt.id
@@ -4561,15 +4562,16 @@ pub async fn reverse_payroll_payment(
                 "wallet ledger entries do not reconcile to the payroll payment journal and allocations".into(),
             ));
         }
-        for (amount_minor, _journal_id, project_id, cost_center_id, description, _wallet_type) in wallet_rows {
+        for (amount_minor, _journal_id, project_id, cost_center_id, description, _wallet_type, original_wallet_transaction_id) in wallet_rows {
             let reversal_amount = amount_minor.checked_neg()
                 .ok_or_else(|| AppError::Validation("payroll payment wallet reversal amount overflow".into()))?;
             sqlx::query(
                 r#"
                 INSERT INTO wallets.wallet_transaction
                     (company_id, wallet_id, transaction_type, amount_minor, journal_id,
-                     project_id, cost_center_id, description, source_type, source_id, created_by)
-                VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'PAYROLL_PAYMENT_REVERSAL', $8, $9)
+                     project_id, cost_center_id, description, source_type, source_id,
+                     reversal_of_transaction_id, created_by)
+                VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'PAYROLL_PAYMENT_REVERSAL', $8, $9, $10)
                 "#,
             )
             .bind(user.0.company_id)
