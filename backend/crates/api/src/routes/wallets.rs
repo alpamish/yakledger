@@ -977,13 +977,14 @@ pub async fn reverse_wallet_transaction(
     // original journal that has just been marked REVERSED.
     let reversal_amount = trx.amount_minor.checked_neg()
         .ok_or_else(|| AppError::Validation("wallet reversal amount exceeds supported money range".into()))?;
-    sqlx::query(
+    let reversal_wallet_transaction_id: Uuid = sqlx::query_scalar(
         r#"
         INSERT INTO wallets.wallet_transaction
             (company_id, wallet_id, transaction_type, amount_minor, journal_id,
              project_id, cost_center_id, description, source_type, source_id,
              idempotency_key, reversal_of_transaction_id, created_by)
         VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        RETURNING id
         "#,
     )
     .bind(user.0.company_id)
@@ -998,6 +999,30 @@ pub async fn reverse_wallet_transaction(
     .bind(None::<String>)
     .bind(trx.id)
     .bind(user.0.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'WALLET_TRANSACTION_REVERSED', 'WALLET_TRANSACTION', $3,
+                jsonb_build_object('journal_id', $4, 'transaction_type', $5,
+                                   'amount_minor', $6),
+                jsonb_build_object('reversal_journal_id', $7,
+                                   'reversal_wallet_transaction_id', $8,
+                                   'reason', $9))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(trx.id)
+    .bind(journal_id)
+    .bind(&trx.transaction_type)
+    .bind(trx.amount_minor)
+    .bind(reversal_journal.entry.id)
+    .bind(reversal_wallet_transaction_id)
+    .bind(reason.trim())
     .execute(&mut *tx)
     .await?;
 
