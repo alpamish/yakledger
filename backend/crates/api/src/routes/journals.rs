@@ -254,6 +254,9 @@ pub async fn reverse_journal(
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
 
     let mut tx = state.pool.begin().await?;
     let original = yl_accounting::posting::load(&mut tx, user.0.company_id, journal_id).await?;
