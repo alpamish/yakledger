@@ -1,8 +1,30 @@
 import type { AuthUser } from "./permissions";
+import type { Prisma } from "@prisma/client";
 import { checkUserPermission } from "./permissions";
 import { db } from "./db";
 
 export type AttendanceAccessMode = "read" | "manage";
+
+type AttendanceAccessClient = typeof db | Prisma.TransactionClient;
+
+/** Acquire the shared PostgreSQL transaction lock for one employee roster. */
+export async function lockAttendanceEmployee(
+  tx: Prisma.TransactionClient,
+  employeeId: string
+): Promise<void> {
+  const lockKey = `yakledger:attendance:${employeeId}`;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+}
+
+/** Lock multiple employee rosters in stable order to avoid batch deadlocks. */
+export async function lockAttendanceEmployees(
+  tx: Prisma.TransactionClient,
+  employeeIds: string[]
+): Promise<void> {
+  for (const employeeId of [...new Set(employeeIds)].sort()) {
+    await lockAttendanceEmployee(tx, employeeId);
+  }
+}
 
 /**
  * Attendance visibility is based on active employee-project assignments
@@ -13,20 +35,21 @@ export type AttendanceAccessMode = "read" | "manage";
  */
 export async function buildAttendanceEmployeeScope(
   user: AuthUser,
-  mode: AttendanceAccessMode = "read"
+  mode: AttendanceAccessMode = "read",
+  client: AttendanceAccessClient = db
 ): Promise<{ shared: boolean; scope: Record<string, unknown> }> {
   const globalPermission =
     mode === "manage"
       ? "employees:attendance:manage_all"
       : "employees:attendance:view_all";
   if (
-    await checkUserPermission(user.id, user.role, globalPermission)
+    await checkUserPermission(user.id, user.role, globalPermission, client)
   ) {
     return { shared: true, scope: {} };
   }
 
   const [grants, memberships] = await Promise.all([
-    db.recordAccess.findMany({
+    client.recordAccess.findMany({
       where: {
         entity: "employee",
         userId: user.id,
@@ -34,7 +57,7 @@ export async function buildAttendanceEmployeeScope(
       },
       select: { entityId: true },
     }),
-    db.userProjectAccess.findMany({
+    client.userProjectAccess.findMany({
       where: {
         userId: user.id,
         accessLevel: mode === "manage" ? "MANAGE" : { in: ["READ", "MANAGE"] },
