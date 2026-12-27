@@ -60,7 +60,7 @@ describe("/api/attendance/day", () => {
     await db.userPermission.deleteMany({
       where: {
         userId: s.user.id,
-        permission: { name: { in: ["employees:attendance:manage_all"] } },
+        permission: { name: { in: ["employees:attendance:manage_all", "employees:attendance:view_all"] } },
       },
     });
   });
