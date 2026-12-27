@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
+import { lockAttendanceEmployees, lockAttendanceProject } from "@/lib/attendance-access";
 
 const grantSchema = z.object({
   userId: z.string().min(1),
@@ -50,6 +51,12 @@ export async function POST(request: NextRequest) {
     }
 
     const grant = await db.$transaction(async (tx) => {
+      await lockAttendanceProject(tx, project);
+      const assignments = await tx.employeeProjectAssignment.findMany({
+        where: { project },
+        select: { employeeId: true },
+      });
+      await lockAttendanceEmployees(tx, assignments.map((assignment) => assignment.employeeId));
       const previous = await tx.userProjectAccess.findUnique({
         where: { userId_project: { userId, project } },
       });
