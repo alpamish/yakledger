@@ -98,12 +98,7 @@ pub async fn require_attendance_employee_access(
     .bind(employee_id)
     .fetch_optional(pool)
     .await?
-    .flatten()
-    .ok_or_else(|| {
-        // A present employee without a project is represented separately below;
-        // distinguish that case from a missing employee with a second existence check.
-        AppError::NotFound(format!("employee {employee_id}"))
-    })?;
+    .ok_or_else(|| AppError::NotFound(format!("employee {employee_id}")))?;
 
     if project_id.is_some_and(|id| user.project_scope.ids.contains(&id)) {
         return Ok(());
