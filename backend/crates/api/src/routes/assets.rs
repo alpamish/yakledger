@@ -92,6 +92,9 @@ pub struct DepreciationRun {
     pub status: String,
     pub total_minor: i64,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
     pub notes: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -99,7 +102,7 @@ pub struct DepreciationRun {
 }
 
 const RUN_COLUMNS: &str = "id, company_id, run_no, period_start, period_end, status, \
-    total_minor, journal_id, notes, created_by, created_at, version";
+    total_minor, journal_id, reversal_journal_id, reversed_at, reversal_reason, notes, created_by, created_at, version";
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct DepreciationLine {
@@ -778,6 +781,9 @@ pub async fn reverse_depreciation_run(
     require_company_wide_project_scope(&user.0)?;
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
 
     let mut tx = state.pool.begin().await?;
     let run = sqlx::query_as::<_, DepreciationRun>(&format!(
@@ -876,7 +882,7 @@ pub async fn reverse_depreciation_run(
         }
     }
 
-    yl_accounting::posting::reverse(
+    let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
         user.0.user_id,
@@ -910,13 +916,40 @@ pub async fn reverse_depreciation_run(
     }
 
     let run = sqlx::query_as::<_, DepreciationRun>(&format!(
-        "UPDATE assets.depreciation_run SET status = 'REVERSED', version = version + 1 \
-         WHERE company_id = $1 AND id = $2 RETURNING {RUN_COLUMNS}"
+        "UPDATE assets.depreciation_run \
+         SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
+             reversal_reason = $4, version = version + 1 \
+         WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+         RETURNING {RUN_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(id)
-    .fetch_one(&mut *tx)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("depreciation run changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'DEPRECIATION_RUN_REVERSED', 'DEPRECIATION_RUN', $3,
+                jsonb_build_object('status', 'POSTED', 'journal_id', $4, 'total_minor', $5),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $6, 'reason', $7))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(id)
+    .bind(journal_id)
+    .bind(run.total_minor)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
+
     tx.commit().await?;
     Ok(Json(
         serde_json::json!({ "run": run, "lines": lines }),
