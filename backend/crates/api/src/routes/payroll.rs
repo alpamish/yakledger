@@ -87,6 +87,9 @@ pub struct PayrollRun {
     pub net_minor: i64,
     pub paid_minor: i64,
     pub journal_id: Option<Uuid>,
+    pub reversal_journal_id: Option<Uuid>,
+    pub reversed_at: Option<chrono::DateTime<Utc>>,
+    pub reversal_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -3502,6 +3505,9 @@ pub async fn reverse_payroll_run(
 
     let reversal_date = payload.reversal_date.unwrap_or_else(|| Utc::now().date_naive());
     let reason = payload.reason.unwrap_or_default();
+    if reason.trim().is_empty() {
+        return Err(AppError::Validation("a reversal reason is required".into()));
+    }
 
     let mut tx = state.pool.begin().await?;
 
@@ -3514,8 +3520,8 @@ pub async fn reverse_payroll_run(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("payroll run {id}")))?;
 
-    if run.status != "POSTED" {
-        return Err(AppError::Conflict("only posted payroll runs can be reversed".into()));
+    if run.status != "POSTED" || run.reversal_journal_id.is_some() || run.reversed_at.is_some() {
+        return Err(AppError::Conflict("only a posted payroll run without an existing reversal can be reversed".into()));
     }
     if run.paid_minor > 0 {
         return Err(AppError::Conflict("payroll run has payments; reverse payments first".into()));
@@ -3524,7 +3530,7 @@ pub async fn reverse_payroll_run(
     let journal_id = run.journal_id.ok_or_else(|| AppError::Conflict("run has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_RUN", run.id).await?;
 
-    yl_accounting::posting::reverse(
+    let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
         user.0.user_id,
@@ -3542,14 +3548,39 @@ pub async fn reverse_payroll_run(
     let run = sqlx::query_as::<_, PayrollRun>(
         r#"
         UPDATE payroll.payroll_run
-        SET status = 'REVERSED', version = version + 1
-        WHERE company_id = $1 AND id = $2
+        SET status = 'REVERSED', reversal_journal_id = $3,
+            reversed_at = now(), reversal_reason = $4, version = version + 1
+        WHERE company_id = $1 AND id = $2 AND status = 'POSTED'
+          AND paid_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL
         RETURNING *
         "#,
     )
     .bind(user.0.company_id)
     .bind(id)
-    .fetch_one(&mut *tx)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Conflict("payroll run changed while reversal was being posted".into()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO core.audit_event
+            (company_id, actor_id, action, entity_type, entity_id, before, after)
+        VALUES ($1, $2, 'PAYROLL_RUN_REVERSED', 'PAYROLL_RUN', $3,
+                jsonb_build_object('status', $4, 'paid_minor', $5, 'journal_id', $6),
+                jsonb_build_object('status', 'REVERSED', 'reversal_journal_id', $7, 'reason', $8))
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(user.0.user_id)
+    .bind(run.id)
+    .bind(&run.status)
+    .bind(run.paid_minor)
+    .bind(journal_id)
+    .bind(reversal.entry.id)
+    .bind(&reason)
+    .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;
