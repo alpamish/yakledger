@@ -408,6 +408,8 @@ model User {
   payrollAdjustmentsCreated PayrollAdjustment[]         @relation("PayrollAdjustmentCreator")
   payrollAuditLogs          PayrollAuditLog[]
   createdLoans              Loan[]                      @relation("LoanCreator")
+  projectAccessMemberships UserProjectAccess[]          @relation("UserProjectAccessUser")
+  projectAccessGrantsCreated UserProjectAccess[]         @relation("UserProjectAccessGrantor")
 }
 
 model RecordAccess {
@@ -689,6 +691,21 @@ model EmployeeProjectAssignment {
 }
 
 // --- HR: Payroll (immutable snapshot once approved) ---
+model UserProjectAccess {
+  id           String   @id @default(cuid())
+  userId       String
+  project      String
+  accessLevel  String   @default("MANAGE")
+  grantedById  String
+  createdAt    DateTime @default(now())
+
+  user      User @relation("UserProjectAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User @relation("UserProjectAccessGrantor", fields: [grantedById], references: [id], onDelete: Restrict)
+
+  @@unique([userId, project])
+  @@index([project])
+}
+
 model Payroll {
   id                 String                         @id @default(cuid())
   employeeId         String
