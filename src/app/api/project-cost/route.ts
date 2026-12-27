@@ -236,7 +236,7 @@ export async function GET(request: NextRequest) {
         where: withScope(
           {
             ...approvedOnly(),
-            employee: { is: attendanceScope, status: "ACTIVE" },
+            employee: { is: withScope({ status: "ACTIVE" }, employeeAttendanceScope) },
             ...timesheetDateFilter,
             status: { in: ["PRESENT", "HALF_DAY"] },
           },
