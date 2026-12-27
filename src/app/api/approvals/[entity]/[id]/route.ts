@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, requireAnyPermission } from "@/lib/permissions";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { buildAttendanceEmployeeScope, lockAttendanceEmployee } from "@/lib/attendance-access";
 import { APPROVED, REJECTED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim, rejectClaim, ClaimError } from "@/services/contractor-claim.service";
@@ -34,7 +34,7 @@ export async function POST(
       : await requirePermission(request, cfg.permission);
     if ("status" in result) return result;
     const user = result.user;
-    const attendanceScope = entity === "attendance"
+    let attendanceScope = entity === "attendance"
       ? (await buildAttendanceEmployeeScope(user, "manage")).scope
       : null;
 
@@ -109,7 +109,20 @@ export async function POST(
       };
 
       let currentRecord = record;
-      if (entity === "cashTransaction" || entity === "loan") {
+      if (entity === "attendance") {
+        const employeeId = record.employeeId as string;
+        await lockAttendanceEmployee(tx, employeeId);
+        const lockedScope = await buildAttendanceEmployeeScope(user, "manage", tx);
+        const current = await tx.attendance.findFirst({
+          where: withScope({ id }, { employee: { is: lockedScope.scope } }),
+        });
+        if (!current) throw new Error("Record not found");
+        if (current.approvalStatus !== record.approvalStatus || current.approvalStatus === APPROVED) {
+          throw new Error("attendance changed during approval; retry the action");
+        }
+        attendanceScope = lockedScope.scope;
+        currentRecord = current as unknown as Record<string, unknown>;
+      } else if (entity === "cashTransaction" || entity === "loan") {
         const employeeId = record.employeeId as string;
         const lockedEmployeeCount = await tx.$executeRaw`
           UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
