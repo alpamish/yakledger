@@ -695,7 +695,7 @@ model UserProjectAccess {
   id           String   @id @default(cuid())
   userId       String
   project      String
-  accessLevel  String   @default("MANAGE")
+  accessLevel  String   @default("READ")
   grantedById  String
   createdAt    DateTime @default(now())
 
