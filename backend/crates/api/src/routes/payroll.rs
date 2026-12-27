@@ -3523,7 +3523,7 @@ pub async fn reverse_payroll_run(
     if run.status != "POSTED" || run.reversal_journal_id.is_some() || run.reversed_at.is_some() {
         return Err(AppError::Conflict("only a posted payroll run without an existing reversal can be reversed".into()));
     }
-    if run.paid_minor > 0 {
+    if run.paid_minor != 0 {
         return Err(AppError::Conflict("payroll run has payments; reverse payments first".into()));
     }
 
@@ -3545,7 +3545,7 @@ pub async fn reverse_payroll_run(
     reverse_employee_advance_allocations(&mut tx, user.0.company_id, id).await?;
     reverse_employee_loan_allocations(&mut tx, user.0.company_id, id).await?;
 
-    let run = sqlx::query_as::<_, PayrollRun>(
+    let updated = sqlx::query_as::<_, PayrollRun>(
         r#"
         UPDATE payroll.payroll_run
         SET status = 'REVERSED', reversal_journal_id = $3,
@@ -3584,7 +3584,7 @@ pub async fn reverse_payroll_run(
     .await?;
 
     tx.commit().await?;
-    Ok(Json(run))
+    Ok(Json(updated))
 }
 
 // ── Payroll payment ─────────────────────────────────────────────────────────
