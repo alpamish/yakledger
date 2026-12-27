@@ -82,6 +82,88 @@ describe("/api/approvals — GET with pagination", () => {
     expect(body.data.items[0].id).toBe("pg_exp_3");
   });
 
+  it("scopes attendance approval counts and rows to the caller's employee roster", async () => {
+    const permission = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:attendance:manage" },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: tokens.user.id,
+          permissionId: permission.id,
+        },
+      },
+      create: {
+        userId: tokens.user.id,
+        permissionId: permission.id,
+        granted: true,
+      },
+      update: { granted: true },
+    });
+
+    const owned = await db.employee.create({
+      data: {
+        fullName: "Approval Queue Owned Employee",
+        fatherName: "F",
+        phoneNumber: "0700000011",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        hireDate: new Date("2026-01-01"),
+        createdBy: tokens.user.id,
+      },
+    });
+    const foreign = await db.employee.create({
+      data: {
+        fullName: "Approval Queue Foreign Employee",
+        fatherName: "F",
+        phoneNumber: "0700000012",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        hireDate: new Date("2026-01-01"),
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    const ownedRecord = await db.attendance.create({
+      data: {
+        employeeId: owned.id,
+        date: new Date("2026-11-01"),
+        status: "PRESENT",
+        createdBy: TEST_ADMIN.id,
+        approvalStatus: "PENDING",
+      },
+    });
+    const foreignRecord = await db.attendance.create({
+      data: {
+        employeeId: foreign.id,
+        date: new Date("2026-11-01"),
+        status: "ABSENT",
+        createdBy: TEST_ADMIN.id,
+        approvalStatus: "PENDING",
+      },
+    });
+
+    const res = await GET(buildApprovalRequest(
+      tokens.userToken,
+      "/api/approvals?status=PENDING&entity=attendance"
+    ));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.counts.attendance).toBe(1);
+    expect(body.data.total).toBe(1);
+    expect(body.data.items.map((item: { id: string }) => item.id)).toEqual([ownedRecord.id]);
+    expect(body.data.items.some((item: { id: string }) => item.id === foreignRecord.id)).toBe(false);
+
+    await db.attendance.deleteMany({
+      where: { id: { in: [ownedRecord.id, foreignRecord.id] } },
+    });
+    await db.employee.deleteMany({
+      where: { id: { in: [owned.id, foreign.id] } },
+    });
+    await db.userPermission.deleteMany({
+      where: { userId: tokens.user.id, permissionId: permission.id },
+    });
+  });
+
   it("rejects unauthenticated without any approve permission", async () => {
     const res = await GET(buildApprovalRequest("", "/api/approvals?status=PENDING"));
     expect(res.status).toBe(401);
