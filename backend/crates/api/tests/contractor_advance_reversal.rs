@@ -49,10 +49,39 @@ async fn fixture(recovered_minor: i64) -> Option<Fixture> {
         "INSERT INTO projects.project (company_id,code,name,currency) VALUES ($1,$2,'Advance Reversal Project','AFN') RETURNING id",
     ).bind(company_id).bind(format!("CTR-PRJ-{suffix}"))
      .fetch_one(&pool).await.expect("insert project");
+    let business_partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id,party_type,display_name) VALUES ($1,'UNCLASSIFIED','Advance Reversal Contractor') RETURNING id",
+    )
+    .bind(company_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert contractor business partner");
     let contractor_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.contractor (company_id,code,name) VALUES ($1,$2,'Advance Reversal Contractor') RETURNING id",
-    ).bind(company_id).bind(format!("CTR-{suffix}"))
-     .fetch_one(&pool).await.expect("insert contractor");
+        "INSERT INTO contractors.contractor (company_id,code,name,business_partner_id) VALUES ($1,$2,'Advance Reversal Contractor',$3) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("CTR-{suffix}"))
+    .bind(business_partner_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert contractor");
+    sqlx::query(
+        "INSERT INTO core.business_partner_role (company_id,business_partner_id,role_code,status) VALUES ($1,$2,'CONTRACTOR','ACTIVE')",
+    )
+    .bind(company_id)
+    .bind(business_partner_id)
+    .execute(&pool)
+    .await
+    .expect("insert contractor business partner role");
+    sqlx::query(
+        "INSERT INTO core.business_partner_source_link (company_id,business_partner_id,source_system,source_type,source_id,link_status) VALUES ($1,$2,'YAKLEDGER_RUST','CONTRACTOR',$3,'LINKED')",
+    )
+    .bind(company_id)
+    .bind(business_partner_id)
+    .bind(contractor_id.to_string())
+    .execute(&pool)
+    .await
+    .expect("insert contractor source link");
     let cash_account: Uuid = sqlx::query_scalar(
         "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Advance Reversal Cash','ASSET','CASH','DEBIT') RETURNING id",
     ).bind(company_id).bind(format!("CTR-CASH-{suffix}"))
