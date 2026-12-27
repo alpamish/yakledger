@@ -1875,6 +1875,7 @@ pub async fn create_employee_project_assignment(
     Json(payload): Json<CreateEmployeeProjectAssignment>,
 ) -> AppResult<(StatusCode, Json<EmployeeProjectAssignment>)> {
     require(&user.0, "employees:edit")?;
+    require_company_wide_project_scope(&user.0)?;
     if payload.end_date.is_some_and(|end| end < payload.start_date) {
         return Err(AppError::Validation("assignment end_date must be on or after start_date".into()));
     }
@@ -1952,6 +1953,7 @@ pub async fn end_employee_project_assignment(
     Json(payload): Json<EndEmployeeProjectAssignment>,
 ) -> AppResult<Json<EmployeeProjectAssignment>> {
     require(&user.0, "employees:edit")?;
+    require_company_wide_project_scope(&user.0)?;
     let existing = sqlx::query_as::<_, EmployeeProjectAssignment>(
         r#"
         SELECT id, company_id, employee_id, project_id, start_date, end_date,
