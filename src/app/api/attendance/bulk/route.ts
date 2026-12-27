@@ -3,7 +3,6 @@ import { db } from "@/lib/db";
 import { AttendanceStatus } from "@prisma/client";
 import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import {
-  buildAccessScope,
   withScope,
   resolveApprovalStatusOnCreate,
   resolveApprovalStatusOnEdit,
