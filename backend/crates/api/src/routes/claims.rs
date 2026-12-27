@@ -1165,6 +1165,24 @@ pub async fn reverse_claim(
     if claim.status != "POSTED" || claim.reversal_journal_id.is_some() || claim.reversed_at.is_some() {
         return Err(AppError::Conflict("only a posted claim without an existing reversal can be reversed".into()));
     }
+    let posted_payment_allocations: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint
+        FROM payments.payment_allocation pa
+        JOIN payments.payment p
+          ON p.company_id = $1 AND p.id = pa.payment_id AND p.status = 'POSTED'
+        WHERE pa.target_type = 'CLAIM' AND pa.target_id = $2
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if posted_payment_allocations != claim.paid_minor {
+        return Err(AppError::Conflict(
+            "claim paid balance does not reconcile with posted payment allocations; manual reconciliation required".into(),
+        ));
+    }
     if claim.paid_minor > 0 {
         return Err(AppError::Conflict("claim has payments; reverse payments first".into()));
     }
