@@ -60,6 +60,21 @@ describe("Attendance routes recalculate affected payrolls (Plan-payroll.pdf §1)
       },
       update: { accessLevel: "MANAGE" },
     });
+    await db.userProjectAccess.upsert({
+      where: {
+        userId_project: {
+          userId: s.manager.id,
+          project: "Attendance Payroll Recalculation Project",
+        },
+      },
+      create: {
+        userId: s.manager.id,
+        project: "Attendance Payroll Recalculation Project",
+        accessLevel: "MANAGE",
+        grantedById: s.admin.id,
+      },
+      update: { accessLevel: "MANAGE" },
+    });
     await db.salaryHistory.create({
       data: {
         employeeId: emp.id,
