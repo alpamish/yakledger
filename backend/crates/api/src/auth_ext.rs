@@ -66,7 +66,6 @@ pub fn require_optional_project_scope(
 /// Serialize attendance writes with grant/revoke changes for the same employee.
 pub async fn lock_attendance_employee_access(
     tx: &mut Transaction<'_, Postgres>,
-    company_id: uuid::Uuid,
     employee_id: uuid::Uuid,
 ) -> AppResult<()> {
     // Keep the lock namespace identical to Next.js so both backends
