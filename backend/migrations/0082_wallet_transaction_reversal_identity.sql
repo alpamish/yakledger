@@ -22,7 +22,12 @@ UPDATE wallets.wallet_transaction reversal
    AND reversal.source_type IN (
        'WALLET_REVERSAL',
        'PAYMENT_REVERSAL',
-       'WALLET_TRANSFER_REVERSAL'
+       'WALLET_TRANSFER_REVERSAL',
+       'CONTRACTOR_ADVANCE_REVERSAL',
+       'EMPLOYEE_ADVANCE_REVERSAL',
+       'EMPLOYEE_LOAN_REVERSAL',
+       'EMPLOYEE_LOAN_REPAYMENT_REVERSAL',
+       'PAYROLL_PAYMENT_REVERSAL'
    )
    AND reversal.journal_id = reversal_journal.id
    AND reversal_journal.company_id = reversal.company_id
