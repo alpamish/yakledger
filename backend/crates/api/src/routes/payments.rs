@@ -922,6 +922,7 @@ pub async fn reverse_payment(
     if let Some(wallet_id) = payment.wallet_id {
         #[derive(sqlx::FromRow)]
         struct WalletTx {
+            id: Uuid,
             amount_minor: i64,
             journal_id: Option<Uuid>,
             project_id: Option<Uuid>,
@@ -932,7 +933,7 @@ pub async fn reverse_payment(
         }
 
         let originals = sqlx::query_as::<_, WalletTx>(
-            "SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id, wt.description, wt.source_id, w.wallet_type \
+            "SELECT wt.id, wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id, wt.description, wt.source_id, w.wallet_type \
              FROM wallets.wallet_transaction wt \
              JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id \
              WHERE wt.company_id = $1 AND wt.wallet_id = $2 AND wt.transaction_type = 'PAYMENT' \
@@ -967,8 +968,8 @@ pub async fn reverse_payment(
             INSERT INTO wallets.wallet_transaction
                 (company_id, wallet_id, transaction_type, amount_minor, journal_id,
                  project_id, cost_center_id, description, source_type, source_id,
-                 created_by)
-            VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'PAYMENT_REVERSAL', $8, $9)
+                 reversal_of_transaction_id, created_by)
+            VALUES ($1, $2, 'REVERSAL', $3, $4, $5, $6, $7, 'PAYMENT_REVERSAL', $8, $9, $10)
             "#,
         )
         .bind(user.0.company_id)
@@ -979,6 +980,7 @@ pub async fn reverse_payment(
         .bind(original.cost_center_id)
         .bind(&format!("Reversal of {} — {}", original.description, reason))
         .bind(original.source_id)
+        .bind(original.id)
         .bind(user.0.user_id)
         .execute(&mut *tx)
         .await?;
