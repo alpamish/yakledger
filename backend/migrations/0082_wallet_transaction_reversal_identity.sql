@@ -43,6 +43,7 @@ UPDATE wallets.wallet_transaction reversal
    AND reversal_journal.company_id = reversal.company_id
    AND original.company_id = reversal.company_id
    AND original.wallet_id = reversal.wallet_id
+   AND original.source_id = reversal.source_id
    AND original.journal_id = reversal_journal.reversal_of_id
    AND original.transaction_type <> 'REVERSAL';
 
