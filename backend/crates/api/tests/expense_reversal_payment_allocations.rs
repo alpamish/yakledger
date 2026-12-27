@@ -177,7 +177,7 @@ async fn expense_reversal_is_blocked_while_a_draft_payment_allocation_exists() {
     )
     .await;
     assert!(
-        matches!(result, Err(AppError::Conflict(message)) if message.contains("payment allocations")),
+        matches!(&result, Err(AppError::Conflict(message)) if message.contains("payment allocations")),
         "expense reversal must be blocked while a draft payment references it: {result:?}",
     );
 
