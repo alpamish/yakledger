@@ -116,6 +116,16 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     let manage_all = actor(company_id, user_id, vec![], &["employees:attendance:manage_all"]);
     assert!(require_attendance_employee_access(&pool, &manage_all, unassigned, true).await.is_ok());
 
+    sqlx::query("DELETE FROM payroll.attendance_access_grant WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup attendance grants");
+    sqlx::query("DELETE FROM payroll.employee WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup employees");
+    sqlx::query("DELETE FROM projects.project_member WHERE project_id IN (SELECT id FROM projects.project WHERE company_id = $1)")
+        .bind(company_id).execute(&pool).await.expect("cleanup project memberships");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
+        .bind(company_id).execute(&pool).await.expect("cleanup projects");
+    sqlx::query("DELETE FROM core.app_user WHERE id = $1")
+        .bind(user_id).execute(&pool).await.expect("cleanup user");
     sqlx::query("DELETE FROM core.company WHERE id = $1")
         .bind(company_id).execute(&pool).await.expect("cleanup test company");
 }
