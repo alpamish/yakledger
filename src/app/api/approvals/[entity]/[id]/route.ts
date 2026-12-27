@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, requireAnyPermission } from "@/lib/permissions";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { APPROVED, REJECTED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim, rejectClaim, ClaimError } from "@/services/contractor-claim.service";
@@ -25,9 +26,17 @@ export async function POST(
     }
 
     const cfg = ENTITY_CONFIG[entity];
-    const result = await requirePermission(request, cfg.permission);
+    const result = entity === "attendance"
+      ? await requireAnyPermission(request, [
+          "employees:attendance:manage",
+          "employees:attendance:manage_all",
+        ])
+      : await requirePermission(request, cfg.permission);
     if ("status" in result) return result;
     const user = result.user;
+    const attendanceScope = entity === "attendance"
+      ? (await buildAttendanceEmployeeScope(user, "manage")).scope
+      : null;
 
     const body = await request.json();
     const parsed = actionSchema.safeParse(body);
@@ -73,7 +82,13 @@ export async function POST(
         ? await db.cashTransaction.findFirst({
             where: withScope({ id }, cashTransactionScope ?? {}),
           }) as unknown as Record<string, unknown> | null
-        : await model.findUnique({ where: { id } });
+        : entity === "attendance"
+          ? await db.attendance.findFirst({
+              where: withScope({ id }, {
+                employee: { is: attendanceScope ?? { id: { in: [] } } },
+              }),
+            }) as unknown as Record<string, unknown> | null
+          : await model.findUnique({ where: { id } });
     if (!record) {
       return NextResponse.json({ success: false, error: "Record not found" }, { status: 404 });
     }
@@ -87,7 +102,7 @@ export async function POST(
     const updated = await db.$transaction(async (tx) => {
       const txModel = tx[cfg.model as keyof typeof tx] as unknown as {
         updateMany: (args: {
-          where: { id: string; approvalStatus?: string };
+          where: Record<string, unknown>;
           data: Record<string, unknown>;
         }) => Promise<{ count: number }>;
         findUnique: (args: { where: { id: string } }) => Promise<Record<string, unknown> | null>;
@@ -121,11 +136,17 @@ export async function POST(
       // concurrent approval/rejection can transition from the observed status,
       // so wallet effects below run exactly once.
       const expectedStatus = currentRecord.approvalStatus;
+      const conditionalWhere: Record<string, unknown> = {
+        id,
+        ...(typeof expectedStatus === "string" ? { approvalStatus: expectedStatus } : {}),
+      };
+      if (entity === "attendance") {
+        conditionalWhere.employee = {
+          is: attendanceScope ?? { id: { in: [] } },
+        };
+      }
       const conditional = await txModel.updateMany({
-        where: {
-          id,
-          ...(typeof expectedStatus === "string" ? { approvalStatus: expectedStatus } : {}),
-        },
+        where: conditionalWhere,
         data: {
           approvalStatus: newStatus,
           approvedById: user.id,
