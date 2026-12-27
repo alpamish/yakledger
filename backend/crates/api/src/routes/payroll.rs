@@ -806,7 +806,7 @@ pub async fn reverse_employee_advance(
     .await?;
 
     let advance_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $2 AND transaction_type = 'ADVANCE'",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $2",
     )
     .bind(user.0.company_id)
     .bind(id)
@@ -1236,7 +1236,7 @@ pub async fn reverse_employee_loan(
         reversal_date, &reason,
     ).await?;
     let loan_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_LOAN' AND source_id = $2 AND transaction_type = 'EMPLOYEE_LOAN'",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_LOAN' AND source_id = $2",
     )
     .bind(user.0.company_id)
     .bind(id)
@@ -4226,7 +4226,7 @@ pub async fn reverse_payroll_payment(
     }
 
     let payment_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'PAYROLL_PAYMENT' AND source_id = $2 AND transaction_type = 'PAYROLL_PAYMENT'",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'PAYROLL_PAYMENT' AND source_id = $2",
     )
     .bind(user.0.company_id)
     .bind(payment.id)
