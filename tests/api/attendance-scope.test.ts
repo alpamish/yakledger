@@ -5,6 +5,7 @@ import { GET as listAttendance, POST as createAttendance } from "@/app/api/atten
 import { POST as bulkAttendance } from "@/app/api/attendance/bulk/route";
 import { GET as getSummary } from "@/app/api/attendance/summary/route";
 import { PUT as updateAttendance } from "@/app/api/attendance/[id]/route";
+import { POST as createEmployeeAssignment } from "@/app/api/employees/[id]/assignments/route";
 import { DELETE as revokeEmployeeAssignment } from "@/app/api/employees/[id]/assignments/[assignmentId]/route";
 
 async function makeEmployee(userId: string, name: string) {
@@ -171,6 +172,42 @@ describe("Attendance employee scoping", () => {
     });
     expect(grantedRes.status).toBe(200);
     expect((await grantedRes.json()).data.approvalStatus).toBe("PENDING");
+  });
+
+  it("does not let an employee manager assign staff to a project they cannot manage", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage");
+    await grantAttendancePermission(s.user.id, "employees:edit");
+    const employee = await makeEmployee(s.admin.id, "Unauthorized Project Assignment");
+    const employeeGrant = await db.recordAccess.create({
+      data: {
+        entity: "employee",
+        entityId: employee.id,
+        userId: s.user.id,
+        accessType: "edit",
+      },
+    });
+
+    try {
+      const response = await createEmployeeAssignment(
+        buildRequest("/api/employees/" + employee.id + "/assignments", {
+          token: s.userToken,
+          method: "POST",
+          body: {
+            project: "Project Without Manage Access",
+            startDate: "2026-01-01",
+            position: "Operator",
+          },
+        }),
+        { params: Promise.resolve({ id: employee.id }) }
+      );
+      expect(response.status).toBe(404);
+      expect(await db.employeeProjectAssignment.count({
+        where: { employeeId: employee.id, project: "Project Without Manage Access" },
+      })).toBe(0);
+    } finally {
+      await db.recordAccess.delete({ where: { id: employeeGrant.id } });
+      await db.employee.delete({ where: { id: employee.id } });
+    }
   });
 
   it("revokes an employee-project assignment and immediately removes its attendance scope", async () => {
