@@ -49,14 +49,34 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Target user not found" }, { status: 404 });
     }
 
-    const grant = await db.userProjectAccess.upsert({
-      where: { userId_project: { userId, project } },
-      create: { userId, project, accessLevel, grantedById: result.user.id },
-      update: { accessLevel, grantedById: result.user.id },
-      include: {
-        user: { select: { id: true, name: true, email: true, role: true } },
-        grantedBy: { select: { id: true, name: true, email: true } },
-      },
+    const grant = await db.$transaction(async (tx) => {
+      const previous = await tx.userProjectAccess.findUnique({
+        where: { userId_project: { userId, project } },
+      });
+      const saved = await tx.userProjectAccess.upsert({
+        where: { userId_project: { userId, project } },
+        create: { userId, project, accessLevel, grantedById: result.user.id },
+        update: { accessLevel, grantedById: result.user.id },
+        include: {
+          user: { select: { id: true, name: true, email: true, role: true } },
+          grantedBy: { select: { id: true, name: true, email: true } },
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          action: previous ? "UPDATE" : "CREATE",
+          entity: "USER_PROJECT_ACCESS",
+          entityId: saved.id,
+          userId: result.user.id,
+          details: JSON.stringify({
+            project,
+            targetUserId: userId,
+            previousAccessLevel: previous?.accessLevel ?? null,
+            accessLevel,
+          }),
+        },
+      });
+      return saved;
     });
     return NextResponse.json({ success: true, data: grant }, { status: 201 });
   } catch (error) {
