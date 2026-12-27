@@ -477,6 +477,25 @@ pub async fn reverse_expense(
             expense.expense_no, expense.status
         )));
     }
+    let active_payment_allocations: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint
+        FROM payments.payment_allocation pa
+        JOIN payments.payment p
+          ON p.company_id = $1 AND p.id = pa.payment_id
+         AND p.status IN ('DRAFT', 'POSTED')
+        WHERE pa.target_type = 'EXPENSE' AND pa.target_id = $2
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(expense.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active_payment_allocations > 0 {
+        return Err(AppError::Conflict(
+            "expense has draft or posted payment allocations; remove or reverse payments before reversing the expense".into(),
+        ));
+    }
     let journal_id = expense
         .journal_id
         .ok_or_else(|| AppError::Conflict("expense has no journal".to_string()))?;
