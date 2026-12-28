@@ -224,11 +224,17 @@ describe("Payroll attendance-derived data access", () => {
 
     try {
       const payroll = await db.payroll.findUniqueOrThrow({
-        where: { id: assignedPayrollId },
+        where: {
+          employeeId_periodStart_periodEnd: {
+            employeeId: assignedEmployeeId,
+            periodStart: new Date("2026-10-01"),
+            periodEnd: new Date("2026-10-31"),
+          },
+        },
         include: { lines: true },
       });
       const updated = await updatePayrollLine(
-        buildRequest(`/api/payroll/${assignedPayrollId}`, {
+        buildRequest(`/api/payroll/${payroll.id}`, {
           token: s.managerToken,
           method: "PATCH",
           body: {
@@ -236,7 +242,7 @@ describe("Payroll attendance-derived data access", () => {
             overtimeHours: 2,
           },
         }),
-        { params: Promise.resolve({ id: assignedPayrollId }) }
+        { params: Promise.resolve({ id: payroll.id }) }
       );
       expect(updated.status).toBe(200);
       const updatedBody = await updated.json();
