@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { lockAttendanceEmployees, lockAttendanceProject } from "@/lib/attendance-access";
 
 class AttendanceProjectAccessError extends Error {
@@ -60,7 +60,9 @@ export async function POST(request: NextRequest) {
     }
 
     const grant = await db.$transaction(async (tx) => {
-      if (!(await checkUserPermission(result.user.id, result.user.role, "employees:attendance:access:manage", tx))) {
+      const actor = await resolveActiveActor(tx, result.user);
+      if (!actor) throw new AttendanceProjectAccessError("Session is no longer active", 401);
+      if (!(await checkUserPermission(actor.id, actor.role, "employees:attendance:access:manage", tx))) {
         throw new AttendanceProjectAccessError("Attendance access-grant permission is required", 403);
       }
       await lockAttendanceProject(tx, project);
@@ -81,8 +83,8 @@ export async function POST(request: NextRequest) {
       });
       const saved = await tx.userProjectAccess.upsert({
         where: { userId_project: { userId, project } },
-        create: { userId, project, accessLevel, grantedById: result.user.id },
-        update: { accessLevel, grantedById: result.user.id },
+        create: { userId, project, accessLevel, grantedById: actor.id },
+        update: { accessLevel, grantedById: actor.id },
         include: {
           user: { select: { id: true, name: true, email: true, role: true } },
           grantedBy: { select: { id: true, name: true, email: true } },
@@ -93,7 +95,7 @@ export async function POST(request: NextRequest) {
           action: previous ? "UPDATE" : "CREATE",
           entity: "USER_PROJECT_ACCESS",
           entityId: saved.id,
-          userId: result.user.id,
+          userId: actor.id,
           details: JSON.stringify({
             project,
             targetUserId: userId,
