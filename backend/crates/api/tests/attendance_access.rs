@@ -116,6 +116,21 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     ));
     scope_tx.rollback().await.expect("rollback scoped authorization transaction");
 
+    // Company-wide project visibility is not company-wide attendance access:
+    // employees without an active project assignment still require ownership,
+    // an explicit employee grant, or the dedicated attendance company permission.
+    let mut all_project_scope = actor(
+        company_id,
+        user_id,
+        vec![],
+        &["employees:attendance:view"],
+    );
+    all_project_scope.project_scope.all = true;
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &all_project_scope, unassigned, false).await,
+        Err(AppError::NotFound(_))
+    ));
+
     let tenant_admin = actor(
         company_id,
         user_id,
