@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { AttendanceStatus } from "@prisma/client";
-import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
+import { requireAnyPermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import {
   withScope,
   resolveApprovalStatusOnCreate,
@@ -64,9 +64,13 @@ class AttendanceBulkError extends Error {
   }
 }
 
-async function canAny(user: { id: string; role: string }, permissions: string[]) {
+async function canAny(
+  user: { id: string; role: string },
+  permissions: string[],
+  client: Parameters<typeof checkUserPermission>[3] = db
+) {
   for (const permission of permissions) {
-    if (await checkUserPermission(user.id, user.role, permission)) return true;
+    if (await checkUserPermission(user.id, user.role, permission, client)) return true;
   }
   return false;
 }
@@ -178,11 +182,15 @@ export async function POST(request: NextRequest) {
     const rows = Array.from(deduped.values());
     const employeeIds = Array.from(new Set(rows.map((r) => r.employeeId)));
 
-    const canEdit = await canAny(user, EDIT_PERMISSIONS);
-
     const { created, updated, affected } = await db.$transaction(async (tx) => {
       await lockAttendanceEmployees(tx, employeeIds);
-      const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) throw new AttendanceBulkError("Session is no longer active", 401);
+      if (!(await canAny(actor, WRITE_PERMISSIONS, tx))) {
+        throw new AttendanceBulkError("Attendance manage permission is required", 403);
+      }
+      const canEdit = await canAny(actor, EDIT_PERMISSIONS, tx);
+      const { scope: employeeScope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
       // Load every referenced employee under the caller's attendance/employee
       // scope after acquiring all roster locks in stable order.
       const employees = await tx.employee.findMany({
@@ -262,7 +270,7 @@ export async function POST(request: NextRequest) {
             row.overtimeHours
           );
           const approvalStatus = resolveApprovalStatusOnEdit(
-            user,
+            actor,
             existingRow.approvalStatus
           );
           await tx.attendance.update({
@@ -279,7 +287,7 @@ export async function POST(request: NextRequest) {
               ...(row.hasCheckIn ? { checkInTime: row.checkIn } : {}),
               ...(row.hasCheckOut ? { checkOutTime: row.checkOut } : {}),
               approvalStatus,
-              approvedById: approvalStatus === APPROVED ? user.id : null,
+              approvedById: approvalStatus === APPROVED ? actor.id : null,
               approvedAt: approvalStatus === APPROVED ? new Date() : null,
             },
           });
@@ -290,7 +298,7 @@ export async function POST(request: NextRequest) {
           );
           updatedCount++;
         } else {
-          const approvalStatus = resolveApprovalStatusOnCreate(user);
+          const approvalStatus = resolveApprovalStatusOnCreate(actor);
           const createdHours = computeAttendanceHoursForSchedule(
             paidDailyHours,
             row.checkIn,
@@ -307,9 +315,9 @@ export async function POST(request: NextRequest) {
               workedHours: createdHours.workedHours,
               checkInTime: row.checkIn,
               checkOutTime: row.checkOut,
-              createdBy: user.id,
+              createdBy: actor.id,
               approvalStatus,
-              approvedById: approvalStatus === APPROVED ? user.id : null,
+              approvedById: approvalStatus === APPROVED ? actor.id : null,
               approvedAt: approvalStatus === APPROVED ? new Date() : null,
             },
           });
