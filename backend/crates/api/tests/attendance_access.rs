@@ -5,7 +5,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 use yl_api::{
     app::AppState,
-    auth_ext::{require_attendance_employee_access, CurrentUser},
+    auth_ext::{require_attendance_employee_access, require_attendance_employee_access_tx, CurrentUser},
     routes::attendance_access::{self, GrantAttendanceAccess},
     routes::payroll::{self, CreateEmployeeProjectAssignment, EndEmployeeProjectAssignment},
 };
@@ -108,6 +108,14 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         .bind(user_id).bind(company_id).bind(owned)
         .execute(&pool).await.expect("assign employee owner");
     let scoped = actor(company_id, user_id, vec![project_a, project_c], &[]);
+    let mut scope_tx = pool.begin().await.expect("begin scoped authorization transaction");
+    assert!(require_attendance_employee_access_tx(&mut scope_tx, &scoped, assigned, false).await.is_ok());
+    assert!(matches!(
+        require_attendance_employee_access_tx(&mut scope_tx, &scoped, outside, false).await,
+        Err(AppError::NotFound(_))
+    ));
+    scope_tx.rollback().await.expect("rollback scoped authorization transaction");
+
     let tenant_admin = actor(
         company_id,
         user_id,
