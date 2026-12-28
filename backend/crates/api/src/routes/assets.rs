@@ -848,6 +848,9 @@ pub async fn reverse_depreciation_run(
             "depreciation journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, run.total_minor,
+    ).await?;
     // Reconcile the source lines and lock each affected asset in stable
     // asset-id order before touching the journal. A stale/corrupt accumulated
     // balance must fail closed rather than being silently clamped to zero.
@@ -1234,6 +1237,9 @@ pub async fn reverse_asset_acquisition(
         asset.id,
     )
     .await?;
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, asset.cost_minor,
+    ).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
@@ -1341,6 +1347,16 @@ pub async fn reverse_asset_disposal(
         asset.id,
     )
     .await?;
+    let disposal_proceeds = asset.disposal_proceeds_minor.ok_or_else(|| {
+        AppError::Conflict("asset disposal proceeds are missing; manual reconciliation required".into())
+    })?;
+    let disposal_cash_and_accumulated = asset.accumulated_depreciation_minor
+        .checked_add(disposal_proceeds)
+        .ok_or_else(|| AppError::Conflict("asset disposal journal amount overflow".into()))?;
+    let expected_disposal_journal_amount = asset.cost_minor.max(disposal_cash_and_accumulated);
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, expected_disposal_journal_amount,
+    ).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
