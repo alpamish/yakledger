@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { db } from "@/lib/db";
+import { withScope } from "@/lib/access-control";
 
 /**
  * Audit trail of every change made to a payroll (Plan-payroll.pdf §2
@@ -29,7 +30,7 @@ export async function GET(
 
     const { scope } = await buildAttendanceEmployeeScope(result.user, "read");
     const payroll = await db.payroll.findFirst({
-      where: { id, employee: { is: scope } },
+      where: { id, employee: { is: withScope({}, scope) } },
       select: { id: true },
     });
     if (!payroll) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
