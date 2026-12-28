@@ -11,6 +11,7 @@ import { POST as approvalAction } from "@/app/api/approvals/[entity]/[id]/route"
 import { GET as getEmployeeDetail } from "@/app/api/employees/[id]/route";
 import { GET as getEmployeeFinancialSummary } from "@/app/api/employees/[id]/financial-summary/route";
 import { GET as getEmployeeAudit } from "@/app/api/employees/[id]/audit/route";
+import { GET as getEmployeeStatement } from "@/app/api/employees/[id]/statement/route";
 import {
   POST as grantAttendanceEmployee,
   DELETE as revokeAttendanceEmployee,
@@ -478,6 +479,14 @@ describe("Attendance employee scoping", () => {
       );
       expect(assignedAudit.status).toBe(200);
 
+      const assignedStatement = await getEmployeeStatement(
+        buildRequest(`/api/employees/${assigned.id}/statement`, {
+          token: s.userToken,
+        }),
+        { params: Promise.resolve({ id: assigned.id }) }
+      );
+      expect(assignedStatement.status).toBe(200);
+
       const outsideDetail = await getEmployeeDetail(
         buildRequest(`/api/employees/${outside.id}`, { token: s.userToken }),
         { params: Promise.resolve({ id: outside.id }) }
@@ -499,6 +508,14 @@ describe("Attendance employee scoping", () => {
         { params: Promise.resolve({ id: outside.id }) }
       );
       expect(outsideAudit.status).toBe(404);
+
+      const outsideStatement = await getEmployeeStatement(
+        buildRequest(`/api/employees/${outside.id}/statement`, {
+          token: s.userToken,
+        }),
+        { params: Promise.resolve({ id: outside.id }) }
+      );
+      expect(outsideStatement.status).toBe(404);
     } finally {
       await db.employeeProjectAssignment.deleteMany({
         where: { employeeId: assigned.id, project },
