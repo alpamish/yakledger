@@ -310,7 +310,13 @@ export async function generatePayroll(params: {
   daysPerMonth?: number;
   /** Payroll type: a FINAL_SETTLEMENT covers the window up to termination. */
   type?: "STANDARD" | "FINAL_SETTLEMENT";
-}): Promise<{ payroll: any; created: boolean }> {
+},
+  client: Prisma.TransactionClient | typeof db = db,
+  authorizeInTransaction?: (tx: Prisma.TransactionClient) => Promise<void>
+): Promise<{ payroll: any; created: boolean }> {
+  return withTransaction(client, async (tx) => {
+    await lockAttendanceEmployee(tx, params.employeeId);
+    await authorizeInTransaction?.(tx);
   const periodStart =
     typeof params.periodStart === "string"
       ? new Date(params.periodStart)
@@ -320,7 +326,7 @@ export async function generatePayroll(params: {
       ? new Date(params.periodEnd)
       : params.periodEnd;
 
-  const existing = await db.payroll.findUnique({
+  const existing = await tx.payroll.findUnique({
     where: {
       employeeId_periodStart_periodEnd: {
         employeeId: params.employeeId,
@@ -334,7 +340,7 @@ export async function generatePayroll(params: {
     return { payroll: existing, created: false };
   }
 
-  const salary = await getEmployeeSalaryAtDate(params.employeeId, periodEnd);
+  const salary = await getEmployeeSalaryAtDate(params.employeeId, periodEnd, tx);
   if (!salary) throw new Error("No salary found for employee in this period");
 
   // New payrolls always use a 31-day divisor. Historical payrolls retain
@@ -348,7 +354,7 @@ export async function generatePayroll(params: {
   // window (hire date through the earlier of period end and termination).
   let workDays = 0;
   {
-    const employee = await db.employee.findUnique({
+    const employee = await tx.employee.findUnique({
       where: { id: params.employeeId },
       select: { hireDate: true, terminationDate: true, quitingDate: true },
     });
@@ -369,7 +375,7 @@ export async function generatePayroll(params: {
     }
   }
 
-  const attendanceRecords = await db.attendance.findMany({
+  const attendanceRecords = await tx.attendance.findMany({
     where: {
       employeeId: params.employeeId,
       date: { gte: periodStart, lte: periodEnd },
@@ -400,7 +406,7 @@ export async function generatePayroll(params: {
   // attendance rows, preserve the hire/termination-window fallback.
   const baseSalaryMinor = Math.round(salary.amountMinor * basePaidDays / daysPerMonth);
   // Overtime rate uses full monthly salary for fair calculation
-  const { rate, paidDailyHours } = await employeePayrollParams(params.employeeId);
+  const { rate, paidDailyHours } = await employeePayrollParams(params.employeeId, tx);
   const hourlyMinor = Math.round(salary.amountMinor / daysPerMonth / paidDailyHours);
   const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
 
@@ -411,7 +417,7 @@ export async function generatePayroll(params: {
   // deduction lowers what the employee is paid, an earning raises it
   // (Plan-payroll.pdf §1 "Payroll Adjustments"). Advance-edit rows only
   // itemise previousDebt and never add to gross.
-  const adj = await computeAdjustmentFigures(params.employeeId, null);
+  const adj = await computeAdjustmentFigures(params.employeeId, null, tx);
   const grossPayMinor =
     baseSalaryMinor +
     overtimePayMinor +
@@ -430,7 +436,8 @@ export async function generatePayroll(params: {
     periodStart,
     periodEnd,
     grossPayMinor,
-    { deductExpenses }
+    { deductExpenses },
+    tx
   );
 
   // Propose the automatic loan repayment for this period (Plan-payroll.pdf
@@ -439,11 +446,11 @@ export async function generatePayroll(params: {
   // happen when the payroll is approved.
   const loanCapMinor = Math.max(fig.netPayableMinor, 0);
   const loanDeductionMinor = (
-    await loanService.proposeDeduction(params.employeeId, loanCapMinor)
+    await loanService.proposeDeduction(params.employeeId, loanCapMinor, tx)
   ).totalMinor;
   const netPayableMinor = fig.netPayableMinor - loanDeductionMinor;
 
-  const payroll = await db.payroll.create({
+  const payroll = await tx.payroll.create({
     data: {
       employeeId: params.employeeId,
       periodStart,
@@ -490,7 +497,7 @@ export async function generatePayroll(params: {
     include: { lines: true },
   });
 
-  await logPayrollChange(db, {
+  await logPayrollChange(tx, {
     payrollId: payroll.id,
     employeeId: params.employeeId,
     action: "GENERATED",
@@ -505,6 +512,7 @@ export async function generatePayroll(params: {
   });
 
   return { payroll, created: true };
+  });
 }
 
 /** Paid daily hours derived from the employee's work schedule (end - start - break). */
