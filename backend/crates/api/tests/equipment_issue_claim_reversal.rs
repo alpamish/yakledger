@@ -435,6 +435,61 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         .await
         .expect("remove payment mismatch fixture");
 
+    // A balanced journal that exceeds the claim's own source amount must
+    // also fail closed; matching journal headers/lines alone is insufficient.
+    let mismatch_claim_id = Uuid::now_v7();
+    let mut mismatch_tx = pool.begin().await.expect("begin mismatched claim fixture");
+    sqlx::query(
+        "INSERT INTO contractors.claim (id, company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, deductions_minor, net_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, DATE '2026-04-01', DATE '2026-04-30', 'DRAFT', 5000, 0, 5000)",
+    )
+    .bind(mismatch_claim_id).bind(company_id).bind(format!("EQ-API-CLM-MISMATCH-{suffix}"))
+    .bind(contract_id).bind(contractor_id).bind(project_id).bind(cost_center_id)
+    .execute(&mut *mismatch_tx).await.expect("insert mismatched claim");
+    sqlx::query(
+        "INSERT INTO contractors.claim_line (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id) VALUES ($1, $2, 1, $3, 'Mismatched claim gross', 5000, $4)",
+    )
+    .bind(company_id).bind(mismatch_claim_id).bind(fuel_expense.id).bind(cost_center_id)
+    .execute(&mut *mismatch_tx).await.expect("insert mismatched claim line");
+    let mut mismatch_claim_command = journal_command(
+        company_id, project_id, cost_center_id, "CLAIM", mismatch_claim_id,
+        JournalType::Claim, AccountRole::ConstructionCostFuel, AccountRole::AccountsPayableContractor,
+    );
+    mismatch_claim_command.lines = vec![
+        JournalLineCommand::debit(AccountRole::ConstructionCostFuel, MoneyMinor::new(6_000))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+        JournalLineCommand::credit(AccountRole::AccountsPayableContractor, MoneyMinor::new(6_000))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+    ];
+    let mismatch_claim_journal = posting::post(
+        &mut mismatch_tx, user_id, &mismatch_claim_command,
+    ).await.expect("post balanced but mismatched claim journal");
+    sqlx::query(
+        "UPDATE contractors.claim SET status='POSTED', journal_id=$3, posted_at=now(), version=version+1 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company_id).bind(mismatch_claim_id).bind(mismatch_claim_journal.entry.id)
+    .execute(&mut *mismatch_tx).await.expect("post mismatched claim source");
+    mismatch_tx.commit().await.expect("commit mismatched claim fixture");
+    let mismatch_claim_reversal = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()),
+        Path(mismatch_claim_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 4, 22).unwrap()),
+            reason: Some("reject claim journal amount mismatch".to_string()),
+        }),
+    ).await;
+    assert!(
+        matches!(&mismatch_claim_reversal, Err(AppError::Conflict(message)) if message.contains("source document")),
+        "claim reversal must reject a balanced but mismatched source journal: {mismatch_claim_reversal:?}",
+    );
+    let (mismatch_claim_status, mismatch_journal_status, mismatch_reversal_count): (String, String, i64) = sqlx::query_as(
+        "SELECT c.status, je.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id=je.company_id AND r.reversal_of_id=je.id) FROM contractors.claim c JOIN accounting.journal_entry je ON je.company_id=c.company_id AND je.id=c.journal_id WHERE c.company_id=$1 AND c.id=$2",
+    )
+    .bind(company_id).bind(mismatch_claim_id).fetch_one(&pool).await.expect("read unchanged mismatched claim");
+    assert_eq!(mismatch_claim_status, "POSTED");
+    assert_eq!(mismatch_journal_status, "POSTED");
+    assert_eq!(mismatch_reversal_count, 0);
+
     let response = claims::reverse_claim(
         State(state),
         actor,
