@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
 import {
   canManageAccessForRecord,
@@ -44,12 +44,14 @@ export async function DELETE(
     }
 
     const outcome = await db.$transaction(async (tx) => {
-      if (!(await checkUserPermission(user.id, user.role, "expenses:edit", tx))) {
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) return { error: "Session is no longer active", status: 401 as const };
+      if (!(await checkUserPermission(actor.id, actor.role, "expenses:edit", tx))) {
         return { error: "Forbidden", status: 403 as const };
       }
       if (
         grant.entity === "employee" &&
-        !(await checkUserPermission(user.id, user.role, "employees:attendance:access:manage", tx))
+        !(await checkUserPermission(actor.id, actor.role, "employees:attendance:access:manage", tx))
       ) {
         return { error: "Attendance access-grant permission is required", status: 403 as const };
       }
@@ -71,10 +73,10 @@ export async function DELETE(
       const currentRecord = await findScopedRecord(
         currentGrant.entity,
         currentGrant.entityId,
-        user,
+        actor,
         tx
       );
-      if (!currentRecord || !canShareOrRevokeRecord(user, currentRecord)) {
+      if (!currentRecord || !canShareOrRevokeRecord(actor, currentRecord)) {
         return { error: "Record not found or forbidden", status: 404 as const };
       }
 
@@ -93,7 +95,7 @@ export async function DELETE(
           entity: "RecordAccess",
           entityId: currentGrant.entityId,
           details: `Revoked ${currentGrant.accessType} access on ${currentGrant.entity} ${currentGrant.entityId} from user ${currentGrant.userId}`,
-          userId: user.id,
+          userId: actor.id,
         },
       });
       return { revoked: true };
