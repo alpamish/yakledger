@@ -1291,6 +1291,9 @@ pub async fn reverse_goods_receipt(
             "goods receipt journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, grn.total_value_minor,
+    ).await?;
 
     if let Some(po_id) = grn.po_id {
         ensure_po_invoice_coverage_after_receipt_reversal(
