@@ -44,7 +44,7 @@ const cache = new Map<string, CacheEntry>();
 function getCacheKey(endpoint: string, method: string, sessionToken: string): string {
   // Authorization-sensitive responses must never be shared between sessions.
   // The token is kept only in this in-memory key and is never persisted/logged.
-  return `${method}:${sessionToken}:${endpoint}`;
+  return `${sessionGeneration}:${method}:${sessionToken}:${endpoint}`;
 }
 
 function getCached<T>(endpoint: string, method: string, sessionToken: string): T | null {
