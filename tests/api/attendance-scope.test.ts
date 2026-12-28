@@ -100,7 +100,7 @@ describe("Attendance employee scoping", () => {
       where: { entity: "attendance_employee", userId: { in: [s.user.id, s.manager.id] } },
     });
     await db.userPermission.deleteMany({
-      where: { userId: { in: [s.user.id, s.manager.id] }, permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all", "employees:attendance:view", "employees:view", "employees:payroll:view", "employees:edit"] } } },
+      where: { userId: s.user.id, permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all", "employees:attendance:view", "employees:view", "employees:payroll:view", "employees:edit"] } } },
     });
   });
 
@@ -218,7 +218,6 @@ describe("Attendance employee scoping", () => {
   it("creates and revokes attendance-specific grants without using generic employee visibility", async () => {
     const employee = await makeEmployee(s.user.id, "Attendance Grant Route Employee");
     await grantAttendancePermission(s.user.id, "employees:attendance:manage");
-    await grantAttendancePermission(s.manager.id, "employees:attendance:view");
 
     const created = await grantAttendanceEmployee(
       buildRequest("/api/attendance/grants", {
