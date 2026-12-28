@@ -99,6 +99,15 @@ export async function POST(
     const authorizeAttendancePayment = async (tx: Prisma.TransactionClient) => {
       const actor = await resolveActiveActor(tx, user);
       if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
+      const canManagePayroll = await checkUserPermission(
+        actor.id,
+        actor.role,
+        "employees:payroll:manage",
+        tx
+      );
+      if (!canManagePayroll) {
+        throw new PayrollAttendanceAccessError("Payroll manage permission is required", 403);
+      }
       // Use the active actor's current role for the wallet authorization that
       // the payment service performs later in this same transaction.
       paymentOptions.actorRole = actor.role;
