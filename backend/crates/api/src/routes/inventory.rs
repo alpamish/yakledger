@@ -1187,6 +1187,9 @@ pub async fn reverse_stock_movement(
     if journal.entry.status != "POSTED" {
         return Err(AppError::Conflict("only stock movements with a posted journal can be reversed".to_string()));
     }
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, original.value_minor,
+    ).await?;
     for line in &journal.lines {
         validate_project_dimensions_in_company(
             &mut tx,
@@ -1932,6 +1935,9 @@ pub async fn reverse_equipment_issue(
     {
         return Err(AppError::Conflict("equipment issue stock journal identity is missing or inconsistent".into()));
     }
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, original.value_minor,
+    ).await?;
     for line in &journal.lines {
         validate_project_dimensions_in_company(
             &mut tx,
