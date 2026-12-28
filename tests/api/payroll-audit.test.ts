@@ -244,6 +244,68 @@ describe("Payroll audit trail and admin controls (Plan-payroll.pdf §2 actions 1
     expect(await db.payroll.findUnique({ where: { id: payroll.id } })).toBeTruthy();
   });
 
+  it("requires separate attendance-read permission for payroll attendance history", async () => {
+    const payroll = await junePayroll();
+    const payrollPermission = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:payroll:view" },
+    });
+    const attendancePermission = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:attendance:view" },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: s.user.id,
+          permissionId: payrollPermission.id,
+        },
+      },
+      create: {
+        userId: s.user.id,
+        permissionId: payrollPermission.id,
+        granted: true,
+      },
+      update: { granted: true },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: s.user.id,
+          permissionId: attendancePermission.id,
+        },
+      },
+      create: {
+        userId: s.user.id,
+        permissionId: attendancePermission.id,
+        granted: false,
+      },
+      update: { granted: false },
+    });
+    await db.recordAccess.create({
+      data: {
+        entity: "employee",
+        entityId: s.employee.id,
+        userId: s.user.id,
+        accessType: "view",
+        grantedBy: TEST_ADMIN.id,
+      },
+    });
+
+    try {
+      const response = await audit(payroll.id, s.userToken);
+      expect(response.status).toBe(403);
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { entity: "employee", entityId: s.employee.id, userId: s.user.id },
+      });
+      await db.userPermission.deleteMany({
+        where: {
+          userId: s.user.id,
+          permissionId: { in: [payrollPermission.id, attendancePermission.id] },
+        },
+      });
+    }
+  });
+
   it("exposes the trail through the audit endpoint with actor details", async () => {
     const payroll = await junePayroll();
     await approvePayroll(payroll.id, TEST_ADMIN.id);
