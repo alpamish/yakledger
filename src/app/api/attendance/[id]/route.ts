@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireAnyPermission } from "@/lib/permissions";
+import { requireAnyPermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import {
   withScope,
   resolveApprovalStatusOnEdit,
@@ -18,6 +18,23 @@ const VALID_STATUSES = new Set(ATTENDANCE_STATUSES);
 
 const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:attendance:manage_all"];
 const DELETE_PERMISSIONS = ["employees:attendance:manage", "employees:attendance:manage_all"];
+
+class AttendanceMutationError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function canAny(
+  user: { id: string; role: string },
+  permissions: string[],
+  client: Parameters<typeof checkUserPermission>[3] = db
+) {
+  for (const permission of permissions) {
+    if (await checkUserPermission(user.id, user.role, permission, client)) return true;
+  }
+  return false;
+}
 
 // PUT /api/attendance/[id] - Update attendance record
 export async function PUT(
@@ -129,14 +146,14 @@ export async function PUT(
       if (checkOutTime !== undefined) updateData.checkOutTime = nextCheckOut;
     }
 
-    const approvalStatus = resolveApprovalStatusOnEdit(user, existing.approvalStatus);
-    updateData.approvalStatus = approvalStatus;
-    updateData.approvedById = approvalStatus === APPROVED ? user.id : null;
-    updateData.approvedAt = approvalStatus === APPROVED ? new Date() : null;
-
     const outcome = await db.$transaction(async (tx) => {
       await lockAttendanceEmployee(tx, existing.employeeId);
-      const { scope } = await buildAttendanceEmployeeScope(user, "manage", tx);
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) throw new AttendanceMutationError("Session is no longer active", 401);
+      if (!(await canAny(actor, EDIT_PERMISSIONS, tx))) {
+        throw new AttendanceMutationError("Attendance manage permission is required", 403);
+      }
+      const { scope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
       const current = await tx.attendance.findFirst({
         where: withScope({ id }, { employee: { is: scope } }),
         select: {
@@ -164,9 +181,16 @@ export async function PUT(
       ) {
         return { record: null, conflict: true };
       }
+      const approvalStatus = resolveApprovalStatusOnEdit(actor, current.approvalStatus);
+      const transactionalUpdateData = {
+        ...updateData,
+        approvalStatus,
+        approvedById: approvalStatus === APPROVED ? actor.id : null,
+        approvedAt: approvalStatus === APPROVED ? new Date() : null,
+      };
       const updated = await tx.attendance.update({
         where: { id },
-        data: updateData,
+        data: transactionalUpdateData,
       });
       return { record: updated, conflict: false };
     });
@@ -200,6 +224,12 @@ export async function PUT(
 
     return NextResponse.json({ success: true, data: record });
   } catch (error) {
+    if (error instanceof AttendanceMutationError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
     console.error("Attendance update error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to update attendance record" },
@@ -234,7 +264,12 @@ export async function DELETE(
 
     const deleted = await db.$transaction(async (tx) => {
       await lockAttendanceEmployee(tx, existing.employeeId);
-      const { scope } = await buildAttendanceEmployeeScope(user, "manage", tx);
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) throw new AttendanceMutationError("Session is no longer active", 401);
+      if (!(await canAny(actor, DELETE_PERMISSIONS, tx))) {
+        throw new AttendanceMutationError("Attendance manage permission is required", 403);
+      }
+      const { scope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
       const current = await tx.attendance.findFirst({
         where: withScope({ id }, { employee: { is: scope } }),
         select: { id: true },
@@ -266,6 +301,12 @@ export async function DELETE(
 
     return NextResponse.json({ success: true, message: "Attendance record deleted" });
   } catch (error) {
+    if (error instanceof AttendanceMutationError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
     console.error("Attendance delete error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to delete attendance record" },
