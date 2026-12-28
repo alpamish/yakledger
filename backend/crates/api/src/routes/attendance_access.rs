@@ -87,7 +87,7 @@ pub async fn list_employee_access_grants(
     Ok(Json(grants))
 }
 
-/// Grant or replace a user's READ or MANAGE access to one employee's roster.
+/// Grant or replace a user's view/READ or edit/MANAGE access to one employee's roster.
 pub async fn grant_employee_access(
     State(state): State<AppState>,
     user: CurrentUser,
