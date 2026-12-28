@@ -164,7 +164,10 @@ pub async fn require_attendance_employee_access(
                            AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
                            AND (
                                 $6::boolean
-                                OR (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
+                                OR (
+                                    pm.user_id IS NOT NULL
+                                    AND (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
+                                )
                            )
                     )
                     OR EXISTS (
@@ -250,7 +253,10 @@ pub async fn require_attendance_employee_access_tx(
                            AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
                            AND (
                                 $6::boolean
-                                OR (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
+                                OR (
+                                    pm.user_id IS NOT NULL
+                                    AND (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
+                                )
                            )
                     )
                     OR EXISTS (
