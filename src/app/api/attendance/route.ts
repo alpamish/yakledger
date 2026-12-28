@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
+import { requireAnyPermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import {
   withScope,
   resolveApprovalStatusOnCreate,
@@ -37,9 +37,13 @@ class AttendanceRouteError extends Error {
   }
 }
 
-async function canAny(user: { id: string; role: string }, permissions: string[]) {
+async function canAny(
+  user: { id: string; role: string },
+  permissions: string[],
+  client: Parameters<typeof checkUserPermission>[3] = db
+) {
   for (const permission of permissions) {
-    if (await checkUserPermission(user.id, user.role, permission)) return true;
+    if (await checkUserPermission(user.id, user.role, permission, client)) return true;
   }
   return false;
 }
@@ -177,11 +181,16 @@ export async function POST(request: NextRequest) {
     }
 
     const day = parseDateOnly(date)!;
-    const canEdit = await canAny(user, EDIT_PERMISSIONS);
 
     const { record, existingApprovalStatus } = await db.$transaction(async (tx) => {
       await lockAttendanceEmployee(tx, employeeId);
-      const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) throw new AttendanceRouteError("Session is no longer active", 401);
+      if (!(await canAny(actor, WRITE_PERMISSIONS, tx))) {
+        throw new AttendanceRouteError("Attendance manage permission is required", 403);
+      }
+      const canEdit = await canAny(actor, EDIT_PERMISSIONS, tx);
+      const { scope: employeeScope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
       // Resolve the employee under the caller's attendance/employee scope
       // after acquiring the same lock used by grant/revoke operations.
       const employee = await tx.employee.findFirst({
@@ -220,7 +229,7 @@ export async function POST(request: NextRequest) {
             403
           );
         }
-        const approvalStatus = resolveApprovalStatusOnEdit(user, existing.approvalStatus);
+        const approvalStatus = resolveApprovalStatusOnEdit(actor, existing.approvalStatus);
         saved = await tx.attendance.update({
           where: { id: existing.id },
           data: {
@@ -231,12 +240,12 @@ export async function POST(request: NextRequest) {
             checkInTime: checkIn,
             checkOutTime: checkOut,
             approvalStatus,
-            approvedById: approvalStatus === APPROVED ? user.id : null,
+            approvedById: approvalStatus === APPROVED ? actor.id : null,
             approvedAt: approvalStatus === APPROVED ? new Date() : null,
           },
         });
       } else {
-        const approvalStatus = resolveApprovalStatusOnCreate(user);
+        const approvalStatus = resolveApprovalStatusOnCreate(actor);
         saved = await tx.attendance.create({
           data: {
             employeeId,
@@ -247,9 +256,9 @@ export async function POST(request: NextRequest) {
             workedHours,
             checkInTime: checkIn,
             checkOutTime: checkOut,
-            createdBy: user.id,
+            createdBy: actor.id,
             approvalStatus,
-            approvedById: approvalStatus === APPROVED ? user.id : null,
+            approvedById: approvalStatus === APPROVED ? actor.id : null,
             approvedAt: approvalStatus === APPROVED ? new Date() : null,
           },
         });
