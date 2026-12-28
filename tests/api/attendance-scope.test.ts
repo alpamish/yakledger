@@ -10,6 +10,7 @@ import { DELETE as revokeEmployeeAssignment } from "@/app/api/employees/[id]/ass
 import { POST as approvalAction } from "@/app/api/approvals/[entity]/[id]/route";
 import { GET as getEmployeeDetail } from "@/app/api/employees/[id]/route";
 import { GET as getEmployeeFinancialSummary } from "@/app/api/employees/[id]/financial-summary/route";
+import { POST as getEmployeesFinancialSummary } from "@/app/api/employees/financial-summary/route";
 import { GET as getEmployeeAudit } from "@/app/api/employees/[id]/audit/route";
 import { GET as getEmployeeStatement } from "@/app/api/employees/[id]/statement/route";
 import {
@@ -436,6 +437,7 @@ describe("Attendance employee scoping", () => {
     await grantAttendancePermission(s.user.id, "employees:view");
     await grantAttendancePermission(s.user.id, "employees:payroll:view");
     await grantAttendancePermission(s.user.id, "employees:attendance:view");
+    await grantAttendancePermission(s.user.id, "employees:salary:view");
 
     const assigned = await makeEmployee(s.admin.id, "Project Assigned Financial Summary Employee");
     const outside = await makeEmployee(s.admin.id, "Outside Financial Summary Employee");
@@ -471,6 +473,20 @@ describe("Attendance employee scoping", () => {
         { params: Promise.resolve({ id: assigned.id }) }
       );
       expect(assignedFinancialSummary.status).toBe(200);
+
+      const aggregateFinancialSummary = await getEmployeesFinancialSummary(
+        buildRequest("/api/employees/financial-summary", {
+          token: s.userToken,
+          method: "POST",
+          body: { ids: [assigned.id, outside.id] },
+        })
+      );
+      expect(aggregateFinancialSummary.status).toBe(200);
+      const aggregateIds = (await aggregateFinancialSummary.json()).data.map(
+        (row: { id: string }) => row.id
+      );
+      expect(aggregateIds).toContain(assigned.id);
+      expect(aggregateIds).not.toContain(outside.id);
 
       const assignedAudit = await getEmployeeAudit(
         buildRequest(`/api/employees/${assigned.id}/audit`, {
