@@ -63,6 +63,40 @@ describe("Attendance project access administration", () => {
     })).toBeNull();
   });
 
+  it("rejects inactive users as attendance project-access recipients", async () => {
+    await db.user.update({
+      where: { id: s.user.id },
+      data: { status: "DISABLED" },
+    });
+    try {
+      const response = await grantProjectAccess(
+        buildRequest("/api/attendance/project-access", {
+          token: s.adminToken,
+          method: "POST",
+          body: {
+            userId: s.user.id,
+            project: "Inactive Attendance Project Recipient",
+            accessLevel: "READ",
+          },
+        })
+      );
+      expect(response.status).toBe(404);
+      expect(await db.userProjectAccess.findUnique({
+        where: {
+          userId_project: {
+            userId: s.user.id,
+            project: "Inactive Attendance Project Recipient",
+          },
+        },
+      })).toBeNull();
+    } finally {
+      await db.user.update({
+        where: { id: s.user.id },
+        data: { status: "ACTIVE" },
+      });
+    }
+  });
+
   it("rejects invalid access levels and cross-user lookups", async () => {
     const invalid = await grantProjectAccess(
       buildRequest("/api/attendance/project-access", {
