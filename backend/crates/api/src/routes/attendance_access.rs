@@ -94,7 +94,7 @@ pub async fn grant_employee_access(
     Path(employee_id): Path<Uuid>,
     Json(payload): Json<GrantAttendanceAccess>,
 ) -> AppResult<Json<AttendanceAccessGrant>> {
-    require(&user.0, "employees:attendance:access:manage")?;
+    require_attendance_grant_management(&user)?;
     // Match the Next.js RecordAccess contract: view -> READ and edit -> MANAGE.
     // Keep READ/MANAGE accepted for existing Rust clients.
     let access_level = normalize_record_access_type(&payload.access_level)
@@ -208,7 +208,7 @@ pub async fn revoke_employee_access_grant(
     user: CurrentUser,
     Path(grant_id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
-    require(&user.0, "employees:attendance:access:manage")?;
+    require_attendance_grant_management(&user)?;
     let mut tx = state.pool.begin().await?;
     let grant = sqlx::query_as::<_, AttendanceAccessGrant>(
         r#"
