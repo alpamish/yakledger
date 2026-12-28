@@ -92,7 +92,7 @@ export async function DELETE(
           select: { accessLevel: true },
         });
         if (projectAccess?.accessLevel !== "MANAGE") {
-          throw new EmployeeAssignmentScopeError("Project manage access is required to revoke employee assignments");
+          throw new EmployeeAssignmentScopeError("Project manage access is required to revoke employee assignments", 404);
         }
       }
 
