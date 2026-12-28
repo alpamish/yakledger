@@ -386,7 +386,7 @@ describe("Attendance employee scoping", () => {
 
     await db.recordAccess.create({
       data: {
-        entity: "employee",
+        entity: "attendance_employee",
         entityId: employee.id,
         userId: s.user.id,
         grantedBy: s.admin.id,
