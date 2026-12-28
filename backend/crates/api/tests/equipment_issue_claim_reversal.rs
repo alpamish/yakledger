@@ -180,13 +180,26 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .fetch_one(&mut *tx).await.expect("insert stock movement");
 
     let first_claim_id = Uuid::now_v7();
+    let mut first_claim_command = journal_command(
+        company_id, project_id, cost_center_id, "CLAIM", first_claim_id,
+        JournalType::Claim, AccountRole::ConstructionCostFuel, AccountRole::AccountsPayableContractor,
+    );
+    // Mirror the production claim journal: gross expense/payable plus the
+    // deduction pair (Dr contractor payable / Cr deduction account).
+    first_claim_command.lines = vec![
+        JournalLineCommand::debit(AccountRole::ConstructionCostFuel, MoneyMinor::new(5_000))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+        JournalLineCommand::credit(AccountRole::AccountsPayableContractor, MoneyMinor::new(5_000))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+        JournalLineCommand::debit(AccountRole::AccountsPayableContractor, MoneyMinor::new(1_200))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+        JournalLineCommand::credit(AccountRole::ConstructionCostFuel, MoneyMinor::new(1_200))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+    ];
     let first_claim_journal = posting::post(
         &mut tx,
         user_id,
-        &journal_command(
-            company_id, project_id, cost_center_id, "CLAIM", first_claim_id,
-            JournalType::Claim, AccountRole::ConstructionCostFuel, AccountRole::AccountsPayableContractor,
-        ),
+        &first_claim_command,
     ).await.expect("post first claim journal");
     let inserted_claim_id: Uuid = sqlx::query_scalar(
         "INSERT INTO contractors.claim (id, company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, deductions_minor, net_minor, journal_id) VALUES ($1, $2, $3, $4, $5, $6, $7, DATE '2026-02-01', DATE '2026-02-28', 'POSTED', 5000, 1200, 3800, $8) RETURNING id",
@@ -202,6 +215,11 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .bind(company_id).bind(stock_move_id).bind(asset_id).bind(contractor_id).bind(first_claim_id).bind(user_id)
     .fetch_one(&mut *tx).await.expect("insert settled equipment issue");
     let fuel_expense = accounts::resolve_role(&mut tx, company_id, AccountRole::ConstructionCostFuel).await.expect("resolve fuel expense");
+    sqlx::query(
+        "INSERT INTO contractors.claim_line (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id) VALUES ($1, $2, 1, $3, 'Gross construction cost', 5000, $4)",
+    )
+    .bind(company_id).bind(first_claim_id).bind(fuel_expense.id).bind(cost_center_id)
+    .execute(&mut *tx).await.expect("insert claim gross line");
     sqlx::query(
         "INSERT INTO contractors.claim_deduction (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id, equipment_issue_id) VALUES ($1, $2, 1, $3, 'Equipment diesel recovery', 1200, $4, $5)",
     )
