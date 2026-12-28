@@ -104,6 +104,9 @@ export async function POST(
       await lockAttendanceEmployee(tx, id);
       const actor = await resolveActiveActor(tx, user);
       if (!actor) throw new EmployeeAssignmentScopeError("Session is no longer active", 401);
+      if (!(await checkUserPermission(actor.id, actor.role, "employees:edit", tx))) {
+        throw new EmployeeAssignmentScopeError("Employee edit permission is required", 403);
+      }
       const canManageAllInTransaction = await checkUserPermission(
         actor.id,
         actor.role,
