@@ -18,6 +18,8 @@ export async function GET(
   if ("status" in result) return result;
 
   try {
+    // Payroll audit events can contain attendance-derived hours and totals,
+    // so payroll-view permission alone must not expose this history.
     const canReadAttendance =
       (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view")) ||
       (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view_all"));
