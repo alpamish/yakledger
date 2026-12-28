@@ -1245,6 +1245,9 @@ pub async fn reverse_claim(
                 "retention release journal identity is missing or inconsistent; manual reconciliation required".into(),
             ));
         }
+        yl_accounting::posting::verify_source_journal_amount(
+            &mut tx, user.0.company_id, release_journal_id, release.amount_minor,
+        ).await?;
         let reversal = yl_accounting::posting::reverse(
             &mut tx,
             user.0.company_id,
@@ -1293,6 +1296,18 @@ pub async fn reverse_claim(
             "claim journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
+    let expected_claim_journal_amount = checked_sum_minor(
+        [
+            claim.gross_minor,
+            claim.retention_minor,
+            claim.advance_recovery_minor,
+            claim.deductions_minor,
+        ],
+        "claim journal amount",
+    )?;
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, expected_claim_journal_amount,
+    ).await?;
     let claim_reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
