@@ -7,7 +7,10 @@ use uuid::Uuid;
 
 use crate::{
     app::AppState,
-    auth_ext::{lock_attendance_employee_access, require, CurrentUser},
+    auth_ext::{
+        lock_attendance_employee_access, require, require_attendance_employee_access,
+        require_attendance_employee_access_tx, CurrentUser,
+    },
 };
 use yl_core::errors::{AppError, AppResult};
 
@@ -39,13 +42,21 @@ fn normalize_record_access_type(value: &str) -> Option<&'static str> {
     }
 }
 
+fn require_attendance_grant_management(user: &CurrentUser) -> AppResult<()> {
+    if require(&user.0, "employees:attendance:manage").is_ok() {
+        Ok(())
+    } else {
+        require(&user.0, "employees:attendance:manage_all")
+    }
+}
+
 /// List the explicit attendance grants for one employee.
 pub async fn list_employee_access_grants(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(employee_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<AttendanceAccessGrant>>> {
-    require(&user.0, "employees:attendance:access:manage")?;
+    require_attendance_grant_management(&user)?;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2)",
     )
@@ -56,6 +67,7 @@ pub async fn list_employee_access_grants(
     if !exists {
         return Err(AppError::NotFound(format!("employee {employee_id}")));
     }
+    require_attendance_employee_access(&state.pool, &user.0, employee_id, true).await?;
 
     let grants = sqlx::query_as::<_, AttendanceAccessGrant>(
         r#"
@@ -109,6 +121,7 @@ pub async fn grant_employee_access(
 
     let mut tx = state.pool.begin().await?;
     lock_attendance_employee_access(&mut tx, employee_id).await?;
+    require_attendance_employee_access_tx(&mut tx, &user.0, employee_id, true).await?;
     let targets_still_exist: bool = sqlx::query_scalar(
         r#"
         SELECT
@@ -206,6 +219,7 @@ pub async fn revoke_employee_access_grant(
     .ok_or_else(|| AppError::NotFound(format!("attendance access grant {grant_id}")))?;
 
     lock_attendance_employee_access(&mut tx, grant.employee_id).await?;
+    require_attendance_employee_access_tx(&mut tx, &user.0, grant.employee_id, true).await?;
 
     let current_grant = sqlx::query_as::<_, AttendanceAccessGrant>(
         r#"
