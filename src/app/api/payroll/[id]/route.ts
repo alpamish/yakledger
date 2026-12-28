@@ -45,15 +45,6 @@ export async function PATCH(
       );
     }
 
-    const canReadAttendance =
-      (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view")) ||
-      (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view_all"));
-    if (!canReadAttendance) {
-      return NextResponse.json(
-        { success: false, error: "Attendance read permission is required for payroll edits" },
-        { status: 403 }
-      );
-    }
     const changesAttendance = d.overtimeHours !== undefined;
     if (changesAttendance) {
       const canManageAttendance =
@@ -62,6 +53,16 @@ export async function PATCH(
       if (!canManageAttendance) {
         return NextResponse.json(
           { success: false, error: "Attendance manage permission is required to change overtime hours" },
+          { status: 403 }
+        );
+      }
+    } else {
+      const canReadAttendance =
+        (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view")) ||
+        (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view_all"));
+      if (!canReadAttendance) {
+        return NextResponse.json(
+          { success: false, error: "Attendance read permission is required for payroll edits" },
           { status: 403 }
         );
       }
@@ -108,6 +109,7 @@ export async function PATCH(
       }
     }
 
+    let canReadUpdatedLine = !changesAttendance;
     const authorizePayrollEdit = async (tx: Prisma.TransactionClient) => {
       const actor = await resolveActiveActor(tx, result.user);
       if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
@@ -120,13 +122,8 @@ export async function PATCH(
       if (!canManagePayroll) {
         throw new PayrollAttendanceAccessError("Payroll manage permission is required", 403);
       }
-      const canReadAttendance =
-        (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
-        (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
-      if (!canReadAttendance) {
-        throw new PayrollAttendanceAccessError("Attendance read permission is required", 403);
-      }
-      let lockedScope = (await buildAttendanceEmployeeScope(actor, "read", tx)).scope;
+
+      let lockedScope: Awaited<ReturnType<typeof buildAttendanceEmployeeScope>>["scope"];
       if (changesAttendance) {
         const canManageAttendance =
           (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage", tx)) ||
@@ -134,8 +131,24 @@ export async function PATCH(
         if (!canManageAttendance) {
           throw new PayrollAttendanceAccessError("Attendance manage permission is required", 403);
         }
-        lockedScope = (await buildAttendanceEmployeeScope(actor, "manage", tx)).scope;
+        const [manageAccess, readAccess] = await Promise.all([
+          buildAttendanceEmployeeScope(actor, "manage", tx),
+          checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx).then(async (base) =>
+            base || checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx)
+          ),
+        ]);
+        lockedScope = manageAccess.scope;
+        canReadUpdatedLine = readAccess;
+      } else {
+        const canReadAttendance =
+          (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
+          (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
+        if (!canReadAttendance) {
+          throw new PayrollAttendanceAccessError("Attendance read permission is required", 403);
+        }
+        lockedScope = (await buildAttendanceEmployeeScope(actor, "read", tx)).scope;
       }
+
       const accessible = await tx.employee.findFirst({
         where: withScope({ id: line.payroll.employeeId }, lockedScope),
         select: { id: true },
@@ -156,7 +169,9 @@ export async function PATCH(
       ...(d.walletId !== undefined && { walletId: d.walletId }),
     }, result.user.id, authorizePayrollEdit);
 
-    return NextResponse.json({ success: true, data: updated });
+    return NextResponse.json(
+      canReadUpdatedLine ? { success: true, data: updated } : { success: true }
+    );
   } catch (e: any) {
     if (e instanceof PayrollAttendanceAccessError) {
       return NextResponse.json(
