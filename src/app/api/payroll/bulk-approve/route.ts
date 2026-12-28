@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { buildAttendanceEmployeeScope, lockAttendanceEmployee } from "@/lib/attendance-access";
 import { db } from "@/lib/db";
 import { approvePayroll } from "@/services/hr.service";
 
@@ -93,7 +93,33 @@ export async function POST(request: NextRequest) {
     const failed: { id: string; error: string }[] = [];
     for (const id of draftIdSet) {
       try {
-        await approvePayroll(id, user.id);
+        await db.$transaction(async (tx) => {
+          const current = await tx.payroll.findUnique({
+            where: { id },
+            select: { employeeId: true, status: true },
+          });
+          if (!current || current.status !== "DRAFT") {
+            throw new Error("Payroll is no longer a draft");
+          }
+
+          await lockAttendanceEmployee(tx, current.employeeId);
+          const actor = await resolveActiveActor(tx, user);
+          if (!actor) throw new Error("Session is no longer active");
+          const canReadInTransaction =
+            (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
+            (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
+          if (!canReadInTransaction) {
+            throw new Error("Attendance read permission is required for payroll approval");
+          }
+          const { scope: lockedScope } = await buildAttendanceEmployeeScope(actor, "read", tx);
+          const accessible = await tx.employee.findFirst({
+            where: withScope({ id: current.employeeId }, lockedScope),
+            select: { id: true },
+          });
+          if (!accessible) throw new Error("Employee not found");
+
+          await approvePayroll(id, user.id, tx);
+        });
         approved++;
       } catch (e: any) {
         failed.push({ id, error: e?.message || "Failed to approve payroll" });
