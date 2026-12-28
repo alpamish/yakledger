@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import type { AuthUser } from "@/lib/permissions";
 
@@ -21,21 +22,23 @@ const recordModels: Record<string, { model: string; ownerField: string }> = {
 };
 
 export type RecordAccessActor = AuthUser;
+type RecordAccessClient = typeof db | Prisma.TransactionClient;
 
 export async function findScopedRecord(
   entity: string,
   entityId: string,
-  user: RecordAccessActor
+  user: RecordAccessActor,
+  client: RecordAccessClient = db
 ): Promise<{ id: string; createdBy: string } | null> {
   const map = recordModels[entity];
   if (!map) return null;
-  const model = db[map.model as keyof typeof db] as unknown as {
+  const model = (client as typeof db)[map.model as keyof typeof db] as unknown as {
     findFirst: (args: {
       where: Record<string, unknown>;
       select: Record<string, boolean>;
     }) => Promise<Record<string, unknown> | null>;
   };
-  const scope = await buildAccessScope(user, entity);
+  const scope = await buildAccessScope(user, entity, client);
   const record = await model.findFirst({
     where: withScope({ id: entityId }, scope),
     select: { id: true, [map.ownerField]: true },
