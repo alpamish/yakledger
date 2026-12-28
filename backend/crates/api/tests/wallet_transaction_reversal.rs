@@ -90,7 +90,6 @@ async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fix
     .bind(period_id)
     .bind(transaction_id)
     .bind(journal_total_minor)
-    .bind(user_id)
     .fetch_one(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,cost_center_id,description,currency) VALUES ($1,$2,1,$3,$7,0,$5,$6,'Wallet adjustment debit','AFN'),($1,$2,2,$4,0,$7,$5,$6,'Wallet adjustment credit','AFN')",
