@@ -2655,9 +2655,23 @@ export async function recalculatePayroll(
   // If the caller already supplies a transaction, run in-place (no nested
   // transaction). Otherwise open one so the public API stays unchanged.
   if (client !== db) {
+    const payroll = await client.payroll.findUnique({
+      where: { id: payrollId },
+      select: { employeeId: true },
+    });
+    if (!payroll) throw new Error("Payroll not found");
+    await lockAttendanceEmployee(client, payroll.employeeId);
     return _recalculatePayroll(client, payrollId, userId, opts);
   }
-  return db.$transaction(async (tx) => _recalculatePayroll(tx, payrollId, userId, opts));
+  return db.$transaction(async (tx) => {
+    const payroll = await tx.payroll.findUnique({
+      where: { id: payrollId },
+      select: { employeeId: true },
+    });
+    if (!payroll) throw new Error("Payroll not found");
+    await lockAttendanceEmployee(tx, payroll.employeeId);
+    return _recalculatePayroll(tx, payrollId, userId, opts);
+  });
 }
 
 /**
