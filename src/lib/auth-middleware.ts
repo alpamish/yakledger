@@ -18,7 +18,7 @@ export async function getAuthenticatedUser(request: NextRequest) {
     if (!testPayload) return null;
     return db.user.findUnique({
       where: { id: testPayload.userId },
-      select: { id: true, email: true, name: true, role: true, avatar: true },
+      select: { id: true, email: true, name: true, role: true, avatar: true, status: true, authVersion: true },
     });
   }
 
