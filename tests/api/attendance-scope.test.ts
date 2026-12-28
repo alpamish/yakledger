@@ -10,6 +10,7 @@ import { DELETE as revokeEmployeeAssignment } from "@/app/api/employees/[id]/ass
 import { POST as approvalAction } from "@/app/api/approvals/[entity]/[id]/route";
 import { GET as getEmployeeDetail } from "@/app/api/employees/[id]/route";
 import { GET as getEmployeeFinancialSummary } from "@/app/api/employees/[id]/financial-summary/route";
+import { GET as getEmployeeAudit } from "@/app/api/employees/[id]/audit/route";
 
 async function makeEmployee(userId: string, name: string) {
   return db.employee.create({
@@ -409,6 +410,14 @@ describe("Attendance employee scoping", () => {
         { params: Promise.resolve({ id: foreign.id }) }
       );
       expect(financialSummary.status).toBe(404);
+
+      const audit = await getEmployeeAudit(
+        buildRequest(`/api/employees/${foreign.id}/audit`, {
+          token: s.userToken,
+        }),
+        { params: Promise.resolve({ id: foreign.id }) }
+      );
+      expect(audit.status).toBe(404);
     } finally {
       await db.recordAccess.deleteMany({
         where: { entity: "employee", entityId: foreign.id, userId: s.user.id },
