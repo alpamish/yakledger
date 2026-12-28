@@ -260,13 +260,19 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         &["employees:attendance:access:manage"],
     ));
     let app_state = State(AppState { pool: pool.clone(), config: Config::default() });
+    let read_payload: GrantAttendanceAccess = serde_json::from_value(serde_json::json!({
+        "user_id": grantee_id,
+        "accessType": "view"
+    })).expect("deserialize RecordAccess view grant");
     let created = attendance_access::grant_employee_access(
         app_state.clone(),
         grantor(),
         Path(unassigned),
-        Json(GrantAttendanceAccess { user_id: grantee_id, access_level: "READ".into() }),
-    ).await.expect("create explicit READ grant");
+        Json(read_payload),
+    ).await.expect("create explicit view/READ grant");
     let grant_id = created.0.id;
+    assert_eq!(created.0.access_level, "READ");
+    assert_eq!(created.0.access_type, "view");
     let grantee = actor(company_id, grantee_id, vec![], &[]);
     assert!(require_attendance_employee_access(&pool, &grantee, unassigned, false).await.is_ok());
     assert!(matches!(
@@ -279,13 +285,20 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     ).await.expect("list employee access grants");
     assert_eq!(listed.0.len(), 1);
     assert_eq!(listed.0[0].access_level, "READ");
+    assert_eq!(listed.0[0].access_type, "view");
 
-    attendance_access::grant_employee_access(
+    let edit_payload: GrantAttendanceAccess = serde_json::from_value(serde_json::json!({
+        "user_id": grantee_id,
+        "access_type": "edit"
+    })).expect("deserialize RecordAccess edit grant");
+    let upgraded = attendance_access::grant_employee_access(
         app_state.clone(),
         grantor(),
         Path(unassigned),
-        Json(GrantAttendanceAccess { user_id: grantee_id, access_level: "MANAGE".into() }),
-    ).await.expect("upgrade explicit grant");
+        Json(edit_payload),
+    ).await.expect("upgrade explicit grant to edit/MANAGE");
+    assert_eq!(upgraded.0.access_level, "MANAGE");
+    assert_eq!(upgraded.0.access_type, "edit");
     assert!(require_attendance_employee_access(&pool, &grantee, unassigned, true).await.is_ok());
 
     attendance_access::revoke_employee_access_grant(
