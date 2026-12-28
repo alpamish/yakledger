@@ -114,6 +114,15 @@ export async function POST(request: NextRequest) {
     }
 
     const outcome = await db.$transaction(async (tx) => {
+      if (!(await checkUserPermission(user.id, user.role, "expenses:edit", tx))) {
+        return { error: "Forbidden", status: 403 as const };
+      }
+      if (
+        data.entity === "employee" &&
+        !(await checkUserPermission(user.id, user.role, "employees:attendance:access:manage", tx))
+      ) {
+        return { error: "Attendance access-grant permission is required", status: 403 as const };
+      }
       if (data.entity === "employee") {
         await lockAttendanceEmployee(tx, data.entityId);
       }
