@@ -254,7 +254,7 @@ describe("Employee financial statement (Plan-payroll.pdf §2 action 10)", () => 
     });
     await db.recordAccess.create({
       data: {
-        entity: "employee",
+        entity: "attendance_employee",
         entityId: s.employee.id,
         userId: s.user.id,
         accessType: "view",
@@ -289,7 +289,7 @@ describe("Employee financial statement (Plan-payroll.pdf §2 action 10)", () => 
       expect(outsideRoster.status).toBe(200);
     } finally {
       await db.recordAccess.deleteMany({
-        where: { entity: "employee", entityId: s.employee.id, userId: s.user.id },
+        where: { entity: "attendance_employee", entityId: s.employee.id, userId: s.user.id },
       });
       await db.userPermission.deleteMany({
         where: {
