@@ -289,7 +289,7 @@ describe("Attendance employee scoping", () => {
     const employee = await makeEmployee(s.admin.id, "Unauthorized Project Assignment");
     const employeeGrant = await db.recordAccess.create({
       data: {
-        entity: "employee",
+        entity: "attendance_employee",
         entityId: employee.id,
         userId: s.user.id,
         grantedBy: s.admin.id,
