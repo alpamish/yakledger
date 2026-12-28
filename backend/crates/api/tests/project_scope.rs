@@ -233,16 +233,6 @@ async fn insert_journal(
         .expect("insert test journal line");
     }
 
-    sqlx::query(
-        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
-    )
-    .bind(company_id)
-    .bind(journal_id)
-    .bind(user_id)
-    .execute(pool)
-    .await
-    .expect("post balanced test journal");
-
     journal_id
 }
 
