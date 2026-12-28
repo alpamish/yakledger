@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
+import type { Prisma } from "@prisma/client";
 import { withScope } from "@/lib/access-control";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { db } from "@/lib/db";
@@ -15,6 +16,12 @@ import {
   approvePayroll,
 } from "@/services/hr.service";
 import { payrollGenerateSchema } from "@/lib/validations/hr";
+
+class PayrollGenerationAccessError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:view");
@@ -214,19 +221,51 @@ export async function POST(request: NextRequest) {
     // Parallelise independent employee generations for better throughput.
     const settled = await Promise.allSettled(
       employeeIds.map((empId) =>
-        generatePayroll({
-          employeeId: empId,
-          periodStart: d.periodStart,
-          periodEnd: d.periodEnd,
-          createdById: user.id,
-          allowancesMinor: d.allowancesMinor ? toMinor(d.allowancesMinor) : 0,
-          bonusesMinor: d.bonusesMinor ? toMinor(d.bonusesMinor) : 0,
-          deductionsMinor: d.deductionsMinor ? toMinor(d.deductionsMinor) : 0,
-          walletId: d.walletId,
-          deductExpenses: d.deductExpenses,
-          daysPerMonth: d.daysPerMonth,
-          type: d.type,
-        })
+        generatePayroll(
+          {
+            employeeId: empId,
+            periodStart: d.periodStart,
+            periodEnd: d.periodEnd,
+            createdById: user.id,
+            allowancesMinor: d.allowancesMinor ? toMinor(d.allowancesMinor) : 0,
+            bonusesMinor: d.bonusesMinor ? toMinor(d.bonusesMinor) : 0,
+            deductionsMinor: d.deductionsMinor ? toMinor(d.deductionsMinor) : 0,
+            walletId: d.walletId,
+            deductExpenses: d.deductExpenses,
+            daysPerMonth: d.daysPerMonth,
+            type: d.type,
+          },
+          db,
+          async (tx: Prisma.TransactionClient) => {
+            const actor = await resolveActiveActor(tx, user);
+            if (!actor) {
+              throw new PayrollGenerationAccessError("Session is no longer active", 401);
+            }
+            const canManagePayroll = await checkUserPermission(
+              actor.id,
+              actor.role,
+              "employees:payroll:manage",
+              tx
+            );
+            if (!canManagePayroll) {
+              throw new PayrollGenerationAccessError("Payroll manage permission is required", 403);
+            }
+            const canReadAttendance =
+              (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
+              (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
+            if (!canReadAttendance) {
+              throw new PayrollGenerationAccessError("Attendance read permission is required", 403);
+            }
+            const { scope: lockedScope } = await buildAttendanceEmployeeScope(actor, "read", tx);
+            const accessible = await tx.employee.findFirst({
+              where: withScope({ id: empId }, lockedScope),
+              select: { id: true },
+            });
+            if (!accessible) {
+              throw new PayrollGenerationAccessError("Employee not found", 404);
+            }
+          }
+        )
       )
     );
 
