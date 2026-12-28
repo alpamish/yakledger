@@ -103,7 +103,7 @@ async fn expense_reversal_is_blocked_while_a_draft_payment_allocation_exists() {
 
     let expense_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'EXPENSE',DATE '2026-01-16',$3,'POSTED','EXPENSE',$4,'Test expense posting','AFN',500,500,now(),$5) RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'EXPENSE',DATE '2026-01-16',$3,'DRAFT','EXPENSE',$4,'Test expense posting','AFN',500,500,now(),$5) RETURNING id",
     )
     .bind(company_id)
     .bind(format!("EXP-JE-{suffix}"))
@@ -121,6 +121,15 @@ async fn expense_reversal_is_blocked_while_a_draft_payment_allocation_exists() {
     .bind(expense_account_id)
     .bind(payable_account_id)
     .bind(cost_center_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .bind(user_id)
     .execute(&pool)
     .await
     .unwrap();
