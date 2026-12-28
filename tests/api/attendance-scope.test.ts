@@ -383,20 +383,37 @@ describe("Attendance employee scoping", () => {
     await grantAttendancePermission(s.user.id, "employees:payroll:view");
     await grantAttendancePermission(s.user.id, "employees:attendance:view");
     const foreign = await makeEmployee(s.admin.id, "Foreign Financial Summary Employee");
+    // Ordinary employee visibility alone must not widen attendance-derived
+    // employee detail or financial-summary access beyond the attendance roster.
+    await db.recordAccess.create({
+      data: {
+        entity: "employee",
+        entityId: foreign.id,
+        userId: s.user.id,
+        accessType: "view",
+        grantedBy: s.admin.id,
+      },
+    });
 
-    const detail = await getEmployeeDetail(
-      buildRequest(`/api/employees/${foreign.id}`, { token: s.userToken }),
-      { params: Promise.resolve({ id: foreign.id }) }
-    );
-    expect(detail.status).toBe(404);
+    try {
+      const detail = await getEmployeeDetail(
+        buildRequest(`/api/employees/${foreign.id}`, { token: s.userToken }),
+        { params: Promise.resolve({ id: foreign.id }) }
+      );
+      expect(detail.status).toBe(404);
 
-    const financialSummary = await getEmployeeFinancialSummary(
-      buildRequest(`/api/employees/${foreign.id}/financial-summary`, {
-        token: s.userToken,
-      }),
-      { params: Promise.resolve({ id: foreign.id }) }
-    );
-    expect(financialSummary.status).toBe(404);
+      const financialSummary = await getEmployeeFinancialSummary(
+        buildRequest(`/api/employees/${foreign.id}/financial-summary`, {
+          token: s.userToken,
+        }),
+        { params: Promise.resolve({ id: foreign.id }) }
+      );
+      expect(financialSummary.status).toBe(404);
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { entity: "employee", entityId: foreign.id, userId: s.user.id },
+      });
+    }
   });
 
   it("limits attendance list records to employees in the read scope", async () => {
