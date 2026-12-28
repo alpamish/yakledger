@@ -305,6 +305,102 @@ describe("GET /api/project-cost (Project Cost page)", () => {
     expect(trend.contractorCost).toBe(0); // labor sheets don't exist / aren't machinery-priced
   });
 
+  it("includes project-assigned employees in attendance-based salary costs only", async () => {
+    const assigned = await db.employee.create({
+      data: {
+        fullName: "Project Cost Assigned Attendance Employee",
+        fatherName: "Test",
+        phoneNumber: "0704999011",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        salary: 30000,
+        hireDate: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000),
+        status: "ACTIVE",
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    const outside = await db.employee.create({
+      data: {
+        fullName: "Project Cost Outside Attendance Employee",
+        fatherName: "Test",
+        phoneNumber: "0704999012",
+        jobTitle: "Operator",
+        department: "OPERATIONS",
+        salary: 30000,
+        hireDate: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000),
+        status: "ACTIVE",
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    const project = `Project Cost Attendance ${Date.now()}`;
+    await db.employeeProjectAssignment.create({
+      data: {
+        employeeId: assigned.id,
+        project,
+        startDate: new Date("2026-01-01"),
+        createdById: TEST_ADMIN.id,
+      },
+    });
+    await db.userProjectAccess.create({
+      data: {
+        userId: TEST_USER.id,
+        project,
+        accessLevel: "READ",
+        grantedById: TEST_ADMIN.id,
+      },
+    });
+    const date = recentDate();
+    await db.attendance.createMany({
+      data: [
+        {
+          employeeId: assigned.id,
+          date,
+          status: "PRESENT",
+          createdBy: TEST_ADMIN.id,
+          approvalStatus: "APPROVED",
+        },
+        {
+          employeeId: outside.id,
+          date,
+          status: "PRESENT",
+          createdBy: TEST_ADMIN.id,
+          approvalStatus: "APPROVED",
+        },
+      ],
+    });
+    await setUserPermission(TEST_USER.id, "projectCost:view", true);
+    await setUserPermission(TEST_USER.id, "employees:salary:view", true);
+    await setUserPermission(TEST_USER.id, "employees:attendance:view", true);
+    try {
+      const response = await GET_PROJECT_COST(
+        buildRequest("/api/project-cost", { token: tokens.userToken })
+      );
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      const names = body.data.details.employeeSalaries.map(
+        (detail: { name: string }) => detail.name
+      );
+      expect(names).toContain(assigned.fullName);
+      expect(names).not.toContain(outside.fullName);
+    } finally {
+      await db.attendance.deleteMany({
+        where: { employeeId: { in: [assigned.id, outside.id] } },
+      });
+      await db.employeeProjectAssignment.deleteMany({
+        where: { employeeId: assigned.id, project },
+      });
+      await db.userProjectAccess.deleteMany({
+        where: { userId: TEST_USER.id, project },
+      });
+      await db.employee.deleteMany({
+        where: { id: { in: [assigned.id, outside.id] } },
+      });
+      await setUserPermission(TEST_USER.id, "projectCost:view", false);
+      await setUserPermission(TEST_USER.id, "employees:salary:view", false);
+      await setUserPermission(TEST_USER.id, "employees:attendance:view", false);
+    }
+  });
+
   it("redacts related contractor and employee names outside the actor's scope", async () => {
     const hiddenEmployee = await db.employee.create({
       data: {
