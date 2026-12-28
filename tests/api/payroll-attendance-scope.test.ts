@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { GET as listPayroll } from "@/app/api/payroll/route";
 import { POST as generatePayroll } from "@/app/api/payroll/route";
+import { PATCH as updatePayrollLine } from "@/app/api/payroll/[id]/route";
+import { GET as listAttendance } from "@/app/api/attendance/route";
 import { GET as employeePayroll } from "@/app/api/employees/[id]/payroll/route";
 import { GET as payrollPaymentHistory } from "@/app/api/payroll/[id]/payments/route";
 import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN } from "../helpers";
@@ -174,6 +176,94 @@ describe("Payroll attendance-derived data access", () => {
       })
     );
     expect(denied.status).toBe(404);
+  });
+
+  it("allows attendance MANAGE without widening attendance READ", async () => {
+    const [readPermission, managePermission] = await Promise.all([
+      db.permission.findUniqueOrThrow({
+        where: { name: "employees:attendance:view" },
+      }),
+      db.permission.findUniqueOrThrow({
+        where: { name: "employees:attendance:manage" },
+      }),
+    ]);
+    const previousOverrides = await db.userPermission.findMany({
+      where: {
+        userId: s.manager.id,
+        permissionId: { in: [readPermission.id, managePermission.id] },
+      },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: s.manager.id,
+          permissionId: readPermission.id,
+        },
+      },
+      create: {
+        userId: s.manager.id,
+        permissionId: readPermission.id,
+        granted: false,
+      },
+      update: { granted: false },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: s.manager.id,
+          permissionId: managePermission.id,
+        },
+      },
+      create: {
+        userId: s.manager.id,
+        permissionId: managePermission.id,
+        granted: true,
+      },
+      update: { granted: true },
+    });
+
+    try {
+      const payroll = await db.payroll.findUniqueOrThrow({
+        where: { id: assignedPayrollId },
+        include: { lines: true },
+      });
+      const updated = await updatePayrollLine(
+        buildRequest(`/api/payroll/${assignedPayrollId}`, {
+          token: s.managerToken,
+          method: "PATCH",
+          body: {
+            lineId: payroll.lines[0].id,
+            overtimeHours: 2,
+          },
+        }),
+        { params: Promise.resolve({ id: assignedPayrollId }) }
+      );
+      expect(updated.status).toBe(200);
+      const updatedBody = await updated.json();
+      expect(updatedBody.success).toBe(true);
+      expect(updatedBody).not.toHaveProperty("data");
+
+      const attendanceRead = await listAttendance(
+        buildRequest("/api/attendance", { token: s.managerToken })
+      );
+      expect(attendanceRead.status).toBe(403);
+    } finally {
+      await db.userPermission.deleteMany({
+        where: {
+          userId: s.manager.id,
+          permissionId: { in: [readPermission.id, managePermission.id] },
+        },
+      });
+      if (previousOverrides.length > 0) {
+        await db.userPermission.createMany({
+          data: previousOverrides.map((permission) => ({
+            userId: permission.userId,
+            permissionId: permission.permissionId,
+            granted: permission.granted,
+          })),
+        });
+      }
+    }
   });
 
   it("limits payroll payment history to attendance-readable employees", async () => {
