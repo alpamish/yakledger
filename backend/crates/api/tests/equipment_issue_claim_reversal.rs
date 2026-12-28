@@ -991,6 +991,69 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     ).await.expect("exclude reversed equipment issue from active report");
     assert_eq!(active_report.0.total_count, 1);
 
+    // A balanced stock journal with a value different from the equipment
+    // issue's stock movement must not be compensated as if it were correct.
+    let mismatch_issue_source_id = Uuid::now_v7();
+    let mut mismatch_issue_tx = pool.begin().await.expect("begin mismatched equipment issue");
+    let mut mismatch_issue_command = journal_command(
+        company_id, project_id, cost_center_id, "STOCK_ISSUE", mismatch_issue_source_id,
+        JournalType::Stock, AccountRole::ConstructionCostFuel, AccountRole::InventoryFuel,
+    );
+    mismatch_issue_command.lines = vec![
+        JournalLineCommand::debit(AccountRole::ConstructionCostFuel, MoneyMinor::new(1_300))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+        JournalLineCommand::credit(AccountRole::InventoryFuel, MoneyMinor::new(1_300))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+    ];
+    let mismatch_issue_journal = posting::post(
+        &mut mismatch_issue_tx, user_id, &mismatch_issue_command,
+    ).await.expect("post balanced but mismatched stock issue journal");
+    let mismatch_stock_move_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description) VALUES ($1, $2, DATE '2026-02-26', $3, $4, 'ISSUE', -2, -1200, $5, $6, $7, 'STOCK_ISSUE', $8, 'Mismatched equipment issue source') RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-SM-MISMATCH-{suffix}")).bind(item_id).bind(warehouse_id)
+    .bind(project_id).bind(cost_center_id).bind(mismatch_issue_journal.entry.id).bind(mismatch_issue_source_id)
+    .fetch_one(&mut *mismatch_issue_tx).await.expect("insert mismatched stock move");
+    let mismatch_issue_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, created_by) VALUES ($1, $2, $3, DATE '2026-02-26', NULL, 'PROJECT_COST', 0, 'NONE', $4) RETURNING id",
+    )
+    .bind(company_id).bind(mismatch_stock_move_id).bind(asset_id).bind(user_id)
+    .fetch_one(&mut *mismatch_issue_tx).await.expect("insert mismatched equipment issue");
+    mismatch_issue_tx.commit().await.expect("commit mismatched equipment issue");
+
+    let mismatch_issue_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-api-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec![
+            "inventory:adjust".to_string(),
+            "accounting:reverse".to_string(),
+        ]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let mismatch_issue_reversal = inventory::reverse_equipment_issue(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        mismatch_issue_actor,
+        Path(mismatch_issue_id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 27).unwrap()),
+            reason: "reject mismatched equipment source journal".into(),
+        }),
+    ).await;
+    assert!(
+        matches!(&mismatch_issue_reversal, Err(AppError::Conflict(message)) if message.contains("source document")),
+        "equipment issue reversal must reject a balanced but mismatched source journal: {mismatch_issue_reversal:?}",
+    );
+    let (issue_reversed_at, reversal_journal, source_journal_status, reversal_count): (Option<chrono::DateTime<chrono::Utc>>, Option<Uuid>, String, i64) = sqlx::query_as(
+        "SELECT ei.reversed_at, ei.reversal_journal_id, je.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id=je.company_id AND r.reversal_of_id=je.id) FROM inventory.equipment_issue ei JOIN inventory.stock_move sm ON sm.company_id=ei.company_id AND sm.id=ei.stock_move_id JOIN accounting.journal_entry je ON je.company_id=sm.company_id AND je.id=sm.journal_id WHERE ei.company_id=$1 AND ei.id=$2",
+    )
+    .bind(company_id).bind(mismatch_issue_id).fetch_one(&pool).await.expect("read unchanged mismatched equipment issue");
+    assert!(issue_reversed_at.is_none());
+    assert!(reversal_journal.is_none());
+    assert_eq!(source_journal_status, "POSTED");
+    assert_eq!(reversal_count, 0);
 
     pool.close().await;
 }
