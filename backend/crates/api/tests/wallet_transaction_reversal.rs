@@ -291,7 +291,7 @@ async fn wallet_reversal_rejects_unposted_journal_without_side_effects() {
 
 #[tokio::test]
 async fn concurrent_wallet_transaction_reversal_creates_one_compensation_row() {
-    let Some(f) = fixture(100, 100).await else { return };
+    let Some(f) = fixture(100, 100, true).await else { return };
     let (first, second) = tokio::join!(
         wallets::reverse_wallet_transaction(
             state(f.pool.clone()), actor(f.user_id, f.company_id),
