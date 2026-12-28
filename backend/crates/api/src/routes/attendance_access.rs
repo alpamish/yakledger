@@ -147,7 +147,7 @@ pub async fn grant_employee_access(
     .bind(user.0.company_id)
     .bind(employee_id)
     .bind(payload.user_id)
-    .bind(&access_level)
+    .bind(access_level)
     .bind(user.0.user_id)
     .fetch_one(&mut *tx)
     .await?;
@@ -167,7 +167,7 @@ pub async fn grant_employee_access(
     .bind(previous)
     .bind(employee_id)
     .bind(payload.user_id)
-    .bind(&access_level)
+    .bind(access_level)
     .execute(&mut *tx)
     .await?;
 
