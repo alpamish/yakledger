@@ -108,7 +108,10 @@ pub async fn grant_employee_access(
         r#"
         SELECT
             EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2)
-            AND EXISTS(SELECT 1 FROM core.app_user WHERE company_id = $1 AND id = $3)
+            AND EXISTS(
+                SELECT 1 FROM core.app_user
+                 WHERE company_id = $1 AND id = $3 AND status = 'ACTIVE'
+            )
         "#,
     )
     .bind(user.0.company_id)
@@ -127,7 +130,10 @@ pub async fn grant_employee_access(
         r#"
         SELECT
             EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2)
-            AND EXISTS(SELECT 1 FROM core.app_user WHERE company_id = $1 AND id = $3)
+            AND EXISTS(
+                SELECT 1 FROM core.app_user
+                 WHERE company_id = $1 AND id = $3 AND status = 'ACTIVE'
+            )
         "#,
     )
     .bind(user.0.company_id)
