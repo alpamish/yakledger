@@ -115,6 +115,9 @@ afterAll(async () => {
       where: { userId: s.manager.id, project: "Payroll Attendance Scope Project" },
     });
     await db.payroll.deleteMany({ where: { employeeId: { in: [assignedEmployeeId, outsideEmployeeId] } } });
+    await db.payrollAuditLog.deleteMany({
+      where: { employeeId: { in: [assignedEmployeeId, outsideEmployeeId] } },
+    });
     await db.salaryHistory.deleteMany({ where: { employeeId: { in: [assignedEmployeeId, outsideEmployeeId] } } });
     await db.employeeProjectAssignment.deleteMany({ where: { employeeId: assignedEmployeeId } });
     await db.employee.deleteMany({ where: { id: { in: [assignedEmployeeId, outsideEmployeeId] } } });
