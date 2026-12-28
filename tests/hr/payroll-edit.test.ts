@@ -161,10 +161,7 @@ describe("Payroll editing until and through payment (Plan-payroll.pdf §1)", () 
         async (tx) => {
           await tx.payroll.update({
             where: { id: payrollId },
-            data: {
-              status: "PAID",
-              totalPaidMinor: beforeLine.netPayMinor,
-            },
+            data: { status: "CANCELLED" },
           });
         }
       )
