@@ -317,201 +317,201 @@ export async function generatePayroll(params: {
   return withTransaction(client, async (tx) => {
     await lockAttendanceEmployee(tx, params.employeeId);
     await authorizeInTransaction?.(tx);
-  const periodStart =
-    typeof params.periodStart === "string"
-      ? new Date(params.periodStart)
-      : params.periodStart;
-  const periodEnd =
-    typeof params.periodEnd === "string"
-      ? new Date(params.periodEnd)
-      : params.periodEnd;
+    const periodStart =
+      typeof params.periodStart === "string"
+        ? new Date(params.periodStart)
+        : params.periodStart;
+    const periodEnd =
+      typeof params.periodEnd === "string"
+        ? new Date(params.periodEnd)
+        : params.periodEnd;
 
-  const existing = await tx.payroll.findUnique({
-    where: {
-      employeeId_periodStart_periodEnd: {
+    const existing = await tx.payroll.findUnique({
+      where: {
+        employeeId_periodStart_periodEnd: {
+          employeeId: params.employeeId,
+          periodStart,
+          periodEnd,
+        },
+      },
+      include: { lines: true },
+    });
+    if (existing) {
+      return { payroll: existing, created: false };
+    }
+
+    const salary = await getEmployeeSalaryAtDate(params.employeeId, periodEnd, tx);
+    if (!salary) throw new Error("No salary found for employee in this period");
+
+    // New payrolls always use a 31-day divisor. Historical payrolls retain
+    // their stored 28/30 divisor during recalculation.
+    const daysPerMonth = params.daysPerMonth ?? 31;
+    if (daysPerMonth !== 31) {
+      throw new Error("New payrolls must use the fixed 31-day monthly basis");
+    }
+
+    // Fallback paid days when no attendance records exist: the employment
+    // window (hire date through the earlier of period end and termination).
+    let workDays = 0;
+    {
+      const employee = await tx.employee.findUnique({
+        where: { id: params.employeeId },
+        select: { hireDate: true, terminationDate: true, quitingDate: true },
+      });
+      const termination = employee?.terminationDate ?? employee?.quitingDate ?? null;
+      if (termination && termination < periodStart) {
+        workDays = 0; // employment ended before this period
+      } else if (employee?.hireDate) {
+        const totalDays = new Date(periodStart.getFullYear(), periodStart.getMonth() + 1, 0).getDate();
+        // Salary runs until the earlier of the period end and termination.
+        const lastDay =
+          termination && termination < periodEnd ? termination : periodEnd;
+        const startDay =
+          employee.hireDate > periodStart ? employee.hireDate.getDate() : 1;
+        workDays = Math.min(lastDay.getDate() - startDay + 1, totalDays, daysPerMonth);
+        workDays = Math.max(workDays, 0);
+      } else {
+        workDays = daysPerMonth; // fallback
+      }
+    }
+
+    const attendanceRecords = await tx.attendance.findMany({
+      where: {
+        employeeId: params.employeeId,
+        date: { gte: periodStart, lte: periodEnd },
+      },
+      select: { status: true, approvalStatus: true, overtimeHours: true },
+    });
+    if (attendanceRecords.some((record) => record.approvalStatus === "PENDING")) {
+      throw new Error("Pending attendance must be approved or rejected before payroll generation");
+    }
+    const approvedAttendance = attendanceRecords.filter(
+      (record) => record.approvalStatus === "APPROVED"
+    );
+    const attendanceDays = calculatePaidAttendanceDays(approvedAttendance);
+    const overtimeHours = approvedAttendance.reduce(
+      (total, record) =>
+        total + (attendancePaidDayFactor(record.status) > 0 ? (record.overtimeHours ?? 0) : 0),
+      0
+    );
+    const hasAttendanceRecords = attendanceRecords.length > 0;
+    if (hasAttendanceRecords) workDays = Math.floor(attendanceDays);
+    const basePaidDays = hasAttendanceRecords ? attendanceDays : workDays;
+
+    // Days beyond the fixed 31-day basis are paid at the daily rate.
+    const extraDays = Math.max(0, attendanceDays - daysPerMonth);
+    const extraDaysPayMinor = Math.round(salary.amountMinor / daysPerMonth * extraDays);
+
+    // Attendance is the base-pay source of truth when records exist. With no
+    // attendance rows, preserve the hire/termination-window fallback.
+    const baseSalaryMinor = Math.round(salary.amountMinor * basePaidDays / daysPerMonth);
+    // Overtime rate uses full monthly salary for fair calculation
+    const { rate, paidDailyHours } = await employeePayrollParams(params.employeeId, tx);
+    const hourlyMinor = Math.round(salary.amountMinor / daysPerMonth / paidDailyHours);
+    const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
+
+    const allowancesMinor = params.allowancesMinor ?? 0;
+    const bonusesMinor = params.bonusesMinor ?? 0;
+    const deductionsMinor = params.deductionsMinor ?? 0;
+    // Manual payroll adjustments apply additively to this draft's gross — a
+    // deduction lowers what the employee is paid, an earning raises it
+    // (Plan-payroll.pdf §1 "Payroll Adjustments"). Advance-edit rows only
+    // itemise previousDebt and never add to gross.
+    const adj = await computeAdjustmentFigures(params.employeeId, null, tx);
+    const grossPayMinor =
+      baseSalaryMinor +
+      overtimePayMinor +
+      extraDaysPayMinor +
+      allowancesMinor +
+      bonusesMinor -
+      deductionsMinor +
+      adj.adjustmentsEarnedMinor -
+      adj.adjustmentsDeductedMinor;
+
+    // Apply the employee's outstanding advance/debt balance. Including the
+    // period's employee-paid expenses is an explicit opt-in.
+    const deductExpenses = params.deductExpenses === true;
+    const fig = await computePayrollFigures(
+      params.employeeId,
+      periodStart,
+      periodEnd,
+      grossPayMinor,
+      { deductExpenses },
+      tx
+    );
+
+    // Propose the automatic loan repayment for this period (Plan-payroll.pdf
+    // §1 "Loans"): capped by whatever is still payable after the advance
+    // offset, stored on the draft line for HR to review — allocations only
+    // happen when the payroll is approved.
+    const loanCapMinor = Math.max(fig.netPayableMinor, 0);
+    const loanDeductionMinor = (
+      await loanService.proposeDeduction(params.employeeId, loanCapMinor, tx)
+    ).totalMinor;
+    const netPayableMinor = fig.netPayableMinor - loanDeductionMinor;
+
+    const payroll = await tx.payroll.create({
+      data: {
         employeeId: params.employeeId,
         periodStart,
         periodEnd,
-      },
-    },
-    include: { lines: true },
-  });
-  if (existing) {
-    return { payroll: existing, created: false };
-  }
-
-  const salary = await getEmployeeSalaryAtDate(params.employeeId, periodEnd, tx);
-  if (!salary) throw new Error("No salary found for employee in this period");
-
-  // New payrolls always use a 31-day divisor. Historical payrolls retain
-  // their stored 28/30 divisor during recalculation.
-  const daysPerMonth = params.daysPerMonth ?? 31;
-  if (daysPerMonth !== 31) {
-    throw new Error("New payrolls must use the fixed 31-day monthly basis");
-  }
-
-  // Fallback paid days when no attendance records exist: the employment
-  // window (hire date through the earlier of period end and termination).
-  let workDays = 0;
-  {
-    const employee = await tx.employee.findUnique({
-      where: { id: params.employeeId },
-      select: { hireDate: true, terminationDate: true, quitingDate: true },
-    });
-    const termination = employee?.terminationDate ?? employee?.quitingDate ?? null;
-    if (termination && termination < periodStart) {
-      workDays = 0; // employment ended before this period
-    } else if (employee?.hireDate) {
-      const totalDays = new Date(periodStart.getFullYear(), periodStart.getMonth() + 1, 0).getDate();
-      // Salary runs until the earlier of the period end and termination.
-      const lastDay =
-        termination && termination < periodEnd ? termination : periodEnd;
-      const startDay =
-        employee.hireDate > periodStart ? employee.hireDate.getDate() : 1;
-      workDays = Math.min(lastDay.getDate() - startDay + 1, totalDays, daysPerMonth);
-      workDays = Math.max(workDays, 0);
-    } else {
-      workDays = daysPerMonth; // fallback
-    }
-  }
-
-  const attendanceRecords = await tx.attendance.findMany({
-    where: {
-      employeeId: params.employeeId,
-      date: { gte: periodStart, lte: periodEnd },
-    },
-    select: { status: true, approvalStatus: true, overtimeHours: true },
-  });
-  if (attendanceRecords.some((record) => record.approvalStatus === "PENDING")) {
-    throw new Error("Pending attendance must be approved or rejected before payroll generation");
-  }
-  const approvedAttendance = attendanceRecords.filter(
-    (record) => record.approvalStatus === "APPROVED"
-  );
-  const attendanceDays = calculatePaidAttendanceDays(approvedAttendance);
-  const overtimeHours = approvedAttendance.reduce(
-    (total, record) =>
-      total + (attendancePaidDayFactor(record.status) > 0 ? (record.overtimeHours ?? 0) : 0),
-    0
-  );
-  const hasAttendanceRecords = attendanceRecords.length > 0;
-  if (hasAttendanceRecords) workDays = Math.floor(attendanceDays);
-  const basePaidDays = hasAttendanceRecords ? attendanceDays : workDays;
-
-  // Days beyond the fixed 31-day basis are paid at the daily rate.
-  const extraDays = Math.max(0, attendanceDays - daysPerMonth);
-  const extraDaysPayMinor = Math.round(salary.amountMinor / daysPerMonth * extraDays);
-
-  // Attendance is the base-pay source of truth when records exist. With no
-  // attendance rows, preserve the hire/termination-window fallback.
-  const baseSalaryMinor = Math.round(salary.amountMinor * basePaidDays / daysPerMonth);
-  // Overtime rate uses full monthly salary for fair calculation
-  const { rate, paidDailyHours } = await employeePayrollParams(params.employeeId, tx);
-  const hourlyMinor = Math.round(salary.amountMinor / daysPerMonth / paidDailyHours);
-  const overtimePayMinor = Math.round(hourlyMinor * rate * overtimeHours);
-
-  const allowancesMinor = params.allowancesMinor ?? 0;
-  const bonusesMinor = params.bonusesMinor ?? 0;
-  const deductionsMinor = params.deductionsMinor ?? 0;
-  // Manual payroll adjustments apply additively to this draft's gross — a
-  // deduction lowers what the employee is paid, an earning raises it
-  // (Plan-payroll.pdf §1 "Payroll Adjustments"). Advance-edit rows only
-  // itemise previousDebt and never add to gross.
-  const adj = await computeAdjustmentFigures(params.employeeId, null, tx);
-  const grossPayMinor =
-    baseSalaryMinor +
-    overtimePayMinor +
-    extraDaysPayMinor +
-    allowancesMinor +
-    bonusesMinor -
-    deductionsMinor +
-    adj.adjustmentsEarnedMinor -
-    adj.adjustmentsDeductedMinor;
-
-  // Apply the employee's outstanding advance/debt balance. Including the
-  // period's employee-paid expenses is an explicit opt-in.
-  const deductExpenses = params.deductExpenses === true;
-  const fig = await computePayrollFigures(
-    params.employeeId,
-    periodStart,
-    periodEnd,
-    grossPayMinor,
-    { deductExpenses },
-    tx
-  );
-
-  // Propose the automatic loan repayment for this period (Plan-payroll.pdf
-  // §1 "Loans"): capped by whatever is still payable after the advance
-  // offset, stored on the draft line for HR to review — allocations only
-  // happen when the payroll is approved.
-  const loanCapMinor = Math.max(fig.netPayableMinor, 0);
-  const loanDeductionMinor = (
-    await loanService.proposeDeduction(params.employeeId, loanCapMinor, tx)
-  ).totalMinor;
-  const netPayableMinor = fig.netPayableMinor - loanDeductionMinor;
-
-  const payroll = await tx.payroll.create({
-    data: {
-      employeeId: params.employeeId,
-      periodStart,
-      periodEnd,
-      currency: salary.currency,
-      status: "DRAFT",
-      type: params.type ?? "STANDARD",
-      daysPerMonth,
-      walletId: params.walletId ?? null,
-      createdById: params.createdById,
-      lines: {
-        create: {
-          employeeId: params.employeeId,
-          baseSalaryMinor,
-          currency: salary.currency,
-          attendanceDays,
-          extraDays,
-          extraDaysPayMinor,
-          workDays,
-          overtimeHours,
-          overtimePayMinor,
-          allowancesMinor,
-          bonusesMinor,
-          deductionsMinor,
-          grossPayMinor,
-          expensesPaidMinor: fig.periodExpensesMinor,
-          deductExpenses,
-          amountAlreadyReceivedMinor: fig.amountAlreadyReceivedMinor,
-          previousDebtMinor: fig.previousDebtMinor,
-          advancesDeductedMinor: fig.amountAlreadyReceivedMinor,
-          adjustmentsDeductedMinor: adj.adjustmentsDeductedMinor,
-          adjustmentsEarnedMinor: adj.adjustmentsEarnedMinor,
-          previousAdjustmentsDeductedMinor: adj.previousAdjustmentsDeductedMinor,
-          previousAdjustmentsEarnedMinor: adj.previousAdjustmentsEarnedMinor,
-          loanDeductionMinor,
-          netPayableMinor,
-          remainingEmployeeDebtMinor: fig.remainingEmployeeDebtMinor,
-          netPayMinor: Math.max(netPayableMinor, 0),
-          paymentStatus: "UNPAID",
-          salarySnapshotDate: salary.effectiveFrom,
+        currency: salary.currency,
+        status: "DRAFT",
+        type: params.type ?? "STANDARD",
+        daysPerMonth,
+        walletId: params.walletId ?? null,
+        createdById: params.createdById,
+        lines: {
+          create: {
+            employeeId: params.employeeId,
+            baseSalaryMinor,
+            currency: salary.currency,
+            attendanceDays,
+            extraDays,
+            extraDaysPayMinor,
+            workDays,
+            overtimeHours,
+            overtimePayMinor,
+            allowancesMinor,
+            bonusesMinor,
+            deductionsMinor,
+            grossPayMinor,
+            expensesPaidMinor: fig.periodExpensesMinor,
+            deductExpenses,
+            amountAlreadyReceivedMinor: fig.amountAlreadyReceivedMinor,
+            previousDebtMinor: fig.previousDebtMinor,
+            advancesDeductedMinor: fig.amountAlreadyReceivedMinor,
+            adjustmentsDeductedMinor: adj.adjustmentsDeductedMinor,
+            adjustmentsEarnedMinor: adj.adjustmentsEarnedMinor,
+            previousAdjustmentsDeductedMinor: adj.previousAdjustmentsDeductedMinor,
+            previousAdjustmentsEarnedMinor: adj.previousAdjustmentsEarnedMinor,
+            loanDeductionMinor,
+            netPayableMinor,
+            remainingEmployeeDebtMinor: fig.remainingEmployeeDebtMinor,
+            netPayMinor: Math.max(netPayableMinor, 0),
+            paymentStatus: "UNPAID",
+            salarySnapshotDate: salary.effectiveFrom,
+          },
         },
       },
-    },
-    include: { lines: true },
-  });
+      include: { lines: true },
+    });
 
-  await logPayrollChange(tx, {
-    payrollId: payroll.id,
-    employeeId: params.employeeId,
-    action: "GENERATED",
-    summary: `Draft payroll for ${periodStart.toISOString().slice(0, 10)}–${periodEnd.toISOString().slice(0, 10)}`,
-    newValues: {
-      status: "DRAFT",
-      grossPayMinor,
-      loanDeductionMinor,
-      netPayMinor: Math.max(netPayableMinor, 0),
-    },
-    userId: params.createdById,
-  });
+    await logPayrollChange(tx, {
+      payrollId: payroll.id,
+      employeeId: params.employeeId,
+      action: "GENERATED",
+      summary: `Draft payroll for ${periodStart.toISOString().slice(0, 10)}–${periodEnd.toISOString().slice(0, 10)}`,
+      newValues: {
+        status: "DRAFT",
+        grossPayMinor,
+        loanDeductionMinor,
+        netPayMinor: Math.max(netPayableMinor, 0),
+      },
+      userId: params.createdById,
+    });
 
-  return { payroll, created: true };
+    return { payroll, created: true };
   });
 }
 
