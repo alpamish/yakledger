@@ -165,7 +165,8 @@ pub async fn require_attendance_employee_access(
                            AND (
                                 $6::boolean
                                 OR (
-                                    pm.user_id IS NOT NULL
+                                    a.project_id = ANY($7::uuid[])
+                                    AND pm.user_id IS NOT NULL
                                     AND (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
                                 )
                            )
@@ -191,6 +192,7 @@ pub async fn require_attendance_employee_access(
     .bind(manage)
     .bind(if manage { "MANAGE" } else { "READ" })
     .bind(user.project_scope.all)
+    .bind(user.project_scope.ids.clone())
     .fetch_one(pool)
     .await?;
 
@@ -254,7 +256,8 @@ pub async fn require_attendance_employee_access_tx(
                            AND (
                                 $6::boolean
                                 OR (
-                                    pm.user_id IS NOT NULL
+                                    a.project_id = ANY($7::uuid[])
+                                    AND pm.user_id IS NOT NULL
                                     AND (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
                                 )
                            )
@@ -280,6 +283,7 @@ pub async fn require_attendance_employee_access_tx(
     .bind(manage)
     .bind(if manage { "MANAGE" } else { "READ" })
     .bind(user.project_scope.all)
+    .bind(user.project_scope.ids.clone())
     .fetch_one(&mut **tx)
     .await?;
 
