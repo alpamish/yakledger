@@ -1,12 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
+import type { Prisma } from "@prisma/client";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { recordPayrollPayment } from "@/services/hr.service";
 import { PAYROLL_PAYMENT_METHODS } from "@/lib/payroll-status";
 import { fromMinor } from "@/lib/money";
-import { findScopedPayroll } from "@/lib/payroll-access";
 import { companyWalletService } from "@/services/company-wallet.service";
+
+class PayrollAttendanceAccessError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 const paymentSchema = z.object({
   // Integer minor units; omitted = pay whatever is still outstanding.
@@ -31,9 +39,22 @@ export async function POST(
   const result = await requirePermission(request, "employees:payroll:manage");
   if ("status" in result) return result;
   const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance read permission is required for payroll payments" },
+      { status: 403 }
+    );
+  }
 
   try {
-    const payrollAccess = await findScopedPayroll(user, id);
+    const { scope } = await buildAttendanceEmployeeScope(user, "read");
+    const payrollAccess = await db.payroll.findFirst({
+      where: { id, employee: { is: withScope({}, scope) } },
+      select: { id: true, employeeId: true, walletId: true },
+    });
     if (!payrollAccess) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     const raw = await request.json().catch(() => ({}));
     const parsed = paymentSchema.safeParse(raw);
@@ -66,6 +87,23 @@ export async function POST(
       }
     }
 
+    const authorizeAttendancePayment = async (tx: Prisma.TransactionClient) => {
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
+      const canReadAttendance =
+        (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
+        (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
+      if (!canReadAttendance) {
+        throw new PayrollAttendanceAccessError("Attendance read permission is required for payroll payments", 403);
+      }
+      const { scope: lockedScope } = await buildAttendanceEmployeeScope(actor, "read", tx);
+      const accessible = await tx.employee.findFirst({
+        where: withScope({ id: payrollAccess.employeeId }, lockedScope),
+        select: { id: true },
+      });
+      if (!accessible) throw new PayrollAttendanceAccessError("Employee not found", 404);
+    };
+
     const payroll = await recordPayrollPayment(id, user.id, {
       amountMinor: parsed.data.amountMinor,
       paymentMethod: parsed.data.paymentMethod,
@@ -74,7 +112,7 @@ export async function POST(
       reference: parsed.data.reference ?? undefined,
       evidenceUrl: parsed.data.evidenceUrl ?? undefined,
       actorRole: user.role,
-    });
+    }, authorizeAttendancePayment);
 
     return NextResponse.json({
       success: true,
@@ -82,6 +120,12 @@ export async function POST(
       message: "Payment recorded successfully",
     });
   } catch (e) {
+    if (e instanceof PayrollAttendanceAccessError) {
+      return NextResponse.json(
+        { success: false, error: e.message },
+        { status: e.status }
+      );
+    }
     const message = e instanceof Error ? e.message : "Failed to record payment";
     const status = /changed during payment|retry the payment/i.test(message)
       ? 409
@@ -102,9 +146,23 @@ export async function GET(
   const { id } = await params;
   const result = await requirePermission(request, "employees:payroll:view");
   if ("status" in result) return result;
+  const user = result.user;
+  const canReadAttendance =
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view")) ||
+    (await checkUserPermission(user.id, user.role, "employees:attendance:view_all"));
+  if (!canReadAttendance) {
+    return NextResponse.json(
+      { success: false, error: "Attendance read permission is required for payroll payment history" },
+      { status: 403 }
+    );
+  }
 
   try {
-    const payroll = await findScopedPayroll(result.user, id);
+    const { scope } = await buildAttendanceEmployeeScope(user, "read");
+    const payroll = await db.payroll.findFirst({
+      where: { id, employee: { is: withScope({}, scope) } },
+      select: { id: true },
+    });
     if (!payroll) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     const payments = await db.payrollPayment.findMany({
       where: { payrollId: id },
