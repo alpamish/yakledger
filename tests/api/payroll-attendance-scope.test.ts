@@ -2,12 +2,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { GET as listPayroll } from "@/app/api/payroll/route";
 import { GET as employeePayroll } from "@/app/api/employees/[id]/payroll/route";
+import { GET as payrollPaymentHistory } from "@/app/api/payroll/[id]/payments/route";
 import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN } from "../helpers";
 
 let s: SeedResult;
 let assignedEmployeeId = "";
 let outsideEmployeeId = "";
 let assignedPayrollId = "";
+let outsidePayrollId = "";
 
 async function makeEmployee(name: string, createdBy: string) {
   return db.employee.create({
@@ -72,7 +74,7 @@ beforeAll(async () => {
   });
   assignedPayrollId = assignedPayroll.id;
 
-  await db.payroll.create({
+  const outsidePayroll = await db.payroll.create({
     data: {
       employeeId: outsideEmployeeId,
       periodStart: new Date("2026-09-01"),
@@ -94,6 +96,7 @@ beforeAll(async () => {
       },
     },
   });
+  outsidePayrollId = outsidePayroll.id;
 });
 
 afterAll(async () => {
@@ -115,6 +118,20 @@ describe("Payroll attendance-derived data access", () => {
     const employeeIds = body.data.data.map((row: { employeeId: string }) => row.employeeId);
     expect(employeeIds).toContain(assignedEmployeeId);
     expect(employeeIds).not.toContain(outsideEmployeeId);
+  });
+
+  it("limits payroll payment history to attendance-readable employees", async () => {
+    const allowed = await payrollPaymentHistory(
+      buildRequest(`/api/payroll/${assignedPayrollId}/payments`, { token: s.managerToken }),
+      { params: Promise.resolve({ id: assignedPayrollId }) }
+    );
+    expect(allowed.status).toBe(200);
+
+    const denied = await payrollPaymentHistory(
+      buildRequest(`/api/payroll/${outsidePayrollId}/payments`, { token: s.managerToken }),
+      { params: Promise.resolve({ id: outsidePayrollId }) }
+    );
+    expect(denied.status).toBe(404);
   });
 
   it("limits employee payroll history to attendance-readable employees", async () => {
