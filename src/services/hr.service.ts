@@ -1241,8 +1241,8 @@ export async function recordPayrollPayment(
     // payroll row the caller selected. The employee row is the stable lock
     // shared by all payroll periods for this employee.
     // An UPDATE that assigns the column to itself acquires the employee's
-    // write/row lock without changing data. This SQL is supported by both the
-    // primary SQLite schema and the optional PostgreSQL schema.
+    // write/row lock without changing data; the advisory lock above coordinates
+    // this payment with attendance roster grants and revocations.
     const lockedEmployeeCount = await tx.$executeRaw`
       UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
     `;
