@@ -104,7 +104,7 @@ async fn fixture(recovered_minor: i64, journal_amount_minor: i64) -> Option<Fixt
         INSERT INTO accounting.journal_entry
             (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
              description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
-        VALUES ($1,$2,'MANUAL',DATE '2026-01-10',$3,'DRAFT','CONTRACTOR_ADVANCE',$4,
+        VALUES ($1,$2,'ADVANCE',DATE '2026-01-10',$3,'DRAFT','CONTRACTOR_ADVANCE',$4,
                 'Contractor advance','AFN',$6,$6,now(),$5)
         RETURNING id
         "#,
