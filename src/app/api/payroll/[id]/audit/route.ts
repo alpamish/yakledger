@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { db } from "@/lib/db";
-import { findScopedPayroll } from "@/lib/payroll-access";
 
 /**
  * Audit trail of every change made to a payroll (Plan-payroll.pdf §2
@@ -17,7 +17,21 @@ export async function GET(
   if ("status" in result) return result;
 
   try {
-    const payroll = await findScopedPayroll(result.user, id);
+    const canReadAttendance =
+      (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view")) ||
+      (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view_all"));
+    if (!canReadAttendance) {
+      return NextResponse.json(
+        { success: false, error: "Attendance read permission is required for payroll history" },
+        { status: 403 }
+      );
+    }
+
+    const { scope } = await buildAttendanceEmployeeScope(result.user, "read");
+    const payroll = await db.payroll.findFirst({
+      where: { id, employee: { is: scope } },
+      select: { id: true },
+    });
     if (!payroll) return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     const rows = await db.payrollAuditLog.findMany({
       where: { payrollId: id },
