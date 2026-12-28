@@ -114,6 +114,10 @@ export async function POST(request: NextRequest) {
     }
 
     const outcome = await db.$transaction(async (tx) => {
+      // Lock order is employee first, then actor row, matching attendance writes.
+      if (data.entity === "employee") {
+        await lockAttendanceEmployee(tx, data.entityId);
+      }
       const actor = await resolveActiveActor(tx, user);
       if (!actor) return { error: "Session is no longer active", status: 401 as const };
       if (!(await checkUserPermission(actor.id, actor.role, "expenses:edit", tx))) {
@@ -124,9 +128,6 @@ export async function POST(request: NextRequest) {
         !(await checkUserPermission(actor.id, actor.role, "employees:attendance:access:manage", tx))
       ) {
         return { error: "Attendance access-grant permission is required", status: 403 as const };
-      }
-      if (data.entity === "employee") {
-        await lockAttendanceEmployee(tx, data.entityId);
       }
 
       // Revalidate both sides after acquiring the same employee lock used by
