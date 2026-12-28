@@ -44,6 +44,10 @@ export async function DELETE(
     }
 
     const outcome = await db.$transaction(async (tx) => {
+      // Lock order is employee first, then actor row, matching attendance writes.
+      if (grant.entity === "employee") {
+        await lockAttendanceEmployee(tx, grant.entityId);
+      }
       const actor = await resolveActiveActor(tx, user);
       if (!actor) return { error: "Session is no longer active", status: 401 as const };
       if (!(await checkUserPermission(actor.id, actor.role, "expenses:edit", tx))) {
@@ -54,9 +58,6 @@ export async function DELETE(
         !(await checkUserPermission(actor.id, actor.role, "employees:attendance:access:manage", tx))
       ) {
         return { error: "Attendance access-grant permission is required", status: 403 as const };
-      }
-      if (grant.entity === "employee") {
-        await lockAttendanceEmployee(tx, grant.entityId);
       }
 
       // Re-read the grant and record owner after acquiring the attendance lock.
