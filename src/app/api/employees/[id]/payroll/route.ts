@@ -1,9 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import type { Prisma } from "@prisma/client";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { buildAttendanceEmployeeScope, lockAttendanceEmployee } from "@/lib/attendance-access";
 import { approvePayroll, revertPayroll } from "@/services/hr.service";
+
+class PayrollAttendanceAccessError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 export async function GET(
   request: NextRequest,
@@ -102,12 +109,31 @@ export async function POST(
         );
       }
 
-      // Approval only (§2 action 6): payment is recorded separately through
-      // POST /api/payroll/[id]/payments.
-      const updated =
-        action === "approve"
-          ? await approvePayroll(payroll.id, user.id)
-          : await revertPayroll(payroll.id, user.id, reason);
+      // Revalidate the active actor, permission, and employee scope under the
+      // same roster lock and transaction used by the payroll mutation.
+      const updated = await db.$transaction(async (tx) => {
+        await lockAttendanceEmployee(tx, employee.id);
+        const actor = await resolveActiveActor(tx, user);
+        if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
+        const canReadInTransaction =
+          (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
+          (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
+        if (!canReadInTransaction) {
+          throw new PayrollAttendanceAccessError("Attendance read permission is required for payroll actions", 403);
+        }
+        const { scope: lockedScope } = await buildAttendanceEmployeeScope(actor, "read", tx);
+        const accessible = await tx.employee.findFirst({
+          where: withScope({ id: employee.id }, lockedScope),
+          select: { id: true },
+        });
+        if (!accessible) throw new PayrollAttendanceAccessError("Employee not found", 404);
+
+        // Approval only (§2 action 6): payment is recorded separately through
+        // POST /api/payroll/[id]/payments.
+        return action === "approve"
+          ? approvePayroll(payroll.id, user.id, tx)
+          : revertPayroll(payroll.id, user.id, reason, tx);
+      });
       return NextResponse.json({ success: true, data: updated });
     }
     return NextResponse.json(
@@ -115,6 +141,12 @@ export async function POST(
       { status: 400 }
     );
   } catch (e: any) {
+    if (e instanceof PayrollAttendanceAccessError) {
+      return NextResponse.json(
+        { success: false, error: e.message },
+        { status: e.status }
+      );
+    }
     return NextResponse.json(
       { success: false, error: e?.message || "Failed to process payroll" },
       { status: 400 }
