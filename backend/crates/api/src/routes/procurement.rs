@@ -1940,7 +1940,7 @@ pub async fn post_supplier_invoice(
     .await?;
     tx.commit().await?;
     Ok(Json(
-        serde_json::json!({ "supplier_invoice": invoice, "lines": source_lines }),
+        serde_json::json!({ "supplier_invoice": invoice, "lines": lines }),
     ))
 }
 
