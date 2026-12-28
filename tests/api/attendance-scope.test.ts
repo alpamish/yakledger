@@ -151,6 +151,59 @@ describe("Attendance employee scoping", () => {
     expect((await res.json()).data.employeeId).toBe(owned.id);
   });
 
+  it("does not treat ordinary attendance MANAGE as company-wide access", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:view");
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage");
+    const outside = await makeEmployee(s.admin.id, "Ordinary Manage Outside Roster");
+    await postOne(s.adminToken, {
+      employeeId: outside.id,
+      date: "2026-09-22",
+      status: "PRESENT",
+    });
+
+    const list = await listAttendance(buildRequest("/api/attendance", { token: s.userToken }));
+    expect(list.status).toBe(200);
+    const rows = (await list.json()).data.data;
+    expect(rows.some((row: { employeeId: string }) => row.employeeId === outside.id)).toBe(false);
+
+    const write = await postOne(s.userToken, {
+      employeeId: outside.id,
+      date: "2026-09-23",
+      status: "ABSENT",
+    });
+    expect(write.status).toBe(404);
+    expect(await db.attendance.count({
+      where: { employeeId: outside.id, date: new Date("2026-09-23") },
+    })).toBe(0);
+  });
+
+  it("does not let project membership alone create employee attendance scope", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:view");
+    const project = "Membership Without Employee Assignment";
+    await db.userProjectAccess.create({
+      data: { userId: s.user.id, project, accessLevel: "MANAGE", grantedById: s.admin.id },
+    });
+    const employee = await makeEmployee(s.admin.id, "No Assignment Attendance Employee");
+    await postOne(s.adminToken, {
+      employeeId: employee.id,
+      date: "2026-09-22",
+      status: "PRESENT",
+    });
+
+    const list = await listAttendance(buildRequest("/api/attendance", { token: s.userToken }));
+    expect(list.status).toBe(200);
+    expect((await list.json()).data.data.some(
+      (row: { employeeId: string }) => row.employeeId === employee.id
+    )).toBe(false);
+
+    const write = await postOne(s.userToken, {
+      employeeId: employee.id,
+      date: "2026-09-23",
+      status: "ABSENT",
+    });
+    expect(write.status).toBe(404);
+  });
+
   it("allows project-assigned employees and explicit edit grants for scoped attendance managers", async () => {
     const owned = await makeEmployee(s.user.id, "Owned Attendance Employee");
     const granted = await makeEmployee(s.admin.id, "Granted Attendance Employee");
@@ -183,6 +236,7 @@ describe("Attendance employee scoping", () => {
         entity: "employee",
         entityId: employee.id,
         userId: s.user.id,
+        grantedBy: s.admin.id,
         accessType: "edit",
       },
     });
