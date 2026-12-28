@@ -5,7 +5,7 @@
 //! inside the caller's transaction. Posted journals are immutable; corrections
 //! are made by posting a reversal.
 
-use chrono::{NaiveDate, Utc};
+use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -205,7 +205,6 @@ pub async fn post(
             currency: cmd.currency.code(),
             total_debit,
             total_credit,
-            posted_by: actor_id,
         },
     )
     .await?;
@@ -374,7 +373,6 @@ struct InsertEntry<'a> {
     currency: &'a str,
     total_debit: i64,
     total_credit: i64,
-    posted_by: Uuid,
 }
 
 async fn insert_entry(conn: &mut PgConnection, e: InsertEntry<'_>) -> AppResult<JournalEntry> {
@@ -690,7 +688,6 @@ pub async fn reverse(
             currency: &original.currency,
             total_debit: original.total_credit_minor,
             total_credit: original.total_debit_minor,
-            posted_by: actor_id,
         },
     )
     .await?;
