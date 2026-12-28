@@ -283,6 +283,21 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const allDenied =
+      settled.length > 0 &&
+      settled.every(
+        (entry) =>
+          entry.status === "rejected" &&
+          entry.reason instanceof PayrollGenerationAccessError
+      );
+    if (allDenied) {
+      const error = (settled[0] as PromiseRejectedResult).reason as PayrollGenerationAccessError;
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
+
     return NextResponse.json({
       success: true,
       data: {
