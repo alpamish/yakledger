@@ -109,7 +109,23 @@ describe("Attendance employee scoping", () => {
       });
     }
     await db.userPermission.deleteMany({
-      where: { userId: s.user.id, permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all", "employees:attendance:view", "employees:view", "employees:payroll:view", "employees:edit"] } } },
+      where: {
+        userId: { in: [s.user.id, s.manager.id] },
+        permission: {
+          name: {
+            in: [
+              "employees:attendance:manage",
+              "employees:attendance:manage_all",
+              "employees:attendance:view_all",
+              "employees:attendance:view",
+              "employees:view",
+              "employees:payroll:view",
+              "employees:salary:view",
+              "employees:edit",
+            ],
+          },
+        },
+      },
     });
   });
 
@@ -236,6 +252,7 @@ describe("Attendance employee scoping", () => {
       })
     );
     expect(created.status).toBe(200);
+    await grantAttendancePermission(s.manager.id, "employees:attendance:view");
 
     // The list endpoint returns attendance records, not an employee roster.
     // Seed a record before asserting that the grantee can see it.
