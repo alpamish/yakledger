@@ -5,33 +5,54 @@
 CREATE OR REPLACE FUNCTION accounting.guard_journal_line()
 RETURNS trigger AS $$
 DECLARE
-    journal_status TEXT;
+    old_status TEXT;
+    new_status TEXT;
 BEGIN
-    IF TG_OP IN ('UPDATE', 'DELETE') THEN
-        SELECT status INTO journal_status
+    IF TG_OP = 'UPDATE' THEN
+        -- Lock both parent journals in deterministic UUID order. This
+        -- serializes line edits/moves with the DRAFT -> POSTED transition and
+        -- avoids deadlocks when a line is moved between two journals.
+        PERFORM 1
+        FROM accounting.journal_entry
+        WHERE id IN (OLD.journal_id, NEW.journal_id)
+        ORDER BY id
+        FOR UPDATE;
+
+        SELECT status INTO old_status
         FROM accounting.journal_entry
         WHERE id = OLD.journal_id;
-
-        IF journal_status IN ('POSTED', 'REVERSED') THEN
-            RAISE EXCEPTION 'journal lines of a % journal are immutable', journal_status
-                USING ERRCODE = 'check_violation';
-        END IF;
-    END IF;
-
-    IF TG_OP IN ('INSERT', 'UPDATE') THEN
-        SELECT status INTO journal_status
+        SELECT status INTO new_status
         FROM accounting.journal_entry
         WHERE id = NEW.journal_id;
 
-        IF journal_status IN ('POSTED', 'REVERSED') THEN
-            RAISE EXCEPTION 'journal lines of a % journal are immutable', journal_status
+        IF old_status IN ('POSTED', 'REVERSED') OR new_status IN ('POSTED', 'REVERSED') THEN
+            RAISE EXCEPTION 'journal lines of posted or reversed journals are immutable'
                 USING ERRCODE = 'check_violation';
         END IF;
+    ELSIF TG_OP = 'DELETE' THEN
+        SELECT status INTO old_status
+        FROM accounting.journal_entry
+        WHERE id = OLD.journal_id
+        FOR UPDATE;
+
+        IF old_status IN ('POSTED', 'REVERSED') THEN
+            RAISE EXCEPTION 'journal lines of a % journal are immutable', old_status
+                USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN OLD;
+    ELSE
+        SELECT status INTO new_status
+        FROM accounting.journal_entry
+        WHERE id = NEW.journal_id
+        FOR UPDATE;
+
+        IF new_status IN ('POSTED', 'REVERSED') THEN
+            RAISE EXCEPTION 'journal lines of a % journal are immutable', new_status
+                USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
     END IF;
 
-    IF TG_OP = 'DELETE' THEN
-        RETURN OLD;
-    END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
