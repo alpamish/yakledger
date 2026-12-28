@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { GET as listPayroll } from "@/app/api/payroll/route";
+import { POST as generatePayroll } from "@/app/api/payroll/route";
 import { GET as employeePayroll } from "@/app/api/employees/[id]/payroll/route";
 import { GET as payrollPaymentHistory } from "@/app/api/payroll/[id]/payments/route";
 import { buildRequest, seedUsers, type SeedResult, TEST_ADMIN } from "../helpers";
@@ -32,6 +33,15 @@ beforeAll(async () => {
   const outside = await makeEmployee("Payroll Attendance Outside", TEST_ADMIN.id);
   assignedEmployeeId = assigned.id;
   outsideEmployeeId = outside.id;
+  await db.salaryHistory.create({
+    data: {
+      employeeId: assignedEmployeeId,
+      amountMinor: 100000,
+      currency: "AFN",
+      effectiveFrom: new Date("2026-01-01"),
+      createdById: TEST_ADMIN.id,
+    },
+  });
 
   await db.employeeProjectAssignment.create({
     data: {
@@ -105,6 +115,7 @@ afterAll(async () => {
       where: { userId: s.manager.id, project: "Payroll Attendance Scope Project" },
     });
     await db.payroll.deleteMany({ where: { employeeId: { in: [assignedEmployeeId, outsideEmployeeId] } } });
+    await db.salaryHistory.deleteMany({ where: { employeeId: { in: [assignedEmployeeId, outsideEmployeeId] } } });
     await db.employeeProjectAssignment.deleteMany({ where: { employeeId: assignedEmployeeId } });
     await db.employee.deleteMany({ where: { id: { in: [assignedEmployeeId, outsideEmployeeId] } } });
   }
@@ -118,6 +129,48 @@ describe("Payroll attendance-derived data access", () => {
     const employeeIds = body.data.data.map((row: { employeeId: string }) => row.employeeId);
     expect(employeeIds).toContain(assignedEmployeeId);
     expect(employeeIds).not.toContain(outsideEmployeeId);
+  });
+
+  it("generates payroll only for attendance-readable employees in a locked transaction", async () => {
+    const allowed = await generatePayroll(
+      buildRequest("/api/payroll", {
+        token: s.managerToken,
+        method: "POST",
+        body: {
+          employeeIds: [assignedEmployeeId],
+          periodStart: "2026-10-01",
+          periodEnd: "2026-10-31",
+          daysPerMonth: 31,
+        },
+      })
+    );
+    expect(allowed.status).toBe(200);
+    expect((await allowed.json()).data.generated).toBe(1);
+    expect(
+      await db.payroll.findUnique({
+        where: {
+          employeeId_periodStart_periodEnd: {
+            employeeId: assignedEmployeeId,
+            periodStart: new Date("2026-10-01"),
+            periodEnd: new Date("2026-10-31"),
+          },
+        },
+      })
+    ).not.toBeNull();
+
+    const denied = await generatePayroll(
+      buildRequest("/api/payroll", {
+        token: s.managerToken,
+        method: "POST",
+        body: {
+          employeeIds: [outsideEmployeeId],
+          periodStart: "2026-10-01",
+          periodEnd: "2026-10-31",
+          daysPerMonth: 31,
+        },
+      })
+    );
+    expect(denied.status).toBe(404);
   });
 
   it("limits payroll payment history to attendance-readable employees", async () => {
