@@ -57,18 +57,18 @@ export async function GET(
       );
     }
 
-    const [expenseListScope, expenseScope, employeeScope, attendanceAccess] = await Promise.all([
+    const [expenseListScope, expenseScope, attendanceAccess] = await Promise.all([
       buildListScope(user, "expense"),
       buildAggregateScope(user, "expense"),
-      buildAccessScope(user, "employee"),
       buildAttendanceEmployeeScope(user, "read"),
     ]);
     const attendanceScope = attendanceAccess.scope;
 
-    // Employee details include attendance-derived overtime totals. Require
-    // both ordinary employee visibility and the caller's attendance roster.
+    // Attendance roster access is authoritative here: an active project
+    // assignment or explicit employee grant must work without a legacy
+    // employee RecordAccess grant.
     const employee = await db.employee.findFirst({
-      where: withScope(withScope({ id }, employeeScope), attendanceScope),
+      where: withScope({ id }, attendanceScope),
       include: {
         creator: {
           select: { id: true, email: true, name: true, role: true, avatar: true },
