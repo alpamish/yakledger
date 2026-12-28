@@ -106,7 +106,6 @@ export async function GET(request: NextRequest) {
         buildAccessScope(user, "machineryRate"),
       ]);
     const attendanceScope = attendanceAccess.scope;
-    const employeeAttendanceScope = withScope(employeeScope, attendanceScope);
 
     const dateFilter = buildDateFilter(dateFrom, dateTo, "expenseDate");
     const fuelDateFilter = buildDateFilter(dateFrom, dateTo, "date");
@@ -228,7 +227,7 @@ export async function GET(request: NextRequest) {
       }),
 
       db.employee.findMany({
-        where: withScope({ status: "ACTIVE" }, employeeAttendanceScope) as never,
+        where: withScope({ status: "ACTIVE" }, attendanceScope) as never,
         select: { id: true, fullName: true, salary: true },
       }),
 
@@ -236,7 +235,7 @@ export async function GET(request: NextRequest) {
         where: withScope(
           {
             ...approvedOnly(),
-            employee: { is: withScope({ status: "ACTIVE" }, employeeAttendanceScope) },
+            employee: { is: withScope({ status: "ACTIVE" }, attendanceScope) },
             ...timesheetDateFilter,
             status: { in: ["PRESENT", "HALF_DAY"] },
           },
