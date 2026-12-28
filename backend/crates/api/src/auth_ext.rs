@@ -198,6 +198,92 @@ pub async fn require_attendance_employee_access(
     }
 }
 
+/// Recheck attendance employee access using the same transaction that performs
+/// the protected attendance mutation. Call after acquiring the employee advisory lock.
+pub async fn require_attendance_employee_access_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    user: &AuthUser,
+    employee_id: uuid::Uuid,
+    manage: bool,
+) -> AppResult<()> {
+    let global_permission = if manage {
+        "employees:attendance:manage_all"
+    } else {
+        "employees:attendance:view_all"
+    };
+    if user.has_permission(global_permission) {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2)",
+        )
+        .bind(user.company_id)
+        .bind(employee_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        return if exists {
+            Ok(())
+        } else {
+            Err(AppError::NotFound(format!("employee {employee_id}")))
+        };
+    }
+
+    let accessible: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+              FROM payroll.employee e
+             WHERE e.company_id = $1
+               AND e.id = $2
+               AND (
+                    e.owner_user_id = $3
+                    OR EXISTS (
+                        SELECT 1
+                          FROM payroll.employee_project_assignment a
+                          LEFT JOIN projects.project_member pm
+                            ON pm.project_id = a.project_id
+                           AND pm.user_id = $3
+                          JOIN projects.project p
+                            ON p.id = a.project_id
+                           AND p.company_id = a.company_id
+                         WHERE a.company_id = e.company_id
+                           AND a.employee_id = e.id
+                           AND a.start_date <= CURRENT_DATE
+                           AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
+                           AND (
+                                $6::boolean
+                                OR (NOT $4::boolean OR pm.role IN ('MANAGER', 'ENGINEER'))
+                           )
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                          FROM payroll.attendance_access_grant g
+                         WHERE g.company_id = e.company_id
+                           AND g.employee_id = e.id
+                           AND g.user_id = $3
+                           AND (
+                                g.access_level = $5
+                                OR ($5 = 'READ' AND g.access_level = 'MANAGE')
+                           )
+                    )
+               )
+        )
+        "#,
+    )
+    .bind(user.company_id)
+    .bind(employee_id)
+    .bind(user.user_id)
+    .bind(manage)
+    .bind(if manage { "MANAGE" } else { "READ" })
+    .bind(user.project_scope.all)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    if accessible {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(format!("employee {employee_id}")))
+    }
+}
+
 /// Require company-wide project visibility for reports that aggregate across
 /// projects and cannot safely be filtered to a caller's project snapshot.
 pub fn require_company_wide_project_scope(user: &AuthUser) -> AppResult<()> {
