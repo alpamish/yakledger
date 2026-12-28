@@ -1309,6 +1309,14 @@ pub async fn reverse_goods_receipt(
     if lines.is_empty() {
         return Err(AppError::Conflict("goods receipt has no source lines to reverse".into()));
     }
+    let source_line_total = lines.iter().try_fold(0_i64, |total, line| {
+        total.checked_add(line.value_minor)
+    }).ok_or_else(|| AppError::Conflict("goods receipt source line total overflow".into()))?;
+    if source_line_total != grn.total_value_minor {
+        return Err(AppError::Conflict(
+            "goods receipt line values do not reconcile with the receipt total; manual reconciliation required".into(),
+        ));
+    }
 
     // The stock ledger is an independent source of truth. Require its original
     // receipt movements to reconcile line-by-line (aggregated by item/warehouse)
@@ -1930,10 +1938,9 @@ pub async fn post_supplier_invoice(
     .bind(journal.entry.id)
     .fetch_one(&mut *tx)
     .await?;
-    let lines = invoice_lines(&mut tx, user.0.company_id, id).await?;
     tx.commit().await?;
     Ok(Json(
-        serde_json::json!({ "supplier_invoice": invoice, "lines": lines }),
+        serde_json::json!({ "supplier_invoice": invoice, "lines": source_lines }),
     ))
 }
 
@@ -1996,6 +2003,20 @@ pub async fn reverse_supplier_invoice(
     if invoice.paid_minor > 0 {
         return Err(AppError::Conflict(
             "reverse supplier payments before reversing a paid invoice".to_string(),
+        ));
+    }
+    let source_lines = invoice_lines(&mut tx, user.0.company_id, id).await?;
+    let line_subtotal = source_lines.iter().try_fold(0_i64, |total, line| {
+        total.checked_add(line.amount_minor)
+    }).ok_or_else(|| AppError::Conflict("supplier invoice line subtotal overflow".into()))?;
+    let expected_total = invoice.subtotal_minor.checked_add(invoice.tax_minor)
+        .ok_or_else(|| AppError::Conflict("supplier invoice total overflow".into()))?;
+    if source_lines.is_empty()
+        || line_subtotal != invoice.subtotal_minor
+        || expected_total != invoice.total_minor
+    {
+        return Err(AppError::Conflict(
+            "supplier invoice lines and tax do not reconcile with the invoice total; manual reconciliation required".into(),
         ));
     }
     let journal_id = invoice
