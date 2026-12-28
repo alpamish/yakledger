@@ -27,6 +27,7 @@ export function sanitizeSalaryFields<T extends Record<string, any>>(
  *  - All mutations run in transactions and write audit events.
  */
 import { db } from "../lib/db";
+import { lockAttendanceEmployee } from "../lib/attendance-access";
 import { toMinor, fromMinor } from "../lib/money";
 import { attendancePaidDayFactor, calculatePaidAttendanceDays } from "../lib/attendance-pay";
 import {
@@ -1707,7 +1708,8 @@ export async function updatePayrollLine(
     deductExpenses?: boolean;
     walletId?: string;
   },
-  editedById?: string
+  editedById?: string,
+  authorizeInTransaction?: (tx: Prisma.TransactionClient) => Promise<void>
 ) {
   const line = await db.payrollLine.findUnique({
     where: { id: lineId },
@@ -1855,6 +1857,10 @@ export async function updatePayrollLine(
     payroll.approvedAt != null && grossPayMinor !== line.grossPayMinor;
 
   await db.$transaction(async (tx) => {
+    // Serialize attendance-derived payroll edits with roster writes and
+    // revalidate any attendance-specific authorization in the write transaction.
+    await lockAttendanceEmployee(tx, line.employeeId);
+    await authorizeInTransaction?.(tx);
     if (needsAccountingFix) {
       const employee = await tx.employee.findUnique({
         where: { id: line.employeeId },
