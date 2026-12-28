@@ -196,7 +196,7 @@ describe("Payroll attendance-derived data access", () => {
       { params: Promise.resolve({ id: assignedEmployeeId }) }
     );
     expect(allowed.status).toBe(200);
-    expect((await allowed.json()).data).toHaveLength(1);
+    expect((await allowed.json()).data).toHaveLength(2);
 
     const denied = await employeePayroll(
       buildRequest(`/api/employees/${outsideEmployeeId}/payroll`, { token: s.managerToken }),
