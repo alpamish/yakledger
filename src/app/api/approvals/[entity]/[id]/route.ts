@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, requireAnyPermission } from "@/lib/permissions";
+import { requirePermission, requireAnyPermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { buildAttendanceEmployeeScope, lockAttendanceEmployee } from "@/lib/attendance-access";
 import { APPROVED, REJECTED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim, rejectClaim, ClaimError } from "@/services/contractor-claim.service";
 import { recalculatePayrollsForAttendance } from "@/services/hr.service";
+
+class AttendanceApprovalError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 const actionSchema = z.object({
   action: z.enum(["approve", "reject"]),
@@ -112,7 +118,15 @@ export async function POST(
       if (entity === "attendance") {
         const employeeId = record.employeeId as string;
         await lockAttendanceEmployee(tx, employeeId);
-        const lockedScope = await buildAttendanceEmployeeScope(user, "manage", tx);
+        const actor = await resolveActiveActor(tx, user);
+        if (!actor) throw new AttendanceApprovalError("Session is no longer active", 401);
+        const canManageAttendance =
+          (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage", tx)) ||
+          (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage_all", tx));
+        if (!canManageAttendance) {
+          throw new AttendanceApprovalError("Attendance manage permission is required", 403);
+        }
+        const lockedScope = await buildAttendanceEmployeeScope(actor, "manage", tx);
         const current = await tx.attendance.findFirst({
           where: withScope({ id }, { employee: { is: lockedScope.scope } }),
         });
@@ -218,6 +232,12 @@ export async function POST(
       message: action === "approve" ? "Record approved successfully" : "Record rejected",
     });
   } catch (error) {
+    if (error instanceof AttendanceApprovalError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
     console.error("Approval action error:", error);
     const message = error instanceof Error ? error.message : "Failed to process approval";
     const status = /record not found|wallet not found or not accessible|selected wallet not found/i.test(message)
