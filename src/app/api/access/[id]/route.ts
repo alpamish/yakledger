@@ -43,7 +43,16 @@ export async function DELETE(
       return NextResponse.json({ success: false, error: "Record not found or forbidden" }, { status: 404 });
     }
 
-    const revoked = await db.$transaction(async (tx) => {
+    const outcome = await db.$transaction(async (tx) => {
+      if (!(await checkUserPermission(user.id, user.role, "expenses:edit", tx))) {
+        return { error: "Forbidden", status: 403 as const };
+      }
+      if (
+        grant.entity === "employee" &&
+        !(await checkUserPermission(user.id, user.role, "employees:attendance:access:manage", tx))
+      ) {
+        return { error: "Attendance access-grant permission is required", status: 403 as const };
+      }
       if (grant.entity === "employee") {
         await lockAttendanceEmployee(tx, grant.entityId);
       }
@@ -57,7 +66,7 @@ export async function DELETE(
         currentGrant.entityId !== grant.entityId ||
         currentGrant.userId !== grant.userId
       ) {
-        return false;
+        return { error: "Grant not found", status: 404 as const };
       }
       const currentRecord = await findScopedRecord(
         currentGrant.entity,
@@ -66,7 +75,7 @@ export async function DELETE(
         tx
       );
       if (!currentRecord || !canShareOrRevokeRecord(user, currentRecord)) {
-        return false;
+        return { error: "Record not found or forbidden", status: 404 as const };
       }
 
       const deleted = await tx.recordAccess.deleteMany({
@@ -77,7 +86,7 @@ export async function DELETE(
           userId: currentGrant.userId,
         },
       });
-      if (deleted.count !== 1) return false;
+      if (deleted.count !== 1) return { error: "Grant not found", status: 404 as const };
       await tx.auditLog.create({
         data: {
           action: "REVOKE",
@@ -87,11 +96,14 @@ export async function DELETE(
           userId: user.id,
         },
       });
-      return true;
+      return { revoked: true };
     });
 
-    if (!revoked) {
-      return NextResponse.json({ success: false, error: "Grant not found" }, { status: 404 });
+    if ("error" in outcome) {
+      return NextResponse.json(
+        { success: false, error: outcome.error },
+        { status: outcome.status }
+      );
     }
     return NextResponse.json({ success: true, message: "Access revoked successfully" });
   } catch (error) {
