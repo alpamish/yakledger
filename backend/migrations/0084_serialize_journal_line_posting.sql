@@ -107,3 +107,9 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_journal_entry_posting_balance ON accounting.journal_entry;
+
+CREATE TRIGGER trg_journal_entry_posting_balance
+BEFORE INSERT OR UPDATE OF status ON accounting.journal_entry
+FOR EACH ROW EXECUTE FUNCTION accounting.validate_journal_entry_posting();
