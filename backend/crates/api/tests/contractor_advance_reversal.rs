@@ -104,7 +104,7 @@ async fn fixture(recovered_minor: i64) -> Option<Fixture> {
         INSERT INTO accounting.journal_entry
             (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
              description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
-        VALUES ($1,$2,'MANUAL',DATE '2026-01-10',$3,'POSTED','CONTRACTOR_ADVANCE',$4,
+        VALUES ($1,$2,'MANUAL',DATE '2026-01-10',$3,'DRAFT','CONTRACTOR_ADVANCE',$4,
                 'Contractor advance','AFN',1000,1000,now(),$5)
         RETURNING id
         "#,
@@ -115,6 +115,15 @@ async fn fixture(recovered_minor: i64) -> Option<Fixture> {
         "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,description,currency) VALUES ($1,$2,1,$3,1000,0,$5,'Advance receivable','AFN'),($1,$2,2,$4,0,1000,$5,'Cash paid','AFN')",
     ).bind(company_id).bind(journal_id).bind(advance_account).bind(cash_account).bind(project_id)
      .execute(&pool).await.expect("insert journal lines");
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("post balanced contractor advance journal");
     sqlx::query(
         r#"
         INSERT INTO contractors.contractor_advance
