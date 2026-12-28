@@ -191,7 +191,7 @@ describe("/api/attendance/day", () => {
 
     await db.recordAccess.create({
       data: {
-        entity: "employee",
+        entity: "attendance_employee",
         entityId: unrelated.id,
         userId: s.user.id,
         grantedBy: s.admin.id,
@@ -208,7 +208,7 @@ describe("/api/attendance/day", () => {
     await db.recordAccess.delete({
       where: {
         entity_entityId_userId: {
-          entity: "employee",
+          entity: "attendance_employee",
           entityId: unrelated.id,
           userId: s.user.id,
         },
