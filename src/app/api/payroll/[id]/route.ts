@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
 import { payrollLineUpdateSchema } from "@/lib/validations/hr";
@@ -45,8 +45,17 @@ export async function PATCH(
       );
     }
 
-    let scope: Record<string, unknown>;
-    if (d.overtimeHours !== undefined) {
+    const canReadAttendance =
+      (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view")) ||
+      (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:view_all"));
+    if (!canReadAttendance) {
+      return NextResponse.json(
+        { success: false, error: "Attendance read permission is required for payroll edits" },
+        { status: 403 }
+      );
+    }
+    const changesAttendance = d.overtimeHours !== undefined;
+    if (changesAttendance) {
       const canManageAttendance =
         (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:manage")) ||
         (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:manage_all"));
@@ -56,10 +65,13 @@ export async function PATCH(
           { status: 403 }
         );
       }
-      scope = (await buildAttendanceEmployeeScope(result.user, "manage")).scope;
-    } else {
-      scope = await buildAccessScope(result.user, "employee");
     }
+    const scope = (
+      await buildAttendanceEmployeeScope(
+        result.user,
+        changesAttendance ? "manage" : "read"
+      )
+    ).scope;
     const employee = await db.employee.findFirst({
       where: withScope({ id: line.payroll.employeeId }, scope),
       select: { id: true },
@@ -96,25 +108,49 @@ export async function PATCH(
       }
     }
 
-    const authorizeAttendanceEdit =
-      d.overtimeHours === undefined
-        ? undefined
-        : async (tx: Prisma.TransactionClient) => {
-            const actor = await resolveActiveActor(tx, result.user);
-            if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
-            const canManageAttendance =
-              (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage", tx)) ||
-              (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage_all", tx));
-            if (!canManageAttendance) {
-              throw new PayrollAttendanceAccessError("Attendance manage permission is required", 403);
-            }
-            const { scope: lockedScope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
-            const accessible = await tx.employee.findFirst({
-              where: withScope({ id: line.payroll.employeeId }, lockedScope),
-              select: { id: true },
-            });
-            if (!accessible) throw new PayrollAttendanceAccessError("Employee not found", 404);
-          };
+    const authorizePayrollEdit = async (tx: Prisma.TransactionClient) => {
+      const actor = await resolveActiveActor(tx, result.user);
+      if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
+      const canManagePayroll = await checkUserPermission(
+        actor.id,
+        actor.role,
+        "employees:payroll:manage",
+        tx
+      );
+      if (!canManagePayroll) {
+        throw new PayrollAttendanceAccessError("Payroll manage permission is required", 403);
+      }
+      const canManagePayroll = await checkUserPermission(
+        actor.id,
+        actor.role,
+        "employees:payroll:manage",
+        tx
+      );
+      if (!canManagePayroll) {
+        throw new PayrollAttendanceAccessError("Payroll manage permission is required", 403);
+      }
+      const canReadAttendance =
+        (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
+        (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
+      if (!canReadAttendance) {
+        throw new PayrollAttendanceAccessError("Attendance read permission is required", 403);
+      }
+      let lockedScope = (await buildAttendanceEmployeeScope(actor, "read", tx)).scope;
+      if (changesAttendance) {
+        const canManageAttendance =
+          (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage", tx)) ||
+          (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage_all", tx));
+        if (!canManageAttendance) {
+          throw new PayrollAttendanceAccessError("Attendance manage permission is required", 403);
+        }
+        lockedScope = (await buildAttendanceEmployeeScope(actor, "manage", tx)).scope;
+      }
+      const accessible = await tx.employee.findFirst({
+        where: withScope({ id: line.payroll.employeeId }, lockedScope),
+        select: { id: true },
+      });
+      if (!accessible) throw new PayrollAttendanceAccessError("Employee not found", 404);
+    };
 
     const updated = await updatePayrollLine(d.lineId, {
       ...(d.overtimeHours !== undefined && { overtimeHours: d.overtimeHours }),
@@ -127,7 +163,7 @@ export async function PATCH(
       ...(d.remainingEmployeeDebtMinor !== undefined && { remainingEmployeeDebtMinor: toMinor(d.remainingEmployeeDebtMinor) }),
       ...(d.deductExpenses !== undefined && { deductExpenses: d.deductExpenses }),
       ...(d.walletId !== undefined && { walletId: d.walletId }),
-    }, result.user.id, authorizeAttendanceEdit);
+    }, result.user.id, authorizePayrollEdit);
 
     return NextResponse.json({ success: true, data: updated });
   } catch (e: any) {
