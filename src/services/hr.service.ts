@@ -292,7 +292,8 @@ export async function logPayrollChange(
   });
 }
 
-export async function generatePayroll(params: {
+export async function generatePayroll(
+  params: {
   employeeId: string;
   periodStart: Date | string;
   periodEnd: Date | string;
@@ -310,7 +311,7 @@ export async function generatePayroll(params: {
   daysPerMonth?: number;
   /** Payroll type: a FINAL_SETTLEMENT covers the window up to termination. */
   type?: "STANDARD" | "FINAL_SETTLEMENT";
-},
+  },
   client: Prisma.TransactionClient | typeof db = db,
   authorizeInTransaction?: (tx: Prisma.TransactionClient) => Promise<void>
 ): Promise<{ payroll: any; created: boolean }> {
