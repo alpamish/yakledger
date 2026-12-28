@@ -18,6 +18,8 @@ pub struct AttendanceAccessGrant {
     pub employee_id: Uuid,
     pub user_id: Uuid,
     pub access_level: String,
+    #[serde(rename = "accessType")]
+    pub access_type: String,
     pub granted_by: Uuid,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
@@ -25,7 +27,16 @@ pub struct AttendanceAccessGrant {
 #[derive(Debug, Deserialize)]
 pub struct GrantAttendanceAccess {
     pub user_id: Uuid,
+    #[serde(alias = "access_type", alias = "accessType")]
     pub access_level: String,
+}
+
+fn normalize_record_access_type(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "read" | "view" => Some("READ"),
+        "manage" | "edit" => Some("MANAGE"),
+        _ => None,
+    }
 }
 
 /// List the explicit attendance grants for one employee.
@@ -48,7 +59,9 @@ pub async fn list_employee_access_grants(
 
     let grants = sqlx::query_as::<_, AttendanceAccessGrant>(
         r#"
-        SELECT id, company_id, employee_id, user_id, access_level, granted_by, created_at
+        SELECT id, company_id, employee_id, user_id, access_level,
+               CASE access_level WHEN 'READ' THEN 'view' ELSE 'edit' END AS access_type,
+               granted_by, created_at
           FROM payroll.attendance_access_grant
          WHERE company_id = $1 AND employee_id = $2
          ORDER BY user_id
@@ -69,10 +82,14 @@ pub async fn grant_employee_access(
     Json(payload): Json<GrantAttendanceAccess>,
 ) -> AppResult<Json<AttendanceAccessGrant>> {
     require(&user.0, "employees:attendance:access:manage")?;
-    let access_level = payload.access_level.trim().to_ascii_uppercase();
-    if access_level != "READ" && access_level != "MANAGE" {
-        return Err(AppError::Validation("access_level must be READ or MANAGE".into()));
-    }
+    // Match the Next.js RecordAccess contract: view -> READ and edit -> MANAGE.
+    // Keep READ/MANAGE accepted for existing Rust clients.
+    let access_level = normalize_record_access_type(&payload.access_level)
+        .ok_or_else(|| {
+            AppError::Validation(
+                "accessType must be view or edit (READ/MANAGE are also accepted)".into(),
+            )
+        })?;
 
     let targets_exist: bool = sqlx::query_scalar(
         r#"
@@ -122,7 +139,9 @@ pub async fn grant_employee_access(
         VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (company_id, employee_id, user_id)
         DO UPDATE SET access_level = EXCLUDED.access_level, granted_by = EXCLUDED.granted_by
-        RETURNING id, company_id, employee_id, user_id, access_level, granted_by, created_at
+        RETURNING id, company_id, employee_id, user_id, access_level,
+                  CASE access_level WHEN 'READ' THEN 'view' ELSE 'edit' END AS access_type,
+                  granted_by, created_at
         "#,
     )
     .bind(user.0.company_id)
@@ -166,7 +185,9 @@ pub async fn revoke_employee_access_grant(
     let mut tx = state.pool.begin().await?;
     let grant = sqlx::query_as::<_, AttendanceAccessGrant>(
         r#"
-        SELECT id, company_id, employee_id, user_id, access_level, granted_by, created_at
+        SELECT id, company_id, employee_id, user_id, access_level,
+               CASE access_level WHEN 'READ' THEN 'view' ELSE 'edit' END AS access_type,
+               granted_by, created_at
           FROM payroll.attendance_access_grant
          WHERE company_id = $1 AND id = $2
         "#,
@@ -181,7 +202,9 @@ pub async fn revoke_employee_access_grant(
 
     let current_grant = sqlx::query_as::<_, AttendanceAccessGrant>(
         r#"
-        SELECT id, company_id, employee_id, user_id, access_level, granted_by, created_at
+        SELECT id, company_id, employee_id, user_id, access_level,
+               CASE access_level WHEN 'READ' THEN 'view' ELSE 'edit' END AS access_type,
+               granted_by, created_at
           FROM payroll.attendance_access_grant
          WHERE company_id = $1 AND id = $2
          FOR UPDATE
