@@ -268,7 +268,7 @@ async fn concurrent_wallet_transaction_reversal_creates_one_compensation_row() {
     );
 
     let (reversal_count, reversal_of): (i64, Option<Uuid>) = sqlx::query_as(
-        "SELECT COUNT(*)::bigint, MAX(reversal_of_transaction_id) FROM wallets.wallet_transaction WHERE company_id=$1 AND transaction_type='REVERSAL' AND reversal_of_transaction_id=$2",
+        "SELECT COUNT(*)::bigint, (ARRAY_AGG(reversal_of_transaction_id))[1] FROM wallets.wallet_transaction WHERE company_id=$1 AND transaction_type='REVERSAL' AND reversal_of_transaction_id=$2",
     )
     .bind(f.company_id)
     .bind(f.transaction_id)
