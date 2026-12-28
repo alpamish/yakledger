@@ -7,6 +7,9 @@ import { GET as getSummary } from "@/app/api/attendance/summary/route";
 import { PUT as updateAttendance } from "@/app/api/attendance/[id]/route";
 import { POST as createEmployeeAssignment } from "@/app/api/employees/[id]/assignments/route";
 import { DELETE as revokeEmployeeAssignment } from "@/app/api/employees/[id]/assignments/[assignmentId]/route";
+import { POST as approvalAction } from "@/app/api/approvals/[entity]/[id]/route";
+import { GET as getEmployeeDetail } from "@/app/api/employees/[id]/route";
+import { GET as getEmployeeFinancialSummary } from "@/app/api/employees/[id]/financial-summary/route";
 
 async function makeEmployee(userId: string, name: string) {
   return db.employee.create({
@@ -346,6 +349,54 @@ describe("Attendance employee scoping", () => {
     expect(allowed.status).toBe(200);
     const saved = await db.attendance.findUniqueOrThrow({ where: { id: recordId } });
     expect(saved.status).toBe("ABSENT");
+  });
+
+  it("does not approve a pending attendance record outside the caller's MANAGE scope", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage");
+    const foreign = await makeEmployee(s.admin.id, "Foreign Approval Action Employee");
+    const pending = await db.attendance.create({
+      data: {
+        employeeId: foreign.id,
+        date: new Date("2026-09-28"),
+        status: "PRESENT",
+        createdBy: s.admin.id,
+        approvalStatus: "PENDING",
+      },
+    });
+
+    const response = await approvalAction(
+      buildRequest(`/api/approvals/attendance/${pending.id}`, {
+        token: s.userToken,
+        method: "POST",
+        body: { action: "approve" },
+      }),
+      { params: Promise.resolve({ entity: "attendance", id: pending.id }) }
+    );
+    expect(response.status).toBe(404);
+    expect(
+      (await db.attendance.findUniqueOrThrow({ where: { id: pending.id } })).approvalStatus
+    ).toBe("PENDING");
+  });
+
+  it("scopes employee detail and financial summary to the attendance-readable roster", async () => {
+    await grantAttendancePermission(s.user.id, "employees:view");
+    await grantAttendancePermission(s.user.id, "employees:payroll:view");
+    await grantAttendancePermission(s.user.id, "employees:attendance:view");
+    const foreign = await makeEmployee(s.admin.id, "Foreign Financial Summary Employee");
+
+    const detail = await getEmployeeDetail(
+      buildRequest(`/api/employees/${foreign.id}`, { token: s.userToken }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(detail.status).toBe(404);
+
+    const financialSummary = await getEmployeeFinancialSummary(
+      buildRequest(`/api/employees/${foreign.id}/financial-summary`, {
+        token: s.userToken,
+      }),
+      { params: Promise.resolve({ id: foreign.id }) }
+    );
+    expect(financialSummary.status).toBe(404);
   });
 
   it("limits attendance list records to employees in the read scope", async () => {
