@@ -9,6 +9,7 @@ use yl_api::{
     routes::{journals::ReverseJournal, procurement},
 };
 use yl_core::{
+    account_role::AccountRole,
     config::Config,
     errors::AppError,
     session::{AuthUser, PermissionSet, ProjectScope},
@@ -74,22 +75,6 @@ async fn fixture(journal_amount_minor: i64) -> Option<Fixture> {
     .fetch_one(&pool)
     .await
     .expect("insert supplier");
-    let expense_account: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Supplier Invoice Expense','EXPENSE','GENERAL','DEBIT') RETURNING id",
-    )
-    .bind(company_id)
-    .bind(format!("EXP-{suffix}"))
-    .fetch_one(&pool)
-    .await
-    .expect("insert expense account");
-    let payable_account: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Supplier Invoice Payable','LIABILITY','PAYABLE','CREDIT') RETURNING id",
-    )
-    .bind(company_id)
-    .bind(format!("AP-{suffix}"))
-    .fetch_one(&pool)
-    .await
-    .expect("insert payable account");
     let cost_center_id: Uuid = sqlx::query_scalar(
         "INSERT INTO projects.cost_center (company_id,code,name) VALUES ($1,$2,'Supplier invoice test') RETURNING id",
     )
@@ -98,6 +83,41 @@ async fn fixture(journal_amount_minor: i64) -> Option<Fixture> {
     .fetch_one(&pool)
     .await
     .expect("insert cost center");
+    let project_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.project (company_id,code,name,currency,default_cost_center_id) VALUES ($1,$2,'Supplier invoice test project','AFN',$3) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("PRJ-{suffix}"))
+    .bind(cost_center_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert project");
+    let po_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.purchase_order (company_id,po_no,supplier_id,project_id,cost_center_id,order_date,status,subtotal_minor,total_minor,created_by) VALUES ($1,$2,$3,$4,$5,DATE '2026-01-10','APPROVED',500,500,$6) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("PO-{suffix}"))
+    .bind(supplier_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert purchase order");
+    let mut chart_tx = pool.begin().await.expect("begin chart seed");
+    yl_accounting::accounts::seed_chart(&mut chart_tx, company_id)
+        .await
+        .expect("seed chart of accounts");
+    chart_tx.commit().await.expect("commit chart seed");
+    let mut account_conn = pool.acquire().await.expect("acquire account resolver");
+    let grir_account = yl_accounting::accounts::resolve_role(
+        &mut account_conn, company_id, AccountRole::GrIrClearing,
+    ).await.expect("resolve GR/IR clearing account");
+    let payable_account = yl_accounting::accounts::resolve_role(
+        &mut account_conn, company_id, AccountRole::AccountsPayableSupplier,
+    ).await.expect("resolve supplier payable account");
+    let grir_account_id = grir_account.id;
+    let payable_account_id = payable_account.id;
     let fiscal_year: Uuid = sqlx::query_scalar(
         "INSERT INTO accounting.fiscal_year (company_id,code,start_date,end_date) VALUES ($1,$2,DATE '2026-01-01',DATE '2026-12-31') RETURNING id",
     )
@@ -115,23 +135,23 @@ async fn fixture(journal_amount_minor: i64) -> Option<Fixture> {
     .await
     .expect("insert accounting period");
     let invoice_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO procurement.supplier_invoice (company_id,invoice_no,supplier_invoice_no,supplier_id,invoice_date,status,subtotal_minor,tax_minor,total_minor,paid_minor,created_by) VALUES ($1,$2,$3,$4,DATE '2026-01-10','POSTED',500,0,500,0,$5) RETURNING id",
+        "INSERT INTO procurement.supplier_invoice (company_id,invoice_no,supplier_invoice_no,supplier_id,po_id,invoice_date,status,subtotal_minor,tax_minor,total_minor,paid_minor,created_by) VALUES ($1,$2,$3,$4,$5,DATE '2026-01-10','POSTED',500,0,500,0,$6) RETURNING id",
     )
     .bind(company_id)
     .bind(format!("INV-{suffix}"))
     .bind(format!("SUP-INV-{suffix}"))
     .bind(supplier_id)
+    .bind(po_id)
     .bind(user_id)
     .fetch_one(&pool)
     .await
     .expect("insert posted supplier invoice");
     sqlx::query(
-        "INSERT INTO procurement.supplier_invoice_line (company_id,invoice_id,line_no,description,quantity,unit_price,amount_minor,expense_account_id) VALUES ($1,$2,1,'Source invoice line',1,500,$3,$4)",
+        "INSERT INTO procurement.supplier_invoice_line (company_id,invoice_id,line_no,description,quantity,unit_price,amount_minor) VALUES ($1,$2,1,'Source invoice line',1,500,$3)",
     )
     .bind(company_id)
     .bind(invoice_id)
     .bind(500_i64)
-    .bind(expense_account)
     .execute(&pool)
     .await
     .expect("insert supplier invoice line");
@@ -148,13 +168,14 @@ async fn fixture(journal_amount_minor: i64) -> Option<Fixture> {
     .await
     .expect("insert source journal");
     sqlx::query(
-        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,$5,0,$6,'Invoice expense','AFN'),($1,$2,2,$4,0,$5,$6,'Supplier payable','AFN')",
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,cost_center_id,description,currency) VALUES ($1,$2,1,$3,$5,0,$6,$7,'GR/IR clearing','AFN'),($1,$2,2,$4,0,$5,$6,$7,'Supplier payable','AFN')",
     )
     .bind(company_id)
     .bind(journal_id)
-    .bind(expense_account)
-    .bind(payable_account)
+    .bind(grir_account_id)
+    .bind(payable_account_id)
     .bind(journal_amount_minor)
+    .bind(project_id)
     .bind(cost_center_id)
     .execute(&pool)
     .await
