@@ -966,6 +966,8 @@ export async function approvePayroll(
   const periodLabel = `${payroll.periodStart.toISOString().slice(0, 10)}–${payroll.periodEnd.toISOString().slice(0, 10)}`;
 
   const applyApproval = async (tx: Prisma.TransactionClient) => {
+    // Serialize approval with attendance roster writes as well as payroll payments.
+    await lockAttendanceEmployee(tx, employeeId);
     // Serialize with recordPayrollPayment: both paths lock the same employee
     // row, so an approval cannot race a payment's carry-forward reprice.
     const lockedEmployeeCount = await tx.$executeRaw`
@@ -1993,20 +1995,22 @@ export async function updatePayrollLine(
 export async function revertPayroll(
   payrollId: string,
   userId: string,
-  reason?: string
+  reason?: string,
+  client: Prisma.TransactionClient | typeof db = db
 ) {
   // Read only the employee key before opening the transaction. All mutable
   // payroll state is re-read after acquiring the employee lock below.
-  const preflight = await db.payroll.findUnique({
+  const preflight = await client.payroll.findUnique({
     where: { id: payrollId },
     select: { employeeId: true },
   });
   if (!preflight) throw new Error("Payroll not found");
   const employeeId = preflight.employeeId;
 
-  await db.$transaction(async (tx) => {
-    // Serialize reversion with every approval, payment, and carry-forward
-    // recomputation for this employee.
+  const applyReversion = async (tx: Prisma.TransactionClient) => {
+    // Serialize reversion with attendance roster writes, approvals, payments,
+    // and carry-forward recomputations for this employee.
+    await lockAttendanceEmployee(tx, employeeId);
     const lockedEmployeeCount = await tx.$executeRaw`
       UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
     `;
@@ -2102,9 +2106,11 @@ export async function revertPayroll(
     // balance changes back together.
     await repriceLaterPayrolls(employeeId, payroll.periodStart, userId, tx);
     await walletService.recomputeBalance(employeeId, tx);
-  });
+  };
 
-  return db.payroll.findUniqueOrThrow({
+  await withTransaction(client, applyReversion);
+
+  return client.payroll.findUniqueOrThrow({
     where: { id: payrollId },
     include: { lines: true },
   });
