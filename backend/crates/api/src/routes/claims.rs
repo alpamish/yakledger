@@ -1135,6 +1135,26 @@ pub async fn reverse_claim(
     require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
+    let claim_lines_total = checked_sum_minor(
+        lines.iter().map(|line| line.amount_minor),
+        "claim gross",
+    )?;
+    if claim_lines_total != claim.gross_minor {
+        return Err(AppError::Conflict(
+            "claim line amounts do not reconcile with the claim gross balance".into(),
+        ));
+    }
+    let reconciled_net = checked_claim_net(
+        claim.gross_minor,
+        claim.retention_minor,
+        claim.advance_recovery_minor,
+        claim.deductions_minor,
+    )?;
+    if reconciled_net != claim.net_minor {
+        return Err(AppError::Conflict(
+            "claim net amount does not reconcile with gross, retention, recovery, and deductions".into(),
+        ));
+    }
     let deductions_total = checked_sum_minor(
         deductions.iter().map(|deduction| deduction.amount_minor),
         "claim deduction total",
