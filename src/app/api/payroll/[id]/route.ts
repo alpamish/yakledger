@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import type { Prisma } from "@prisma/client";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
@@ -7,6 +8,12 @@ import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { companyWalletService } from "@/services/company-wallet.service";
+
+class PayrollAttendanceAccessError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 export async function PATCH(
   request: NextRequest,
@@ -89,6 +96,26 @@ export async function PATCH(
       }
     }
 
+    const authorizeAttendanceEdit =
+      d.overtimeHours === undefined
+        ? undefined
+        : async (tx: Prisma.TransactionClient) => {
+            const actor = await resolveActiveActor(tx, result.user);
+            if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
+            const canManageAttendance =
+              (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage", tx)) ||
+              (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage_all", tx));
+            if (!canManageAttendance) {
+              throw new PayrollAttendanceAccessError("Attendance manage permission is required", 403);
+            }
+            const { scope: lockedScope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
+            const accessible = await tx.employee.findFirst({
+              where: withScope({ id: line.payroll.employeeId }, lockedScope),
+              select: { id: true },
+            });
+            if (!accessible) throw new PayrollAttendanceAccessError("Employee not found", 404);
+          };
+
     const updated = await updatePayrollLine(d.lineId, {
       ...(d.overtimeHours !== undefined && { overtimeHours: d.overtimeHours }),
       ...(d.allowancesMinor !== undefined && { allowancesMinor: toMinor(d.allowancesMinor) }),
@@ -100,10 +127,16 @@ export async function PATCH(
       ...(d.remainingEmployeeDebtMinor !== undefined && { remainingEmployeeDebtMinor: toMinor(d.remainingEmployeeDebtMinor) }),
       ...(d.deductExpenses !== undefined && { deductExpenses: d.deductExpenses }),
       ...(d.walletId !== undefined && { walletId: d.walletId }),
-    }, result.user.id);
+    }, result.user.id, authorizeAttendanceEdit);
 
     return NextResponse.json({ success: true, data: updated });
   } catch (e: any) {
+    if (e instanceof PayrollAttendanceAccessError) {
+      return NextResponse.json(
+        { success: false, error: e.message },
+        { status: e.status }
+      );
+    }
     return NextResponse.json(
       { success: false, error: e?.message || "Failed to update payroll line" },
       { status: 400 }
