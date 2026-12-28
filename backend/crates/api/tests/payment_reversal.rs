@@ -21,6 +21,10 @@ async fn post_journal(pool: &PgPool, company: Uuid, journal: Uuid, user: Uuid) {
 }
 
 async fn fixture(paid_minor: i64) -> Option<Fixture> {
+    fixture_with_journal_amount(paid_minor, 500).await
+}
+
+async fn fixture_with_journal_amount(paid_minor: i64, journal_amount_minor: i64) -> Option<Fixture> {
     let Some(url) = std::env::var("YL_TEST_DATABASE_URL").ok().filter(|v| !v.trim().is_empty()) else {
         if std::env::var("YL_TEST_DATABASE_REQUIRED").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false) {
             panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
@@ -52,10 +56,10 @@ async fn fixture(paid_minor: i64) -> Option<Fixture> {
         .bind(company).bind(format!("INV-{s}")).bind(format!("SUP-INV-{s}")).bind(supplier).bind(paid_minor).bind(user).fetch_one(&pool).await.unwrap();
     let payment: Uuid = sqlx::query_scalar("INSERT INTO payments.payment (company_id,payment_no,direction,party_type,party_id,payment_date,cash_account_id,total_minor,unallocated_minor,currency,method,status,created_by,posted_at) VALUES ($1,$2,'PAY','SUPPLIER',$3,DATE '2026-01-16',$4,500,0,'AFN','CASH','POSTED',$5,now()) RETURNING id")
         .bind(company).bind(format!("PAY-{s}")).bind(supplier).bind(cash).bind(user).fetch_one(&pool).await.unwrap();
-    let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'DRAFT','PAYMENT',$4,'Test payment','AFN',500,500,now(),$5) RETURNING id")
-        .bind(company).bind(format!("JE-{s}")).bind(period).bind(payment).bind(user).fetch_one(&pool).await.unwrap();
-    sqlx::query("INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,500,0,$5,'Payable settlement','AFN'),($1,$2,2,$4,0,500,$5,'Cash payment','AFN')")
-        .bind(company).bind(journal).bind(payable).bind(cash).bind(cc).execute(&pool).await.unwrap();
+    let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'DRAFT','PAYMENT',$4,'Test payment','AFN',$6,$6,now(),$5) RETURNING id")
+        .bind(company).bind(format!("JE-{s}")).bind(period).bind(payment).bind(user).bind(journal_amount_minor).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,$6,0,$5,'Payable settlement','AFN'),($1,$2,2,$4,0,$6,$5,'Cash payment','AFN')")
+        .bind(company).bind(journal).bind(payable).bind(cash).bind(cc).bind(journal_amount_minor).execute(&pool).await.unwrap();
     post_journal(&pool, company, journal, user).await;
     sqlx::query("UPDATE payments.payment SET journal_id=$1 WHERE company_id=$2 AND id=$3")
         .bind(journal).bind(company).bind(payment).execute(&pool).await.unwrap();
@@ -142,6 +146,39 @@ fn accounting_actor(user: Uuid, company: Uuid) -> CurrentUser {
 fn payload() -> Json<ReverseJournal> {
     Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026,1,20).unwrap()), reason: Some("payment reversal integration test".into()) })
 }
+
+#[tokio::test]
+async fn non_wallet_payment_reversal_rejects_balanced_but_wrong_source_journal_amount() {
+    let Some(f) = fixture_with_journal_amount(500, 600).await else { return };
+    let actor = CurrentUser(AuthUser {
+        user_id: f.user,
+        company_id: f.company,
+        email: "payment-amount-reversal@test.invalid".into(),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["payments:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let result = payments::reverse_payment(
+        state(f.pool.clone()), actor, Path(f.payment), payload(),
+    ).await;
+    match result {
+        Err(AppError::Conflict(message)) => assert!(
+            message.contains("source document"),
+            "expected source amount reconciliation error, got: {message}"
+        ),
+        other => panic!("payment with mismatched source journal must not reverse: {other:?}"),
+    }
+    let (payment_status, journal_status, invoice_paid): (String, String, i64) = sqlx::query_as(
+        "SELECT p.status, je.status, i.paid_minor FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id JOIN procurement.supplier_invoice i ON i.company_id=p.company_id AND i.id=$3 WHERE p.company_id=$1 AND p.id=$2",
+    ).bind(f.company).bind(f.payment).bind(f.invoice).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(invoice_paid, 500);
+    f.pool.close().await;
+}
+
+
 
 #[tokio::test]
 async fn generic_journal_reversal_cannot_bypass_payment_subledger_workflow() {
