@@ -12,7 +12,6 @@ struct Fixture {
     user_id: Uuid,
     wallet_id: Uuid,
     transaction_id: Uuid,
-    journal_id: Uuid,
 }
 
 async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fixture> {
@@ -84,7 +83,7 @@ async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fix
 
     let transaction_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'MANUAL',DATE '2026-01-16',$3,'POSTED','WALLET_ADJUSTMENT',$4,'Test wallet adjustment','AFN',$5,$5,now(),$6) RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor) VALUES ($1,$2,'MANUAL',DATE '2026-01-16',$3,'DRAFT','WALLET_ADJUSTMENT',$4,'Test wallet adjustment','AFN',$5,$5) RETURNING id",
     )
     .bind(company_id)
     .bind(format!("WJE-{suffix}"))
@@ -104,6 +103,17 @@ async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fix
     .bind(cost_center_id)
     .bind(line_amount_minor)
     .execute(&pool).await.unwrap();
+    // Insert journal lines while the journal is still DRAFT; the database
+    // correctly prevents mutation of POSTED journals. These fixtures then
+    // become POSTED so reversal code can validate intentionally inconsistent
+    // header/line totals without bypassing the immutability trigger.
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .bind(user_id)
+    .execute(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO wallets.wallet_transaction (id,company_id,wallet_id,transaction_type,amount_minor,journal_id,project_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,$3,'ADJUSTMENT',100,$4,$5,$6,'Test adjustment','WALLET_ADJUSTMENT',$1,$7)",
     )
@@ -116,28 +126,7 @@ async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fix
     .bind(user_id)
     .execute(&pool).await.unwrap();
 
-    Some(Fixture { pool, company_id, user_id, wallet_id, transaction_id, journal_id })
-}
-
-async fn cleanup_invalid_journal(f: &Fixture) {
-    sqlx::query("DELETE FROM wallets.wallet_transaction WHERE company_id=$1 AND id=$2")
-        .bind(f.company_id)
-        .bind(f.transaction_id)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM accounting.journal_line WHERE company_id=$1 AND journal_id=$2")
-        .bind(f.company_id)
-        .bind(f.journal_id)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM accounting.journal_entry WHERE company_id=$1 AND id=$2")
-        .bind(f.company_id)
-        .bind(f.journal_id)
-        .execute(&f.pool)
-        .await
-        .unwrap();
+    Some(Fixture { pool, company_id, user_id, wallet_id, transaction_id })
 }
 
 fn state(pool: PgPool) -> State<AppState> {
@@ -230,7 +219,6 @@ async fn accounting_reversal_engine_rejects_journal_lines_that_disagree_with_hea
     .fetch_one(&f.pool).await.unwrap();
     assert_eq!(status, "POSTED");
     assert_eq!(reversal_count, 0);
-    cleanup_invalid_journal(&f).await;
     f.pool.close().await;
 }
 
