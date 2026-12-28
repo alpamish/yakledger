@@ -3364,60 +3364,74 @@ export async function deletePayroll(
   payrollId: string,
   userId: string,
   actorRole?: string,
-  authorizeInTransaction?: (tx: Prisma.TransactionClient) => Promise<void>
+  authorizeInTransaction?: (tx: Prisma.TransactionClient) => Promise<string | void>
 ) {
-  const payroll = await db.payroll.findUnique({
+  // Read only the employee key before opening the transaction so the
+  // attendance advisory lock can be acquired before mutable payroll state.
+  const preflight = await db.payroll.findUnique({
     where: { id: payrollId },
-    include: { lines: true, expenses: true, payments: true },
+    select: { employeeId: true },
   });
-  if (!payroll) throw new Error("Payroll not found");
-
-  const role =
-    actorRole ??
-    (await db.user.findUnique({
-      where: { id: userId },
-      select: { role: true },
-    }))?.role;
-  const isAdmin = role === "ADMIN";
-
-  if (!isAdmin) {
-    if (payroll.status !== "DRAFT") {
-      throw new Error("Only a draft payroll can be deleted. Revert it first.");
-    }
-    // Safety: refuse if any expenses are linked (shouldn't exist for drafts).
-    if (payroll.expenses.length > 0) {
-      throw new Error(
-        "Cannot delete a payroll with linked expenses. Revert it first."
-      );
-    }
-    // Payments are real financial history and must never be cascade-deleted.
-    if (payroll.payments.length > 0) {
-      throw new Error("Cannot delete a payroll that has recorded payments.");
-    }
-  }
-
-  const periodLabel = `${payroll.periodStart.toISOString().slice(0, 10)}–${payroll.periodEnd.toISOString().slice(0, 10)}`;
-  const snapshot = {
-    payroll: {
-      id: payroll.id,
-      status: payroll.status,
-      periodStart: payroll.periodStart,
-      periodEnd: payroll.periodEnd,
-      currency: payroll.currency,
-      totalPaidMinor: payroll.totalPaidMinor,
-      walletId: payroll.walletId,
-      createdById: payroll.createdById,
-      approvedById: payroll.approvedById,
-      approvedAt: payroll.approvedAt,
-      lines: payroll.lines,
-      payments: payroll.payments,
-      linkedExpenseIds: payroll.expenses.map((e) => e.id),
-    },
-  };
+  if (!preflight) throw new Error("Payroll not found");
 
   await db.$transaction(async (tx) => {
-    await lockAttendanceEmployee(tx, payroll.employeeId);
-    await authorizeInTransaction?.(tx);
+    await lockAttendanceEmployee(tx, preflight.employeeId);
+    const authorizedRole = await authorizeInTransaction?.(tx);
+
+    // Re-read all mutable payroll state after locking and revalidating access.
+    const payroll = await tx.payroll.findUnique({
+      where: { id: payrollId },
+      include: { lines: true, expenses: true, payments: true },
+    });
+    if (!payroll) throw new Error("Payroll not found");
+    if (payroll.employeeId !== preflight.employeeId) {
+      throw new Error("Payroll employee changed during deletion; retry the request");
+    }
+
+    const role =
+      authorizedRole ??
+      actorRole ??
+      (await tx.user.findUnique({
+        where: { id: userId },
+        select: { role: true },
+      }))?.role;
+    const isAdmin = role === "ADMIN";
+
+    if (!isAdmin) {
+      if (payroll.status !== "DRAFT") {
+        throw new Error("Only a draft payroll can be deleted. Revert it first.");
+      }
+      // Safety: refuse if any expenses are linked (shouldn't exist for drafts).
+      if (payroll.expenses.length > 0) {
+        throw new Error(
+          "Cannot delete a payroll with linked expenses. Revert it first."
+        );
+      }
+      // Payments are real financial history and must never be cascade-deleted.
+      if (payroll.payments.length > 0) {
+        throw new Error("Cannot delete a payroll that has recorded payments.");
+      }
+    }
+
+    const periodLabel = `${payroll.periodStart.toISOString().slice(0, 10)}–${payroll.periodEnd.toISOString().slice(0, 10)}`;
+    const snapshot = {
+      payroll: {
+        id: payroll.id,
+        status: payroll.status,
+        periodStart: payroll.periodStart,
+        periodEnd: payroll.periodEnd,
+        currency: payroll.currency,
+        totalPaidMinor: payroll.totalPaidMinor,
+        walletId: payroll.walletId,
+        createdById: payroll.createdById,
+        approvedById: payroll.approvedById,
+        approvedAt: payroll.approvedAt,
+        lines: payroll.lines,
+        payments: payroll.payments,
+        linkedExpenseIds: payroll.expenses.map((e) => e.id),
+      },
+    };
+
     if (isAdmin && payroll.status !== "DRAFT") {
       // Keep the journal balanced after the record disappears: reverse every
       // approval/payment entry that does not already have a reversal.
@@ -3428,11 +3442,17 @@ export async function deletePayroll(
         // One batched check for existing reversals instead of a findFirst per
         // entry inside the loop.
         const existingReversals = await tx.accountingEntry.findMany({
-          where: { payrollId, type: "PAYROLL_REVERSAL", reversalOfId: { in: entries.map((e) => e.id) } },
+          where: {
+            payrollId,
+            type: "PAYROLL_REVERSAL",
+            reversalOfId: { in: entries.map((e) => e.id) },
+          },
           select: { reversalOfId: true },
         });
         const alreadyReversedIds = new Set(
-          existingReversals.map((r) => r.reversalOfId).filter((id): id is string => id !== null)
+          existingReversals
+            .map((r) => r.reversalOfId)
+            .filter((id): id is string => id !== null)
         );
         for (const entry of entries) {
           if (alreadyReversedIds.has(entry.id)) continue;
@@ -3469,7 +3489,8 @@ export async function deletePayroll(
       payrollId,
       employeeId: payroll.employeeId,
       action: "DELETED",
-      summary: `Deleted ${payroll.status} payroll ${periodLabel}` +
+      summary:
+        `Deleted ${payroll.status} payroll ${periodLabel}` +
         (isAdmin && payroll.payments.length > 0
           ? ` (${payroll.payments.length} payment(s) reversed from the journal)`
           : ""),
@@ -3481,7 +3502,7 @@ export async function deletePayroll(
   });
 
   // The approved earnings are gone from the ledger; refresh the balance.
-  await walletService.recomputeBalance(payroll.employeeId);
+  await walletService.recomputeBalance(preflight.employeeId);
 }
 
 export type ProjectAllocationInput = {
