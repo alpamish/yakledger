@@ -423,48 +423,81 @@ describe("Attendance employee scoping", () => {
     ).toBe("PENDING");
   });
 
-  it("scopes employee detail and financial summary to the attendance-readable roster", async () => {
+  it("uses project assignments as employee detail and financial-summary roster access", async () => {
     await grantAttendancePermission(s.user.id, "employees:view");
     await grantAttendancePermission(s.user.id, "employees:payroll:view");
     await grantAttendancePermission(s.user.id, "employees:attendance:view");
-    const foreign = await makeEmployee(s.admin.id, "Foreign Financial Summary Employee");
-    // Ordinary employee visibility alone must not widen attendance-derived
-    // employee detail or financial-summary access beyond the attendance roster.
-    await db.recordAccess.create({
+
+    const assigned = await makeEmployee(s.admin.id, "Project Assigned Financial Summary Employee");
+    const outside = await makeEmployee(s.admin.id, "Outside Financial Summary Employee");
+    const project = `Attendance Financial Summary ${Date.now()}`;
+    await db.employeeProjectAssignment.create({
       data: {
-        entity: "employee",
-        entityId: foreign.id,
+        employeeId: assigned.id,
+        project,
+        startDate: new Date("2026-01-01"),
+        createdById: s.admin.id,
+      },
+    });
+    await db.userProjectAccess.create({
+      data: {
         userId: s.user.id,
-        accessType: "view",
-        grantedBy: s.admin.id,
+        project,
+        accessLevel: "READ",
+        grantedById: s.admin.id,
       },
     });
 
     try {
-      const detail = await getEmployeeDetail(
-        buildRequest(`/api/employees/${foreign.id}`, { token: s.userToken }),
-        { params: Promise.resolve({ id: foreign.id }) }
+      const assignedDetail = await getEmployeeDetail(
+        buildRequest(`/api/employees/${assigned.id}`, { token: s.userToken }),
+        { params: Promise.resolve({ id: assigned.id }) }
       );
-      expect(detail.status).toBe(404);
+      expect(assignedDetail.status).toBe(200);
 
-      const financialSummary = await getEmployeeFinancialSummary(
-        buildRequest(`/api/employees/${foreign.id}/financial-summary`, {
+      const assignedFinancialSummary = await getEmployeeFinancialSummary(
+        buildRequest(`/api/employees/${assigned.id}/financial-summary`, {
           token: s.userToken,
         }),
-        { params: Promise.resolve({ id: foreign.id }) }
+        { params: Promise.resolve({ id: assigned.id }) }
       );
-      expect(financialSummary.status).toBe(404);
+      expect(assignedFinancialSummary.status).toBe(200);
 
-      const audit = await getEmployeeAudit(
-        buildRequest(`/api/employees/${foreign.id}/audit`, {
+      const assignedAudit = await getEmployeeAudit(
+        buildRequest(`/api/employees/${assigned.id}/audit`, {
           token: s.userToken,
         }),
-        { params: Promise.resolve({ id: foreign.id }) }
+        { params: Promise.resolve({ id: assigned.id }) }
       );
-      expect(audit.status).toBe(404);
+      expect(assignedAudit.status).toBe(200);
+
+      const outsideDetail = await getEmployeeDetail(
+        buildRequest(`/api/employees/${outside.id}`, { token: s.userToken }),
+        { params: Promise.resolve({ id: outside.id }) }
+      );
+      expect(outsideDetail.status).toBe(404);
+
+      const outsideFinancialSummary = await getEmployeeFinancialSummary(
+        buildRequest(`/api/employees/${outside.id}/financial-summary`, {
+          token: s.userToken,
+        }),
+        { params: Promise.resolve({ id: outside.id }) }
+      );
+      expect(outsideFinancialSummary.status).toBe(404);
+
+      const outsideAudit = await getEmployeeAudit(
+        buildRequest(`/api/employees/${outside.id}/audit`, {
+          token: s.userToken,
+        }),
+        { params: Promise.resolve({ id: outside.id }) }
+      );
+      expect(outsideAudit.status).toBe(404);
     } finally {
-      await db.recordAccess.deleteMany({
-        where: { entity: "employee", entityId: foreign.id, userId: s.user.id },
+      await db.employeeProjectAssignment.deleteMany({
+        where: { employeeId: assigned.id, project },
+      });
+      await db.userProjectAccess.deleteMany({
+        where: { userId: s.user.id, project },
       });
     }
   });
