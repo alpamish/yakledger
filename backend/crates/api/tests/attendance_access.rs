@@ -84,6 +84,14 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     .fetch_one(&pool).await.expect("insert company");
     let user_id = insert_user(&pool, company_id).await;
     let grantee_id = insert_user(&pool, company_id).await;
+
+    // A company-wide permission is still constrained by tenant identity.
+    let foreign_company_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.company (code, name) VALUES ($1, 'Foreign Attendance Test') RETURNING id"
+    )
+    .bind(format!("ATT-X-{}", Uuid::now_v7().simple()))
+    .fetch_one(&pool).await.expect("insert foreign company");
+    let foreign_employee = insert_employee(&pool, foreign_company_id, None, "ATT-FOREIGN").await;
     let project_a = insert_project(&pool, company_id, "ATT-A").await;
     let project_b = insert_project(&pool, company_id, "ATT-B").await;
     let project_c = insert_project(&pool, company_id, "ATT-C").await;
@@ -100,6 +108,20 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         .bind(user_id).bind(company_id).bind(owned)
         .execute(&pool).await.expect("assign employee owner");
     let scoped = actor(company_id, user_id, vec![project_a, project_c], &[]);
+    let tenant_admin = actor(
+        company_id,
+        user_id,
+        vec![],
+        &["employees:attendance:view_all", "employees:attendance:manage_all"],
+    );
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &tenant_admin, foreign_employee, false).await,
+        Err(AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &tenant_admin, foreign_employee, true).await,
+        Err(AppError::NotFound(_))
+    ));
 
     // Rust employee-project assignments are managed transactionally and are
     // the same scope primitive consumed by attendance authorization.
@@ -187,8 +209,24 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         require_attendance_employee_access(&pool, &read_all, unassigned, true).await,
         Err(AppError::NotFound(_))
     ));
+    // Ordinary scoped permissions must never widen the employee scope.
+    let base_manage = actor(company_id, user_id, vec![], &["employees:attendance:manage"]);
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &base_manage, unassigned, true).await,
+        Err(AppError::NotFound(_))
+    ));
+    let base_read = actor(company_id, user_id, vec![], &["employees:attendance:view"]);
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &base_read, unassigned, false).await,
+        Err(AppError::NotFound(_))
+    ));
+
     let manage_all = actor(company_id, user_id, vec![], &["employees:attendance:manage_all"]);
     assert!(require_attendance_employee_access(&pool, &manage_all, unassigned, true).await.is_ok());
+    assert!(matches!(
+        require_attendance_employee_access(&pool, &manage_all, unassigned, false).await,
+        Err(AppError::NotFound(_))
+    ));
 
     // The grant-management API is separately permissioned and records each
     // grant/revocation in the audit stream.
@@ -250,6 +288,48 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         .execute(&pool).await.expect("cleanup attendance grant audit events");
     sqlx::query("DELETE FROM core.app_user WHERE id IN ($1, $2)")
         .bind(user_id).bind(grantee_id).execute(&pool).await.expect("cleanup users");
+    sqlx::query("DELETE FROM payroll.employee WHERE company_id = $1")
+        .bind(foreign_company_id).execute(&pool).await.expect("cleanup foreign employee");
+    sqlx::query("DELETE FROM core.company WHERE id = $1")
+        .bind(foreign_company_id).execute(&pool).await.expect("cleanup foreign company");
     sqlx::query("DELETE FROM core.company WHERE id = $1")
         .bind(company_id).execute(&pool).await.expect("cleanup test company");
+}
+
+
+#[tokio::test]
+async fn attendance_employee_advisory_lock_serializes_grant_and_write_transactions() {
+    use yl_api::auth_ext::lock_attendance_employee_access;
+
+    let Some(pool) = test_pool().await else { return };
+    let employee_id = Uuid::now_v7();
+    let lock_key = format!("yakledger:attendance:{employee_id}");
+
+    // The attendance write path and grant/revoke path call the same helper.
+    let mut write_tx = pool.begin().await.expect("begin attendance write transaction");
+    lock_attendance_employee_access(&mut write_tx, employee_id)
+        .await
+        .expect("lock employee for attendance write");
+
+    let grant_can_acquire: bool = sqlx::query_scalar(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))"
+    )
+    .bind(&lock_key)
+    .fetch_one(&pool)
+    .await
+    .expect("probe grant transaction lock");
+    assert!(!grant_can_acquire, "grant/revoke must wait while attendance write holds the employee lock");
+
+    write_tx.commit().await.expect("commit attendance write transaction");
+
+    let mut grant_tx = pool.begin().await.expect("begin grant transaction");
+    let grant_can_acquire: bool = sqlx::query_scalar(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))"
+    )
+    .bind(&lock_key)
+    .fetch_one(&mut *grant_tx)
+    .await
+    .expect("acquire released employee lock");
+    assert!(grant_can_acquire, "grant/revoke can proceed after the attendance transaction commits");
+    grant_tx.rollback().await.expect("rollback lock probe transaction");
 }
