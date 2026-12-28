@@ -225,6 +225,81 @@ describe("Employee financial statement (Plan-payroll.pdf §2 action 10)", () => 
     expect(stmt.balance.closingMinor).toBe(0);
   });
 
+  it("requires attendance-read permission and roster scope for statement history", async () => {
+    const payrollPermission = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:payroll:view" },
+    });
+    const attendancePermission = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:attendance:view" },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: s.user.id,
+          permissionId: payrollPermission.id,
+        },
+      },
+      create: { userId: s.user.id, permissionId: payrollPermission.id, granted: true },
+      update: { granted: true },
+    });
+    await db.userPermission.upsert({
+      where: {
+        userId_permissionId: {
+          userId: s.user.id,
+          permissionId: attendancePermission.id,
+        },
+      },
+      create: { userId: s.user.id, permissionId: attendancePermission.id, granted: false },
+      update: { granted: false },
+    });
+    await db.recordAccess.create({
+      data: {
+        entity: "employee",
+        entityId: s.employee.id,
+        userId: s.user.id,
+        accessType: "view",
+        grantedBy: TEST_ADMIN.id,
+      },
+    });
+
+    try {
+      const withoutAttendancePermission = await GET_STATEMENT(
+        buildRequest(`/api/employees/${s.employee.id}/statement`, {
+          token: s.userToken,
+        }),
+        EMP_PARAMS(s.employee.id)
+      );
+      expect(withoutAttendancePermission.status).toBe(403);
+
+      await db.userPermission.update({
+        where: {
+          userId_permissionId: {
+            userId: s.user.id,
+            permissionId: attendancePermission.id,
+          },
+        },
+        data: { granted: true },
+      });
+      const outsideRoster = await GET_STATEMENT(
+        buildRequest(`/api/employees/${s.employee.id}/statement`, {
+          token: s.userToken,
+        }),
+        EMP_PARAMS(s.employee.id)
+      );
+      expect(outsideRoster.status).toBe(404);
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { entity: "employee", entityId: s.employee.id, userId: s.user.id },
+      });
+      await db.userPermission.deleteMany({
+        where: {
+          userId: s.user.id,
+          permissionId: { in: [payrollPermission.id, attendancePermission.id] },
+        },
+      });
+    }
+  });
+
   it("serves the statement through the API and enforces permissions", async () => {
     await addCash("ADVANCE", 250, new Date("2026-06-10"));
 
