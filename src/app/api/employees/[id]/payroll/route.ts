@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Prisma } from "@prisma/client";
 import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
