@@ -38,8 +38,9 @@ export async function lockAttendanceEmployees(
 /**
  * Attendance visibility is based on active employee-project assignments
  * belonging to projects the caller can access, or explicit employee
- * RecordAccess grants. Project READ membership and employee READ grants
- * cannot authorize writes. Company-wide access is controlled by dedicated
+ * attendance-specific RecordAccess grants. Generic employee visibility is
+ * deliberately separate and cannot widen the attendance roster. Project READ
+ * membership and employee READ grants cannot authorize writes. Company-wide access is controlled by dedicated
  * permissions, not ordinary attendance-manage.
  */
 export async function buildAttendanceEmployeeScope(
@@ -60,7 +61,7 @@ export async function buildAttendanceEmployeeScope(
   const [grants, memberships] = await Promise.all([
     client.recordAccess.findMany({
       where: {
-        entity: "employee",
+        entity: "attendance_employee",
         userId: user.id,
         accessType: mode === "manage" ? "edit" : { in: ["view", "edit"] },
       },
