@@ -365,6 +365,7 @@ describe("Attendance employee scoping", () => {
 
   it("protects single-record history edits with employee MANAGE grants", async () => {
     const employee = await makeEmployee(s.admin.id, "Single Record Scope");
+    attendanceGrantEmployeeIds.push(employee.id);
     const created = await postOne(s.adminToken, {
       employeeId: employee.id,
       date: "2026-09-27",
