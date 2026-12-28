@@ -92,6 +92,21 @@ pub async fn grant_employee_access(
 
     let mut tx = state.pool.begin().await?;
     lock_attendance_employee_access(&mut tx, employee_id).await?;
+    let targets_still_exist: bool = sqlx::query_scalar(
+        r#"
+        SELECT
+            EXISTS(SELECT 1 FROM payroll.employee WHERE company_id = $1 AND id = $2)
+            AND EXISTS(SELECT 1 FROM core.app_user WHERE company_id = $1 AND id = $3)
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(employee_id)
+    .bind(payload.user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !targets_still_exist {
+        return Err(AppError::NotFound("employee or target user not found".into()));
+    }
     let previous: Option<String> = sqlx::query_scalar(
         "SELECT access_level FROM payroll.attendance_access_grant WHERE company_id = $1 AND employee_id = $2 AND user_id = $3 FOR UPDATE",
     )
@@ -164,13 +179,30 @@ pub async fn revoke_employee_access_grant(
 
     lock_attendance_employee_access(&mut tx, grant.employee_id).await?;
 
-    sqlx::query(
+    let current_grant = sqlx::query_as::<_, AttendanceAccessGrant>(
+        r#"
+        SELECT id, company_id, employee_id, user_id, access_level, granted_by, created_at
+          FROM payroll.attendance_access_grant
+         WHERE company_id = $1 AND id = $2
+         FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(grant_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("attendance access grant {grant_id}")))?;
+
+    let deleted = sqlx::query(
         "DELETE FROM payroll.attendance_access_grant WHERE company_id = $1 AND id = $2",
     )
     .bind(user.0.company_id)
     .bind(grant_id)
     .execute(&mut *tx)
     .await?;
+    if deleted.rows_affected() != 1 {
+        return Err(AppError::NotFound(format!("attendance access grant {grant_id}")));
+    }
 
     sqlx::query(
         r#"
@@ -183,10 +215,10 @@ pub async fn revoke_employee_access_grant(
     )
     .bind(user.0.company_id)
     .bind(user.0.user_id)
-    .bind(grant.id)
-    .bind(grant.employee_id)
-    .bind(grant.user_id)
-    .bind(&grant.access_level)
+    .bind(current_grant.id)
+    .bind(current_grant.employee_id)
+    .bind(current_grant.user_id)
+    .bind(&current_grant.access_level)
     .execute(&mut *tx)
     .await?;
 
