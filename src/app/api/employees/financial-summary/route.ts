@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { Category, CashTransactionType, AttendanceStatus } from "@prisma/client";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
-import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
+import { buildAggregateScope, withScope } from "@/lib/access-control";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 export async function POST(request: NextRequest) {
@@ -34,9 +34,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [employeeScope, expenseScope, cashTransactionScope, attendanceAccess] =
+    const [expenseScope, cashTransactionScope, attendanceAccess] =
       await Promise.all([
-        buildAccessScope(user, "employee"),
         buildAggregateScope(user, "expense"),
         buildAggregateScope(user, "cashTransaction"),
         buildAttendanceEmployeeScope(user, "read"),
@@ -48,10 +47,7 @@ export async function POST(request: NextRequest) {
     const baseEmployeeWhere = Array.isArray(ids) && ids.length > 0
       ? { id: { in: ids } }
       : {};
-    const employeeWhere = withScope(
-      withScope(baseEmployeeWhere, employeeScope),
-      attendanceScope
-    );
+    const employeeWhere = withScope(baseEmployeeWhere, attendanceScope);
 
     const employees = await db.employee.findMany({
       where: employeeWhere,
