@@ -23,7 +23,7 @@ struct Fixture {
     journal_id: Uuid,
 }
 
-async fn fixture(recovered_minor: i64) -> Option<Fixture> {
+async fn fixture(recovered_minor: i64, journal_amount_minor: i64) -> Option<Fixture> {
     let url = std::env::var("YL_TEST_DATABASE_URL").ok()
         .filter(|value| !value.trim().is_empty());
     let Some(url) = url else {
@@ -105,15 +105,15 @@ async fn fixture(recovered_minor: i64) -> Option<Fixture> {
             (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
              description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
         VALUES ($1,$2,'MANUAL',DATE '2026-01-10',$3,'DRAFT','CONTRACTOR_ADVANCE',$4,
-                'Contractor advance','AFN',1000,1000,now(),$5)
+                'Contractor advance','AFN',$6,$6,now(),$5)
         RETURNING id
         "#,
     ).bind(company_id).bind(format!("CTR-ADV-JE-{suffix}"))
-     .bind(period).bind(advance_id).bind(user_id)
+     .bind(period).bind(advance_id).bind(user_id).bind(journal_amount_minor)
      .fetch_one(&pool).await.expect("insert posted source journal");
     sqlx::query(
-        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,description,currency) VALUES ($1,$2,1,$3,1000,0,$5,'Advance receivable','AFN'),($1,$2,2,$4,0,1000,$5,'Cash paid','AFN')",
-    ).bind(company_id).bind(journal_id).bind(advance_account).bind(cash_account).bind(project_id)
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,project_id,description,currency) VALUES ($1,$2,1,$3,$6,0,$5,'Advance receivable','AFN'),($1,$2,2,$4,0,$6,$5,'Cash paid','AFN')",
+    ).bind(company_id).bind(journal_id).bind(advance_account).bind(cash_account).bind(project_id).bind(journal_amount_minor)
      .execute(&pool).await.expect("insert journal lines");
     sqlx::query(
         "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
@@ -164,7 +164,7 @@ fn payload() -> Json<ReverseJournal> {
 
 #[tokio::test]
 async fn unrecovered_contractor_advance_reversal_persists_source_and_journal_identity() {
-    let Some(f) = fixture(0).await else { return };
+    let Some(f) = fixture(0, 1_000).await else { return };
     let result = contractors::reverse_advance(
         state(f.pool.clone()), actor(f.user_id, f.company_id), Path(f.advance_id), payload(),
     ).await;
@@ -192,8 +192,33 @@ async fn unrecovered_contractor_advance_reversal_persists_source_and_journal_ide
 }
 
 #[tokio::test]
+async fn contractor_advance_reversal_rejects_balanced_but_wrong_source_journal_amount() {
+    let Some(f) = fixture(0, 1_200).await else { return };
+    let result = contractors::reverse_advance(
+        state(f.pool.clone()), actor(f.user_id, f.company_id), Path(f.advance_id), payload(),
+    ).await;
+    match result {
+        Err(AppError::Conflict(message)) => assert!(
+            message.contains("source document"),
+            "expected source amount reconciliation error, got: {message}"
+        ),
+        other => panic!("mismatched source journal amount must block reversal: {other:?}"),
+    }
+    let (status, reversal_journal): (String, Option<Uuid>) = sqlx::query_as(
+        "SELECT status,reversal_journal_id FROM contractors.contractor_advance WHERE company_id=$1 AND id=$2",
+    ).bind(f.company_id).bind(f.advance_id).fetch_one(&f.pool).await.expect("read unchanged advance");
+    let journal_status: String = sqlx::query_scalar(
+        "SELECT status FROM accounting.journal_entry WHERE company_id=$1 AND id=$2",
+    ).bind(f.company_id).bind(f.journal_id).fetch_one(&f.pool).await.expect("read original journal");
+    assert_eq!(status, "OPEN");
+    assert!(reversal_journal.is_none());
+    assert_eq!(journal_status, "POSTED");
+    f.pool.close().await;
+}
+
+#[tokio::test]
 async fn contractor_advance_with_recovered_amount_cannot_be_reversed() {
-    let Some(f) = fixture(1).await else { return };
+    let Some(f) = fixture(1, 1_000).await else { return };
     let result = contractors::reverse_advance(
         state(f.pool.clone()), actor(f.user_id, f.company_id), Path(f.advance_id), payload(),
     ).await;
