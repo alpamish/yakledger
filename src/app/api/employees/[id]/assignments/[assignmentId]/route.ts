@@ -74,15 +74,6 @@ export async function DELETE(
       if (!canManageInTransaction) {
         throw new EmployeeAssignmentScopeError("Attendance manage permission is required");
       }
-      if (!canManageAllInTransaction) {
-        const projectAccess = await tx.userProjectAccess.findUnique({
-          where: { userId_project: { userId: actor.id, project: existing.project } },
-          select: { accessLevel: true },
-        });
-        if (projectAccess?.accessLevel !== "MANAGE") {
-          throw new EmployeeAssignmentScopeError("Project manage access is required to revoke employee assignments");
-        }
-      }
       const { scope: lockedEmployeeScope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
       const current = await tx.employeeProjectAssignment.findFirst({
         where: withScope(
@@ -92,6 +83,15 @@ export async function DELETE(
         select: { id: true, startDate: true, endDate: true },
       });
       if (!current) return false;
+      if (!canManageAllInTransaction) {
+        const projectAccess = await tx.userProjectAccess.findUnique({
+          where: { userId_project: { userId: actor.id, project: existing.project } },
+          select: { accessLevel: true },
+        });
+        if (projectAccess?.accessLevel !== "MANAGE") {
+          throw new EmployeeAssignmentScopeError("Project manage access is required to revoke employee assignments");
+        }
+      }
 
       if (current.endDate && current.endDate.getTime() < today.getTime()) {
         return true; // already inactive; make revocation idempotent
