@@ -171,12 +171,34 @@ export async function DELETE(
     if (!payroll) {
       return NextResponse.json({ success: false, error: "Payroll not found" }, { status: 404 });
     }
-    await deletePayroll(id, user.id, user.role);
+    const authorizeAttendanceRead = async (tx: Prisma.TransactionClient) => {
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
+      const canReadAttendance =
+        (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
+        (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
+      if (!canReadAttendance) {
+        throw new PayrollAttendanceAccessError("Attendance read permission is required for payroll deletion", 403);
+      }
+      const { scope: lockedScope } = await buildAttendanceEmployeeScope(actor, "read", tx);
+      const accessible = await tx.employee.findFirst({
+        where: withScope({ id: payroll.employeeId }, lockedScope),
+        select: { id: true },
+      });
+      if (!accessible) throw new PayrollAttendanceAccessError("Employee not found", 404);
+    };
+    await deletePayroll(id, user.id, user.role, authorizeAttendanceRead);
     return NextResponse.json({
       success: true,
       message: "Payroll record deleted",
     });
   } catch (e: any) {
+    if (e instanceof PayrollAttendanceAccessError) {
+      return NextResponse.json(
+        { success: false, error: e.message },
+        { status: e.status }
+      );
+    }
     return NextResponse.json(
       { success: false, error: e?.message || "Failed to delete payroll" },
       { status: 400 }
