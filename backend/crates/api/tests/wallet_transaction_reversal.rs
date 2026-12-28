@@ -15,7 +15,11 @@ struct Fixture {
     journal_id: Uuid,
 }
 
-async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fixture> {
+async fn fixture(
+    journal_total_minor: i64,
+    line_amount_minor: i64,
+    post_journal: bool,
+) -> Option<Fixture> {
     let Some(url) = std::env::var("YL_TEST_DATABASE_URL").ok().filter(|v| !v.trim().is_empty()) else {
         if std::env::var("YL_TEST_DATABASE_REQUIRED").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false) {
             panic!("YL_TEST_DATABASE_REQUIRED is set but YL_TEST_DATABASE_URL is missing");
@@ -103,17 +107,18 @@ async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fix
     .bind(cost_center_id)
     .bind(line_amount_minor)
     .execute(&pool).await.unwrap();
-    // Insert journal lines while the journal is still DRAFT; the database
-    // correctly prevents mutation of POSTED journals. These fixtures then
-    // become POSTED so reversal code can validate intentionally inconsistent
-    // header/line totals without bypassing the immutability trigger.
-    sqlx::query(
-        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2",
-    )
-    .bind(company_id)
-    .bind(journal_id)
-    .bind(user_id)
-    .execute(&pool).await.unwrap();
+    // Insert journal lines while the journal is still DRAFT. Normal fixtures
+    // are posted; malformed fixtures remain DRAFT so the posting trigger can
+    // reject them without bypassing database immutability.
+    if post_journal {
+        sqlx::query(
+            "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2",
+        )
+        .bind(company_id)
+        .bind(journal_id)
+        .bind(user_id)
+        .execute(&pool).await.unwrap();
+    }
     sqlx::query(
         "INSERT INTO wallets.wallet_transaction (id,company_id,wallet_id,transaction_type,amount_minor,journal_id,project_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,$3,'ADJUSTMENT',100,$4,$5,$6,'Test adjustment','WALLET_ADJUSTMENT',$1,$7)",
     )
@@ -152,7 +157,7 @@ fn payload() -> Json<ReverseJournal> {
 
 #[tokio::test]
 async fn posted_journals_reject_appended_lines() {
-    let Some(f) = fixture(100, 100).await else { return };
+    let Some(f) = fixture(100, 100, true).await else { return };
     let result = sqlx::query(
         r#"
         INSERT INTO accounting.journal_line
@@ -190,7 +195,7 @@ async fn posted_journals_reject_appended_lines() {
 async fn mismatched_wallet_source_journal_totals_block_reversal_without_side_effects() {
     // The journal header and balanced journal lines record 101 while the
     // wallet transaction records 100. Reversal must not mirror the mismatch.
-    let Some(f) = fixture(101, 101).await else { return };
+    let Some(f) = fixture(101, 101, true).await else { return };
     let result = wallets::reverse_wallet_transaction(
         state(f.pool.clone()), actor(f.user_id, f.company_id),
         Path(f.wallet_id), Path(f.transaction_id), payload()
@@ -223,54 +228,44 @@ async fn mismatched_wallet_source_journal_totals_block_reversal_without_side_eff
 
 
 #[tokio::test]
-async fn accounting_reversal_engine_rejects_journal_lines_that_disagree_with_header() {
-    let Some(f) = fixture(100, 99).await else { return };
-    let journal_id: Uuid = sqlx::query_scalar(
-        "SELECT journal_id FROM wallets.wallet_transaction WHERE company_id=$1 AND id=$2",
+async fn posting_rejects_journal_lines_that_disagree_with_header() {
+    let Some(f) = fixture(100, 99, false).await else { return };
+    let result = sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2",
     )
     .bind(f.company_id)
-    .bind(f.transaction_id)
-    .fetch_one(&f.pool).await.unwrap();
+    .bind(f.journal_id)
+    .bind(f.user_id)
+    .execute(&f.pool)
+    .await;
+    match result {
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("23514") => {}
+        other => panic!("posting must reject journal lines that do not match header totals: {other:?}"),
+    }
 
-    let mut tx = f.pool.begin().await.unwrap();
-    let result = yl_accounting::posting::reverse(
-        &mut tx,
-        f.company_id,
-        f.user_id,
-        journal_id,
-        NaiveDate::from_ymd_opt(2026, 1, 20).unwrap(),
-        "journal line reconciliation test",
-    ).await;
-    assert!(
-        matches!(&result, Err(AppError::Conflict(_))),
-        "posting engine must reject journal lines that do not match header totals: {result:?}"
-    );
-    tx.rollback().await.unwrap();
-
-    let (status, reversal_count): (String, i64) = sqlx::query_as(
-        "SELECT je.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id=je.company_id AND r.reversal_of_id=je.id) FROM accounting.journal_entry je WHERE je.company_id=$1 AND je.id=$2",
+    let (status, posted_at): (String, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
+        "SELECT status, posted_at FROM accounting.journal_entry WHERE company_id=$1 AND id=$2",
     )
     .bind(f.company_id)
-    .bind(journal_id)
-    .fetch_one(&f.pool).await.unwrap();
-    assert_eq!(status, "POSTED");
-    assert_eq!(reversal_count, 0);
+    .bind(f.journal_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "DRAFT");
+    assert!(posted_at.is_none());
     f.pool.close().await;
 }
 
 #[tokio::test]
-async fn journal_line_totals_must_match_header_before_wallet_reversal() {
-    // The source header agrees with the wallet amount, but the immutable
-    // journal lines are short by one minor unit. The posting engine must stop
-    // before creating a reversal journal or wallet compensation row.
-    let Some(f) = fixture(100, 99).await else { return };
+async fn wallet_reversal_rejects_unposted_journal_without_side_effects() {
+    let Some(f) = fixture(100, 99, false).await else { return };
     let result = wallets::reverse_wallet_transaction(
         state(f.pool.clone()), actor(f.user_id, f.company_id),
         Path(f.wallet_id), Path(f.transaction_id), payload()
     ).await;
     assert!(
         matches!(&result, Err(AppError::Conflict(_))),
-        "journal line/header mismatch must block reversal: {result:?}"
+        "wallet reversal must reject a non-posted source journal: {result:?}"
     );
 
     let (journal_status, reversal_journals, compensation_rows): (String, i64, i64) = sqlx::query_as(
@@ -288,7 +283,7 @@ async fn journal_line_totals_must_match_header_before_wallet_reversal() {
     .bind(f.company_id)
     .bind(f.transaction_id)
     .fetch_one(&f.pool).await.unwrap();
-    assert_eq!(journal_status, "POSTED");
+    assert_eq!(journal_status, "DRAFT");
     assert_eq!(reversal_journals, 0);
     assert_eq!(compensation_rows, 0);
     f.pool.close().await;
