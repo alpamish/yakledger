@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
 import { findScopedRecord, canShareOrRevokeRecord } from "@/lib/record-access";
 import { lockAttendanceEmployee } from "@/lib/attendance-access";
@@ -114,12 +114,14 @@ export async function POST(request: NextRequest) {
     }
 
     const outcome = await db.$transaction(async (tx) => {
-      if (!(await checkUserPermission(user.id, user.role, "expenses:edit", tx))) {
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) return { error: "Session is no longer active", status: 401 as const };
+      if (!(await checkUserPermission(actor.id, actor.role, "expenses:edit", tx))) {
         return { error: "Forbidden", status: 403 as const };
       }
       if (
         data.entity === "employee" &&
-        !(await checkUserPermission(user.id, user.role, "employees:attendance:access:manage", tx))
+        !(await checkUserPermission(actor.id, actor.role, "employees:attendance:access:manage", tx))
       ) {
         return { error: "Attendance access-grant permission is required", status: 403 as const };
       }
@@ -130,9 +132,9 @@ export async function POST(request: NextRequest) {
       // Revalidate both sides after acquiring the same employee lock used by
       // attendance writes. The preflight checks above are only for fast errors;
       // they are not authorization for the transaction that creates the grant.
-      const currentRecord = await findScopedRecord(data.entity, data.entityId, user, tx);
+      const currentRecord = await findScopedRecord(data.entity, data.entityId, actor, tx);
       if (!currentRecord) return { error: "Record not found", status: 404 as const };
-      if (!canShareOrRevokeRecord(user, currentRecord)) {
+      if (!canShareOrRevokeRecord(actor, currentRecord)) {
         return { error: "Forbidden", status: 403 as const };
       }
       const currentTarget = await tx.user.findFirst({
@@ -156,11 +158,11 @@ export async function POST(request: NextRequest) {
           entityId: data.entityId,
           userId: data.userId,
           accessType: data.accessType,
-          grantedBy: user.id,
+          grantedBy: actor.id,
         },
         update: {
           accessType: data.accessType,
-          grantedBy: user.id,
+          grantedBy: actor.id,
         },
       });
       await tx.auditLog.create({
@@ -169,7 +171,7 @@ export async function POST(request: NextRequest) {
           entity: "RecordAccess",
           entityId: data.entityId,
           details: `Granted ${data.accessType} access on ${data.entity} ${data.entityId} to user ${data.userId}`,
-          userId: user.id,
+          userId: actor.id,
         },
       });
       return { grant: saved };
