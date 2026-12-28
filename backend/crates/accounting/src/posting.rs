@@ -211,10 +211,12 @@ pub async fn post(
     .await?;
 
     insert_lines(&mut *conn, cmd.company_id, entry.id, cmd.currency.code(), &resolved).await?;
+    mark_entry_posted(&mut *conn, cmd.company_id, entry.id, actor_id).await?;
+    let posted = load(&mut *conn, cmd.company_id, entry.id).await?;
 
-    let after = serde_json::to_value(&entry).ok();
+    let after = serde_json::to_value(&posted.entry).ok();
     let audit = yl_core::audit::AuditEvent::new("journal.posted", "journal_entry")
-        .entity(entry.id)
+        .entity(posted.entry.id)
         .before_after(None, after);
     yl_core::audit::record(&mut *conn, cmd.company_id, Some(actor_id), audit).await?;
 
@@ -226,12 +228,12 @@ pub async fn post(
         "#,
     )
     .bind(cmd.company_id)
-    .bind(entry.id)
-    .bind(serde_json::to_value(&entry).unwrap_or(serde_json::Value::Null))
+    .bind(posted.entry.id)
+    .bind(serde_json::to_value(&posted.entry).unwrap_or(serde_json::Value::Null))
     .execute(&mut *conn)
     .await?;
 
-    load(conn, cmd.company_id, entry.id).await
+    Ok(posted)
 }
 
 /// Budget consumption enforcement during posting.
@@ -382,7 +384,7 @@ async fn insert_entry(conn: &mut PgConnection, e: InsertEntry<'_>) -> AppResult<
             (company_id, journal_no, journal_type, posting_date, period_id, status,
              source_type, source_id, reversal_of_id, description, currency,
              total_debit_minor, total_credit_minor, posted_at, posted_by)
-        VALUES ($1, $2, $3, $4, $5, 'POSTED', $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        VALUES ($1, $2, $3, $4, $5, 'DRAFT', $6, $7, $8, $9, $10, $11, $12, NULL, NULL)
         RETURNING id, company_id, journal_no, journal_type, posting_date, period_id,
                   status, source_type, source_id, reversal_of_id, description,
                   currency, total_debit_minor, total_credit_minor, posted_at,
@@ -401,11 +403,36 @@ async fn insert_entry(conn: &mut PgConnection, e: InsertEntry<'_>) -> AppResult<
     .bind(e.currency)
     .bind(e.total_debit)
     .bind(e.total_credit)
-    .bind(Utc::now())
-    .bind(e.posted_by)
     .fetch_one(conn)
     .await?;
     Ok(entry)
+}
+
+async fn mark_entry_posted(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    journal_id: Uuid,
+    actor_id: Uuid,
+) -> AppResult<()> {
+    let result = sqlx::query(
+        r#"
+        UPDATE accounting.journal_entry
+        SET status = 'POSTED', posted_at = now(), posted_by = $3, version = version + 1
+        WHERE company_id = $1 AND id = $2 AND status = 'DRAFT'
+        "#,
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .bind(actor_id)
+    .execute(&mut *conn)
+    .await?;
+
+    if result.rows_affected() != 1 {
+        return Err(AppError::Conflict(
+            "journal could not transition from DRAFT to POSTED".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 async fn insert_lines(
@@ -669,6 +696,7 @@ pub async fn reverse(
     .await?;
 
     insert_lines(&mut *conn, original.company_id, reversal.id, &original.currency, &reverse_lines).await?;
+    mark_entry_posted(&mut *conn, company_id, reversal.id, actor_id).await?;
 
     sqlx::query(
         "UPDATE accounting.journal_entry SET status = 'REVERSED', version = version + 1 WHERE company_id = $1 AND id = $2",
