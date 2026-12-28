@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
-import { buildAccessScope, withScope } from "@/lib/access-control";
+import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 
 export async function GET(
@@ -22,12 +22,9 @@ export async function GET(
     );
   }
   try {
-    const [employeeScope, attendanceAccess] = await Promise.all([
-      buildAccessScope(user, "employee"),
-      buildAttendanceEmployeeScope(user, "read"),
-    ]);
+    const attendanceAccess = await buildAttendanceEmployeeScope(user, "read");
     const employee = await db.employee.findFirst({
-      where: withScope(withScope({ id }, employeeScope), attendanceAccess.scope),
+      where: withScope({ id }, attendanceAccess.scope),
       select: { id: true },
     });
     if (!employee)
