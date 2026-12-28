@@ -11,12 +11,14 @@ describe("API response cache session isolation", () => {
     values.clear();
     dashboardCalls = 0;
     attendanceCalls = 0;
+    const localStorageStub = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+    vi.stubGlobal("localStorage", localStorageStub);
     vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) => values.get(key) ?? null,
-        setItem: (key: string, value: string) => values.set(key, value),
-        removeItem: (key: string) => values.delete(key),
-      },
+      localStorage: localStorageStub,
       location: { href: "" },
     });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
