@@ -144,7 +144,7 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
 
     let grn_id = Uuid::now_v7();
     let journal_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, source_type, source_id, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1, $2, 'STOCK', DATE '2026-01-15', $3, 'POSTED', 'GOODS_RECEIPT', $4, 'Fixture receipt journal', 'AFN', 1200, 1200, now(), $5) RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, source_type, source_id, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1, $2, 'STOCK', DATE '2026-01-15', $3, 'DRAFT', 'GOODS_RECEIPT', $4, 'Fixture receipt journal', 'AFN', 1200, 1200, now(), $5) RETURNING id",
     )
     .bind(company_id)
     .bind(format!("JE-GRN-{suffix}"))
@@ -166,6 +166,15 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
     .execute(&pool)
     .await
     .expect("insert balanced fixture journal lines");
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("post balanced fixture journal");
 
     sqlx::query(
         "INSERT INTO procurement.goods_receipt (id, company_id, grn_no, supplier_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-15', 'POSTED', 1200, $6, $7)",
@@ -391,6 +400,15 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     )
     .bind(company_id).bind(journal_id).bind(inventory_account_id).bind(grir_account_id).bind(project_id).bind(cost_center_id)
     .execute(&pool).await.expect("insert balanced receipt journal lines");
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("post balanced receipt journal");
 
     sqlx::query(
         "INSERT INTO procurement.goods_receipt (id, company_id, grn_no, supplier_id, po_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, $8, $5, DATE '2026-01-15', 'POSTED', 500, $6, $7)",
