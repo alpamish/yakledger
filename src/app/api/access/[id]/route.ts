@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { RECORD_ENTITIES } from "@/lib/access-control";
-import { canManageAccessForRecord } from "@/lib/record-access";
+import {
+  canManageAccessForRecord,
+  findScopedRecord,
+  canShareOrRevokeRecord,
+} from "@/lib/record-access";
 import { lockAttendanceEmployee } from "@/lib/attendance-access";
 
 // DELETE /api/access/[id] - Revoke an access grant
@@ -43,12 +47,34 @@ export async function DELETE(
       if (grant.entity === "employee") {
         await lockAttendanceEmployee(tx, grant.entityId);
       }
+
+      // Re-read the grant and record owner after acquiring the attendance lock.
+      // A concurrent owner/permission change must not authorize a stale revoke.
+      const currentGrant = await tx.recordAccess.findUnique({ where: { id } });
+      if (
+        !currentGrant ||
+        currentGrant.entity !== grant.entity ||
+        currentGrant.entityId !== grant.entityId ||
+        currentGrant.userId !== grant.userId
+      ) {
+        return false;
+      }
+      const currentRecord = await findScopedRecord(
+        currentGrant.entity,
+        currentGrant.entityId,
+        user,
+        tx
+      );
+      if (!currentRecord || !canShareOrRevokeRecord(user, currentRecord)) {
+        return false;
+      }
+
       const deleted = await tx.recordAccess.deleteMany({
         where: {
           id,
-          entity: grant.entity,
-          entityId: grant.entityId,
-          userId: grant.userId,
+          entity: currentGrant.entity,
+          entityId: currentGrant.entityId,
+          userId: currentGrant.userId,
         },
       });
       if (deleted.count !== 1) return false;
@@ -56,8 +82,8 @@ export async function DELETE(
         data: {
           action: "REVOKE",
           entity: "RecordAccess",
-          entityId: grant.entityId,
-          details: `Revoked ${grant.accessType} access on ${grant.entity} ${grant.entityId} from user ${grant.userId}`,
+          entityId: currentGrant.entityId,
+          details: `Revoked ${currentGrant.accessType} access on ${currentGrant.entity} ${currentGrant.entityId} from user ${currentGrant.userId}`,
           userId: user.id,
         },
       });
