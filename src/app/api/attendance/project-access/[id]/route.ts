@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { lockAttendanceEmployees, lockAttendanceProject } from "@/lib/attendance-access";
+
+class AttendanceProjectAccessError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 export async function DELETE(
   request: NextRequest,
@@ -20,6 +26,9 @@ export async function DELETE(
       );
     }
     const revoked = await db.$transaction(async (tx) => {
+      if (!(await checkUserPermission(result.user.id, result.user.role, "employees:attendance:access:manage", tx))) {
+        throw new AttendanceProjectAccessError("Attendance access-grant permission is required", 403);
+      }
       await lockAttendanceProject(tx, existingGrant.project);
       const assignments = await tx.employeeProjectAssignment.findMany({
         where: { project: existingGrant.project },
@@ -52,6 +61,12 @@ export async function DELETE(
     }
     return NextResponse.json({ success: true, data: { revoked: true, id } });
   } catch (error) {
+    if (error instanceof AttendanceProjectAccessError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
     console.error("DELETE /api/attendance/project-access/[id] error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to revoke attendance project access" },
