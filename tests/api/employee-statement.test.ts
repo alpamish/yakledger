@@ -225,7 +225,7 @@ describe("Employee financial statement (Plan-payroll.pdf §2 action 10)", () => 
     expect(stmt.balance.closingMinor).toBe(0);
   });
 
-  it("requires attendance-read permission and roster scope for statement history", async () => {
+  it("requires attendance-read permission and honors explicit employee grants for statement history", async () => {
     const payrollPermission = await db.permission.findUniqueOrThrow({
       where: { name: "employees:payroll:view" },
     });
@@ -286,7 +286,7 @@ describe("Employee financial statement (Plan-payroll.pdf §2 action 10)", () => 
         }),
         EMP_PARAMS(s.employee.id)
       );
-      expect(outsideRoster.status).toBe(404);
+      expect(outsideRoster.status).toBe(200);
     } finally {
       await db.recordAccess.deleteMany({
         where: { entity: "employee", entityId: s.employee.id, userId: s.user.id },
