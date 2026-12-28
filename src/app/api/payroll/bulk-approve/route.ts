@@ -105,6 +105,15 @@ export async function POST(request: NextRequest) {
           await lockAttendanceEmployee(tx, current.employeeId);
           const actor = await resolveActiveActor(tx, user);
           if (!actor) throw new Error("Session is no longer active");
+          const canManagePayroll = await checkUserPermission(
+            actor.id,
+            actor.role,
+            "employees:payroll:manage",
+            tx
+          );
+          if (!canManagePayroll) {
+            throw new Error("Payroll manage permission is required");
+          }
           const canReadInTransaction =
             (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
             (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
