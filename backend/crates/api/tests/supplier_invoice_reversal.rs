@@ -90,6 +90,14 @@ async fn fixture(journal_amount_minor: i64) -> Option<Fixture> {
     .fetch_one(&pool)
     .await
     .expect("insert payable account");
+    let cost_center_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects.cost_center (company_id,code,name) VALUES ($1,$2,'Supplier invoice test') RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("CC-{suffix}"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert cost center");
     let fiscal_year: Uuid = sqlx::query_scalar(
         "INSERT INTO accounting.fiscal_year (company_id,code,start_date,end_date) VALUES ($1,$2,DATE '2026-01-01',DATE '2026-12-31') RETURNING id",
     )
@@ -140,13 +148,14 @@ async fn fixture(journal_amount_minor: i64) -> Option<Fixture> {
     .await
     .expect("insert source journal");
     sqlx::query(
-        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,description,currency) VALUES ($1,$2,1,$3,$5,0,'Invoice expense','AFN'),($1,$2,2,$4,0,$5,'Supplier payable','AFN')",
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,$5,0,$6,'Invoice expense','AFN'),($1,$2,2,$4,0,$5,$6,'Supplier payable','AFN')",
     )
     .bind(company_id)
     .bind(journal_id)
     .bind(expense_account)
     .bind(payable_account)
     .bind(journal_amount_minor)
+    .bind(cost_center_id)
     .execute(&pool)
     .await
     .expect("insert balanced source journal lines");
