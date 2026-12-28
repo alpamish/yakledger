@@ -1126,7 +1126,8 @@ export async function recordPayrollPayment(
     reference?: string;
     evidenceUrl?: string;
     actorRole?: string;
-  }
+  },
+  authorizeInTransaction?: (tx: Prisma.TransactionClient) => Promise<void>
 ) {
   if (!isPayrollPaymentMethod(opts.paymentMethod)) {
     throw new Error("Unsupported payment method");
@@ -1231,6 +1232,11 @@ export async function recordPayrollPayment(
   const payerName = payer?.name ?? "Manager";
 
   await db.$transaction(async (tx) => {
+    // Serialize payment writes with attendance roster grants/revocations,
+    // then revalidate attendance-readable access in this same transaction.
+    await lockAttendanceEmployee(tx, employeeId);
+    await authorizeInTransaction?.(tx);
+
     // Serialize every payment for this employee, regardless of which open
     // payroll row the caller selected. The employee row is the stable lock
     // shared by all payroll periods for this employee.
