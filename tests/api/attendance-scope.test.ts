@@ -212,7 +212,7 @@ describe("Attendance employee scoping", () => {
     const owned = await makeEmployee(s.user.id, "Owned Attendance Employee");
     const granted = await makeEmployee(s.admin.id, "Granted Attendance Employee");
     await assignEmployeeToUser(owned.id, s.user.id);
-    await db.recordAccess.create({ data: { entity: "employee", entityId: granted.id, userId: s.user.id, grantedBy: s.admin.id, accessType: "edit" } });
+    await db.recordAccess.create({ data: { entity: "attendance_employee", entityId: granted.id, userId: s.user.id, grantedBy: s.admin.id, accessType: "edit" } });
 
     const ownedRes = await postOne(s.userToken, {
       employeeId: owned.id,
@@ -489,7 +489,7 @@ describe("Attendance employee scoping", () => {
     const employee = await makeEmployee(s.admin.id, "Read Only Attendance Grant");
     await db.recordAccess.create({
       data: {
-        entity: "employee",
+        entity: "attendance_employee",
         entityId: employee.id,
         userId: s.user.id,
         grantedBy: s.admin.id,
