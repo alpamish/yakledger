@@ -201,6 +201,29 @@ describe("/api/attendance/bulk", () => {
     expect(saved.status).toBe("PRESENT");
   });
 
+  it("rejects mixed employee scopes without partially applying the batch", async () => {
+    const owned = await makeEmployee(s.user.id);
+    await createAttendance(buildRequest("/api/attendance", {
+      token: s.adminToken,
+      method: "POST",
+      body: { employeeId: owned.id, date: "2026-09-17", status: "PRESENT" },
+    }));
+
+    const result = await post(s.userToken, [
+      { employeeId: owned.id, date: "2026-09-17", status: "ABSENT" },
+      { employeeId: emp.id, date: "2026-09-18", status: "PRESENT" },
+    ]);
+    expect(result.status).toBe(404);
+
+    const saved = await db.attendance.findUniqueOrThrow({
+      where: { employeeId_date: { employeeId: owned.id, date: new Date("2026-09-17") } },
+    });
+    expect(saved.status).toBe("PRESENT");
+    expect(await db.attendance.count({
+      where: { employeeId: emp.id, date: new Date("2026-09-18") },
+    })).toBe(0);
+  });
+
   it("returns 400 for an empty record set", async () => {
     const res = await post(s.adminToken, []);
     expect(res.status).toBe(400);
