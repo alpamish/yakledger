@@ -66,6 +66,27 @@ export async function checkUserPermission(
   return hasByRole;
 }
 
+/**
+ * Revalidate and hold the active actor row for the duration of a sensitive
+ * write transaction. A concurrent disable, role change, or auth-version
+ * rotation cannot commit between this check and the protected mutation.
+ */
+export async function resolveActiveActor(
+  tx: Prisma.TransactionClient,
+  user: AuthUser
+): Promise<AuthUser | null> {
+  const rows = await tx.$queryRaw<Array<{ role: string }>>`
+    SELECT role::text AS role
+      FROM "User"
+     WHERE id = ${user.id}
+       AND status = 'ACTIVE'
+       AND "authVersion" = ${user.authVersion}
+     FOR SHARE
+  `;
+  if (rows.length !== 1 || rows[0].role !== user.role) return null;
+  return user;
+}
+
 export async function getEffectivePermissions(userId: string, role: string): Promise<Record<string, boolean>> {
   if (ADMIN_ROLES.includes(role)) {
     return { "*": true };
