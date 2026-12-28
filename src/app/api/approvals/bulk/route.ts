@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, requireAnyPermission } from "@/lib/permissions";
+import { requirePermission, requireAnyPermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { buildAttendanceEmployeeScope, lockAttendanceEmployee } from "@/lib/attendance-access";
 import { APPROVED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
@@ -111,10 +111,20 @@ export async function POST(request: NextRequest) {
           const txModel = tx[cfg.model as keyof typeof tx] as unknown as ApprovalModel;
 
           let currentRecord = record;
+          let actorId = user.id;
           if (entity === "attendance") {
             const employeeId = record.employeeId as string;
             await lockAttendanceEmployee(tx, employeeId);
-            const lockedScope = await buildAttendanceEmployeeScope(user, "manage", tx);
+            const actor = await resolveActiveActor(tx, user);
+            if (!actor) throw new Error("Session is no longer active");
+            const canManageAttendance =
+              (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage", tx)) ||
+              (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage_all", tx));
+            if (!canManageAttendance) {
+              throw new Error("Attendance manage permission is required");
+            }
+            actorId = actor.id;
+            const lockedScope = await buildAttendanceEmployeeScope(actor, "manage", tx);
             const current = await tx.attendance.findFirst({
               where: withScope({ id }, { employee: { is: lockedScope.scope } }),
             });
@@ -166,7 +176,7 @@ export async function POST(request: NextRequest) {
             where: conditionalWhere,
             data: {
               approvalStatus: APPROVED,
-              approvedById: user.id,
+              approvedById: actorId,
               approvedAt: new Date(),
             },
           });
@@ -182,11 +192,11 @@ export async function POST(request: NextRequest) {
               entity: cfg.auditEntity,
               entityId: id,
               details: `Approved ${entity} ${id} (bulk)`,
-              userId: user.id,
+              userId: actorId,
             },
           });
 
-          await applyWalletEffect(entity, result, user.id, tx);
+          await applyWalletEffect(entity, result, actorId, tx);
         });
         if (entity === "attendance") {
           const attendance = record as unknown as {
