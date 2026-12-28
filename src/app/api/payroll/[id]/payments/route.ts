@@ -87,9 +87,21 @@ export async function POST(
       }
     }
 
+    const paymentOptions = {
+      amountMinor: parsed.data.amountMinor,
+      paymentMethod: parsed.data.paymentMethod,
+      walletId: parsed.data.walletId ?? undefined,
+      note: parsed.data.note ?? undefined,
+      reference: parsed.data.reference ?? undefined,
+      evidenceUrl: parsed.data.evidenceUrl ?? undefined,
+      actorRole: user.role,
+    };
     const authorizeAttendancePayment = async (tx: Prisma.TransactionClient) => {
       const actor = await resolveActiveActor(tx, user);
       if (!actor) throw new PayrollAttendanceAccessError("Session is no longer active", 401);
+      // Use the active actor's current role for the wallet authorization that
+      // the payment service performs later in this same transaction.
+      paymentOptions.actorRole = actor.role;
       const canReadAttendance =
         (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
         (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
@@ -104,15 +116,12 @@ export async function POST(
       if (!accessible) throw new PayrollAttendanceAccessError("Employee not found", 404);
     };
 
-    const payroll = await recordPayrollPayment(id, user.id, {
-      amountMinor: parsed.data.amountMinor,
-      paymentMethod: parsed.data.paymentMethod,
-      walletId: parsed.data.walletId ?? undefined,
-      note: parsed.data.note ?? undefined,
-      reference: parsed.data.reference ?? undefined,
-      evidenceUrl: parsed.data.evidenceUrl ?? undefined,
-      actorRole: user.role,
-    }, authorizeAttendancePayment);
+    const payroll = await recordPayrollPayment(
+      id,
+      user.id,
+      paymentOptions,
+      authorizeAttendancePayment
+    );
 
     return NextResponse.json({
       success: true,
