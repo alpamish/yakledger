@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { lockAttendanceEmployees, lockAttendanceProject } from "@/lib/attendance-access";
+
+class AttendanceProjectAccessError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 const grantSchema = z.object({
   userId: z.string().min(1),
@@ -45,18 +51,31 @@ export async function POST(request: NextRequest) {
       );
     }
     const { userId, project, accessLevel } = parsed.data;
-    const target = await db.user.findUnique({ where: { id: userId }, select: { id: true } });
+    const target = await db.user.findFirst({
+      where: { id: userId, status: "ACTIVE" },
+      select: { id: true },
+    });
     if (!target) {
-      return NextResponse.json({ success: false, error: "Target user not found" }, { status: 404 });
+      return NextResponse.json({ success: false, error: "Active target user not found" }, { status: 404 });
     }
 
     const grant = await db.$transaction(async (tx) => {
+      if (!(await checkUserPermission(result.user.id, result.user.role, "employees:attendance:access:manage", tx))) {
+        throw new AttendanceProjectAccessError("Attendance access-grant permission is required", 403);
+      }
       await lockAttendanceProject(tx, project);
       const assignments = await tx.employeeProjectAssignment.findMany({
         where: { project },
         select: { employeeId: true },
       });
       await lockAttendanceEmployees(tx, assignments.map((assignment) => assignment.employeeId));
+      const currentTarget = await tx.user.findFirst({
+        where: { id: userId, status: "ACTIVE" },
+        select: { id: true },
+      });
+      if (!currentTarget) {
+        throw new AttendanceProjectAccessError("Active target user not found", 404);
+      }
       const previous = await tx.userProjectAccess.findUnique({
         where: { userId_project: { userId, project } },
       });
@@ -87,6 +106,12 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ success: true, data: grant }, { status: 201 });
   } catch (error) {
+    if (error instanceof AttendanceProjectAccessError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
     console.error("POST /api/attendance/project-access error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to save attendance project access" },
