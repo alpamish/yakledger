@@ -261,8 +261,8 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     ));
     let app_state = State(AppState { pool: pool.clone(), config: Config::default() });
     let read_payload: GrantAttendanceAccess = serde_json::from_value(serde_json::json!({
-        "user_id": grantee_id,
-        "accessType": "view"
+        "userId": grantee_id,
+        "accessLevel": "READ"
     })).expect("deserialize RecordAccess view grant");
     let created = attendance_access::grant_employee_access(
         app_state.clone(),
@@ -288,8 +288,8 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     assert_eq!(listed.0[0].access_type, "view");
 
     let edit_payload: GrantAttendanceAccess = serde_json::from_value(serde_json::json!({
-        "user_id": grantee_id,
-        "access_type": "edit"
+        "userId": grantee_id,
+        "accessType": "edit"
     })).expect("deserialize RecordAccess edit grant");
     let upgraded = attendance_access::grant_employee_access(
         app_state.clone(),
