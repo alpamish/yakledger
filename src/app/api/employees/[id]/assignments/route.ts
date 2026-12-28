@@ -131,7 +131,7 @@ export async function POST(
           select: { accessLevel: true },
         });
         if (projectAccess?.accessLevel !== "MANAGE") {
-          throw new EmployeeAssignmentScopeError("Project manage access is required to change employee assignments");
+          throw new EmployeeAssignmentScopeError("Project manage access is required to change employee assignments", 404);
         }
       }
       return tx.employeeProjectAssignment.create({
