@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { assignmentSchema } from "@/lib/validations/hr";
@@ -9,7 +9,11 @@ import {
   lockAttendanceProject,
 } from "@/lib/attendance-access";
 
-class EmployeeAssignmentScopeError extends Error {}
+class EmployeeAssignmentScopeError extends Error {
+  constructor(message: string, readonly status: number = 403) {
+    super(message);
+  }
+}
 
 export async function GET(
   request: NextRequest,
@@ -98,15 +102,17 @@ export async function POST(
     const created = await db.$transaction(async (tx) => {
       await lockAttendanceProject(tx, d.project);
       await lockAttendanceEmployee(tx, id);
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) throw new EmployeeAssignmentScopeError("Session is no longer active", 401);
       const canManageAllInTransaction = await checkUserPermission(
-        user.id,
-        user.role,
+        actor.id,
+        actor.role,
         "employees:attendance:manage_all",
         tx
       );
       const canManageInTransaction =
         canManageAllInTransaction ||
-        (await checkUserPermission(user.id, user.role, "employees:attendance:manage", tx));
+        (await checkUserPermission(actor.id, actor.role, "employees:attendance:manage", tx));
       if (!canManageInTransaction) {
         throw new EmployeeAssignmentScopeError("Attendance manage permission is required");
       }
@@ -119,12 +125,12 @@ export async function POST(
           throw new EmployeeAssignmentScopeError("Project manage access is required to change employee assignments");
         }
       }
-      const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "manage", tx);
+      const { scope: employeeScope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
       const employee = await tx.employee.findFirst({
         where: withScope({ id }, employeeScope),
         select: { id: true },
       });
-      if (!employee) throw new EmployeeAssignmentScopeError("Employee not found");
+      if (!employee) throw new EmployeeAssignmentScopeError("Employee not found", 404);
       return tx.employeeProjectAssignment.create({
         data: {
           employeeId: id,
@@ -133,7 +139,7 @@ export async function POST(
           startDate: new Date(d.startDate),
           endDate: d.endDate ? new Date(d.endDate) : null,
           notes: d.notes,
-          createdById: user.id,
+          createdById: actor.id,
         },
       });
     });
@@ -143,7 +149,7 @@ export async function POST(
     );
   } catch (e: any) {
     if (e instanceof EmployeeAssignmentScopeError) {
-      return NextResponse.json({ success: false, error: e.message }, { status: 404 });
+      return NextResponse.json({ success: false, error: e.message }, { status: e.status });
     }
     return NextResponse.json(
       { success: false, error: e?.message || "Failed to create assignment" },
