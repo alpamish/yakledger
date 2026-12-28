@@ -222,6 +222,7 @@ export async function DELETE(
         select: { id: true },
       });
       if (!accessible) throw new PayrollAttendanceAccessError("Employee not found", 404);
+      return actor.role;
     };
     await deletePayroll(id, user.id, user.role, authorizeAttendanceRead);
     return NextResponse.json({
