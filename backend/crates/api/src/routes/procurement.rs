@@ -2014,6 +2014,9 @@ pub async fn reverse_supplier_invoice(
             "supplier invoice journal identity is missing or inconsistent; manual reconciliation required".into(),
         ));
     }
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, invoice.total_minor,
+    ).await?;
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
