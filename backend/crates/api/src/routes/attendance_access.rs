@@ -157,8 +157,15 @@ pub async fn grant_employee_access(
         INSERT INTO core.audit_event
             (company_id, actor_id, action, entity_type, entity_id, before, after)
         VALUES ($1, $2, 'ATTENDANCE_ACCESS_GRANTED', 'ATTENDANCE_ACCESS_GRANT', $3,
-                jsonb_build_object('access_level', $4),
-                jsonb_build_object('employee_id', $5, 'user_id', $6, 'access_level', $7))
+                jsonb_build_object(
+                    'access_level', $4,
+                    'access_type', CASE $4 WHEN 'READ' THEN 'view' ELSE 'edit' END
+                ),
+                jsonb_build_object(
+                    'employee_id', $5, 'user_id', $6,
+                    'access_level', $7,
+                    'access_type', CASE $7 WHEN 'READ' THEN 'view' ELSE 'edit' END
+                ))
         "#,
     )
     .bind(user.0.company_id)
@@ -232,7 +239,11 @@ pub async fn revoke_employee_access_grant(
         INSERT INTO core.audit_event
             (company_id, actor_id, action, entity_type, entity_id, before, after)
         VALUES ($1, $2, 'ATTENDANCE_ACCESS_REVOKED', 'ATTENDANCE_ACCESS_GRANT', $3,
-                jsonb_build_object('employee_id', $4, 'user_id', $5, 'access_level', $6),
+                jsonb_build_object(
+                    'employee_id', $4, 'user_id', $5,
+                    'access_level', $6,
+                    'access_type', CASE $6 WHEN 'READ' THEN 'view' ELSE 'edit' END
+                ),
                 jsonb_build_object('revoked', true))
         "#,
     )
