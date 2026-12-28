@@ -29,8 +29,9 @@ pub struct AttendanceAccessGrant {
 
 #[derive(Debug, Deserialize)]
 pub struct GrantAttendanceAccess {
+    #[serde(alias = "userId")]
     pub user_id: Uuid,
-    #[serde(alias = "access_type", alias = "accessType")]
+    #[serde(alias = "accessLevel", alias = "access_type", alias = "accessType")]
     pub access_level: String,
 }
 
