@@ -16,7 +16,7 @@ use yl_core::{Currency, MoneyMinor};
 use yl_domain::{JournalCommand, JournalLineCommand, JournalType, PartyRef};
 
 use crate::app::AppState;
-use crate::auth_ext::{require, lock_attendance_employee_access, lock_attendance_project_memberships, require_attendance_employee_access, require_attendance_employee_access_tx, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
+use crate::auth_ext::{require, lock_attendance_employee_access, lock_attendance_project_memberships, require_attendance_employee_access_tx, require_company_wide_project_scope, validate_project_dimensions_in_company, CurrentUser};
 use crate::routes::journals::ReverseJournal;
 
 async fn verify_source_journal(
