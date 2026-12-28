@@ -11,6 +11,10 @@ import { POST as approvalAction } from "@/app/api/approvals/[entity]/[id]/route"
 import { GET as getEmployeeDetail } from "@/app/api/employees/[id]/route";
 import { GET as getEmployeeFinancialSummary } from "@/app/api/employees/[id]/financial-summary/route";
 import { GET as getEmployeeAudit } from "@/app/api/employees/[id]/audit/route";
+import {
+  POST as grantAttendanceEmployee,
+  DELETE as revokeAttendanceEmployee,
+} from "@/app/api/attendance/grants/route";
 
 async function makeEmployee(userId: string, name: string) {
   return db.employee.create({
@@ -92,8 +96,11 @@ describe("Attendance employee scoping", () => {
 
   afterEach(async () => {
     await db.userProjectAccess.deleteMany({ where: { userId: s.user.id } });
+    await db.recordAccess.deleteMany({
+      where: { entity: "attendance_employee", userId: { in: [s.user.id, s.manager.id] } },
+    });
     await db.userPermission.deleteMany({
-      where: { userId: s.user.id, permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all", "employees:attendance:view", "employees:view", "employees:payroll:view", "employees:edit"] } } },
+      where: { userId: { in: [s.user.id, s.manager.id] }, permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all", "employees:attendance:view", "employees:view", "employees:payroll:view", "employees:edit"] } } },
     });
   });
 
@@ -206,6 +213,43 @@ describe("Attendance employee scoping", () => {
       status: "ABSENT",
     });
     expect(write.status).toBe(404);
+  });
+
+  it("creates and revokes attendance-specific grants without using generic employee visibility", async () => {
+    const employee = await makeEmployee(s.user.id, "Attendance Grant Route Employee");
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage");
+    await grantAttendancePermission(s.manager.id, "employees:attendance:view");
+
+    const created = await grantAttendanceEmployee(
+      buildRequest("/api/attendance/grants", {
+        token: s.userToken,
+        method: "POST",
+        body: { employeeId: employee.id, userId: s.manager.id, accessLevel: "READ" },
+      })
+    );
+    expect(created.status).toBe(200);
+
+    const list = await listAttendance(buildRequest("/api/attendance", { token: s.managerToken }));
+    expect(list.status).toBe(200);
+    expect((await list.json()).data.data.some(
+      (row: { employeeId: string }) => row.employeeId === employee.id
+    )).toBe(true);
+
+    const revoked = await revokeAttendanceEmployee(
+      buildRequest("/api/attendance/grants", {
+        token: s.userToken,
+        method: "DELETE",
+        body: { employeeId: employee.id, userId: s.manager.id },
+      })
+    );
+    expect(revoked.status).toBe(200);
+
+    const afterRevoke = await listAttendance(
+      buildRequest("/api/attendance", { token: s.managerToken })
+    );
+    expect((await afterRevoke.json()).data.data.some(
+      (row: { employeeId: string }) => row.employeeId === employee.id
+    )).toBe(false);
   });
 
   it("allows project-assigned employees and explicit edit grants for scoped attendance managers", async () => {
