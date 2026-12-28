@@ -89,16 +89,23 @@ const summary = (token: string, employeeId: string) =>
 
 describe("Attendance employee scoping", () => {
   let s: SeedResult;
+  let attendanceGrantEmployeeIds: string[] = [];
 
   beforeEach(async () => {
     s = await seedUsers();
+    attendanceGrantEmployeeIds = [];
   });
 
   afterEach(async () => {
     await db.userProjectAccess.deleteMany({ where: { userId: s.user.id } });
-    await db.recordAccess.deleteMany({
-      where: { entity: "attendance_employee", userId: { in: [s.user.id, s.manager.id] } },
-    });
+    if (attendanceGrantEmployeeIds.length > 0) {
+      await db.recordAccess.deleteMany({
+        where: {
+          entity: "attendance_employee",
+          entityId: { in: attendanceGrantEmployeeIds },
+        },
+      });
+    }
     await db.userPermission.deleteMany({
       where: { userId: s.user.id, permission: { name: { in: ["employees:attendance:manage", "employees:attendance:manage_all", "employees:attendance:view_all", "employees:attendance:view", "employees:view", "employees:payroll:view", "employees:edit"] } } },
     });
@@ -254,6 +261,7 @@ describe("Attendance employee scoping", () => {
   it("allows project-assigned employees and explicit edit grants for scoped attendance managers", async () => {
     const owned = await makeEmployee(s.user.id, "Owned Attendance Employee");
     const granted = await makeEmployee(s.admin.id, "Granted Attendance Employee");
+    attendanceGrantEmployeeIds.push(granted.id);
     await assignEmployeeToUser(owned.id, s.user.id);
     await db.recordAccess.create({ data: { entity: "attendance_employee", entityId: granted.id, userId: s.user.id, grantedBy: s.admin.id, accessType: "edit" } });
 
@@ -563,6 +571,7 @@ describe("Attendance employee scoping", () => {
 
   it("allows an explicit READ grant to view attendance but not manage it", async () => {
     const employee = await makeEmployee(s.admin.id, "Read Only Attendance Grant");
+    attendanceGrantEmployeeIds.push(employee.id);
     await db.recordAccess.create({
       data: {
         entity: "attendance_employee",
