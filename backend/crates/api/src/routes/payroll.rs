@@ -5539,15 +5539,20 @@ mod attendance_payroll_policy_tests {
         sqlx::query("INSERT INTO accounting.accounting_period (id, company_id, fiscal_year_id, period_no, start_date, end_date, status) VALUES ($1,$2,$3,1,$4,DATE '2026-12-31','OPEN')")
             .bind(period).bind(company).bind(fiscal_year).bind(start).execute(&mut *tx).await.expect("period");
         sqlx::query(
-            "INSERT INTO accounting.journal_entry (id, company_id, journal_no, journal_type, posting_date, period_id, status, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1,$2,$3,'ADVANCE',$4,$5,'POSTED','Loan fixture','AFN',10000,10000,now(),$6)"
+            "INSERT INTO accounting.journal_entry (id, company_id, journal_no, journal_type, posting_date, period_id, status, description, currency, total_debit_minor, total_credit_minor) VALUES ($1,$2,$3,'ADVANCE',$4,$5,'DRAFT','Loan fixture','AFN',10000,10000)"
         )
-            .bind(journal).bind(company).bind(format!("J-{suffix}")).bind(start).bind(period).bind(actor)
-            .execute(&mut *tx).await.expect("balanced posted journal");
+            .bind(journal).bind(company).bind(format!("J-{suffix}")).bind(start).bind(period)
+            .execute(&mut *tx).await.expect("draft journal");
         sqlx::query(
             "INSERT INTO accounting.journal_line (company_id, journal_id, line_no, account_id, debit_minor, credit_minor, project_id, currency) VALUES ($1,$2,1,$3,10000,0,$4,'AFN'),($1,$2,2,$5,0,10000,$4,'AFN')",
         )
             .bind(company).bind(journal).bind(loan_receivable_account).bind(project).bind(cash)
             .execute(&mut *tx).await.expect("balanced loan journal lines");
+        sqlx::query(
+            "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+        )
+            .bind(company).bind(journal).bind(actor)
+            .execute(&mut *tx).await.expect("post balanced loan journal");
 
         for (index, run) in runs.iter().enumerate() {
             sqlx::query(
