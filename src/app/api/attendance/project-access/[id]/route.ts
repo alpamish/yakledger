@@ -26,17 +26,18 @@ export async function DELETE(
       );
     }
     const revoked = await db.$transaction(async (tx) => {
-      const actor = await resolveActiveActor(tx, result.user);
-      if (!actor) throw new AttendanceProjectAccessError("Session is no longer active", 401);
-      if (!(await checkUserPermission(actor.id, actor.role, "employees:attendance:access:manage", tx))) {
-        throw new AttendanceProjectAccessError("Attendance access-grant permission is required", 403);
-      }
+      // Lock project and affected employees before locking the actor row.
       await lockAttendanceProject(tx, existingGrant.project);
       const assignments = await tx.employeeProjectAssignment.findMany({
         where: { project: existingGrant.project },
         select: { employeeId: true },
       });
       await lockAttendanceEmployees(tx, assignments.map((assignment) => assignment.employeeId));
+      const actor = await resolveActiveActor(tx, result.user);
+      if (!actor) throw new AttendanceProjectAccessError("Session is no longer active", 401);
+      if (!(await checkUserPermission(actor.id, actor.role, "employees:attendance:access:manage", tx))) {
+        throw new AttendanceProjectAccessError("Attendance access-grant permission is required", 403);
+      }
       const existing = await tx.userProjectAccess.findUnique({ where: { id } });
       if (!existing) return null;
       await tx.userProjectAccess.delete({ where: { id } });
