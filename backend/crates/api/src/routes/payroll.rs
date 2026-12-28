@@ -843,6 +843,10 @@ pub async fn reverse_employee_advance(
         crate::routes::wallets::verify_wallet_journal_totals(
             &mut tx, user.0.company_id, journal_id, advance.amount_minor,
         ).await?;
+    } else {
+        yl_accounting::posting::verify_source_journal_amount(
+            &mut tx, user.0.company_id, journal_id, advance.amount_minor,
+        ).await?;
     }
 
     let reversal = yl_accounting::posting::reverse(
@@ -1287,6 +1291,10 @@ pub async fn reverse_employee_loan(
         crate::routes::wallets::verify_wallet_journal_totals(
             &mut tx, user.0.company_id, original_journal_id, loan.principal_minor,
         ).await?;
+    } else {
+        yl_accounting::posting::verify_source_journal_amount(
+            &mut tx, user.0.company_id, original_journal_id, loan.principal_minor,
+        ).await?;
     }
 
     let reversal = yl_accounting::posting::reverse(
@@ -1685,6 +1693,10 @@ pub async fn reverse_employee_loan_repayment(
     verify_source_journal(&mut tx, user.0.company_id, original_journal_id, "EMPLOYEE_LOAN_REPAYMENT", repayment.id).await?;
     if repayment.wallet_id.is_some() {
         crate::routes::wallets::verify_wallet_journal_totals(
+            &mut tx, user.0.company_id, original_journal_id, repayment.amount_minor,
+        ).await?;
+    } else {
+        yl_accounting::posting::verify_source_journal_amount(
             &mut tx, user.0.company_id, original_journal_id, repayment.amount_minor,
         ).await?;
     }
@@ -3849,6 +3861,13 @@ pub async fn reverse_payroll_run(
 
     let journal_id = run.journal_id.ok_or_else(|| AppError::Conflict("run has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_RUN", run.id).await?;
+    let expected_payroll_journal_amount = run.gross_minor
+        .checked_add(run.advance_offset_minor)
+        .and_then(|value| value.checked_add(run.loan_offset_minor))
+        .ok_or_else(|| AppError::Conflict("payroll run journal amount overflow".into()))?;
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx, user.0.company_id, journal_id, expected_payroll_journal_amount,
+    ).await?;
 
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
@@ -4469,6 +4488,10 @@ pub async fn reverse_payroll_payment(
     verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", journal_source_id).await?;
     if payment.wallet_id.is_some() {
         crate::routes::wallets::verify_wallet_journal_totals(
+            &mut tx, user.0.company_id, journal_id, payment.amount_minor,
+        ).await?;
+    } else {
+        yl_accounting::posting::verify_source_journal_amount(
             &mut tx, user.0.company_id, journal_id, payment.amount_minor,
         ).await?;
     }
