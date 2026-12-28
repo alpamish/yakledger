@@ -544,6 +544,61 @@ pub async fn load_lines(
     Ok(rows)
 }
 
+/// Verify that a posted source journal reconciles both internally and to
+/// the source document's expected amount. Balanced-but-wrong journals must not
+/// be reversed because their compensating entry would preserve the wrong GL
+/// amount while mutating the source subledger.
+pub async fn verify_source_journal_amount(
+    conn: &mut PgConnection,
+    company_id: Uuid,
+    journal_id: Uuid,
+    expected_amount_minor: i64,
+) -> AppResult<()> {
+    let expected = expected_amount_minor.checked_abs().ok_or_else(|| {
+        AppError::Conflict("source document amount is outside the supported money range".into())
+    })?;
+    let header = sqlx::query_as::<_, (String, i64, i64)>(
+        r#"
+        SELECT status, total_debit_minor, total_credit_minor
+        FROM accounting.journal_entry
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::Conflict("source journal is missing; manual reconciliation required".into()))?;
+
+    let (line_count, line_debit, line_credit) = sqlx::query_as::<_, (i64, i64, i64)>(
+        r#"
+        SELECT COUNT(*)::bigint,
+               COALESCE(SUM(debit_minor), 0)::bigint,
+               COALESCE(SUM(credit_minor), 0)::bigint
+        FROM accounting.journal_line
+        WHERE company_id = $1 AND journal_id = $2
+        "#,
+    )
+    .bind(company_id)
+    .bind(journal_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    if header.0 != "POSTED" || line_count < 2 {
+        return Err(AppError::Conflict(
+            "source journal is not a complete posted journal; manual reconciliation required".into(),
+        ));
+    }
+    validate_journal_totals(header.1, header.2, line_debit, line_credit)?;
+    if header.1 != expected || header.2 != expected {
+        return Err(AppError::Conflict(
+            "source journal amount does not reconcile with the source document; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Reverse a posted journal by posting an equal-and-opposite journal. The
 /// original stays visible with status REVERSED.
 fn validate_journal_totals(
