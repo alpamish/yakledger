@@ -120,15 +120,6 @@ export async function PATCH(
       if (!canManagePayroll) {
         throw new PayrollAttendanceAccessError("Payroll manage permission is required", 403);
       }
-      const canManagePayroll = await checkUserPermission(
-        actor.id,
-        actor.role,
-        "employees:payroll:manage",
-        tx
-      );
-      if (!canManagePayroll) {
-        throw new PayrollAttendanceAccessError("Payroll manage permission is required", 403);
-      }
       const canReadAttendance =
         (await checkUserPermission(actor.id, actor.role, "employees:attendance:view", tx)) ||
         (await checkUserPermission(actor.id, actor.role, "employees:attendance:view_all", tx));
