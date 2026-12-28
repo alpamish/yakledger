@@ -12,6 +12,7 @@ struct Fixture {
     user_id: Uuid,
     wallet_id: Uuid,
     transaction_id: Uuid,
+    journal_id: Uuid,
 }
 
 async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fixture> {
@@ -115,7 +116,28 @@ async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fix
     .bind(user_id)
     .execute(&pool).await.unwrap();
 
-    Some(Fixture { pool, company_id, user_id, wallet_id, transaction_id })
+    Some(Fixture { pool, company_id, user_id, wallet_id, transaction_id, journal_id })
+}
+
+async fn cleanup_invalid_journal(f: &Fixture) {
+    sqlx::query("DELETE FROM wallets.wallet_transaction WHERE company_id=$1 AND id=$2")
+        .bind(f.company_id)
+        .bind(f.transaction_id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM accounting.journal_line WHERE company_id=$1 AND journal_id=$2")
+        .bind(f.company_id)
+        .bind(f.journal_id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM accounting.journal_entry WHERE company_id=$1 AND id=$2")
+        .bind(f.company_id)
+        .bind(f.journal_id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
 }
 
 fn state(pool: PgPool) -> State<AppState> {
@@ -208,6 +230,7 @@ async fn accounting_reversal_engine_rejects_journal_lines_that_disagree_with_hea
     .fetch_one(&f.pool).await.unwrap();
     assert_eq!(status, "POSTED");
     assert_eq!(reversal_count, 0);
+    cleanup_invalid_journal(&f).await;
     f.pool.close().await;
 }
 
@@ -244,6 +267,7 @@ async fn journal_line_totals_must_match_header_before_wallet_reversal() {
     assert_eq!(journal_status, "POSTED");
     assert_eq!(reversal_journals, 0);
     assert_eq!(compensation_rows, 0);
+    cleanup_invalid_journal(&f).await;
     f.pool.close().await;
 }
 
