@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission, checkUserPermission } from "@/lib/permissions";
+import { requirePermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { lockAttendanceEmployees, lockAttendanceProject } from "@/lib/attendance-access";
 
 class AttendanceProjectAccessError extends Error {
@@ -26,7 +26,9 @@ export async function DELETE(
       );
     }
     const revoked = await db.$transaction(async (tx) => {
-      if (!(await checkUserPermission(result.user.id, result.user.role, "employees:attendance:access:manage", tx))) {
+      const actor = await resolveActiveActor(tx, result.user);
+      if (!actor) throw new AttendanceProjectAccessError("Session is no longer active", 401);
+      if (!(await checkUserPermission(actor.id, actor.role, "employees:attendance:access:manage", tx))) {
         throw new AttendanceProjectAccessError("Attendance access-grant permission is required", 403);
       }
       await lockAttendanceProject(tx, existingGrant.project);
@@ -43,7 +45,7 @@ export async function DELETE(
           action: "DELETE",
           entity: "USER_PROJECT_ACCESS",
           entityId: id,
-          userId: result.user.id,
+          userId: actor.id,
           details: JSON.stringify({
             project: existing.project,
             targetUserId: existing.userId,
