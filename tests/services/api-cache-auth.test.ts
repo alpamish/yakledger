@@ -4,11 +4,13 @@ import { authApi, request } from "@/services/api";
 describe("API response cache session isolation", () => {
   const values = new Map<string, string>();
   let dashboardCalls = 0;
+  let attendanceCalls = 0;
   let loginToken = "user-a-token";
 
   beforeEach(() => {
     values.clear();
     dashboardCalls = 0;
+    attendanceCalls = 0;
     vi.stubGlobal("window", {
       localStorage: {
         getItem: (key: string) => values.get(key) ?? null,
@@ -28,6 +30,13 @@ describe("API response cache session isolation", () => {
       if (url.endsWith("/dashboard")) {
         dashboardCalls += 1;
         return new Response(JSON.stringify({ snapshot: dashboardCalls }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/attendance")) {
+        attendanceCalls += 1;
+        return new Response(JSON.stringify({ snapshot: attendanceCalls }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -53,6 +62,18 @@ describe("API response cache session isolation", () => {
 
     expect(second.snapshot).toBe(2);
     expect(dashboardCalls).toBe(2);
+  });
+
+  it("never caches attendance GET responses, even within the same session", async () => {
+    loginToken = "attendance-user-token";
+    await authApi.login({ email: "attendance@example.test", password: "test" });
+
+    const first = await request<{ snapshot: number }>("/api/attendance");
+    const second = await request<{ snapshot: number }>("/api/attendance");
+
+    expect(first.snapshot).toBe(1);
+    expect(second.snapshot).toBe(2);
+    expect(attendanceCalls).toBe(2);
   });
 
   it("does not reuse a cached GET response when a new session has the same bearer token", async () => {
