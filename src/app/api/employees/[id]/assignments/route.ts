@@ -116,21 +116,21 @@ export async function POST(
       if (!canManageInTransaction) {
         throw new EmployeeAssignmentScopeError("Attendance manage permission is required");
       }
-      if (!canManageAllInTransaction) {
-        const projectAccess = await tx.userProjectAccess.findUnique({
-          where: { userId_project: { userId: user.id, project: d.project } },
-          select: { accessLevel: true },
-        });
-        if (projectAccess?.accessLevel !== "MANAGE") {
-          throw new EmployeeAssignmentScopeError("Project manage access is required to change employee assignments");
-        }
-      }
       const { scope: employeeScope } = await buildAttendanceEmployeeScope(actor, "manage", tx);
       const employee = await tx.employee.findFirst({
         where: withScope({ id }, employeeScope),
         select: { id: true },
       });
       if (!employee) throw new EmployeeAssignmentScopeError("Employee not found", 404);
+      if (!canManageAllInTransaction) {
+        const projectAccess = await tx.userProjectAccess.findUnique({
+          where: { userId_project: { userId: actor.id, project: d.project } },
+          select: { accessLevel: true },
+        });
+        if (projectAccess?.accessLevel !== "MANAGE") {
+          throw new EmployeeAssignmentScopeError("Project manage access is required to change employee assignments");
+        }
+      }
       return tx.employeeProjectAssignment.create({
         data: {
           employeeId: id,
