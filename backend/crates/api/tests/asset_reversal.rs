@@ -115,7 +115,7 @@ async fn fixture(disposed: bool, accumulated: i64) -> Option<Fixture> {
         INSERT INTO accounting.journal_entry
             (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
              description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
-        VALUES ($1,$2,'MANUAL',DATE '2026-01-10',$3,'POSTED','ASSET_ACQUISITION',$4,
+        VALUES ($1,$2,'MANUAL',DATE '2026-01-10',$3,'DRAFT','ASSET_ACQUISITION',$4,
                 'Asset acquisition','AFN',1000,1000,now(),$5)
         RETURNING id
         "#,
@@ -131,6 +131,10 @@ async fn fixture(disposed: bool, accumulated: i64) -> Option<Fixture> {
     )
     .bind(company).bind(acquisition_journal).bind(fixed_asset_account).bind(cash)
     .bind(project).bind(cost_center).execute(&pool).await.unwrap();
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company).bind(acquisition_journal).bind(user).execute(&pool).await.unwrap();
     sqlx::query("UPDATE assets.fixed_asset SET acquisition_journal_id=$3 WHERE company_id=$1 AND id=$2")
         .bind(company).bind(asset).bind(acquisition_journal).execute(&pool).await.unwrap();
 
@@ -140,7 +144,7 @@ async fn fixture(disposed: bool, accumulated: i64) -> Option<Fixture> {
             INSERT INTO accounting.journal_entry
                 (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
                  description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
-            VALUES ($1,$2,'DISPOSAL',DATE '2026-01-20',$3,'POSTED','ASSET_DISPOSAL',$4,
+            VALUES ($1,$2,'DISPOSAL',DATE '2026-01-20',$3,'DRAFT','ASSET_DISPOSAL',$4,
                     'Asset disposal','AFN',1000,1000,now(),$5)
             RETURNING id
             "#,
@@ -157,6 +161,10 @@ async fn fixture(disposed: bool, accumulated: i64) -> Option<Fixture> {
         .bind(company).bind(journal).bind(accum_account).bind(loss_account)
         .bind(project).bind(cost_center).bind(fixed_asset_account)
         .execute(&pool).await.unwrap();
+        sqlx::query(
+            "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+        )
+        .bind(company).bind(journal).bind(user).execute(&pool).await.unwrap();
         sqlx::query(
             "UPDATE assets.fixed_asset SET status='DISPOSED',disposed_at=DATE '2026-01-20',disposal_proceeds_minor=0,disposal_journal_id=$3 WHERE company_id=$1 AND id=$2",
         )
@@ -252,7 +260,7 @@ async fn depreciation_reversal_rejects_asset_balance_mismatch_without_side_effec
         INSERT INTO accounting.journal_entry
             (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
              description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
-        VALUES ($1,$2,'DEPRECIATION',DATE '2026-01-31',$3,'POSTED','DEPRECIATION_RUN',$4,
+        VALUES ($1,$2,'DEPRECIATION',DATE '2026-01-31',$3,'DRAFT','DEPRECIATION_RUN',$4,
                 'Depreciation run','AFN',100,100,now(),$5)
         RETURNING id
         "#,
@@ -277,6 +285,10 @@ async fn depreciation_reversal_rejects_asset_balance_mismatch_without_side_effec
     .bind(f.company).bind(journal_id).bind(expense_account).bind(accumulated_account)
     .bind(asset_project_id).bind(asset_cost_center_id)
     .execute(&f.pool).await.unwrap();
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(f.company).bind(journal_id).bind(f.user).execute(&f.pool).await.unwrap();
     sqlx::query("UPDATE assets.depreciation_run SET journal_id=$3 WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(run_id).bind(journal_id).execute(&f.pool).await.unwrap();
     sqlx::query(
