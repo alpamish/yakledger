@@ -12,6 +12,7 @@ struct Fixture {
     user_id: Uuid,
     wallet_id: Uuid,
     transaction_id: Uuid,
+    journal_id: Uuid,
 }
 
 async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fixture> {
@@ -125,7 +126,7 @@ async fn fixture(journal_total_minor: i64, line_amount_minor: i64) -> Option<Fix
     .bind(user_id)
     .execute(&pool).await.unwrap();
 
-    Some(Fixture { pool, company_id, user_id, wallet_id, transaction_id })
+    Some(Fixture { pool, company_id, user_id, wallet_id, transaction_id, journal_id })
 }
 
 fn state(pool: PgPool) -> State<AppState> {
@@ -147,6 +148,42 @@ fn payload() -> Json<ReverseJournal> {
         reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
         reason: Some("wallet transaction reversal integration test".into()),
     })
+}
+
+#[tokio::test]
+async fn posted_journals_reject_appended_lines() {
+    let Some(f) = fixture(100, 100).await else { return };
+    let result = sqlx::query(
+        r#"
+        INSERT INTO accounting.journal_line
+            (company_id, journal_id, line_no, account_id, debit_minor, credit_minor,
+             project_id, cost_center_id, description, currency)
+        SELECT $1, $2, 3, jl.account_id, 1, 0, jl.project_id, jl.cost_center_id,
+               'late posted journal line', 'AFN'
+          FROM accounting.journal_line jl
+         WHERE jl.company_id = $1 AND jl.journal_id = $2
+         LIMIT 1
+        "#,
+    )
+    .bind(f.company_id)
+    .bind(f.journal_id)
+    .execute(&f.pool)
+    .await;
+    match result {
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("23514") => {}
+        other => panic!("posted journal line insert must be rejected by the immutability trigger: {other:?}"),
+    }
+
+    let line_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_line WHERE company_id=$1 AND journal_id=$2",
+    )
+    .bind(f.company_id)
+    .bind(f.journal_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(line_count, 2);
+    f.pool.close().await;
 }
 
 #[tokio::test]
