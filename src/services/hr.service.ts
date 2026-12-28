@@ -3342,7 +3342,8 @@ export async function getEmployeeStatement(
 export async function deletePayroll(
   payrollId: string,
   userId: string,
-  actorRole?: string
+  actorRole?: string,
+  authorizeInTransaction?: (tx: Prisma.TransactionClient) => Promise<void>
 ) {
   const payroll = await db.payroll.findUnique({
     where: { id: payrollId },
@@ -3394,6 +3395,8 @@ export async function deletePayroll(
   };
 
   await db.$transaction(async (tx) => {
+    await lockAttendanceEmployee(tx, payroll.employeeId);
+    await authorizeInTransaction?.(tx);
     if (isAdmin && payroll.status !== "DRAFT") {
       // Keep the journal balanced after the record disappears: reverse every
       // approval/payment entry that does not already have a reversal.
