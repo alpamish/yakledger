@@ -1627,9 +1627,9 @@ export async function recomputeOpenPayrollsForEmployee(
   userId: string
 ): Promise<{ updated: string[] }> {
   return db.$transaction(async (tx) => {
-    // Manual carry-forward repair must serialize with payroll approvals,
-    // reversions, and payments just like those operations serialize with one
-    // another. Otherwise it could publish intermediate payroll figures.
+    // Serialize with attendance writes and grant/revoke operations as well as
+    // payroll approvals, reversions, and payments.
+    await lockAttendanceEmployee(tx, employeeId);
     const lockedEmployeeCount = await tx.$executeRaw`
       UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
     `;
