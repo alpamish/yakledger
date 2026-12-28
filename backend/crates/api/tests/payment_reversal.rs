@@ -8,6 +8,18 @@ use yl_core::{config::Config, errors::AppError, session::{AuthUser, PermissionSe
 
 struct Fixture { pool: PgPool, company: Uuid, user: Uuid, payment: Uuid, journal: Uuid, invoice: Uuid, cost_center: Uuid }
 
+async fn post_journal(pool: &PgPool, company: Uuid, journal: Uuid, user: Uuid) {
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company)
+    .bind(journal)
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 async fn fixture(paid_minor: i64) -> Option<Fixture> {
     let Some(url) = std::env::var("YL_TEST_DATABASE_URL").ok().filter(|v| !v.trim().is_empty()) else {
         if std::env::var("YL_TEST_DATABASE_REQUIRED").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false) {
@@ -40,10 +52,11 @@ async fn fixture(paid_minor: i64) -> Option<Fixture> {
         .bind(company).bind(format!("INV-{s}")).bind(format!("SUP-INV-{s}")).bind(supplier).bind(paid_minor).bind(user).fetch_one(&pool).await.unwrap();
     let payment: Uuid = sqlx::query_scalar("INSERT INTO payments.payment (company_id,payment_no,direction,party_type,party_id,payment_date,cash_account_id,total_minor,unallocated_minor,currency,method,status,created_by,posted_at) VALUES ($1,$2,'PAY','SUPPLIER',$3,DATE '2026-01-16',$4,500,0,'AFN','CASH','POSTED',$5,now()) RETURNING id")
         .bind(company).bind(format!("PAY-{s}")).bind(supplier).bind(cash).bind(user).fetch_one(&pool).await.unwrap();
-    let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'POSTED','PAYMENT',$4,'Test payment','AFN',500,500,now(),$5) RETURNING id")
+    let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'DRAFT','PAYMENT',$4,'Test payment','AFN',500,500,now(),$5) RETURNING id")
         .bind(company).bind(format!("JE-{s}")).bind(period).bind(payment).bind(user).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,500,0,$5,'Payable settlement','AFN'),($1,$2,2,$4,0,500,$5,'Cash payment','AFN')")
         .bind(company).bind(journal).bind(payable).bind(cash).bind(cc).execute(&pool).await.unwrap();
+    post_journal(&pool, company, journal, user).await;
     sqlx::query("UPDATE payments.payment SET journal_id=$1 WHERE company_id=$2 AND id=$3")
         .bind(journal).bind(company).bind(payment).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO payments.payment_allocation (payment_id,target_type,target_id,amount_minor) VALUES ($1,'INVOICE',$2,500)")
@@ -94,10 +107,11 @@ async fn claim_fixture(paid_minor: i64) -> Option<ClaimFixture> {
         .bind(company).bind(fy).fetch_one(&pool).await.unwrap();
     let payment: Uuid = sqlx::query_scalar("INSERT INTO payments.payment (company_id,payment_no,direction,party_type,party_id,payment_date,cash_account_id,total_minor,unallocated_minor,currency,method,status,created_by,posted_at) VALUES ($1,$2,'PAY','CONTRACTOR',$3,DATE '2026-01-16',$4,500,0,'AFN','CASH','POSTED',$5,now()) RETURNING id")
         .bind(company).bind(format!("PAY-{s}")).bind(contractor).bind(cash).bind(user).fetch_one(&pool).await.unwrap();
-    let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'POSTED','PAYMENT',$4,'Test claim payment','AFN',500,500,now(),$5) RETURNING id")
+    let journal: Uuid = sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'PAYMENT',DATE '2026-01-16',$3,'DRAFT','PAYMENT',$4,'Test claim payment','AFN',500,500,now(),$5) RETURNING id")
         .bind(company).bind(format!("JE-{s}")).bind(period).bind(payment).bind(user).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,500,0,$5,'Contractor payable settlement','AFN'),($1,$2,2,$4,0,500,$5,'Cash payment','AFN')")
         .bind(company).bind(journal).bind(payable).bind(cash).bind(cost_center).execute(&pool).await.unwrap();
+    post_journal(&pool, company, journal, user).await;
     sqlx::query("UPDATE payments.payment SET journal_id=$1 WHERE company_id=$2 AND id=$3")
         .bind(journal).bind(company).bind(payment).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO payments.payment_allocation (payment_id,target_type,target_id,amount_minor) VALUES ($1,'CLAIM',$2,500)")
@@ -301,7 +315,7 @@ async fn direct_wallet_reversal_links_to_the_reversal_journal() {
     .await
     .unwrap();
     let journal: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'POSTED','WALLET_ADJUSTMENT',$4,'Original wallet adjustment','AFN',500,500,now(),$5) RETURNING id"
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'DRAFT','WALLET_ADJUSTMENT',$4,'Original wallet adjustment','AFN',500,500,now(),$5) RETURNING id"
     )
     .bind(f.company)
     .bind(format!("WALLET-REV-JE-{suffix}"))
@@ -322,6 +336,7 @@ async fn direct_wallet_reversal_links_to_the_reversal_journal() {
     .execute(&f.pool)
     .await
     .unwrap();
+    post_journal(&f.pool, f.company, journal, f.user).await;
     let source_id = wallet;
     let transaction: Uuid = sqlx::query_scalar("INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'ADJUSTMENT',500,$3,$4,'Original wallet adjustment','WALLET_ADJUSTMENT',$5,$6) RETURNING id")
         .bind(f.company).bind(wallet).bind(journal).bind(f.cost_center).bind(source_id).bind(f.user).fetch_one(&f.pool).await.unwrap();
@@ -391,11 +406,12 @@ async fn transfer_wallet_pair(f: &Fixture, opening_balance: Option<i64>) -> (Uui
         ).bind(f.company).bind(format!("XFER-OFFSET-{suffix}")).fetch_one(&f.pool).await.unwrap();
         let source_id = Uuid::now_v7();
         let journal: Uuid = sqlx::query_scalar(
-            "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'POSTED','WALLET_OPENING',$4,'Wallet opening balance','USD',$5,$5,now(),$6) RETURNING id"
+            "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'DRAFT','WALLET_OPENING',$4,'Wallet opening balance','USD',$5,$5,now(),$6) RETURNING id"
         ).bind(f.company).bind(format!("XFER-OPEN-{suffix}")).bind(f.journal).bind(source_id).bind(amount).bind(f.user).fetch_one(&f.pool).await.unwrap();
         sqlx::query(
             "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,$5,0,$6,'Wallet opening balance','USD'),($1,$2,2,$4,0,$5,$6,'Wallet opening offset','USD')"
         ).bind(f.company).bind(journal).bind(from_account).bind(offset_account).bind(amount).bind(f.cost_center).execute(&f.pool).await.unwrap();
+        post_journal(&f.pool, f.company, journal, f.user).await;
     }
     (from_wallet, to_wallet)
 }
@@ -673,10 +689,11 @@ async fn wallet_reimbursement_replay_survives_outstanding_balance_change() {
     let offset:Uuid=sqlx::query_scalar("INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Opening Offset','ASSET','CASH','DEBIT') RETURNING id")
         .bind(f.company).bind(format!("REIM-OFF-{suffix}")).fetch_one(&f.pool).await.unwrap();
     let source=Uuid::now_v7();
-    let opening:Uuid=sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'POSTED','WALLET_OPENING',$4,'Personal wallet opening','AFN',800,800,now(),$5) RETURNING id")
+    let opening:Uuid=sqlx::query_scalar("INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'TRANSFER',DATE '2026-01-16',(SELECT period_id FROM accounting.journal_entry WHERE id=$3),'DRAFT','WALLET_OPENING',$4,'Personal wallet opening','AFN',800,800,now(),$5) RETURNING id")
         .bind(f.company).bind(format!("REIM-OPEN-{suffix}")).bind(f.journal).bind(source).bind(f.user).fetch_one(&f.pool).await.unwrap();
     sqlx::query("INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,800,0,$5,'Opening offset','AFN'),($1,$2,2,$4,0,800,$5,'Personal wallet opening','AFN')")
         .bind(f.company).bind(opening).bind(offset).bind(wallet_account).bind(f.cost_center).execute(&f.pool).await.unwrap();
+    post_journal(&f.pool, f.company, opening, f.user).await;
     let cash_code:String=sqlx::query_scalar("SELECT a.code FROM payments.payment p JOIN accounting.account a ON a.id=p.cash_account_id WHERE p.company_id=$1 AND p.id=$2")
         .bind(f.company).bind(f.payment).fetch_one(&f.pool).await.unwrap();
     let key=format!("reimburse-replay-{suffix}");
@@ -1025,7 +1042,7 @@ async fn create_contractor_advance_fixture(
         INSERT INTO accounting.journal_entry
             (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,
              description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by)
-        VALUES ($1,$2,'ADVANCE',DATE '2026-01-16',$3,'POSTED','CONTRACTOR_ADVANCE',$4,
+        VALUES ($1,$2,'ADVANCE',DATE '2026-01-16',$3,'DRAFT','CONTRACTOR_ADVANCE',$4,
                 'Contractor advance test','AFN',1000,1000,now(),$5)
         RETURNING id
         "#,
@@ -1055,6 +1072,7 @@ async fn create_contractor_advance_fixture(
     .execute(&f.pool)
     .await
     .unwrap();
+    post_journal(&f.pool, f.company, journal_id, f.user).await;
     sqlx::query(
         r#"
         INSERT INTO contractors.contractor_advance
@@ -1468,7 +1486,7 @@ async fn employee_advance_wallet_reversal_compensates_ledger_and_links_new_journ
     .unwrap();
     let advance_id = Uuid::now_v7();
     let journal: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'ADVANCE',DATE '2026-01-16',$3,'POSTED','EMPLOYEE_ADVANCE',$4,'Employee advance test','AFN',1000,1000,now(),$5) RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'ADVANCE',DATE '2026-01-16',$3,'DRAFT','EMPLOYEE_ADVANCE',$4,'Employee advance test','AFN',1000,1000,now(),$5) RETURNING id",
     )
     .bind(f.company)
     .bind(format!("EMP-ADV-JE-{suffix}"))
@@ -1490,6 +1508,7 @@ async fn employee_advance_wallet_reversal_compensates_ledger_and_links_new_journ
     .execute(&f.pool)
     .await
     .unwrap();
+    post_journal(&f.pool, f.company, journal, f.user).await;
     sqlx::query(
         "INSERT INTO payroll.employee_advance (id,company_id,employee_id,project_id,cost_center_id,advance_no,advance_date,amount_minor,cash_account_id,wallet_id,journal_id,status,created_by,posted_at) VALUES ($1,$2,$3,$4,$5,$6,DATE '2026-01-16',1000,$7,$8,$9,'OPEN',$10,now())",
     )
@@ -1626,7 +1645,7 @@ async fn employee_loan_wallet_reversal_compensates_ledger_and_links_new_journal(
     .unwrap();
     let loan_id = Uuid::now_v7();
     let journal: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'ADVANCE',DATE '2026-01-16',$3,'POSTED','EMPLOYEE_LOAN',$4,'Employee loan test','AFN',1000,1000,now(),$5) RETURNING id",
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'ADVANCE',DATE '2026-01-16',$3,'DRAFT','EMPLOYEE_LOAN',$4,'Employee loan test','AFN',1000,1000,now(),$5) RETURNING id",
     )
     .bind(f.company)
     .bind(format!("EMP-LOAN-JE-{suffix}"))
@@ -1648,6 +1667,7 @@ async fn employee_loan_wallet_reversal_compensates_ledger_and_links_new_journal(
     .execute(&f.pool)
     .await
     .unwrap();
+    post_journal(&f.pool, f.company, journal, f.user).await;
     sqlx::query(
         "INSERT INTO payroll.employee_loan (id,company_id,employee_id,project_id,cost_center_id,loan_no,issue_date,principal_minor,balance_minor,currency,status,cash_account_id,wallet_id,journal_id,created_by,approved_by,approved_at,posted_at) VALUES ($1,$2,$3,$4,$5,$6,DATE '2026-01-16',1000,1000,'AFN','ACTIVE',$7,$8,$9,$10,$10,now(),now())",
     )
