@@ -237,6 +237,15 @@ describe("Attendance employee scoping", () => {
     );
     expect(created.status).toBe(200);
 
+    // The list endpoint returns attendance records, not an employee roster.
+    // Seed a record before asserting that the grantee can see it.
+    const seededAttendance = await postOne(s.adminToken, {
+      employeeId: employee.id,
+      date: "2026-09-22",
+      status: "PRESENT",
+    });
+    expect(seededAttendance.status).toBe(200);
+
     const list = await listAttendance(buildRequest("/api/attendance", { token: s.managerToken }));
     expect(list.status).toBe(200);
     expect((await list.json()).data.data.some(
@@ -482,7 +491,8 @@ describe("Attendance employee scoping", () => {
         })
       );
       expect(aggregateFinancialSummary.status).toBe(200);
-      const aggregateIds = (await aggregateFinancialSummary.json()).data.map(
+      const aggregateBody = await aggregateFinancialSummary.json();
+      const aggregateIds = aggregateBody.data.employees.map(
         (row: { id: string }) => row.id
       );
       expect(aggregateIds).toContain(assigned.id);
