@@ -210,7 +210,7 @@ async fn direct_posted_journal_insert_without_lines_is_rejected() {
              source_type, source_id, description, currency, total_debit_minor,
              total_credit_minor, posted_at, posted_by)
         VALUES ($1, $2, 'MANUAL', DATE '2026-01-20', $3, 'POSTED',
-                'TEST', $4, 'Invalid direct posted insert', 'AFN', 100, 100, now(), $5)
+                'WALLET_ADJUSTMENT', $4, 'Invalid direct posted insert', 'AFN', 100, 100, now(), $5)
         RETURNING id
         "#,
     )
