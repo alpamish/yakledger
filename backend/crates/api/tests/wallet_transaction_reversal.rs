@@ -192,6 +192,53 @@ async fn posted_journals_reject_appended_lines() {
 }
 
 #[tokio::test]
+async fn direct_posted_journal_insert_without_lines_is_rejected() {
+    let Some(f) = fixture(100, 100, true).await else { return };
+    let period_id: Uuid = sqlx::query_scalar(
+        "SELECT period_id FROM accounting.journal_entry WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company_id)
+    .bind(f.journal_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let journal_no = format!("JE-DIRECT-POST-{}", Uuid::now_v7());
+    let result = sqlx::query_scalar::<_, Uuid>(
+        r#"
+        INSERT INTO accounting.journal_entry
+            (company_id, journal_no, journal_type, posting_date, period_id, status,
+             source_type, source_id, description, currency, total_debit_minor,
+             total_credit_minor, posted_at, posted_by)
+        VALUES ($1, $2, 'MANUAL', DATE '2026-01-20', $3, 'POSTED',
+                'TEST', $4, 'Invalid direct posted insert', 'AFN', 100, 100, now(), $5)
+        RETURNING id
+        "#,
+    )
+    .bind(f.company_id)
+    .bind(&journal_no)
+    .bind(period_id)
+    .bind(f.transaction_id)
+    .bind(f.user_id)
+    .fetch_one(&f.pool)
+    .await;
+    match result {
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("23514") => {}
+        other => panic!("direct POSTED journal insert without balanced lines must fail: {other:?}"),
+    }
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id=$1 AND journal_no=$2",
+    )
+    .bind(f.company_id)
+    .bind(&journal_no)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 0);
+    f.pool.close().await;
+}
+
+#[tokio::test]
 async fn concurrent_line_insert_cannot_race_journal_posting() {
     use std::time::Duration;
 
