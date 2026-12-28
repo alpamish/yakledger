@@ -257,7 +257,10 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         company_id,
         user_id,
         vec![],
-        &["employees:attendance:manage_all"],
+        &[
+            "employees:attendance:manage_all",
+            "employees:attendance:access:manage",
+        ],
     ));
     let app_state = State(AppState { pool: pool.clone(), config: Config::default() });
     let read_payload: GrantAttendanceAccess = serde_json::from_value(serde_json::json!({
