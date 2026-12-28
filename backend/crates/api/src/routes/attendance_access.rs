@@ -179,7 +179,7 @@ pub async fn grant_employee_access(
         VALUES ($1, $2, 'ATTENDANCE_ACCESS_GRANTED', 'ATTENDANCE_ACCESS_GRANT', $3,
                 jsonb_build_object(
                     'access_level', $4,
-                    'access_type', CASE $4::text WHEN 'READ' THEN 'view' ELSE 'edit' END
+                    'access_type', CASE $4::text WHEN 'READ' THEN 'view' WHEN 'MANAGE' THEN 'edit' ELSE NULL END
                 ),
                 jsonb_build_object(
                     'employee_id', $5, 'user_id', $6,
