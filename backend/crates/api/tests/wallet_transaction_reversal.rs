@@ -192,6 +192,75 @@ async fn posted_journals_reject_appended_lines() {
 }
 
 #[tokio::test]
+async fn concurrent_line_insert_cannot_race_journal_posting() {
+    use std::time::Duration;
+
+    let Some(f) = fixture(100, 100, false).await else { return };
+    let mut posting_tx = f.pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2",
+    )
+    .bind(f.company_id)
+    .bind(f.journal_id)
+    .bind(f.user_id)
+    .execute(&mut *posting_tx)
+    .await
+    .unwrap();
+
+    // The posting transaction now holds the journal row lock after validating
+    // its two lines. A concurrent append must wait, then observe POSTED and fail.
+    let pool = f.pool.clone();
+    let company_id = f.company_id;
+    let journal_id = f.journal_id;
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let mut insert_task = tokio::spawn(async move {
+        let mut conn = pool.acquire().await.unwrap();
+        let _ = started_tx.send(());
+        sqlx::query(
+            r#"
+            INSERT INTO accounting.journal_line
+                (company_id, journal_id, line_no, account_id, debit_minor, credit_minor,
+                 project_id, cost_center_id, description, currency)
+            SELECT $1, $2, 3, jl.account_id, 1, 0, jl.project_id, jl.cost_center_id,
+                   'concurrent late line', 'AFN'
+              FROM accounting.journal_line jl
+             WHERE jl.company_id = $1 AND jl.journal_id = $2
+             LIMIT 1
+            "#,
+        )
+        .bind(company_id)
+        .bind(journal_id)
+        .execute(&mut *conn)
+        .await
+    });
+    started_rx.await.unwrap();
+    let before_post_commit =
+        tokio::time::timeout(Duration::from_millis(150), &mut insert_task).await;
+    assert!(
+        before_post_commit.is_err(),
+        "line insertion should wait for the in-flight journal posting lock"
+    );
+
+    posting_tx.commit().await.unwrap();
+    let insert_result = insert_task.await.unwrap();
+    match insert_result {
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("23514") => {}
+        other => panic!("concurrent line insert must fail after posting commits: {other:?}"),
+    }
+
+    let line_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_line WHERE company_id=$1 AND journal_id=$2",
+    )
+    .bind(f.company_id)
+    .bind(f.journal_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(line_count, 2);
+    f.pool.close().await;
+}
+
+#[tokio::test]
 async fn mismatched_wallet_source_journal_totals_block_reversal_without_side_effects() {
     // The journal header and balanced journal lines record 101 while the
     // wallet transaction records 100. Reversal must not mirror the mismatch.
