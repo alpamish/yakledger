@@ -254,7 +254,6 @@ async fn journal_line_totals_must_match_header_before_wallet_reversal() {
     assert_eq!(journal_status, "POSTED");
     assert_eq!(reversal_journals, 0);
     assert_eq!(compensation_rows, 0);
-    cleanup_invalid_journal(&f).await;
     f.pool.close().await;
 }
 
