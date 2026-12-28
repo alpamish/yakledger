@@ -113,10 +113,27 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Active recipient user not found" }, { status: 404 });
     }
 
-    const grant = await db.$transaction(async (tx) => {
+    const outcome = await db.$transaction(async (tx) => {
       if (data.entity === "employee") {
         await lockAttendanceEmployee(tx, data.entityId);
       }
+
+      // Revalidate both sides after acquiring the same employee lock used by
+      // attendance writes. The preflight checks above are only for fast errors;
+      // they are not authorization for the transaction that creates the grant.
+      const currentRecord = await findScopedRecord(data.entity, data.entityId, user, tx);
+      if (!currentRecord) return { error: "Record not found", status: 404 as const };
+      if (!canShareOrRevokeRecord(user, currentRecord)) {
+        return { error: "Forbidden", status: 403 as const };
+      }
+      const currentTarget = await tx.user.findFirst({
+        where: { id: data.userId, status: "ACTIVE" },
+        select: { id: true },
+      });
+      if (!currentTarget) {
+        return { error: "Active recipient user not found", status: 404 as const };
+      }
+
       const saved = await tx.recordAccess.upsert({
         where: {
           entity_entityId_userId: {
@@ -146,11 +163,17 @@ export async function POST(request: NextRequest) {
           userId: user.id,
         },
       });
-      return saved;
+      return { grant: saved };
     });
 
+    if ("error" in outcome) {
+      return NextResponse.json(
+        { success: false, error: outcome.error },
+        { status: outcome.status }
+      );
+    }
     return NextResponse.json(
-      { success: true, data: grant, message: "Access granted successfully" },
+      { success: true, data: outcome.grant, message: "Access granted successfully" },
       { status: 201 }
     );
   } catch (error) {
