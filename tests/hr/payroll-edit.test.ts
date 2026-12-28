@@ -147,6 +147,39 @@ describe("Payroll editing until and through payment (Plan-payroll.pdf §1)", () 
     expect(audit!.userId).toBe(user.id);
   });
 
+  it("re-reads payroll status after the attendance lock before applying an edit", async () => {
+    const payroll = await junePayroll();
+    const beforeLine = await db.payrollLine.findUniqueOrThrow({
+      where: { id: lineId },
+    });
+
+    await expect(
+      updatePayrollLine(
+        lineId,
+        { allowancesMinor: toMinor(500) },
+        user.id,
+        async (tx) => {
+          await tx.payroll.update({
+            where: { id: payrollId },
+            data: {
+              status: "PAID",
+              totalPaidMinor: beforeLine.netPayMinor,
+            },
+          });
+        }
+      )
+    ).rejects.toThrow("Paid or cancelled payroll lines cannot be edited");
+
+    const after = await db.payroll.findUniqueOrThrow({ where: { id: payrollId } });
+    const afterLine = await db.payrollLine.findUniqueOrThrow({
+      where: { id: lineId },
+    });
+    expect(after.status).toBe("DRAFT");
+    expect(afterLine.allowancesMinor).toBe(beforeLine.allowancesMinor);
+    expect(afterLine.grossPayMinor).toBe(beforeLine.grossPayMinor);
+    expect(payroll.id).toBe(payrollId);
+  });
+
   it("modifies a partially paid payroll while preserving payments and advance offsets", async () => {
     await addAdvance(emp.id, 5000, new Date("2026-03-01"), user.id);
     const payroll = await junePayroll();
