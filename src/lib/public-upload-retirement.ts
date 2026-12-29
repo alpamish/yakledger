@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
 export interface RetireLegacyPublicUploadsOptions {
@@ -79,8 +79,8 @@ export async function retireLegacyPublicUploads(
     realpath(destinationRoot),
     realpath(publicRoot),
   ]);
-  if (!isWithin(publicRealRoot, sourceRealRoot) || !isWithin(destinationRealRoot, destinationRealRoot)) {
-    throw new Error("Upload migration roots could not be verified");
+  if (!isWithin(publicRealRoot, sourceRealRoot)) {
+    throw new Error("Legacy upload source resolves outside the public directory");
   }
   if (isWithin(publicRealRoot, destinationRealRoot) || isWithin(destinationRealRoot, publicRealRoot)) {
     throw new Error("Private upload destination must remain outside public assets");
