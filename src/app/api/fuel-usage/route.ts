@@ -100,11 +100,12 @@ export async function GET(request: NextRequest) {
     const sortField = validSortFields.includes(sortBy) ? sortBy : "date";
     const order = sortOrder === "asc" ? "asc" : "desc";
 
-    const [usageScope, contractorScope, machineryScope, expenseScope] = await Promise.all([
+    const [usageScope, contractorScope, machineryScope, expenseScope, fuelTransactionScope] = await Promise.all([
       buildListScope(user, "fuelUsage"),
       buildAccessScope(user, "contractor"),
       buildAccessScope(user, "machinery"),
       buildAccessScope(user, "expense"),
+      buildAccessScope(user, "fuelTransaction"),
     ]);
     const scopedWhere = withScope(
       withScope(where, usageScope),
@@ -113,6 +114,7 @@ export async function GET(request: NextRequest) {
           { contractor: { is: withScope({}, contractorScope) } },
           { OR: [{ machineryId: null }, { machinery: { is: withScope({}, machineryScope) } }] },
           { OR: [{ linkedExpenseId: null }, { linkedExpense: { is: withScope({}, expenseScope) } }] },
+          { OR: [{ fuelTransactionId: null }, { fuelTransaction: { is: withScope({}, fuelTransactionScope) } }] },
         ],
       }
     );

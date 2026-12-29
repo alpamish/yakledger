@@ -1120,5 +1120,109 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .bind(company_id).bind(grn_id).bind(journal_id).fetch_one(&pool).await.expect("count after repeated reversal");
     assert_eq!(final_moves, 1);
     assert_eq!(final_reversals, 1);
+
+    // A separate receipt with two lines for the same item/warehouse has
+    // matching aggregate quantity, value, and movement count, but one source
+    // movement is posted to different project dimensions. Because stock
+    // movements are immutable, construct the inconsistent history at insert
+    // time and prove the source reversal fails closed without side effects.
+    let dimensional_grn_id = Uuid::now_v7();
+    let dimensional_journal_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.journal_entry (company_id, journal_no, journal_type, posting_date, period_id, status, source_type, source_id, description, currency, total_debit_minor, total_credit_minor, posted_at, posted_by) VALUES ($1, $2, 'STOCK', DATE '2026-01-18', $3, 'DRAFT', 'GOODS_RECEIPT', $4, 'Dimensional mismatch receipt journal', 'AFN', 500, 500, now(), $5) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("JE-DIMENSION-{suffix}"))
+    .bind(period_id)
+    .bind(dimensional_grn_id)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("insert dimensional mismatch journal");
+    sqlx::query(
+        "INSERT INTO accounting.journal_line (company_id, journal_id, line_no, account_id, debit_minor, credit_minor, project_id, cost_center_id, description, currency) VALUES ($1, $2, 1, $3, 500, 0, $5, $6, 'Inventory receipt', 'AFN'), ($1, $2, 2, $4, 0, 500, $5, $6, 'GRIR receipt', 'AFN')",
+    )
+    .bind(company_id)
+    .bind(dimensional_journal_id)
+    .bind(inventory_account_id)
+    .bind(grir_account_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .execute(&pool)
+    .await
+    .expect("insert dimensional mismatch journal lines");
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company_id)
+    .bind(dimensional_journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("post dimensional mismatch journal");
+    sqlx::query(
+        "INSERT INTO procurement.goods_receipt (id, company_id, grn_no, supplier_id, warehouse_id, receipt_date, status, total_value_minor, journal_id, created_by) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-18', 'POSTED', 500, $6, $7)",
+    )
+    .bind(dimensional_grn_id)
+    .bind(company_id)
+    .bind(format!("GRN-DIMENSION-{suffix}"))
+    .bind(supplier_id)
+    .bind(warehouse_id)
+    .bind(dimensional_journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("insert dimensional mismatch receipt");
+    sqlx::query(
+        "INSERT INTO procurement.goods_receipt_line (company_id, grn_id, item_id, quantity, unit_cost, value_minor, project_id, cost_center_id) VALUES ($1, $2, $3, 2, 1, 200, $4, $5), ($1, $2, $3, 3, 1, 300, $4, $5)",
+    )
+    .bind(company_id)
+    .bind(dimensional_grn_id)
+    .bind(item_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .execute(&pool)
+    .await
+    .expect("insert dimensional mismatch receipt lines");
+    sqlx::query(
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-18', $3, $4, 'RECEIPT', 2, 1, 200, $5, $6, $7, 'GOODS_RECEIPT', $8, 'Correct dimensional receipt movement', $9), ($1, $10, DATE '2026-01-18', $3, $4, 'RECEIPT', 3, 1, 300, NULL, NULL, $7, 'GOODS_RECEIPT', $8, 'Wrong dimensional receipt movement', $9)",
+    )
+    .bind(company_id)
+    .bind(format!("SM-DIMENSION-1-{suffix}"))
+    .bind(item_id)
+    .bind(warehouse_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .bind(dimensional_journal_id)
+    .bind(dimensional_grn_id)
+    .bind(user_id)
+    .bind(format!("SM-DIMENSION-2-{suffix}"))
+    .execute(&pool)
+    .await
+    .expect("insert receipt stock movements with mismatched dimensions");
+
+    let dimensional_reversal = procurement::reverse_goods_receipt(
+        State(state.clone()),
+        CurrentUser(actor.clone()),
+        Path(dimensional_grn_id),
+        payload(),
+    )
+    .await;
+    assert!(
+        matches!(&dimensional_reversal, Err(AppError::Conflict(_))),
+        "receipt reversal must reject stock movement dimension mismatch: {dimensional_reversal:?}"
+    );
+    let (dimensional_grn_status, dimensional_journal_status, dimensional_reversal_count): (String, String, i64) =
+        sqlx::query_as(
+            "SELECT grn.status, je.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id=grn.company_id AND r.reversal_of_id=grn.journal_id) FROM procurement.goods_receipt grn JOIN accounting.journal_entry je ON je.company_id=grn.company_id AND je.id=grn.journal_id WHERE grn.company_id=$1 AND grn.id=$2",
+        )
+        .bind(company_id)
+        .bind(dimensional_grn_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read dimensional receipt state after rejected reversal");
+    assert_eq!(dimensional_grn_status, "POSTED");
+    assert_eq!(dimensional_journal_status, "POSTED");
+    assert_eq!(dimensional_reversal_count, 0);
+
     pool.close().await;
 }

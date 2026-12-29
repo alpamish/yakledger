@@ -1,6 +1,6 @@
 import { GET as GET_STOCK } from "@/app/api/fuel-transactions/stock/route";
 import { GET as GET_TRANSACTIONS, POST as POST_TRANSACTION } from "@/app/api/fuel-transactions/route";
-import { PUT as PUT_TRANSACTION } from "@/app/api/fuel-transactions/[id]/route";
+import { GET as GET_TRANSACTION, PUT as PUT_TRANSACTION } from "@/app/api/fuel-transactions/[id]/route";
 import { POST as POST_USAGE } from "@/app/api/fuel-usage/route";
 import { GET as GET_USAGE, PUT as PUT_USAGE } from "@/app/api/fuel-usage/[id]/route";
 import { db } from "@/lib/db";
@@ -644,5 +644,57 @@ describe("/api/fuel-usage — container integration & getById", () => {
     const body = await getRes.json();
     expect(body.data.quantity).toBe(25);
     expect(body.data.contractor.contractorName).toBe("GetById Co");
+  });
+});
+
+
+describe("/api/fuel-transactions reads — parent resource scope", () => {
+  it("hides a granted transaction when its contractor or machinery is outside the caller scope", async () => {
+    const contractor = await createContractor("Foreign parent scope contractor");
+    const machinery = await createMachinery(contractor.id, "Foreign parent scope machine");
+    const fuelTransaction = await db.fuelTransaction.create({
+      data: {
+        type: "ISSUE",
+        fuelType: FuelType.DIESEL,
+        quantity: 10,
+        unitPrice: 60,
+        totalCost: 600,
+        contractorId: contractor.id,
+        machineryId: machinery.id,
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+
+    await db.recordAccess.create({
+      data: {
+        entity: "fuelTransaction",
+        entityId: fuelTransaction.id,
+        userId: TEST_USER.id,
+        grantedBy: TEST_ADMIN.id,
+        accessType: "edit",
+      },
+    });
+
+    try {
+      const detail = await GET_TRANSACTION(
+        buildRequest(`/api/fuel-transactions/${fuelTransaction.id}`, { token: tokens.userToken }),
+        { params: Promise.resolve({ id: fuelTransaction.id }) }
+      );
+      expect(detail.status).toBe(404);
+
+      const list = await GET_TRANSACTIONS(
+        buildRequest("/api/fuel-transactions", { token: tokens.userToken })
+      );
+      expect(list.status).toBe(200);
+      const body = await list.json();
+      expect(body.data.data.map((row: { id: string }) => row.id)).not.toContain(fuelTransaction.id);
+    } finally {
+      await db.recordAccess.deleteMany({
+        where: { userId: TEST_USER.id, entityId: fuelTransaction.id },
+      });
+      await db.fuelTransaction.deleteMany({ where: { id: fuelTransaction.id } });
+      await db.machinery.deleteMany({ where: { id: machinery.id } });
+      await db.contractor.deleteMany({ where: { id: contractor.id } });
+    }
   });
 });

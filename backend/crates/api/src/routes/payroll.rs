@@ -1274,15 +1274,18 @@ pub async fn reverse_employee_loan(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    let posted_repayments: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'POSTED'",
+    // A pending repayment has reserved part of the balance even though it
+    // has not posted a journal yet. Do not cancel the loan underneath that
+    // source document; rejected and already-reversed repayments are historical.
+    let active_repayments: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND status IN ('PENDING', 'POSTED')",
     )
     .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    if active_allocations > 0 || posted_repayments > 0 {
-        return Err(AppError::Conflict("employee loan has repayment history and cannot be reversed".into()));
+    if active_allocations > 0 || active_repayments > 0 {
+        return Err(AppError::Conflict("employee loan has pending or posted repayment history and cannot be reversed".into()));
     }
     let original_journal_id = loan.journal_id
         .ok_or_else(|| AppError::Conflict("employee loan has no journal".into()))?;
@@ -5828,6 +5831,57 @@ mod attendance_payroll_policy_tests {
         assert!(reverse_employee_loan_repayment(
             state.clone(), CurrentUser(auth_user.clone()), Path((loan.id, repayment.id)), Json(reverse_payload)
         ).await.is_err(), "a repayment reversal must not be applied twice");
+
+        // A pending repayment is a live reservation even though it has no
+        // journal yet. Loan reversal must not orphan it by cancelling the loan.
+        sqlx::query(
+            r#"
+            INSERT INTO payroll.employee_loan_repayment
+                (company_id, employee_loan_id, employee_id, repayment_no,
+                 repayment_date, amount_minor, cash_account_id, status, created_by)
+            VALUES ($1, $2, $3, $4, $5, 500, (
+                SELECT id FROM accounting.account WHERE company_id = $1 AND code = '1001'
+            ), 'PENDING', $6)
+            "#,
+        )
+        .bind(company)
+        .bind(loan.id)
+        .bind(employee)
+        .bind(format!("PENDING-ELRP-{suffix}"))
+        .bind(start)
+        .bind(actor)
+        .execute(&pool)
+        .await
+        .expect("insert pending repayment reservation");
+        let pending_reversal = reverse_employee_loan(
+            state.clone(), CurrentUser(auth_user.clone()), Path(loan.id),
+            Json(super::ReverseJournal {
+                reversal_date: Some(end),
+                reason: Some("must not orphan pending repayment".into()),
+            })
+        ).await;
+        assert!(
+            matches!(&pending_reversal, Err(AppError::Conflict(message)) if message.contains("pending or posted repayment")),
+            "loan reversal must be blocked while a pending repayment exists: {pending_reversal:?}"
+        );
+        let (loan_status, pending_count): (String, i64) = sqlx::query_as(
+            "SELECT l.status, (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment r WHERE r.company_id = l.company_id AND r.employee_loan_id = l.id AND r.status = 'PENDING') FROM payroll.employee_loan l WHERE l.company_id = $1 AND l.id = $2"
+        )
+        .bind(company)
+        .bind(loan.id)
+        .fetch_one(&pool)
+        .await
+        .expect("verify pending repayment remains attached");
+        assert_eq!(loan_status, "ACTIVE");
+        assert_eq!(pending_count, 1);
+        sqlx::query(
+            "UPDATE payroll.employee_loan_repayment SET status = 'REJECTED' WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'PENDING'"
+        )
+        .bind(company)
+        .bind(loan.id)
+        .execute(&pool)
+        .await
+        .expect("reject test pending repayment");
 
         let Json(cancelled_loan) = reverse_employee_loan(
             state.clone(), CurrentUser(auth_user.clone()), Path(loan.id),
