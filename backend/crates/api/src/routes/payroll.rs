@@ -5861,7 +5861,7 @@ mod attendance_payroll_policy_tests {
             })
         ).await;
         assert!(
-            matches!(pending_reversal, Err(AppError::Conflict(message)) if message.contains("pending or posted repayment")),
+            matches!(&pending_reversal, Err(AppError::Conflict(message)) if message.contains("pending or posted repayment")),
             "loan reversal must be blocked while a pending repayment exists: {pending_reversal:?}"
         );
         let (loan_status, pending_count): (String, i64) = sqlx::query_as(
