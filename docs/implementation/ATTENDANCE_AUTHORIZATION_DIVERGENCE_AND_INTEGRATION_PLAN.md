@@ -220,6 +220,76 @@ force-pushes, no SQLite, no Docker, no production database changes.
    `tests/pg/attendance-payroll-redaction.pg.ts`.
 4. Pin HTTP status/error text per route for both stacks before routing traffic.
 
+**Implemented in this stage (Next.js side of the contract):**
+
+- `tests/pg/attendance-authorization-contract.pg.ts` — 14 tests pinning the
+  shared matrix decisions and route status codes, independent of any Rust
+  runtime:
+  - ownership grants manage/read (200), admin bypasses scope (200);
+  - explicit `edit` grant authorizes manage (200), `view`-only grant does not
+    (403 with the pinned message `You do not have permission to manage
+    attendance for this employee`);
+  - base manage permission alone never widens record access (403, zero rows
+    written);
+  - denied manage blocks write even for an owned employee (403, zero rows);
+  - `view:company` alone does not authorize creation (403);
+    `manage:company` authorizes write for any employee (200);
+  - empty non-company scope denies (403, never "all employees");
+  - nonexistent and out-of-scope employee IDs return an identical 403 body
+    (no existence leak), and a denied write leaves the persisted row unchanged;
+  - an `EmployeeProjectAssignment` alone never grants attendance access (403);
+  - the list endpoint returns only rows inside the caller's read scope;
+  - bulk writes over two in-scope employees succeed (sorted lock order, no
+    deadlock rejections).
+
+### Phase 1b — Read-only reconciliation & explicit mismatch report
+
+- `tests/pg/attendance-authorization-reconciliation.pg.ts` — walks the full
+  matrix above against live route handlers, comparing each observed decision
+  with the expected contract decision, and accumulates an explicit
+  `{ scenario, expected, actual, risk }` mismatch list. It also verifies the
+  `resolveAttendanceAccess` company flags and list-scope filtering.
+- The suite fails if any mismatch is recorded and prints the report body to
+  stdout so an operator can attach it to the cutover checklist. Current
+  result: **zero mismatches**.
+
+### Measurable parity, rollback, and cutover criteria
+
+Parity gates (all must hold before flipping traffic to the Rust handlers):
+
+1. Every Phase 1 contract row passes on both stacks; the Next.js contract suite
+   (`attendance-authorization-contract.pg.ts`) and the Rust
+   `attendance_authorization_employee_scope` suite agree row-for-row.
+2. The reconciliation/mismatch report exits with zero mismatches.
+3. Payroll attendance redaction parity: JSON and CSV exports redact the same
+   fields for the same employees on both stacks
+   (`attendance-payroll-redaction.pg.ts` on Next.js; Rust equivalent before
+   cutover).
+4. Lock compatibility: both stacks issue
+   `pg_advisory_xact_lock(hashtext('yakledger-attendance-employee'),
+   hashtext(employee_id))` and sort employee IDs on bulk writes, so mixed
+   traffic serializes.
+5. Status-code parity per route is pinned (403 vs 404 documented in §4) and
+   identical across stacks.
+
+Rollback criteria:
+
+- Any parity gate failing after a flag flip is an immediate rollback trigger.
+- Rollback restores the previous route flag only; it never rewrites migrations,
+  never mutates `phase-b/postgresql-only-migration`, and never force-pushes.
+- Because both stacks share the advisory-lock contract and write the same
+  PostgreSQL rows, a rollback needs no data repair as long as the failing gate
+  is a routing/decision divergence, not a data-shape change.
+
+Cutover criteria:
+
+- Read traffic (list/day/summary) may move first once gates 1–2 and 5 hold.
+- Write traffic moves only after gates 1–4 hold and shadow reads match on a
+  sample of live-equivalent data.
+- Retirement of the Next.js authorization implementation (Phase 4 below)
+  requires every gate plus a verified production migration window; it is out of
+  scope for this branch.
+
 ### Phase 2 — Data reconciliation plan (read-only rehearsal)
 
 1. Produce a dry-run mapping from Prisma to Rust schema using a disposable
