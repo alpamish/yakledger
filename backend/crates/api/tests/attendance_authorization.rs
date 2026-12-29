@@ -202,8 +202,41 @@ async fn attendance_scope_separates_ownership_grants_and_company_permissions() {
         Err(AppError::NotFound(_))
     ));
 
+    let company_ids = vec![company_id, foreign_company_id];
+    sqlx::query("DELETE FROM payroll.attendance_access_grant WHERE company_id = ANY($1)")
+        .bind(&company_ids)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance grants");
+    sqlx::query("DELETE FROM payroll.employee_project_assignment WHERE company_id = ANY($1)")
+        .bind(&company_ids)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance assignments");
+    sqlx::query("DELETE FROM payroll.employee WHERE company_id = ANY($1)")
+        .bind(&company_ids)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance employees");
+    sqlx::query(
+        "DELETE FROM projects.project_member WHERE project_id IN (SELECT id FROM projects.project WHERE company_id = ANY($1))",
+    )
+    .bind(&company_ids)
+    .execute(&pool)
+    .await
+    .expect("cleanup attendance project members");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = ANY($1)")
+        .bind(&company_ids)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance projects");
+    sqlx::query("DELETE FROM core.app_user WHERE company_id = ANY($1)")
+        .bind(&company_ids)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance users");
     sqlx::query("DELETE FROM core.company WHERE id = ANY($1)")
-        .bind(vec![company_id, foreign_company_id])
+        .bind(&company_ids)
         .execute(&pool)
         .await
         .expect("cleanup attendance companies");
@@ -304,6 +337,31 @@ async fn attendance_project_assignment_requires_active_assignment_and_project_sc
         Err(AppError::NotFound(_))
     ));
 
+    sqlx::query("DELETE FROM projects.project_member WHERE project_id = $1")
+        .bind(project_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance project member");
+    sqlx::query("DELETE FROM payroll.employee_project_assignment WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance assignment");
+    sqlx::query("DELETE FROM payroll.employee WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance employee");
+    sqlx::query("DELETE FROM projects.project WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance project");
+    sqlx::query("DELETE FROM core.app_user WHERE company_id = $1")
+        .bind(company_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup attendance users");
     sqlx::query("DELETE FROM core.company WHERE id = $1")
         .bind(company_id)
         .execute(&pool)
