@@ -48,7 +48,7 @@ export async function assertNoPublicUploads(
     throw new Error(
       `Refusing to start Next.js with ${fileCount} legacy file(s) under public/uploads. ` +
       "Run bun run uploads:migrate --apply, verify private copies and sanitized public logos, " +
-      "then retire the legacy source directory. This guard does not delete or migrate files."
+      "then run bun run uploads:retire --apply. This guard does not delete or migrate files."
     );
   }
 }
