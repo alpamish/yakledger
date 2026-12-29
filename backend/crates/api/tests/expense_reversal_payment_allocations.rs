@@ -207,5 +207,99 @@ async fn expense_reversal_is_blocked_while_a_draft_payment_allocation_exists() {
         .execute(&pool)
         .await
         .unwrap();
+
+    // A journal may be internally balanced and correctly linked to an expense
+    // yet still be wrong for that source document's amount.
+    let mismatched_expense_id = Uuid::now_v7();
+    let mismatched_journal_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.journal_entry (company_id,journal_no,journal_type,posting_date,period_id,status,source_type,source_id,description,currency,total_debit_minor,total_credit_minor,posted_at,posted_by) VALUES ($1,$2,'EXPENSE',DATE '2026-01-18',$3,'DRAFT','EXPENSE',$4,'Mismatched expense posting','AFN',501,501,now(),$5) RETURNING id",
+    )
+    .bind(company_id)
+    .bind(format!("EXP-MISMATCH-JE-{suffix}"))
+    .bind(period_id)
+    .bind(mismatched_expense_id)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO accounting.journal_line (company_id,journal_id,line_no,account_id,debit_minor,credit_minor,cost_center_id,description,currency) VALUES ($1,$2,1,$3,501,0,$5,'Mismatched expense debit','AFN'),($1,$2,2,$4,0,501,$5,'Mismatched expense payable','AFN')",
+    )
+    .bind(company_id)
+    .bind(mismatched_journal_id)
+    .bind(expense_account_id)
+    .bind(payable_account_id)
+    .bind(cost_center_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE accounting.journal_entry SET status='POSTED', posted_at=now(), posted_by=$3 WHERE company_id=$1 AND id=$2 AND status='DRAFT'",
+    )
+    .bind(company_id)
+    .bind(mismatched_journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO expenses.expense (id,company_id,expense_no,expense_date,expense_account_id,amount_minor,currency,cost_center_id,description,status,journal_id,created_by,posted_at) VALUES ($1,$2,$3,DATE '2026-01-18',$4,500,'AFN',$5,'Mismatched source expense','POSTED',$6,$7,now())",
+    )
+    .bind(mismatched_expense_id)
+    .bind(company_id)
+    .bind(format!("EXP-MISMATCH-{suffix}"))
+    .bind(expense_account_id)
+    .bind(cost_center_id)
+    .bind(mismatched_journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mismatch_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("expense-reversal-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(["expenses:reverse".to_string()].into_iter().collect()),
+        project_scope: ProjectScope {
+            all: true,
+            ids: Vec::new(),
+        },
+    });
+    let mismatch_result = expenses::reverse_expense(
+        State(AppState {
+            pool: pool.clone(),
+            config: Config::default(),
+        }),
+        mismatch_actor,
+        Path(mismatched_expense_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 22).unwrap()),
+            reason: Some("reject mismatched source journal amount".to_string()),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(&mismatch_result, Err(AppError::Conflict(message)) if message.contains("source document")),
+        "expense reversal must reject a balanced journal with the wrong source amount: {mismatch_result:?}",
+    );
+    let (mismatch_expense_status, mismatch_journal_status, mismatch_reversal_count): (
+        String,
+        String,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT e.status, j.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id=j.company_id AND r.reversal_of_id=j.id) FROM expenses.expense e JOIN accounting.journal_entry j ON j.company_id=e.company_id AND j.id=e.journal_id WHERE e.company_id=$1 AND e.id=$2",
+    )
+    .bind(company_id)
+    .bind(mismatched_expense_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(mismatch_expense_status, "POSTED");
+    assert_eq!(mismatch_journal_status, "POSTED");
+    assert_eq!(mismatch_reversal_count, 0);
+
     pool.close().await;
 }
