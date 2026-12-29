@@ -251,6 +251,25 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         Err(AppError::NotFound(_))
     ));
 
+    // Attendance MANAGE alone must not grant the separate authority to
+    // delegate roster access.
+    let manager_without_grant_permission = CurrentUser(actor(
+        company_id,
+        user_id,
+        vec![],
+        &["employees:attendance:manage"],
+    ));
+    let denied_grant = attendance_access::grant_employee_access(
+        app_state.clone(),
+        manager_without_grant_permission,
+        Path(unassigned),
+        Json(GrantAttendanceAccess {
+            user_id: grantee_id,
+            access_level: "READ".into(),
+        }),
+    ).await;
+    assert!(matches!(denied_grant, Err(AppError::Forbidden)));
+
     // The grant-management API is separately permissioned and records each
     // grant/revocation in the audit stream.
     let grantor = || CurrentUser(actor(
