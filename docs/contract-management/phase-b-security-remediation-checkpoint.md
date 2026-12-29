@@ -217,3 +217,19 @@ Keep PR #2 draft. Do not merge until the legacy upload exposure is removed and d
 - Cash-advance update/delete ordering was tightened further: each transaction now acquires the employee lock before re-reading the scoped cash record and its mutable approval/payment state. This avoids using a pre-lock snapshot after waiting behind another employee-ledger mutation.
 - Generic approval handling for cash transactions now applies record scope, acquires the employee lock before re-reading and approving the pending transaction, and passes the in-transaction record to wallet effects. This serializes approval with cash advance updates/deletes and employee wallet mutations. Restricted/inaccessible wallets map to 404; insufficient/inactive wallet funding conflicts map to 409.
 - Added a regression test proving a user with approval permission still cannot approve a cash transaction outside their record scope; approval status and paidAt must remain unchanged.
+
+## Payroll carry-forward repricing reconciliation — 2026-12-29
+
+- The earlier claim that `recordPayrollPayment` ran `repriceLaterPayrolls`
+  after releasing the employee payment lock was stale for the current branch:
+  the payment path already locked the employee row and repriced inside the
+  payment transaction. The remaining unclosed paths were approval
+  precomputation before lock, non-transactional `updatePayrollLine` /
+  `refreshPayrollAttendance` / `recalculatePayroll`, unserialized
+  generation/deletion/adjustment writes, and potential duplicate repricing.
+- Phase 1 hardening now serializes all of those payroll mutations under the
+  employee lock with in-transaction carry-forward repricing, wallet
+  recomputation, rollback and idempotency behavior. See
+  `docs/implementation/PAYROLL_CARRY_FORWARD_REPRICING_CONCURRENCY.md` for the
+  changes, tests and PG verification evidence. This supersedes the old
+  "repricing runs outside the payment lock" note above.
