@@ -273,6 +273,16 @@ async fn unpaid_supplier_invoice_reversal_reverses_source_and_journal_atomically
     .await
     .expect("read supplier invoice audit event");
     assert_eq!(audit_count, 1);
+
+    // A second request must not create another compensating journal.
+    let duplicate = procurement::reverse_supplier_invoice(
+        state(f.pool.clone()), actor(f.user_id, f.company_id), Path(f.invoice_id), payload(),
+    ).await;
+    assert!(matches!(duplicate, Err(AppError::Conflict(_))), "duplicate reversal must be rejected: {duplicate:?}");
+    let duplicate_reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id=$1 AND reversal_of_id=$2",
+    ).bind(f.company_id).bind(f.journal_id).fetch_one(&f.pool).await.expect("count duplicate reversals");
+    assert_eq!(duplicate_reversal_count, 1);
     f.pool.close().await;
 }
 
@@ -299,6 +309,68 @@ async fn supplier_invoice_reversal_rejects_balanced_but_wrong_source_journal_amo
     .expect("read unchanged invoice and journal");
     assert_eq!(invoice_status, "POSTED");
     assert_eq!(journal_status, "POSTED");
+    assert_eq!(reversal_count, 0);
+    f.pool.close().await;
+}
+
+
+#[tokio::test]
+async fn supplier_invoice_reversal_rejects_paid_balance_without_matching_posted_allocations() {
+    let Some(f) = fixture(500).await else { return };
+    sqlx::query(
+        "UPDATE procurement.supplier_invoice SET paid_minor=100 WHERE company_id=$1 AND id=$2",
+    ).bind(f.company_id).bind(f.invoice_id).execute(&f.pool).await
+        .expect("create inconsistent paid balance");
+    let result = procurement::reverse_supplier_invoice(
+        state(f.pool.clone()), actor(f.user_id, f.company_id), Path(f.invoice_id), payload(),
+    ).await;
+    match result {
+        Err(AppError::Conflict(message)) => assert!(
+            message.contains("paid balance does not reconcile"),
+            "expected paid allocation reconciliation failure, got: {message}"
+        ),
+        other => panic!("inconsistent paid balance must block reversal: {other:?}"),
+    }
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM procurement.supplier_invoice WHERE company_id=$1 AND id=$2",
+    ).bind(f.company_id).bind(f.invoice_id).fetch_one(&f.pool).await
+        .expect("read unchanged invoice");
+    assert_eq!(status, "POSTED");
+    let reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id=$1 AND reversal_of_id=$2",
+    ).bind(f.company_id).bind(f.journal_id).fetch_one(&f.pool).await
+        .expect("count reversal journals");
+    assert_eq!(reversal_count, 0);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn supplier_invoice_reversal_rejects_corrupted_source_lines_without_posting_reversal() {
+    let Some(f) = fixture(500).await else { return };
+    sqlx::query(
+        "UPDATE procurement.supplier_invoice_line SET amount_minor=400 WHERE company_id=$1 AND invoice_id=$2",
+    ).bind(f.company_id).bind(f.invoice_id).execute(&f.pool).await
+        .expect("corrupt source line total");
+    let result = procurement::reverse_supplier_invoice(
+        state(f.pool.clone()), actor(f.user_id, f.company_id), Path(f.invoice_id), payload(),
+    ).await;
+    match result {
+        Err(AppError::Conflict(message)) => assert!(
+            message.contains("lines and tax do not reconcile"),
+            "expected invoice line reconciliation failure, got: {message}"
+        ),
+        other => panic!("corrupted invoice lines must block reversal: {other:?}"),
+    }
+    let (invoice_status, journal_status): (String, String) = sqlx::query_as(
+        "SELECT i.status, je.status FROM procurement.supplier_invoice i JOIN accounting.journal_entry je ON je.company_id=i.company_id AND je.id=i.journal_id WHERE i.company_id=$1 AND i.id=$2",
+    ).bind(f.company_id).bind(f.invoice_id).fetch_one(&f.pool).await
+        .expect("read unchanged invoice and journal");
+    assert_eq!(invoice_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    let reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id=$1 AND reversal_of_id=$2",
+    ).bind(f.company_id).bind(f.journal_id).fetch_one(&f.pool).await
+        .expect("count reversal journals");
     assert_eq!(reversal_count, 0);
     f.pool.close().await;
 }
