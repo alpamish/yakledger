@@ -9,6 +9,7 @@ import { POST as POST_PAYMENT } from "@/app/api/contractor-payments/route";
 let tokens: Awaited<ReturnType<typeof seedUsers>>;
 let visibleContractorId: string;
 let foreignContractId: string;
+let foreignContractorId: string;
 let restrictedWalletId: string;
 const permissionIds: string[] = [];
 
@@ -32,7 +33,7 @@ beforeAll(async () => {
       body: {
         contractorName: "Visible Financial Scope",
         fatherName: "Test",
-        phoneNumber: "0701000101",
+        phoneNumber: `070${Math.floor(Math.random() * 1e7).toString().padStart(7, "0")}`,
         contractorType: "LABOR_CONTRACTOR",
       },
     })
@@ -48,13 +49,13 @@ beforeAll(async () => {
       body: {
         contractorName: "Foreign Financial Scope",
         fatherName: "Test",
-        phoneNumber: "0701000102",
+        phoneNumber: `070${Math.floor(Math.random() * 1e7).toString().padStart(7, "0")}`,
         contractorType: "LABOR_CONTRACTOR",
       },
     })
   );
   expect(foreign.status).toBe(201);
-  const foreignContractorId = (await foreign.json()).data.id;
+  foreignContractorId = (await foreign.json()).data.id;
 
   const contract = await POST_CONTRACT(
     buildRequest("/api/contracts", {
@@ -91,7 +92,7 @@ afterAll(async () => {
   await db.wallet.deleteMany({ where: { id: restrictedWalletId } });
   await db.contractorContract.deleteMany({ where: { id: foreignContractId } });
   await db.contractor.deleteMany({
-    where: { id: { in: [visibleContractorId] } },
+    where: { id: { in: [visibleContractorId, foreignContractorId] } },
   });
 });
 
