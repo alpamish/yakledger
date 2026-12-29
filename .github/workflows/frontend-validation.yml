@@ -109,6 +109,24 @@ jobs:
       - name: Run test suite
         run: bun run test
 
+      - name: Prepare disposable PostgreSQL schema for production build
+        run: bun run db:push
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yakledger_pgtest
+          PG_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yakledger_pgtest
+          PG_DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/yakledger_pgtest
+
+      - name: Lint application and tests
+        run: bun run lint
+
+      - name: Build production Next.js application
+        run: bun run build
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yakledger_pgtest
+          PG_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yakledger_pgtest
+          PG_DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/yakledger_pgtest
+          JWT_SECRET: "ci-production-build-only-secret-not-for-real-use-000000000000000000000000000000"
+
   postgres:
     name: PostgreSQL 16 / Vitest (pg)
     runs-on: ubuntu-latest
