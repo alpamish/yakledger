@@ -253,6 +253,16 @@ describe("Attendance employee scoping", () => {
       })
     );
     expect(created.status).toBe(200);
+    const createdBody = await created.json();
+    const grantId = createdBody.data.id;
+    const grantAudit = await db.auditLog.findFirst({
+      where: {
+        entity: "ATTENDANCE_EMPLOYEE_ACCESS",
+        entityId: grantId,
+        action: "CREATE",
+      },
+    });
+    expect(grantAudit).not.toBeNull();
     await grantAttendancePermission(s.manager.id, "employees:attendance:view");
 
     // The list endpoint returns attendance records, not an employee roster.
@@ -278,6 +288,14 @@ describe("Attendance employee scoping", () => {
       })
     );
     expect(revoked.status).toBe(200);
+    const revokeAudit = await db.auditLog.findFirst({
+      where: {
+        entity: "ATTENDANCE_EMPLOYEE_ACCESS",
+        entityId: grantId,
+        action: "DELETE",
+      },
+    });
+    expect(revokeAudit).not.toBeNull();
 
     const afterRevoke = await listAttendance(
       buildRequest("/api/attendance", { token: s.managerToken })
