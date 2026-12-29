@@ -260,7 +260,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         &["employees:attendance:manage"],
     ));
     let denied_grant = attendance_access::grant_employee_access(
-        app_state.clone(),
+        State(AppState { pool: pool.clone(), config: Config::default() }),
         manager_without_grant_permission,
         Path(unassigned),
         Json(GrantAttendanceAccess {
