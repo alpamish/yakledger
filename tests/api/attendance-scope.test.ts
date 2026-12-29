@@ -306,6 +306,12 @@ describe("Attendance employee scoping", () => {
   });
 
   it("requires the dedicated permission to manage employee attendance grants", async () => {
+    const accessPermission = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:attendance:access:manage" },
+    });
+    await db.userPermission.deleteMany({
+      where: { userId: s.user.id, permissionId: accessPermission.id },
+    });
     const employee = await makeEmployee(s.user.id, "Attendance Grant Permission Boundary");
     await grantAttendancePermission(s.user.id, "employees:attendance:manage");
 
