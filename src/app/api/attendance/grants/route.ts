@@ -17,14 +17,16 @@ class AttendanceGrantError extends Error {
   }
 }
 
-async function canManageAttendance(
+async function canManageAttendanceAccess(
   userId: string,
   role: string,
   client: typeof db | Parameters<typeof resolveActiveActor>[0]
 ): Promise<boolean> {
-  return (
-    (await checkUserPermission(userId, role, "employees:attendance:manage", client)) ||
-    (await checkUserPermission(userId, role, "employees:attendance:manage_all", client))
+  return checkUserPermission(
+    userId,
+    role,
+    "employees:attendance:access:manage",
+    client
   );
 }
 
@@ -51,7 +53,7 @@ export async function GET(request: NextRequest) {
     if (!employeeId) {
       return NextResponse.json({ success: false, error: "employeeId is required" }, { status: 400 });
     }
-    if (!(await canManageAttendance(user.id, user.role, db))) {
+    if (!(await canManageAttendanceAccess(user.id, user.role, db))) {
       return NextResponse.json({ success: false, error: "Attendance manage permission is required" }, { status: 403 });
     }
 
@@ -100,7 +102,7 @@ export async function POST(request: NextRequest) {
       await lockAttendanceEmployee(tx, employeeId);
       const actor = await resolveActiveActor(tx, user);
       if (!actor) throw new AttendanceGrantError("Session is no longer active", 401);
-      if (!(await canManageAttendance(actor.id, actor.role, tx))) {
+      if (!(await canManageAttendanceAccess(actor.id, actor.role, tx))) {
         throw new AttendanceGrantError("Attendance manage permission is required", 403);
       }
       await requireScopedEmployee(actor, employeeId, tx);
@@ -171,7 +173,7 @@ export async function DELETE(request: NextRequest) {
       await lockAttendanceEmployee(tx, employeeId);
       const actor = await resolveActiveActor(tx, user);
       if (!actor) throw new AttendanceGrantError("Session is no longer active", 401);
-      if (!(await canManageAttendance(actor.id, actor.role, tx))) {
+      if (!(await canManageAttendanceAccess(actor.id, actor.role, tx))) {
         throw new AttendanceGrantError("Attendance manage permission is required", 403);
       }
       await requireScopedEmployee(actor, employeeId, tx);
