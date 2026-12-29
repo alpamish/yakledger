@@ -243,6 +243,7 @@ describe("Attendance employee scoping", () => {
   it("creates and revokes attendance-specific grants without using generic employee visibility", async () => {
     const employee = await makeEmployee(s.user.id, "Attendance Grant Route Employee");
     await grantAttendancePermission(s.user.id, "employees:attendance:manage");
+    await grantAttendancePermission(s.user.id, "employees:attendance:access:manage");
 
     const created = await grantAttendanceEmployee(
       buildRequest("/api/attendance/grants", {
@@ -284,6 +285,20 @@ describe("Attendance employee scoping", () => {
     expect((await afterRevoke.json()).data.data.some(
       (row: { employeeId: string }) => row.employeeId === employee.id
     )).toBe(false);
+  });
+
+  it("requires the dedicated permission to manage employee attendance grants", async () => {
+    const employee = await makeEmployee(s.user.id, "Attendance Grant Permission Boundary");
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage");
+
+    const denied = await grantAttendanceEmployee(
+      buildRequest("/api/attendance/grants", {
+        token: s.userToken,
+        method: "POST",
+        body: { employeeId: employee.id, userId: s.manager.id, accessLevel: "READ" },
+      })
+    );
+    expect(denied.status).toBe(403);
   });
 
   it("allows project-assigned employees and explicit edit grants for scoped attendance managers", async () => {
