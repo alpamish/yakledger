@@ -607,9 +607,23 @@ fn validate_journal_totals(
     line_debit: i64,
     line_credit: i64,
 ) -> AppResult<()> {
+    if header_debit != header_credit {
+        return Err(AppError::Conflict(
+            "posted journal is not balanced; manual reconciliation required".into(),
+        ));
+    }
     if header_debit != line_debit || header_credit != line_credit {
         return Err(AppError::Conflict(
             "posted journal header totals do not reconcile with its immutable journal lines; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_reversal_line_count(line_count: usize) -> AppResult<()> {
+    if line_count < 2 {
+        return Err(AppError::Conflict(
+            "posted journal has fewer than two lines; manual reconciliation required".into(),
         ));
     }
     Ok(())
@@ -680,9 +694,7 @@ pub async fn reverse(
 
     let period = periods::resolve(&mut *conn, company_id, reversal_date).await?;
     let lines = load_lines(&mut *conn, journal_id).await?;
-    if lines.is_empty() {
-        return Err(AppError::Validation("journal has no lines".to_string()));
-    }
+    validate_reversal_line_count(lines.len())?;
     let (line_debit, line_credit) = lines
         .iter()
         .try_fold((0_i64, 0_i64), |(debit, credit), line| {
@@ -775,5 +787,13 @@ mod reversal_integrity_tests {
         assert!(validate_journal_totals(100, 100, 100, 100).is_ok());
         assert!(validate_journal_totals(101, 101, 100, 100).is_err());
         assert!(validate_journal_totals(100, 100, 100, 99).is_err());
+        assert!(validate_journal_totals(100, 99, 100, 99).is_err());
+    }
+
+    #[test]
+    fn reversal_requires_at_least_two_journal_lines() {
+        assert!(validate_reversal_line_count(2).is_ok());
+        assert!(validate_reversal_line_count(1).is_err());
+        assert!(validate_reversal_line_count(0).is_err());
     }
 }
