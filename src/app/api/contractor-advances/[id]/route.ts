@@ -3,6 +3,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
+import { lockContractor } from "@/services/contractor-ledger.service";
+import { AdvanceError } from "@/services/contractor-advance.service";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -69,6 +71,23 @@ export async function PUT(request: NextRequest, { params }: Params) {
     const data = parsed.data;
 
     const advance = await db.$transaction(async (tx) => {
+      const contractorScope = await buildAccessScope(user, "contractor", tx);
+      const advanceRef = await tx.contractorAdvance.findFirst({
+        where: withScope({ id }, { contractor: contractorScope }),
+        select: { contractorId: true },
+      });
+      if (!advanceRef) throw new AdvanceError("Advance not found", 404);
+
+      // Match write-off/recovery serialization, then re-read status under lock.
+      await lockContractor(tx, advanceRef.contractorId);
+      const current = await tx.contractorAdvance.findFirst({
+        where: withScope({ id }, { contractor: await buildAccessScope(user, "contractor", tx) }),
+      });
+      if (!current) throw new AdvanceError("Advance not found", 404);
+      if (current.status === "WRITTEN_OFF") {
+        throw new AdvanceError("A written-off advance cannot be edited", 409);
+      }
+
       const updated = await tx.contractorAdvance.update({
         where: { id },
         data: {
@@ -83,7 +102,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
           action: "UPDATE",
           entity: "ContractorAdvance",
           entityId: id,
-          details: `Updated advance ${existing.advanceNumber}`,
+          details: `Updated advance ${current.advanceNumber}`,
           userId: user.id,
         },
       });
@@ -92,6 +111,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     return NextResponse.json({ success: true, data: advance });
   } catch (error) {
+    if (error instanceof AdvanceError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    }
     console.error("PUT /api/contractor-advances/[id] error:", error);
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
