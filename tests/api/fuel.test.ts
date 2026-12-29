@@ -665,14 +665,6 @@ describe("/api/fuel-transactions reads — parent resource scope", () => {
       },
     });
 
-    const viewPermission = await db.permission.findUniqueOrThrow({
-      where: { name: "fuelUsage:view" },
-    });
-    await db.userPermission.upsert({
-      where: { userId_permissionId: { userId: TEST_USER.id, permissionId: viewPermission.id } },
-      create: { userId: TEST_USER.id, permissionId: viewPermission.id, granted: true },
-      update: { granted: true },
-    });
     await db.recordAccess.create({
       data: {
         entity: "fuelTransaction",
@@ -699,9 +691,6 @@ describe("/api/fuel-transactions reads — parent resource scope", () => {
     } finally {
       await db.recordAccess.deleteMany({
         where: { userId: TEST_USER.id, entityId: fuelTransaction.id },
-      });
-      await db.userPermission.deleteMany({
-        where: { userId: TEST_USER.id, permissionId: viewPermission.id },
       });
       await db.fuelTransaction.deleteMany({ where: { id: fuelTransaction.id } });
       await db.machinery.deleteMany({ where: { id: machinery.id } });
