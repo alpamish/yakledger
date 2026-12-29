@@ -1,4 +1,5 @@
 name: Frontend validation
+# This branch is CI-gated on push while the integration PR targets the PostgreSQL-only phase branch.
 
 on:
   push:
