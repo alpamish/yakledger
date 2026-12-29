@@ -135,6 +135,7 @@ jobs:
           'src/app/api/attendance/[id]/route.ts'
           'src/app/api/attendance/summary/route.ts'
           'src/app/api/attendance/bulk/route.ts'
+          'src/app/api/attendance/grants/route.ts'
           'src/app/api/approvals/route.ts'
           'src/app/api/approvals/[entity]/[id]/route.ts'
           'src/app/api/approvals/bulk/route.ts'
@@ -147,6 +148,7 @@ jobs:
           'src/app/api/payroll/export/route.ts'
           'src/app/api/payroll/[id]/route.ts'
           tests/api/attendance-scope.test.ts
+          tests/api/payroll-export.test.ts
           tests/api/attendance-day.test.ts
           tests/api/attendance-bulk.test.ts
           tests/api/attendance-update.test.ts
