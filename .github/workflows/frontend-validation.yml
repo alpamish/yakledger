@@ -127,6 +127,7 @@ jobs:
           bunx eslint
           src/lib/attendance-access.ts
           src/lib/public-uploads-guard.ts
+          src/lib/public-upload-retirement.ts
           src/services/api.ts
           src/lib/permissions.ts
           'src/app/api/attendance/route.ts'
@@ -153,7 +154,9 @@ jobs:
           tests/api/attendance-project-access.test.ts
           tests/api/payroll-attendance-scope.test.ts
           tests/lib/public-uploads-guard.test.ts
+          tests/lib/public-upload-retirement.test.ts
           scripts/check-public-uploads.ts
+          scripts/retire-public-uploads.ts
           tests/hr/attendance-recalc.test.ts
           tests/lib/attendance-pay.test.ts
 
