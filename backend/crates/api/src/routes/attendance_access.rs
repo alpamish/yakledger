@@ -44,11 +44,7 @@ fn normalize_record_access_type(value: &str) -> Option<&'static str> {
 }
 
 fn require_attendance_grant_management(user: &CurrentUser) -> AppResult<()> {
-    if require(&user.0, "employees:attendance:manage").is_ok() {
-        Ok(())
-    } else {
-        require(&user.0, "employees:attendance:manage_all")
-    }
+    require(&user.0, "employees:attendance:access:manage")
 }
 
 /// List the explicit attendance grants for one employee.
