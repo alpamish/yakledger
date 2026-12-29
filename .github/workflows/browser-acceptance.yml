@@ -221,6 +221,27 @@ jobs:
           echo "Rust API did not become ready within 240 seconds."
           exit 1
 
+      - name: Verify development server blocks legacy public uploads
+        working-directory: .
+        run: |
+          set +e
+          bun run uploads:check-public > /tmp/yakledger-public-upload-guard.log 2>&1
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Expected the development guard to reject legacy public uploads."
+            exit 1
+          fi
+          grep -q "legacy file(s) under public/uploads" /tmp/yakledger-public-upload-guard.log || {
+            cat /tmp/yakledger-public-upload-guard.log
+            echo "The development guard failed for an unexpected reason."
+            exit 1
+          }
+
+      - name: Remove legacy uploads from isolated E2E checkout
+        working-directory: .
+        run: rm -rf public/uploads
+
       - name: Start Next.js against Rust API
         working-directory: .
         env:
@@ -235,7 +256,7 @@ jobs:
           PG_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
           PG_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/yakledger_e2e
         run: |
-          nohup bunx next dev -p 3000 > /tmp/yakledger-next.log 2>&1 &
+          nohup bun run dev > /tmp/yakledger-next.log 2>&1 &
           echo $! > /tmp/yakledger-next.pid
           for attempt in $(seq 1 90); do
             if curl --fail --silent http://127.0.0.1:3000/ > /dev/null; then
