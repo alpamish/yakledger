@@ -250,7 +250,9 @@ async fn attendance_scope_separates_ownership_grants_and_company_permissions() {
 
 #[tokio::test]
 async fn attendance_project_assignment_requires_active_assignment_and_project_scope() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(pool) = test_pool().await else {
+        return;
+    };
     let company_id = company(&pool).await;
     let assigned_user_id = user(&pool, company_id).await;
     let outsider_id = user(&pool, company_id).await;
