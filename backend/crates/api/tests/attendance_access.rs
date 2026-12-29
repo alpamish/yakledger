@@ -293,6 +293,11 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         Json(read_payload),
     ).await.expect("create explicit view/READ grant");
     let grant_id = created.0.id;
+    let granted_audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM core.audit_event WHERE company_id=$1 AND entity_type='ATTENDANCE_ACCESS_GRANT' AND entity_id=$2 AND action='ATTENDANCE_ACCESS_GRANTED'",
+    ).bind(company_id).bind(grant_id).fetch_one(&pool).await
+        .expect("count attendance grant audit event");
+    assert_eq!(granted_audit_count, 1);
     assert_eq!(created.0.access_level, "READ");
     assert_eq!(created.0.access_type, "view");
     let grantee = actor(company_id, grantee_id, vec![], &[]);
@@ -328,6 +333,11 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
         grantor(),
         Path(grant_id),
     ).await.expect("revoke explicit grant");
+    let revoked_audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM core.audit_event WHERE company_id=$1 AND entity_type='ATTENDANCE_ACCESS_GRANT' AND entity_id=$2 AND action='ATTENDANCE_ACCESS_REVOKED'",
+    ).bind(company_id).bind(grant_id).fetch_one(&pool).await
+        .expect("count attendance grant revocation audit event");
+    assert_eq!(revoked_audit_count, 1);
     assert!(matches!(
         require_attendance_employee_access(&pool, &grantee, unassigned, false).await,
         Err(AppError::NotFound(_))
