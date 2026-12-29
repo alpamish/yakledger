@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope, APPROVED } from "@/lib/access-control";
+import { fuelTransactionAccessWhere } from "@/lib/fuel-access";
 import { ensureSufficientStock, InsufficientStockError, lockFuelContainers } from "@/lib/fuel-stock";
 import { computeFuelCharge, voidFuelSettlement, syncFuelSettlement, InventoryError } from "@/services/machinery-charge.service";
 import { fromMinor, round2 } from "@/lib/money";
@@ -61,7 +62,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
     const { id } = await params;
     const transaction = await db.fuelTransaction.findFirst({
-      where: withScope({ id }, await buildAccessScope(user, "fuelTransaction")),
+      where: await fuelTransactionAccessWhere(user, { id }),
       include: transactionIncludes,
     });
     if (!transaction) return NextResponse.json({ success: false, error: "Fuel transaction not found" }, { status: 404 });
