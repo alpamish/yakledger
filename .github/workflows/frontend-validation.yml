@@ -10,6 +10,7 @@ on:
       - "phase2a/**"
       - "phase-b/**"
       - "opencode/**"
+      - "integration/**"
     paths:
       - "src/**"
       - "scripts/**"
@@ -145,6 +146,10 @@ jobs:
           'src/app/api/employees/[id]/financial-summary/route.ts'
           'src/app/api/project-cost/route.ts'
           'src/app/api/payroll/route.ts'
+          'src/app/api/contractor-advances/route.ts'
+          'src/app/api/contractor-advances/[id]/route.ts'
+          'src/app/api/contractor-payments/route.ts'
+          tests/api/contractor-financials-access.test.ts
           'src/app/api/payroll/export/route.ts'
           'src/app/api/payroll/[id]/route.ts'
           tests/api/attendance-scope.test.ts
