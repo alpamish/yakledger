@@ -115,14 +115,16 @@ export async function POST(request: NextRequest) {
         throw new AttendanceGrantError("Active grantee not found", 404);
       }
 
-      return tx.recordAccess.upsert({
-        where: {
-          entity_entityId_userId: {
-            entity: "attendance_employee",
-            entityId: employeeId,
-            userId,
-          },
+      const unique = {
+        entity_entityId_userId: {
+          entity: "attendance_employee",
+          entityId: employeeId,
+          userId,
         },
+      };
+      const previous = await tx.recordAccess.findUnique({ where: unique });
+      const saved = await tx.recordAccess.upsert({
+        where: unique,
         create: {
           entity: "attendance_employee",
           entityId: employeeId,
@@ -136,6 +138,21 @@ export async function POST(request: NextRequest) {
         },
         include: { user: { select: { id: true, name: true, email: true, role: true } } },
       });
+      await tx.auditLog.create({
+        data: {
+          action: previous ? "UPDATE" : "CREATE",
+          entity: "ATTENDANCE_EMPLOYEE_ACCESS",
+          entityId: saved.id,
+          userId: actor.id,
+          details: JSON.stringify({
+            employeeId,
+            targetUserId: userId,
+            previousAccessType: previous?.accessType ?? null,
+            accessType: saved.accessType,
+          }),
+        },
+      });
+      return saved;
     });
 
     return NextResponse.json({
@@ -178,10 +195,29 @@ export async function DELETE(request: NextRequest) {
       }
       await requireScopedEmployee(actor, employeeId, tx);
 
-      const result = await tx.recordAccess.deleteMany({
-        where: { entity: "attendance_employee", entityId: employeeId, userId },
+      const unique = {
+        entity_entityId_userId: {
+          entity: "attendance_employee",
+          entityId: employeeId,
+          userId,
+        },
+      };
+      const existing = await tx.recordAccess.findUnique({ where: unique });
+      if (!existing) throw new AttendanceGrantError("Attendance grant not found", 404);
+      await tx.recordAccess.delete({ where: { id: existing.id } });
+      await tx.auditLog.create({
+        data: {
+          action: "DELETE",
+          entity: "ATTENDANCE_EMPLOYEE_ACCESS",
+          entityId: existing.id,
+          userId: actor.id,
+          details: JSON.stringify({
+            employeeId,
+            targetUserId: userId,
+            accessType: existing.accessType,
+          }),
+        },
       });
-      if (result.count === 0) throw new AttendanceGrantError("Attendance grant not found", 404);
     });
 
     return NextResponse.json({ success: true, message: "Attendance grant revoked" });
