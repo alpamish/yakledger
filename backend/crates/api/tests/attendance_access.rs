@@ -178,7 +178,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     ).await.expect("create employee project assignment").1.0;
     let assignment_scoped = actor(company_id, user_id, vec![project_b], &[]);
     assert!(require_attendance_employee_access(&pool, &assignment_scoped, assignment_target, false).await.is_ok());
-    payroll::end_employee_project_assignment(
+    let _ = payroll::end_employee_project_assignment(
         app_state,
         assignment_actor,
         Path((assignment_target, assignment.id)),
@@ -328,7 +328,7 @@ async fn attendance_access_separates_project_scope_employee_grants_and_company_w
     assert_eq!(upgraded.0.access_type, "edit");
     assert!(require_attendance_employee_access(&pool, &grantee, unassigned, true).await.is_ok());
 
-    attendance_access::revoke_employee_access_grant(
+    let _ = attendance_access::revoke_employee_access_grant(
         app_state,
         grantor(),
         Path(grant_id),
