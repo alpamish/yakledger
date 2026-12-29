@@ -1,6 +1,6 @@
 //! PostgreSQL integration tests for the shared employee-scoped attendance policy.
 
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 use yl_api::auth_ext::require_attendance_employee_access;
 use yl_core::{
@@ -62,7 +62,12 @@ fn actor(
         email: "attendance-test@test.invalid".to_string(),
         session_id: Uuid::now_v7(),
         is_super_admin: false,
-        permissions: PermissionSet(permissions.iter().map(|value| (*value).to_string()).collect()),
+        permissions: PermissionSet(
+            permissions
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect(),
+        ),
         project_scope,
     }
 }
@@ -86,7 +91,9 @@ async fn employee(
 
 #[tokio::test]
 async fn attendance_scope_separates_ownership_grants_and_company_permissions() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(pool) = test_pool().await else {
+        return;
+    };
     let company_id = company(&pool).await;
     let foreign_company_id = company(&pool).await;
 
@@ -192,8 +199,7 @@ async fn attendance_scope_separates_ownership_grants_and_company_permissions() {
         no_project_scope(),
     );
     assert!(matches!(
-        require_attendance_employee_access(&pool, &base_manage_only, owned_employee_id, true)
-            .await,
+        require_attendance_employee_access(&pool, &base_manage_only, owned_employee_id, true).await,
         Err(AppError::NotFound(_))
     ));
 
