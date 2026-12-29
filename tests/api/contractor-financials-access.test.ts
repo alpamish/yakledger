@@ -138,7 +138,7 @@ describe("contractor financial API cross-resource authorization", () => {
   it("rejects a cash payment using a wallet assigned to another user", async () => {
     const response = await POST_PAYMENT(
       buildRequest("/api/contractor-payments", {
-        token: tokens.userToken,
+        token: scopeUserToken,
         method: "POST",
         body: {
           contractorId: visibleContractorId,
@@ -156,7 +156,7 @@ describe("contractor financial API cross-resource authorization", () => {
   it("rejects an advance linked to a contract outside the selected contractor", async () => {
     const response = await POST_ADVANCE(
       buildRequest("/api/contractor-advances", {
-        token: tokens.userToken,
+        token: scopeUserToken,
         method: "POST",
         body: {
           contractorId: visibleContractorId,
@@ -173,7 +173,7 @@ describe("contractor financial API cross-resource authorization", () => {
   it("rejects a payment linked to a contract outside the selected contractor", async () => {
     const response = await POST_PAYMENT(
       buildRequest("/api/contractor-payments", {
-        token: tokens.userToken,
+        token: scopeUserToken,
         method: "POST",
         body: {
           contractorId: visibleContractorId,
