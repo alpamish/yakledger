@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getAuthenticatedUser } from "@/lib/auth-middleware";
 import { checkUserPermission } from "@/lib/permissions";
+import { withScope } from "@/lib/access-control";
+import { buildLoanScopeWhere } from "@/lib/loan-access";
 import {
   resolveAttendanceAccess,
   attendanceEmployeeWhere,
@@ -292,12 +294,16 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
+    const loanWhere =
+      canFetch(canCash, "loan")
+        ? withScope(where, await buildLoanScopeWhere(user, db))
+        : where;
     const fetchLoans = !canFetch(canCash, "loan")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
-          db.loan.count({ where }),
+          db.loan.count({ where: loanWhere }),
           db.loan.findMany({
-            where,
+            where: loanWhere,
             include: {
               createdBy: { select: { id: true, name: true } },
               employee: { select: { fullName: true } },

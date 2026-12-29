@@ -14,6 +14,7 @@ import { APPROVED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim } from "@/services/contractor-claim.service";
 import { recalculatePayrollsForAttendance } from "@/services/hr.service";
+import { buildLoanScopeWhere } from "@/lib/loan-access";
 
 const bulkApproveSchema = z.object({
   items: z
@@ -104,7 +105,11 @@ export async function POST(request: NextRequest) {
                     },
                   }) as unknown as Record<string, unknown> | null;
                 })()
-              : await model.findUnique({ where: { id } });
+              : entity === "loan"
+                ? ((await db.loan.findFirst({
+                    where: withScope({ id }, await buildLoanScopeWhere(user, db)),
+                  })) as unknown as Record<string, unknown> | null)
+                : await model.findUnique({ where: { id } });
         if (!record) {
           skipped++;
           errors.push(`${entity}:${id} - not found`);
@@ -167,7 +172,9 @@ export async function POST(request: NextRequest) {
                 ? await tx.cashTransaction.findFirst({
                     where: withScope({ id }, cashTransactionScope ?? {}),
                   })
-                : await tx.loan.findUnique({ where: { id } });
+                : await tx.loan.findFirst({
+                    where: withScope({ id }, await buildLoanScopeWhere(user, tx)),
+                  });
             if (!current) throw new Error("Record not found");
             if (
               current.approvalStatus !== record.approvalStatus ||

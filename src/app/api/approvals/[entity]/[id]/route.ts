@@ -14,6 +14,7 @@ import { APPROVED, REJECTED, APPROVAL_ENTITIES, buildAccessScope, withScope } fr
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim, rejectClaim, ClaimError } from "@/services/contractor-claim.service";
 import { recalculatePayrollsForAttendance } from "@/services/hr.service";
+import { buildLoanScopeWhere } from "@/lib/loan-access";
 
 const actionSchema = z.object({
   action: z.enum(["approve", "reject"]),
@@ -82,12 +83,18 @@ export async function POST(
 
     const cashTransactionScope =
       entity === "cashTransaction" ? await buildAccessScope(user, "cashTransaction") : null;
+    const loanScopeWhere =
+      entity === "loan" ? await buildLoanScopeWhere(user, db) : null;
     const record =
       entity === "cashTransaction"
         ? await db.cashTransaction.findFirst({
             where: withScope({ id }, cashTransactionScope ?? {}),
           }) as unknown as Record<string, unknown> | null
-        : await model.findUnique({ where: { id } });
+        : entity === "loan"
+          ? await db.loan.findFirst({
+              where: withScope({ id }, loanScopeWhere ?? {}),
+            }) as unknown as Record<string, unknown> | null
+          : await model.findUnique({ where: { id } });
     if (!record) {
       return NextResponse.json({ success: false, error: "Record not found" }, { status: 404 });
     }
@@ -159,7 +166,9 @@ export async function POST(
             ? await tx.cashTransaction.findFirst({
                 where: withScope({ id }, cashTransactionScope ?? {}),
               })
-            : await tx.loan.findUnique({ where: { id } });
+            : await tx.loan.findFirst({
+                where: withScope({ id }, await buildLoanScopeWhere(user, tx)),
+              });
         if (!current) throw new Error("Record not found");
         if (current.approvalStatus !== record.approvalStatus || current.approvalStatus === APPROVED) {
           throw new Error(`${entity} changed during approval; retry the action`);
