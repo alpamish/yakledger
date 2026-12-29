@@ -1,13 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { AttendanceStatus } from "@prisma/client";
-import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import {
-  buildAccessScope,
-  withScope,
+  requireAttendancePermission,
+  resolveAttendanceAccess,
+  employeeInAttendanceScope,
+  ATTENDANCE_MANAGE_PERMISSION,
+  lockEmployeesAccess,
+} from "@/lib/attendance-access";
+import { resolveActiveActor } from "@/lib/access-actor";
+import {
+  APPROVED,
   resolveApprovalStatusOnCreate,
   resolveApprovalStatusOnEdit,
-  APPROVED,
 } from "@/lib/access-control";
 import {
   computeAttendanceHoursForSchedule,
@@ -20,16 +25,10 @@ import {
   parseDateOnly,
   toAttendanceInstant,
 } from "@/lib/attendance-date";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
-const isAttendanceStatus = (value: string): value is AttendanceStatus =>
-  Object.values(AttendanceStatus).includes(value as AttendanceStatus);
 
 const MAX_RECORDS = 500;
-
-const WRITE_PERMISSIONS = ["employees:attendance:manage", "employees:create"];
-const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:edit"];
 
 const EMPLOYEE_SCHEDULE_SELECT = {
   id: true,
@@ -48,7 +47,6 @@ interface ParsedRecord {
   overtimeHours: number | null;
   checkIn: Date | null;
   checkOut: Date | null;
-  /** false means "field omitted", so an existing value must be preserved. */
   hasNotes: boolean;
   hasCheckIn: boolean;
   hasCheckOut: boolean;
@@ -65,17 +63,10 @@ class AttendanceBulkError extends Error {
   }
 }
 
-async function canAny(user: { id: string; role: string }, permissions: string[]) {
-  for (const permission of permissions) {
-    if (await checkUserPermission(user.id, user.role, permission)) return true;
-  }
-  return false;
-}
-
 // POST /api/attendance/bulk - Create/update attendance for many employees/days
 export async function POST(request: NextRequest) {
   try {
-    const result = await requireAnyPermission(request, WRITE_PERMISSIONS);
+    const result = await requireAttendancePermission(request, ATTENDANCE_MANAGE_PERMISSION);
     if ("status" in result) return result;
     const user = result.user;
 
@@ -103,7 +94,7 @@ export async function POST(request: NextRequest) {
       const entry = (raw ?? {}) as Record<string, unknown>;
       const employeeId = typeof entry.employeeId === "string" ? entry.employeeId : "";
       const date = typeof entry.date === "string" ? entry.date : "";
-      const status = typeof entry.status === "string" ? entry.status : "";
+      const statusRaw = typeof entry.status === "string" ? entry.status : "";
 
       if (!employeeId) {
         errors.push({ index, error: "employeeId is required" });
@@ -113,13 +104,14 @@ export async function POST(request: NextRequest) {
         errors.push({ index, error: "date must be a valid YYYY-MM-DD day" });
         return;
       }
-      if (!isAttendanceStatus(status)) {
+      if (!ATTENDANCE_STATUSES.includes(statusRaw as AttendanceStatus)) {
         errors.push({
           index,
           error: `status must be one of: ${ATTENDANCE_STATUSES.join(", ")}`,
         });
         return;
       }
+      const status = statusRaw as AttendanceStatus;
 
       const hasOt = entry.overtimeHours !== undefined && entry.overtimeHours !== null;
       const overtimeHours = hasOt ? Number(entry.overtimeHours) : null;
@@ -145,7 +137,10 @@ export async function POST(request: NextRequest) {
         date,
         day: parseDateOnly(date)!,
         status,
-        notes: typeof entry.notes === "string" && entry.notes.trim() !== "" ? entry.notes : null,
+        notes:
+          typeof entry.notes === "string" && entry.notes.trim() !== ""
+            ? entry.notes
+            : null,
         overtimeHours,
         checkIn,
         checkOut,
@@ -179,15 +174,41 @@ export async function POST(request: NextRequest) {
     const rows = Array.from(deduped.values());
     const employeeIds = Array.from(new Set(rows.map((r) => r.employeeId)));
 
-    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
-    const scope = await buildAccessScope(user, "attendance");
-    const canEdit = await canAny(user, EDIT_PERMISSIONS);
-
     const { created, updated, affected } = await db.$transaction(async (tx) => {
-      // Load every referenced employee under the caller's attendance/employee
-      // scope before validating or writing any row in this batch.
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) {
+        throw new Error("Session no longer active", { cause: 401 });
+      }
+
+      // Lock every employee referenced in the batch first, then resolve the
+      // manage scope inside the transaction so grant/revoke cannot race.
+      await lockEmployeesAccess(tx, employeeIds);
+      const scope = await resolveAttendanceAccess(actor, tx);
+      const companyManage = scope.companyManage;
+
+      if (!scope.canManage) {
+        throw new AttendanceBulkError(
+          "One or more employees were not found or are not accessible",
+          404
+        );
+      }
+      if (!companyManage) {
+        for (const id of employeeIds) {
+          if (!(await employeeInAttendanceScope(tx, id, scope.employeeManageScope))) {
+            throw new AttendanceBulkError(
+              "One or more employees were not found or are not accessible",
+              404
+            );
+          }
+        }
+      }
+
+      // Load every referenced employee under the caller's manage scope before
+      // validating or writing any row in this batch.
       const employees = await tx.employee.findMany({
-        where: withScope({ id: { in: employeeIds } }, employeeScope),
+        where: {
+          id: { in: employeeIds },
+        },
         select: EMPLOYEE_SCHEDULE_SELECT,
       });
       const employeeById = new Map(employees.map((e) => [e.id, e]));
@@ -200,12 +221,9 @@ export async function POST(request: NextRequest) {
       }
 
       const existing = await tx.attendance.findMany({
-        where: withScope(
-          {
-            OR: rows.map((r) => ({ employeeId: r.employeeId, date: r.day })),
-          },
-          scope
-        ),
+        where: {
+          OR: rows.map((r) => ({ employeeId: r.employeeId, date: r.day })),
+        },
         select: {
           id: true,
           employeeId: true,
@@ -223,42 +241,13 @@ export async function POST(request: NextRequest) {
       const existingByKey = new Map<
         string,
         (typeof existing)[number]
-      >(existing.map((e) => [`${e.employeeId}|${formatDateOnly(e.date)}`, e] as const));
-
-      // Any row missing from the scoped existing set must either be new or
-      // collide with a record outside the caller's attendance scope. Refuse
-      // the whole batch in the latter case without overwriting the record.
-      const unmatched = rows.filter(
-        (r) => !existingByKey.has(`${r.employeeId}|${r.date}`)
+      >(
+        existing.map((e) => [`${e.employeeId}|${formatDateOnly(e.date)}`, e] as const)
       );
-      if (unmatched.length > 0) {
-        const duplicatesOutsideScope = await tx.attendance.findMany({
-          where: {
-            OR: unmatched.map((r) => ({ employeeId: r.employeeId, date: r.day })),
-          },
-          select: { id: true },
-        });
-        if (duplicatesOutsideScope.length > 0) {
-          throw new AttendanceBulkError(
-            "Some attendance rows are not accessible",
-            403
-          );
-        }
-      }
 
-      // Any row that would overwrite an existing record needs edit rights.
-      const editingExisting = rows.some((r) =>
-        existingByKey.has(`${r.employeeId}|${r.date}`)
-      );
-      if (editingExisting && !canEdit) {
-        throw new AttendanceBulkError(
-          "Some days are already marked; editing attendance requires the manage permission",
-          403
-        );
-      }
+      let createdCount = 0;
+      let updatedCount = 0;
 
-      // Dates whose approval state is (or was) APPROVED, per employee — these
-      // are the ones that can change a payroll's attendance figures.
       const affectedMap = new Map<string, string[]>();
       const noteAffected = (employeeId: string, date: string, involved: boolean) => {
         if (!involved) return;
@@ -266,9 +255,6 @@ export async function POST(request: NextRequest) {
         if (!dates.includes(date)) dates.push(date);
         affectedMap.set(employeeId, dates);
       };
-
-      let createdCount = 0;
-      let updatedCount = 0;
 
       for (const row of rows) {
         const employee = employeeById.get(row.employeeId)!;
@@ -287,7 +273,7 @@ export async function POST(request: NextRequest) {
             row.overtimeHours
           );
           const approvalStatus = resolveApprovalStatusOnEdit(
-            user,
+            actor,
             existingRow.approvalStatus
           );
           await tx.attendance.update({
@@ -295,16 +281,12 @@ export async function POST(request: NextRequest) {
             data: {
               status: row.status,
               notes: row.hasNotes ? row.notes : existingRow.notes,
-              ...(recompute
-                ? { workedHours: computed.workedHours }
-                : { workedHours: existingRow.workedHours }),
-              overtimeHours: row.hasOvertime
-                ? computed.overtimeHours
-                : existingRow.overtimeHours,
+              ...(recompute ? { workedHours: computed.workedHours } : { workedHours: existingRow.workedHours }),
+              overtimeHours: row.hasOvertime ? computed.overtimeHours : existingRow.overtimeHours,
               ...(row.hasCheckIn ? { checkInTime: row.checkIn } : {}),
               ...(row.hasCheckOut ? { checkOutTime: row.checkOut } : {}),
               approvalStatus,
-              approvedById: approvalStatus === APPROVED ? user.id : null,
+              approvedById: approvalStatus === APPROVED ? actor.id : null,
               approvedAt: approvalStatus === APPROVED ? new Date() : null,
             },
           });
@@ -315,13 +297,13 @@ export async function POST(request: NextRequest) {
           );
           updatedCount++;
         } else {
-          const approvalStatus = resolveApprovalStatusOnCreate(user);
           const createdHours = computeAttendanceHoursForSchedule(
             paidDailyHours,
             row.checkIn,
             row.checkOut,
             row.overtimeHours
           );
+          const approvalStatus = resolveApprovalStatusOnCreate(actor);
           await tx.attendance.create({
             data: {
               employeeId: row.employeeId,
@@ -332,9 +314,9 @@ export async function POST(request: NextRequest) {
               workedHours: createdHours.workedHours,
               checkInTime: row.checkIn,
               checkOutTime: row.checkOut,
-              createdBy: user.id,
+              createdBy: actor.id,
               approvalStatus,
-              approvedById: approvalStatus === APPROVED ? user.id : null,
+              approvedById: approvalStatus === APPROVED ? actor.id : null,
               approvedAt: approvalStatus === APPROVED ? new Date() : null,
             },
           });
@@ -351,8 +333,7 @@ export async function POST(request: NextRequest) {
     });
 
     // Approved attendance automatically recalculates the affected payrolls;
-    // a recalculation failure must never fail the bulk write itself. Run in
-    // small batches so a big roster save doesn't block for minutes.
+    // a recalculation failure must never fail the bulk write itself.
     const affectedEntries = Array.from(affected.entries());
     const CHUNK = 5;
     for (let i = 0; i < affectedEntries.length; i += CHUNK) {

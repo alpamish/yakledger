@@ -134,7 +134,7 @@ describe("/api/attendance/bulk", () => {
     expect(saved.approvalStatus).toBe("APPROVED");
   });
 
-  it("lets a DATA_ENTRY user mark attendance (employees:attendance:manage)", async () => {
+  it("lets a DATA_ENTRY user mark attendance for an employee they own", async () => {
     const dataEntry = await db.user.create({
       data: {
         id: "u_data_entry_attendance",
@@ -149,15 +149,37 @@ describe("/api/attendance/bulk", () => {
       email: dataEntry.email,
       role: dataEntry.role,
     });
+    const ownedEmp = await db.employee.create({
+      data: {
+        fullName: "Bulk Owned Attendance Emp",
+        fatherName: "F",
+        phoneNumber: "0700000000",
+        jobTitle: "Driver",
+        department: "LABOR",
+        employmentType: "FULL_TIME",
+        hireDate: new Date("2026-01-01"),
+        status: "ACTIVE",
+        createdBy: dataEntry.id,
+        workStartTime: "07:00",
+        workEndTime: "18:00",
+        breakMinutes: 60,
+      },
+    });
 
     const res = await post(token, [
-      { employeeId: emp.id, date: "2026-09-15", status: "PRESENT" },
+      { employeeId: ownedEmp.id, date: "2026-09-15", status: "PRESENT" },
     ]);
     expect(res.status).toBe(200);
 
-    const saved = await db.attendance.findFirstOrThrow({ where: { employeeId: emp.id } });
+    const saved = await db.attendance.findFirstOrThrow({ where: { employeeId: ownedEmp.id } });
     expect(saved.approvalStatus).toBe("PENDING");
     expect(saved.createdBy).toBe(dataEntry.id);
+
+    // Admin-owned employees remain out of the DATA_ENTRY user's scope.
+    const denied = await post(token, [
+      { employeeId: emp.id, date: "2026-09-15", status: "PRESENT" },
+    ]);
+    expect(denied.status).toBe(404);
   });
 
   it("refuses to overwrite a record outside the user's scope", async () => {
@@ -169,11 +191,12 @@ describe("/api/attendance/bulk", () => {
       })
     );
 
-    // USER can create attendance but cannot see/edit admin-owned records.
+    // USER has base attendance management but cannot see/edit an admin-owned
+    // employee without an explicit assignment/grant.
     const res = await post(s.userToken, [
       { employeeId: emp.id, date: "2026-09-16", status: "ABSENT" },
     ]);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
 
     const saved = await db.attendance.findFirstOrThrow({ where: { employeeId: emp.id } });
     expect(saved.status).toBe("PRESENT");

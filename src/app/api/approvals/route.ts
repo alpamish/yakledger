@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireAnyPermission } from "@/lib/permissions";
+import { getAuthenticatedUser } from "@/lib/auth-middleware";
+import { checkUserPermission } from "@/lib/permissions";
+import {
+  resolveAttendanceAccess,
+  attendanceEmployeeWhere,
+} from "@/lib/attendance-access";
 
 interface ApprovalItem {
   entity: string;
@@ -15,16 +20,6 @@ interface ApprovalItem {
   createdBy: { id: string; name: string } | null;
 }
 
-const APPROVE_PERMISSIONS = [
-  "expenses:approve",
-  "timesheets:approve",
-  "fuelUsage:approve",
-  "cashAdvance:approve",
-  "employees:approve",
-  "assets:approve",
-  "contractors:claims:approve",
-];
-
 const MAX_PAGE_SIZE = 200;
 const MAX_SKIP = 5000;
 
@@ -37,8 +32,51 @@ function parsePositiveInt(value: string | null, fallback: number, max: number): 
 // GET /api/approvals?status=PENDING&entity=expense&page=1&pageSize=50
 export async function GET(request: NextRequest) {
   try {
-    const result = await requireAnyPermission(request, APPROVE_PERMISSIONS);
-    if ("status" in result) return result;
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
+      return NextResponse.json(
+        { success: false, error: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
+    // Each entity type in the queue is gated by its own permission so holding
+    // one approve permission never exposes another module's records. The
+    // attendance section is gated by the attendance read capability instead of
+    // the employee CRUD/approve permissions.
+    const [
+      canExpense,
+      canTimesheet,
+      canFuel,
+      canCash,
+      canAsset,
+      canClaim,
+      attendanceAccess,
+    ] = await Promise.all([
+      checkUserPermission(user.id, user.role, "expenses:approve"),
+      checkUserPermission(user.id, user.role, "timesheets:approve"),
+      checkUserPermission(user.id, user.role, "fuelUsage:approve"),
+      checkUserPermission(user.id, user.role, "cashAdvance:approve"),
+      checkUserPermission(user.id, user.role, "assets:approve"),
+      checkUserPermission(user.id, user.role, "contractors:claims:approve"),
+      resolveAttendanceAccess(user, db),
+    ]);
+    const canAttendance = attendanceAccess.canRead;
+
+    if (
+      !canExpense &&
+      !canTimesheet &&
+      !canFuel &&
+      !canCash &&
+      !canAsset &&
+      !canClaim &&
+      !canAttendance
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: insufficient permissions" },
+        { status: 403 }
+      );
+    }
 
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") || "PENDING";
@@ -48,8 +86,10 @@ export async function GET(request: NextRequest) {
     const take = Math.min(page * pageSize, MAX_SKIP);
 
     const where = { approvalStatus: status } as const;
+    const canFetch = (allowed: boolean, name: string) =>
+      allowed && (!entityFilter || entityFilter === name);
 
-    const fetchExpenses = entityFilter && entityFilter !== "expense"
+    const fetchExpenses = !canFetch(canExpense, "expense")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.expense.count({ where }),
@@ -74,7 +114,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchTimesheets = entityFilter && entityFilter !== "timesheet"
+    const fetchTimesheets = !canFetch(canTimesheet, "timesheet")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.timesheet.count({ where }),
@@ -103,7 +143,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchFuelUsage = entityFilter && entityFilter !== "fuelUsage"
+    const fetchFuelUsage = !canFetch(canFuel, "fuelUsage")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.fuelUsage.count({ where }),
@@ -131,7 +171,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchCashTransactions = entityFilter && entityFilter !== "cashTransaction"
+    const fetchCashTransactions = !canFetch(canCash, "cashTransaction")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.cashTransaction.count({ where }),
@@ -159,7 +199,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchTransfers = entityFilter && entityFilter !== "transfer"
+    const fetchTransfers = !canFetch(canCash, "transfer")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.transfer.count({ where }),
@@ -188,12 +228,22 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchAttendance = entityFilter && entityFilter !== "attendance"
+    // Attendance queue rows are restricted to the caller's employee attendance
+    // read scope. Company-wide visibility requires the explicit
+    // employees:attendance:view:company permission; an empty employee scope
+    // denies all rows rather than falling back to the whole roster.
+    const attendanceWhere = attendanceAccess.companyRead
+      ? where
+      : {
+          AND: [where, attendanceEmployeeWhere(attendanceAccess.employeeReadScope)],
+        };
+
+    const fetchAttendance = !canFetch(canAttendance, "attendance")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
-          db.attendance.count({ where }),
+          db.attendance.count({ where: attendanceWhere }),
           db.attendance.findMany({
-            where,
+            where: attendanceWhere,
             include: {
               creator: { select: { id: true, name: true } },
               employee: { select: { fullName: true } },
@@ -215,7 +265,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchAssetLogs = entityFilter && entityFilter !== "assetLog"
+    const fetchAssetLogs = !canFetch(canAsset, "assetLog")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.assetLog.count({ where }),
@@ -242,7 +292,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchLoans = entityFilter && entityFilter !== "loan"
+    const fetchLoans = !canFetch(canCash, "loan")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.loan.count({ where }),
@@ -270,7 +320,7 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
-    const fetchContractorClaims = entityFilter && entityFilter !== "contractorClaim"
+    const fetchContractorClaims = !canFetch(canClaim, "contractorClaim")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
           db.contractorClaim.count({

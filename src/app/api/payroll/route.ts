@@ -14,6 +14,11 @@ import {
   approvePayroll,
 } from "@/services/hr.service";
 import { payrollGenerateSchema } from "@/lib/validations/hr";
+import {
+  resolveAttendanceAccess,
+  attendanceReadableEmployeeIds,
+  redactPayrollLineAttendance,
+} from "@/lib/attendance-access";
 
 export async function GET(request: NextRequest) {
   const result = await requirePermission(request, "employees:payroll:view");
@@ -126,10 +131,35 @@ export async function GET(request: NextRequest) {
       unpaidLines: Math.max(totalLines - paidLines, 0),
     };
 
+    // Payroll visibility alone must not expose attendance-derived figures
+    // (days worked, overtime) for employees whose attendance the caller cannot
+    // read. Redact those line fields per-employee when attendance read scope
+    // does not cover them.
+    const attendanceAccess = await resolveAttendanceAccess(user, db);
+    const employeeIdsOnPage = [
+      ...new Set(
+        rows.map((r: { employee?: { id?: string } }) => r.employee?.id).filter(Boolean)
+      ),
+    ] as string[];
+    const readable = await attendanceReadableEmployeeIds(
+      attendanceAccess,
+      employeeIdsOnPage
+    );
+    const redactedRows = rows.map((payroll) => {
+      const employeeId = (payroll as { employee?: { id?: string } }).employee?.id;
+      if (employeeId && readable.has(employeeId)) return payroll;
+      return {
+        ...payroll,
+        lines: ((payroll as { lines?: Record<string, unknown>[] }).lines ?? []).map(
+          (line) => redactPayrollLineAttendance(line)
+        ),
+      };
+    });
+
     return NextResponse.json({
       success: true,
       data: {
-        data: rows,
+        data: redactedRows,
         total,
         page,
         pageSize,

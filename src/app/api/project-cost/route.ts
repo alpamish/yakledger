@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, withScope, approvedOnly } from "@/lib/access-control";
+import {
+  resolveAttendanceAccess,
+  attendanceEmployeeWhere,
+} from "@/lib/attendance-access";
 import { computeTimesheetRevenue, resolveTimesheetHourlyRate } from "@/lib/contractor-rate";
 import { CATEGORY_LABELS, CATEGORY_COLORS } from "@/types/expense";
 import { PROJECT_COST_COLORS, FUEL_TYPE_LABELS } from "@/types/project-cost";
@@ -82,7 +86,7 @@ export async function GET(request: NextRequest) {
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
 
-    const [expenseScope, fuelScope, timesheetScope, cashScope, assetScope, employeeScope, contractorScope, attendanceScope, machineryScope, machineryRateScope] =
+    const [expenseScope, fuelScope, timesheetScope, cashScope, assetScope, employeeScope, contractorScope, attendanceAccess, machineryScope, machineryRateScope] =
       await Promise.all([
         buildAccessScope(user, "expense"),
         buildAccessScope(user, "fuelTransaction"),
@@ -91,7 +95,7 @@ export async function GET(request: NextRequest) {
         buildAccessScope(user, "asset"),
         buildAccessScope(user, "employee"),
         buildAccessScope(user, "contractor"),
-        buildAccessScope(user, "attendance"),
+        resolveAttendanceAccess(user, db),
         buildAccessScope(user, "machinery"),
         buildAccessScope(user, "machineryRate"),
       ]);
@@ -220,16 +224,22 @@ export async function GET(request: NextRequest) {
         select: { id: true, fullName: true, salary: true },
       }),
 
+      // Attendance-derived project cost requires attendance read scope; an
+      // empty scope denies all rows.
       db.attendance.findMany({
-        where: withScope(
-          {
-            ...approvedOnly(),
-            employee: { status: "ACTIVE" },
-            ...timesheetDateFilter,
-            status: { in: ["PRESENT", "HALF_DAY"] },
-          },
-          attendanceScope
-        ) as never,
+        where: attendanceAccess.canRead
+          ? ({
+              AND: [
+                {
+                  ...approvedOnly(),
+                  employee: { status: "ACTIVE" },
+                  ...timesheetDateFilter,
+                  status: { in: ["PRESENT", "HALF_DAY"] },
+                },
+                attendanceEmployeeWhere(attendanceAccess.employeeReadScope),
+              ],
+            } as never)
+          : ({ id: { in: [] } } as never),
         select: { employeeId: true, status: true, date: true },
       }),
 

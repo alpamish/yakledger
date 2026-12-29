@@ -5,6 +5,10 @@ import { Department, EmploymentType, EmployeeStatus } from "@prisma/client";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, buildListScope, buildAggregateScope, withScope } from "@/lib/access-control";
 import { sanitizeSalaryFields } from "@/services/hr.service";
+import {
+  resolveAttendanceAccess,
+  attendanceEmployeeWhere,
+} from "@/lib/attendance-access";
 
 const updateEmployeeSchema = z.object({
   fullName: z.string().min(1).optional(),
@@ -48,7 +52,17 @@ export async function GET(
 
     const expenseListScope = await buildListScope(user, "expense");
     const expenseScope = await buildAggregateScope(user, "expense");
-    const attendanceScope = await buildAggregateScope(user, "attendance");
+    const attendanceAccess = await resolveAttendanceAccess(user, db);
+
+    // Overtime totals are attendance data and require attendance read access to
+    // this employee. Without it the aggregate returns zero rather than leaking
+    // hours from the employee-detail endpoint.
+    const attendanceWhere = attendanceAccess.canRead
+      ? {
+          employeeId: id,
+          ...attendanceEmployeeWhere(attendanceAccess.employeeReadScope),
+        }
+      : { id: { in: [] as string[] } };
 
     const employee = await db.employee.findFirst({
       where: withScope({ id }, await buildAccessScope(user, "employee")),
@@ -94,10 +108,7 @@ export async function GET(
         _sum: { amount: true },
       }),
       db.attendance.aggregate({
-        where: withScope(
-          { employeeId: id },
-          attendanceScope
-        ),
+        where: attendanceWhere,
         _sum: { overtimeHours: true },
       }),
     ]);

@@ -23,16 +23,14 @@ async function makeEmployee(userId: string, name: string) {
   });
 }
 
-async function revokeAttendanceManage(userId: string) {
-  const permission = await db.permission.findUniqueOrThrow({
-    where: { name: "employees:attendance:manage" },
-  });
+async function setPermission(userId: string, name: string, granted: boolean) {
+  const permission = await db.permission.findUniqueOrThrow({ where: { name } });
   await db.userPermission.upsert({
     where: {
       userId_permissionId: { userId, permissionId: permission.id },
     },
-    create: { userId, permissionId: permission.id, granted: false },
-    update: { granted: false },
+    create: { userId, permissionId: permission.id, granted },
+    update: { granted },
   });
 }
 
@@ -54,11 +52,12 @@ const postBulk = (token: string, records: unknown[]) =>
     })
   );
 
-const summary = (token: string, employeeId: string) =>
+const summary = (token: string, employeeId: string, extra = "") =>
   getSummary(
-    buildRequest(`/api/attendance/summary?employeeId=${employeeId}`, {
-      token,
-    })
+    buildRequest(
+      `/api/attendance/summary?employeeId=${employeeId}${extra}`,
+      { token }
+    )
   );
 
 describe("Attendance employee scoping", () => {
@@ -70,25 +69,59 @@ describe("Attendance employee scoping", () => {
 
   afterEach(async () => {
     await db.userPermission.deleteMany({
-      where: { permission: { name: "employees:attendance:manage" } },
+      where: {
+        permission: {
+          name: {
+            in: [
+              "employees:attendance:manage",
+              "employees:attendance:view",
+              "employees:attendance:manage:company",
+              "employees:attendance:view:company",
+            ],
+          },
+        },
+      },
     });
   });
 
-  it("rejects a single create for an employee outside a non-manager's scope", async () => {
-    await revokeAttendanceManage(s.user.id);
-    const foreign = await makeEmployee(s.admin.id, "Foreign Attendance Single");
+  it("requires attendance manage permission even for an owned employee", async () => {
+    await setPermission(s.user.id, "employees:attendance:manage", false);
+    const owned = await makeEmployee(s.user.id, "Owned Without Manage Permission");
 
     const res = await postOne(s.userToken, {
-      employeeId: foreign.id,
+      employeeId: owned.id,
       date: "2026-09-20",
       status: "PRESENT",
     });
 
-    expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Employee not found");
-    expect(
-      await db.attendance.count({ where: { employeeId: foreign.id } })
-    ).toBe(0);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Forbidden: insufficient permissions");
+    expect(await db.attendance.count({ where: { employeeId: owned.id } })).toBe(0);
+  });
+
+  it("rejects a single create for an employee outside a non-manager's scope without leaking existence", async () => {
+    const foreign = await makeEmployee(s.admin.id, "Foreign Attendance Single");
+
+    const existingRes = await postOne(s.userToken, {
+      employeeId: foreign.id,
+      date: "2026-09-20",
+      status: "PRESENT",
+    });
+    expect(existingRes.status).toBe(403);
+    expect((await existingRes.json()).error).toBe(
+      "You do not have permission to manage attendance for this employee"
+    );
+
+    const missingRes = await postOne(s.userToken, {
+      employeeId: "missing-employee-id",
+      date: "2026-09-20",
+      status: "PRESENT",
+    });
+    expect(missingRes.status).toBe(403);
+    expect((await missingRes.json()).error).toBe(
+      "You do not have permission to manage attendance for this employee"
+    );
+    expect(await db.attendance.count({ where: { employeeId: foreign.id } })).toBe(0);
   });
 
   it("rejects a single overwrite of a foreign employee without revealing or changing the record", async () => {
@@ -100,15 +133,13 @@ describe("Attendance employee scoping", () => {
     });
     expect(seeded.status).toBe(200);
 
-    await revokeAttendanceManage(s.user.id);
     const res = await postOne(s.userToken, {
       employeeId: foreign.id,
       date: "2026-09-21",
       status: "ABSENT",
     });
 
-    expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Employee not found");
+    expect(res.status).toBe(403);
     const saved = await db.attendance.findUniqueOrThrow({
       where: {
         employeeId_date: {
@@ -120,11 +151,12 @@ describe("Attendance employee scoping", () => {
     expect(saved.status).toBe("PRESENT");
   });
 
-  it("still lets a non-manager mark an employee in their own or granted scope", async () => {
-    await revokeAttendanceManage(s.user.id);
+  it("lets a manager mark an employee they own or were explicitly granted edit access to", async () => {
     const owned = await makeEmployee(s.user.id, "Owned Attendance Employee");
     const granted = await makeEmployee(s.admin.id, "Granted Attendance Employee");
-    await grantRecordAccess("employee", granted.id, s.user.id);
+    const viewOnly = await makeEmployee(s.admin.id, "View Only Attendance Employee");
+    await grantRecordAccess("employee", granted.id, s.user.id, "edit");
+    await grantRecordAccess("employee", viewOnly.id, s.user.id, "view");
 
     const ownedRes = await postOne(s.userToken, {
       employeeId: owned.id,
@@ -141,6 +173,13 @@ describe("Attendance employee scoping", () => {
     });
     expect(grantedRes.status).toBe(200);
     expect((await grantedRes.json()).data.approvalStatus).toBe("PENDING");
+
+    const viewOnlyRes = await postOne(s.userToken, {
+      employeeId: viewOnly.id,
+      date: "2026-09-22",
+      status: "PRESENT",
+    });
+    expect(viewOnlyRes.status).toBe(403);
   });
 
   it("rejects a missing employee on single create with 404 instead of a database failure", async () => {
@@ -154,8 +193,22 @@ describe("Attendance employee scoping", () => {
     expect((await res.json()).error).toBe("Employee not found");
   });
 
-  it("keeps the shared roster write path for attendance managers", async () => {
+  it("does not allow a base attendance manager to write the shared company roster", async () => {
     const shared = await makeEmployee(s.admin.id, "Shared Attendance Employee");
+
+    const res = await postOne(s.userToken, {
+      employeeId: shared.id,
+      date: "2026-09-24",
+      status: "PRESENT",
+    });
+
+    expect(res.status).toBe(403);
+    expect(await db.attendance.count({ where: { employeeId: shared.id } })).toBe(0);
+  });
+
+  it("allows explicit company-wide management permission to write any company employee", async () => {
+    await setPermission(s.user.id, "employees:attendance:manage:company", true);
+    const shared = await makeEmployee(s.admin.id, "Company Managed Attendance Employee");
 
     const res = await postOne(s.userToken, {
       employeeId: shared.id,
@@ -170,7 +223,6 @@ describe("Attendance employee scoping", () => {
   });
 
   it("rejects a mixed-scope bulk payload atomically", async () => {
-    await revokeAttendanceManage(s.user.id);
     const owned = await makeEmployee(s.user.id, "Bulk Owned Attendance");
     const foreign = await makeEmployee(s.admin.id, "Bulk Foreign Attendance");
 
@@ -215,11 +267,11 @@ describe("Attendance employee scoping", () => {
       },
     ]);
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
     const body = await res.json();
     expect(body).toEqual({
       success: false,
-      error: "Some attendance rows are not accessible",
+      error: "One or more employees were not found or are not accessible",
     });
     const saved = await db.attendance.findUniqueOrThrow({
       where: {
@@ -232,8 +284,7 @@ describe("Attendance employee scoping", () => {
     expect(saved.status).toBe("PRESENT");
   });
 
-  it("scopes attendance summary employee lookups for non-managers", async () => {
-    await revokeAttendanceManage(s.user.id);
+  it("scopes attendance summary employee lookups and hides existence", async () => {
     const owned = await makeEmployee(s.user.id, "Summary Owned Attendance");
     const foreign = await makeEmployee(s.admin.id, "Summary Foreign Attendance");
 
@@ -242,14 +293,28 @@ describe("Attendance employee scoping", () => {
     expect((await ownedRes.json()).data.totalDays).toBe(0);
 
     const foreignRes = await summary(s.userToken, foreign.id);
-    expect(foreignRes.status).toBe(404);
-    expect((await foreignRes.json()).error).toBe("Employee not found");
+    expect(foreignRes.status).toBe(403);
+    expect((await foreignRes.json()).error).toBe(
+      "You do not have permission to read this employee's attendance"
+    );
+
+    const missingRes = await summary(s.userToken, "missing-employee-id");
+    expect(missingRes.status).toBe(403);
+    expect((await missingRes.json()).error).toBe(
+      "You do not have permission to read this employee's attendance"
+    );
   });
 
-  it("keeps attendance summary accessible to managers for shared roster employees", async () => {
+  it("does not give base attendance managers shared-roster summary access", async () => {
     const shared = await makeEmployee(s.admin.id, "Summary Shared Attendance");
 
     const res = await summary(s.userToken, shared.id);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
+  });
+
+  it("validates summary date filters", async () => {
+    const owned = await makeEmployee(s.user.id, "Summary Date Validation");
+    const res = await summary(s.userToken, owned.id, "&dateFrom=2026-02-31");
+    expect(res.status).toBe(400);
   });
 });

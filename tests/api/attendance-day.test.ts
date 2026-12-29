@@ -94,15 +94,16 @@ describe("/api/attendance/day", () => {
     expect((await allRes.json()).data.rows).toHaveLength(1);
   });
 
-  it("lets an admin see a pending record created by a non-admin", async () => {
-    const emp = await makeEmployee(s.admin.id, "Roster Pending");
-    await createAttendance(
+  it("lets an admin see a pending record created by a non-admin for an owned employee", async () => {
+    const emp = await makeEmployee(s.user.id, "Roster Pending");
+    const created = await createAttendance(
       buildRequest("/api/attendance", {
         token: s.userToken,
         method: "POST",
         body: { employeeId: emp.id, date: "2026-10-19", status: "PRESENT" },
       })
     );
+    expect(created.status).toBe(200);
 
     const res = await roster(
       s.adminToken,
@@ -185,7 +186,7 @@ describe("/api/attendance/day", () => {
     });
   });
 
-  it("preserves the company-wide shared roster for attendance managers with manage permission", async () => {
+  it("does not give a base attendance manager the shared company roster", async () => {
     const shared = await makeEmployee(s.admin.id, "Roster Shared Attendance");
     const res = await roster(s.userToken, "date=2026-10-19");
     expect(res.status).toBe(200);
@@ -194,6 +195,6 @@ describe("/api/attendance/day", () => {
       body.data.rows.some(
         (row: { employee: { id: string } }) => row.employee.id === shared.id
       )
-    ).toBe(true);
+    ).toBe(false);
   });
 });

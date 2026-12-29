@@ -3,6 +3,10 @@ import { db } from "@/lib/db";
 import { Category, CashTransactionType, AttendanceStatus } from "@prisma/client";
 import { requirePermission, checkUserPermission } from "@/lib/permissions";
 import { buildAccessScope, buildAggregateScope, withScope } from "@/lib/access-control";
+import {
+  resolveAttendanceAccess,
+  attendanceEmployeeWhere,
+} from "@/lib/attendance-access";
 
 export async function POST(request: NextRequest) {
   try {
@@ -24,13 +28,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [employeeScope, expenseScope, cashTransactionScope, attendanceScope] =
+    const [employeeScope, expenseScope, cashTransactionScope, attendanceAccess] =
       await Promise.all([
         buildAccessScope(user, "employee"),
         buildAggregateScope(user, "expense"),
         buildAggregateScope(user, "cashTransaction"),
-        buildAggregateScope(user, "attendance"),
+        resolveAttendanceAccess(user, db),
       ]);
+    const attendanceEmployeeFilter = attendanceAccess.canRead
+      ? attendanceEmployeeWhere(attendanceAccess.employeeReadScope)
+      : null;
 
     const { ids } = await request.json();
 
@@ -117,20 +124,26 @@ export async function POST(request: NextRequest) {
             ? new Date(emp.quitingDate)
             : currentDate;
 
-        const attendanceRecords = await db.attendance.findMany({
-          where: withScope(
-            {
-              employeeId: emp.id,
-              date: {
-                gte: hireDateObj,
-                lte: endDate,
+        // Attendance-derived days worked/overtime require attendance read scope
+        // for this employee; otherwise fall back to hire-date arithmetic.
+        const attendanceRecords = attendanceEmployeeFilter
+          ? await db.attendance.findMany({
+              where: {
+                AND: [
+                  {
+                    employeeId: emp.id,
+                    date: {
+                      gte: hireDateObj,
+                      lte: endDate,
+                    },
+                    status: { in: [AttendanceStatus.PRESENT, AttendanceStatus.HALF_DAY] },
+                  },
+                  attendanceEmployeeFilter,
+                ],
               },
-              status: { in: [AttendanceStatus.PRESENT, AttendanceStatus.HALF_DAY] },
-            },
-            attendanceScope
-          ),
-          select: { status: true, date: true, overtimeHours: true },
-        });
+              select: { status: true, date: true, overtimeHours: true },
+            })
+          : [];
 
         let daysWorked: number;
         let totalOvertimeHours = 0;

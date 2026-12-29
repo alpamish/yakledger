@@ -44,6 +44,24 @@ import { walletService } from "./wallet.service";
 import { companyWalletService } from "./company-wallet.service";
 import { loanService } from "./loan.service";
 import type { EmployeeStatement, StatementEntry } from "../types/statement";
+import {
+  AttendanceScopeError,
+  employeeInAttendanceScope,
+  lockEmployeeAccess,
+  resolveAttendanceAccess,
+  type AttendanceActor,
+} from "../lib/attendance-access";
+
+/**
+ * Explicit authorization context for payroll line edits. Any edit touching
+ * attendance-derived fields (overtimeHours / extraDaysPayMinor) requires this
+ * context so the service can re-verify attendance manage scope inside the
+ * write transaction; callers cannot bypass the check by calling the service
+ * directly.
+ */
+export interface PayrollLineUpdateAuth {
+  actor: AttendanceActor;
+}
 
 export type SalaryAtDate = {
   amountMinor: number;
@@ -1707,7 +1725,8 @@ export async function updatePayrollLine(
     deductExpenses?: boolean;
     walletId?: string;
   },
-  editedById?: string
+  editedById?: string,
+  auth?: PayrollLineUpdateAuth
 ) {
   const line = await db.payrollLine.findUnique({
     where: { id: lineId },
@@ -1855,6 +1874,44 @@ export async function updatePayrollLine(
     payroll.approvedAt != null && grossPayMinor !== line.grossPayMinor;
 
   await db.$transaction(async (tx) => {
+    // Defense-in-depth attendance authorization: overtimeHours and
+    // extraDaysPayMinor are attendance-derived figures. Re-verify attendance
+    // manage scope against the persisted line's employee inside the write
+    // transaction, serialized by the employee advisory lock so a concurrent
+    // grant/revoke cannot widen or invalidate the check. No caller, including
+    // another server-side service, can mutate these fields without an explicit
+    // actor that passes the attendance scope check.
+    const touchesAttendance =
+      updates.overtimeHours !== undefined || updates.extraDaysPayMinor !== undefined;
+    if (touchesAttendance) {
+      if (!auth?.actor) {
+        throw new AttendanceScopeError(
+          "Forbidden: attendance authorization context required"
+        );
+      }
+      const persisted = await tx.payrollLine.findUnique({
+        where: { id: lineId },
+        select: { payroll: { select: { employeeId: true } } },
+      });
+      if (!persisted) throw new Error("Payroll line not found");
+      // Employee identity comes from the persisted payroll record, never from
+      // request input.
+      const employeeId = persisted.payroll.employeeId;
+      await lockEmployeeAccess(tx, employeeId);
+      const attendanceAccess = await resolveAttendanceAccess(auth.actor, tx);
+      const allowed =
+        attendanceAccess.canManage &&
+        (attendanceAccess.companyManage ||
+          (await employeeInAttendanceScope(
+            tx,
+            employeeId,
+            attendanceAccess.employeeManageScope
+          )));
+      if (!allowed) {
+        throw new AttendanceScopeError();
+      }
+    }
+
     if (needsAccountingFix) {
       const employee = await tx.employee.findUnique({
         where: { id: line.employeeId },
@@ -2874,7 +2931,11 @@ export async function deletePayrollAdjustment(
  *   attendance estimate; drafts are informational and never affect
  *   outstanding.
  */
-export async function getEmployeeFinancialSummary(employeeId: string) {
+export async function getEmployeeFinancialSummary(
+  employeeId: string,
+  options: { includeAttendance?: boolean } = {}
+) {
+  const includeAttendance = options.includeAttendance ?? true;
   const employee = await db.employee.findUnique({
     where: { id: employeeId },
     select: {
@@ -2901,23 +2962,13 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
       : now;
 
   const [
-    attendanceRecords,
     salaryPayments,
     expensesTo,
     expensesBy,
     advances,
-    otAgg,
     loansAgg,
     payrollLines,
   ] = await Promise.all([
-      db.attendance.findMany({
-        where: {
-          employeeId,
-          date: { gte: hireDateObj, lte: endDate },
-          approvalStatus: "APPROVED",
-        },
-        select: { status: true, overtimeHours: true },
-      }),
       db.cashTransaction.aggregate({
         where: { employeeId, type: "SALARY_PAYMENT", approvalStatus: "APPROVED" },
         _sum: { amount: true },
@@ -2938,15 +2989,6 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
         where: { employeeId, type: "ADVANCE", approvalStatus: "APPROVED" },
         _sum: { amount: true },
       }),
-      db.attendance.aggregate({
-        where: {
-          employeeId,
-          date: { gte: hireDateObj, lte: endDate },
-          status: { in: ["PRESENT", "HALF_DAY", "SICK", "HOLIDAY", "OFF_DAY"] },
-          approvalStatus: "APPROVED",
-        },
-        _sum: { overtimeHours: true },
-      }),
       // Loans (Plan-payroll.pdf §1): issued principal and what is still owed.
       // Repaid history is derived from the two sums (issued − outstanding).
       db.loan.aggregate({
@@ -2965,6 +3007,35 @@ export async function getEmployeeFinancialSummary(employeeId: string) {
         },
       }),
     ]);
+
+  // Attendance-derived figures are only loaded when the caller is authorized
+  // to read this employee's attendance. Callers without attendance scope get
+  // the calendar fallback for daysWorked and zero overtime instead of leaked
+  // attendance hours.
+  const [attendanceRecords, otAgg] = includeAttendance
+    ? await Promise.all([
+        db.attendance.findMany({
+          where: {
+            employeeId,
+            date: { gte: hireDateObj, lte: endDate },
+            approvalStatus: "APPROVED",
+          },
+          select: { status: true, overtimeHours: true },
+        }),
+        db.attendance.aggregate({
+          where: {
+            employeeId,
+            date: { gte: hireDateObj, lte: endDate },
+            status: { in: ["PRESENT", "HALF_DAY", "SICK", "HOLIDAY", "OFF_DAY"] },
+            approvalStatus: "APPROVED",
+          },
+          _sum: { overtimeHours: true },
+        }),
+      ])
+    : [
+        [] as { status: string; overtimeHours: number | null }[],
+        { _sum: { overtimeHours: null as number | null } },
+      ];
 
   let daysWorked = 0;
   if (attendanceRecords.length > 0) {

@@ -2,9 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
+import {
+  requireAttendancePermission,
+  resolveAttendanceAccess,
+  employeeInAttendanceScope,
+  ATTENDANCE_MANAGE_PERMISSION,
+  lockEmployeeAccess,
+} from "@/lib/attendance-access";
+import { resolveActiveActor } from "@/lib/access-actor";
 import { APPROVED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim } from "@/services/contractor-claim.service";
+import { recalculatePayrollsForAttendance } from "@/services/hr.service";
 
 const bulkApproveSchema = z.object({
   items: z
@@ -53,7 +62,10 @@ export async function POST(request: NextRequest) {
         }
 
         const cfg = ENTITY_CONFIG[entity];
-        const result = await requirePermission(request, cfg.permission);
+        const result =
+          entity === "attendance"
+            ? await requireAttendancePermission(request, ATTENDANCE_MANAGE_PERMISSION)
+            : await requirePermission(request, cfg.permission);
         if ("status" in result) {
           skipped++;
           errors.push(`${entity}:${id} - insufficient permissions`);
@@ -79,7 +91,20 @@ export async function POST(request: NextRequest) {
             ? (await db.cashTransaction.findFirst({
                 where: withScope({ id }, cashTransactionScope ?? {}),
               })) as unknown as Record<string, unknown> | null
-            : await model.findUnique({ where: { id } });
+            : entity === "attendance"
+              ? await (async () => {
+                  const access = await resolveAttendanceAccess(user, db);
+                  if (!access.canManage) return null;
+                  return db.attendance.findFirst({
+                    where: {
+                      id,
+                      ...(access.companyManage
+                        ? {}
+                        : { employee: { is: access.employeeManageScope } }),
+                    },
+                  }) as unknown as Record<string, unknown> | null;
+                })()
+              : await model.findUnique({ where: { id } });
         if (!record) {
           skipped++;
           errors.push(`${entity}:${id} - not found`);
@@ -95,6 +120,41 @@ export async function POST(request: NextRequest) {
           const txModel = tx[cfg.model as keyof typeof tx] as unknown as ApprovalModel;
 
           let currentRecord = record;
+          if (entity === "attendance") {
+            const employeeId = record.employeeId as string;
+            const actor = await resolveActiveActor(tx, user);
+            if (!actor) throw new Error("Session no longer active");
+            // Serialize with attendance writes and grant/revoke mutations.
+            await lockEmployeeAccess(tx, employeeId);
+            const access = await resolveAttendanceAccess(actor, tx);
+            if (!access.canManage) throw new Error("Record not found");
+            if (
+              !access.companyManage &&
+              !(await employeeInAttendanceScope(
+                tx,
+                employeeId,
+                access.employeeManageScope
+              ))
+            ) {
+              throw new Error("Record not found");
+            }
+            const current = await tx.attendance.findFirst({
+              where: {
+                id,
+                ...(access.companyManage
+                  ? {}
+                  : { employee: { is: access.employeeManageScope } }),
+              },
+            });
+            if (!current) throw new Error("Record not found");
+            if (
+              current.approvalStatus !== record.approvalStatus ||
+              current.approvalStatus === APPROVED
+            ) {
+              throw new Error("attendance changed during approval; retry the action");
+            }
+            currentRecord = current as unknown as Record<string, unknown>;
+          }
           if (entity === "cashTransaction" || entity === "loan") {
             const employeeId = record.employeeId as string;
             const lockedEmployeeCount = await tx.$executeRaw`

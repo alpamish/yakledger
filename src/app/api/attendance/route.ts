@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import {
-  buildListScope,
-  buildAccessScope,
-  withScope,
-  resolveApprovalStatusOnCreate,
-  resolveApprovalStatusOnEdit,
-  APPROVED,
-} from "@/lib/access-control";
+  requireAttendancePermission,
+  resolveAttendanceAccess,
+  employeeInAttendanceScope,
+  ATTENDANCE_MANAGE_PERMISSION,
+  ATTENDANCE_READ_PERMISSION,
+  lockEmployeeAccess,
+} from "@/lib/attendance-access";
+import { resolveActiveActor } from "@/lib/access-actor";
 import {
   computeAttendanceHoursForSchedule,
   computePaidDailyHours,
@@ -19,37 +19,19 @@ import {
   parseDateOnly,
   toAttendanceInstant,
 } from "@/lib/attendance-date";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import {
+  APPROVED,
+  resolveApprovalStatusOnCreate,
+  resolveApprovalStatusOnEdit,
+} from "@/lib/access-control";
 
 const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "HOLIDAY", "SICK", "OFF_DAY"] as const;
 
 const VALID_STATUSES = new Set(ATTENDANCE_STATUSES);
 
-const VIEW_PERMISSIONS = ["employees:view", "employees:attendance:view"];
-const WRITE_PERMISSIONS = ["employees:attendance:manage", "employees:create"];
-const EDIT_PERMISSIONS = ["employees:attendance:manage", "employees:edit"];
-
-class AttendanceRouteError extends Error {
-  status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = "AttendanceRouteError";
-    this.status = status;
-  }
-}
-
-async function canAny(user: { id: string; role: string }, permissions: string[]) {
-  for (const permission of permissions) {
-    if (await checkUserPermission(user.id, user.role, permission)) return true;
-  }
-  return false;
-}
-
-// GET /api/attendance - List attendance records with filters
 export async function GET(request: NextRequest) {
   try {
-    const result = await requireAnyPermission(request, VIEW_PERMISSIONS);
+    const result = await requireAttendancePermission(request, ATTENDANCE_READ_PERMISSION);
     if ("status" in result) return result;
     const user = result.user;
 
@@ -73,7 +55,6 @@ export async function GET(request: NextRequest) {
     }
 
     const where: Record<string, unknown> = {};
-
     if (employeeId) where.employeeId = employeeId;
     if (status) where.status = status;
 
@@ -94,11 +75,22 @@ export async function GET(request: NextRequest) {
       where.date = dateFilter;
     }
 
-    const scopedWhere = withScope(where, await buildListScope(user, "attendance"));
+    // Resolve attendance access: owner grants + explicit read grants.
+    // Company-wide read requires explicit employees:attendance:view:company permission.
+    const { companyRead, employeeReadScope } = await resolveAttendanceAccess(user, db);
+
+    // Apply employee scope to filter attendance rows. When companyRead is true,
+    // the scope is empty meaning all company employees are accessible. Combine
+    // with any search predicate instead of overwriting the employee filter.
+    const effectiveWhere: Record<string, unknown> = companyRead
+      ? { ...where }
+      : where.employee
+        ? { AND: [where, { employee: { is: employeeReadScope } }] }
+        : { ...where, employee: { is: employeeReadScope } };
 
     const [records, total] = await Promise.all([
       db.attendance.findMany({
-        where: scopedWhere,
+        where: effectiveWhere,
         orderBy: { date: "desc" },
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -108,7 +100,7 @@ export async function GET(request: NextRequest) {
           },
         },
       }),
-      db.attendance.count({ where: scopedWhere }),
+      db.attendance.count({ where: effectiveWhere }),
     ]);
 
     return NextResponse.json({
@@ -124,10 +116,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST /api/attendance - Create or update (upsert) attendance record
 export async function POST(request: NextRequest) {
   try {
-    const result = await requireAnyPermission(request, WRITE_PERMISSIONS);
+    const result = await requireAttendancePermission(request, ATTENDANCE_MANAGE_PERMISSION);
     if ("status" in result) return result;
     const user = result.user;
 
@@ -174,15 +165,38 @@ export async function POST(request: NextRequest) {
     }
 
     const day = parseDateOnly(date)!;
-    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
-    const attendanceScope = await buildAccessScope(user, "attendance");
-    const canEdit = await canAny(user, EDIT_PERMISSIONS);
 
     const { record, existingApprovalStatus } = await db.$transaction(async (tx) => {
-      // Resolve the employee under the caller's attendance/employee scope
-      // before computing hours or touching attendance rows.
+      const actor = await resolveActiveActor(tx, user);
+      if (!actor) {
+        throw new Error("Session no longer active", { cause: 401 });
+      }
+
+      // Lock the target employee before resolving the scope so a concurrent
+      // grant/revoke cannot interleave between the check and the write.
+      await lockEmployeeAccess(tx, employeeId);
+
+      // Resolve the employee scope inside the transaction using the active actor.
+      const scope = await resolveAttendanceAccess(actor, tx);
+      const companyManage = scope.companyManage;
+
+      // Ownership OR explicit manage grant, unless the caller holds explicit
+      // company-wide management. An empty scope denies rather than widens.
+      if (
+        !scope.canManage ||
+        (!companyManage &&
+          !(await employeeInAttendanceScope(tx, employeeId, scope.employeeManageScope)))
+      ) {
+        throw new Error(
+          "You do not have permission to manage attendance for this employee",
+          { cause: 403 }
+        );
+      }
+
+      // Resolve the employee under the caller's attendance manage scope before
+      // computing hours or touching attendance rows.
       const employee = await tx.employee.findFirst({
-        where: withScope({ id: employeeId }, employeeScope),
+        where: { id: employeeId },
         select: {
           id: true,
           workHoursPerDay: true,
@@ -192,7 +206,7 @@ export async function POST(request: NextRequest) {
         },
       });
       if (!employee) {
-        throw new AttendanceRouteError("Employee not found", 404);
+        throw new Error("Employee not found", { cause: 404 });
       }
 
       const { workedHours, overtimeHours: computedOt } =
@@ -206,28 +220,15 @@ export async function POST(request: NextRequest) {
       // Upsert: create or update if record exists for same employee + date
       const existing = await tx.attendance.findUnique({
         where: { employeeId_date: { employeeId, date: day } },
-        select: { id: true, approvalStatus: true, createdBy: true },
+        select: { id: true, approvalStatus: true },
       });
 
       let saved;
       if (existing) {
-        if (!canEdit) {
-          throw new AttendanceRouteError(
-            "This day is already marked; editing attendance requires the manage permission",
-            403
-          );
-        }
-        const existingScoped = await tx.attendance.findFirst({
-          where: withScope({ id: existing.id }, attendanceScope),
-          select: { id: true },
-        });
-        if (!existingScoped) {
-          throw new AttendanceRouteError(
-            "Attendance record not found or no access",
-            404
-          );
-        }
-        const approvalStatus = resolveApprovalStatusOnEdit(user, existing.approvalStatus);
+        const approvalStatus = resolveApprovalStatusOnEdit(
+          actor,
+          existing.approvalStatus
+        );
         saved = await tx.attendance.update({
           where: { id: existing.id },
           data: {
@@ -238,12 +239,12 @@ export async function POST(request: NextRequest) {
             checkInTime: checkIn,
             checkOutTime: checkOut,
             approvalStatus,
-            approvedById: approvalStatus === APPROVED ? user.id : null,
+            approvedById: approvalStatus === APPROVED ? actor.id : null,
             approvedAt: approvalStatus === APPROVED ? new Date() : null,
           },
         });
       } else {
-        const approvalStatus = resolveApprovalStatusOnCreate(user);
+        const approvalStatus = resolveApprovalStatusOnCreate(actor);
         saved = await tx.attendance.create({
           data: {
             employeeId,
@@ -256,7 +257,7 @@ export async function POST(request: NextRequest) {
             checkOutTime: checkOut,
             createdBy: user.id,
             approvalStatus,
-            approvedById: approvalStatus === APPROVED ? user.id : null,
+            approvedById: approvalStatus === APPROVED ? actor.id : null,
             approvedAt: approvalStatus === APPROVED ? new Date() : null,
           },
         });
@@ -284,10 +285,17 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: record });
   } catch (error) {
-    if (error instanceof AttendanceRouteError) {
+    const cause = (error as { cause?: number }).cause;
+    if (cause === 404) {
       return NextResponse.json(
-        { success: false, error: error.message },
-        { status: error.status }
+        { success: false, error: (error as Error).message },
+        { status: 404 }
+      );
+    }
+    if (cause === 403) {
+      return NextResponse.json(
+        { success: false, error: (error as Error).message },
+        { status: 403 }
       );
     }
     console.error("Attendance create error:", error);

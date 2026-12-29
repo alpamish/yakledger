@@ -3,6 +3,11 @@ import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { deletePayroll, updatePayrollLine } from "@/services/hr.service";
+import {
+  AttendanceScopeError,
+  resolveAttendanceAccess,
+  employeeInAttendanceScope,
+} from "@/lib/attendance-access";
 import { payrollLineUpdateSchema } from "@/lib/validations/hr";
 import { toMinor } from "@/lib/money";
 import { findScopedPayroll } from "@/lib/payroll-access";
@@ -27,6 +32,12 @@ export async function PATCH(
     }
 
     const d = parsed.data;
+
+    // Enforcing attendance scope: updating overtimeHours/extraDaysPayMinor is
+    // attendance data and requires attendance manage access to the employee.
+    const attendanceAccess = await resolveAttendanceAccess(result.user, db);
+    const companyManage = attendanceAccess.companyManage;
+
     const line = await db.payrollLine.findFirst({
       where: { id: d.lineId, payrollId: id },
       select: { payroll: { select: { employeeId: true } } },
@@ -36,6 +47,16 @@ export async function PATCH(
         { success: false, error: "Payroll line not found for this payroll" },
         { status: 404 }
       );
+    }
+
+    // Employee identity is taken from the persisted payroll line, never from
+    // request input.
+    const employeeId = line.payroll.employeeId;
+
+    if ((d.overtimeHours !== undefined && d.overtimeHours !== null) || d.extraDaysPayMinor !== undefined) {
+      if (!attendanceAccess.canManage || (!companyManage && !(await employeeInAttendanceScope(db, employeeId, attendanceAccess.employeeManageScope)))) {
+        return NextResponse.json({ success: false, error: "Forbidden: attendance access required" }, { status: 403 });
+      }
     }
 
     const scope = await buildAccessScope(result.user, "employee");
@@ -86,10 +107,16 @@ export async function PATCH(
       ...(d.remainingEmployeeDebtMinor !== undefined && { remainingEmployeeDebtMinor: toMinor(d.remainingEmployeeDebtMinor) }),
       ...(d.deductExpenses !== undefined && { deductExpenses: d.deductExpenses }),
       ...(d.walletId !== undefined && { walletId: d.walletId }),
-    }, result.user.id);
+    }, result.user.id, { actor: result.user });
 
     return NextResponse.json({ success: true, data: updated });
   } catch (e: any) {
+    if (e instanceof AttendanceScopeError) {
+      return NextResponse.json(
+        { success: false, error: e.message },
+        { status: 403 }
+      );
+    }
     return NextResponse.json(
       { success: false, error: e?.message || "Failed to update payroll line" },
       { status: 400 }

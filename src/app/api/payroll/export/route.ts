@@ -3,6 +3,11 @@ import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { db } from "@/lib/db";
 import { parsePayrollQuery, buildPayrollWhere, buildPayrollOrderBy } from "@/lib/payroll-filters";
+import {
+  resolveAttendanceAccess,
+  attendanceReadableEmployeeIds,
+  redactPayrollLineAttendance,
+} from "@/lib/attendance-access";
 
 const PAGE_SIZE = 500;
 
@@ -61,6 +66,11 @@ export async function GET(request: NextRequest) {
     const orderBy = [buildPayrollOrderBy(q), { id: "asc" }];
     const encoder = new TextEncoder();
 
+    // Payroll view alone must not expose attendance-derived figures (attendance
+    // days, overtime hours/pay) for employees whose attendance the caller cannot
+    // read. Resolve the attendance read scope once for the whole request.
+    const attendanceAccess = await resolveAttendanceAccess(user, db);
+
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
@@ -86,14 +96,43 @@ export async function GET(request: NextRequest) {
             });
             if (batch.length === 0) break;
 
+            const employeeIds = batch
+              .map((p: { employee?: { id?: string } }) => p.employee?.id)
+              .filter(Boolean) as string[];
+            const readableEmployeeIds = employeeIds.length > 0
+              ? await attendanceReadableEmployeeIds(attendanceAccess, employeeIds)
+              : new Set<string>();
+
+            const redactPayload = (payroll: {
+              employee?: { id?: string };
+              lines?: unknown[];
+            }) => {
+              const employeeId = payroll.employee?.id;
+              if (employeeId && readableEmployeeIds.has(employeeId)) {
+                return payroll;
+              }
+              return {
+                ...payroll,
+                lines: (payroll.lines ?? []).map((line) =>
+                  redactPayrollLineAttendance(line as Record<string, unknown>)
+                ),
+              };
+            };
+
             if (json) {
               for (const payroll of batch) {
+                const redacted = redactPayload(payroll as { employee?: { id?: string }; lines?: unknown[] });
                 if (!firstJsonRow) controller.enqueue(encoder.encode(","));
-                controller.enqueue(encoder.encode(JSON.stringify(payroll)));
+                controller.enqueue(encoder.encode(JSON.stringify(redacted)));
                 firstJsonRow = false;
               }
             } else {
-              const lines = batch.flatMap(payrollCsvRows);
+              // Redact attendance-derived fields for employees outside the
+              // caller's attendance read scope before emitting CSV rows.
+              const redactedBatch = batch.map((payroll) =>
+                redactPayload(payroll as { employee?: { id?: string }; lines?: unknown[] })
+              );
+              const lines = redactedBatch.flatMap(payrollCsvRows);
               if (lines.length) controller.enqueue(encoder.encode(lines.join("\n") + "\n"));
             }
 

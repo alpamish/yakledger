@@ -2,6 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
+import {
+  requireAttendancePermission,
+  resolveAttendanceAccess,
+  employeeInAttendanceScope,
+  ATTENDANCE_MANAGE_PERMISSION,
+  lockEmployeeAccess,
+} from "@/lib/attendance-access";
+import { resolveActiveActor } from "@/lib/access-actor";
 import { APPROVED, REJECTED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim, rejectClaim, ClaimError } from "@/services/contractor-claim.service";
@@ -25,7 +33,13 @@ export async function POST(
     }
 
     const cfg = ENTITY_CONFIG[entity];
-    const result = await requirePermission(request, cfg.permission);
+    // Attendance approvals use the attendance manage capability (base or
+    // company-wide) instead of employee CRUD/approve permissions; the record's
+    // employee scope is rechecked inside the transaction below.
+    const result =
+      entity === "attendance"
+        ? await requireAttendancePermission(request, ATTENDANCE_MANAGE_PERMISSION)
+        : await requirePermission(request, cfg.permission);
     if ("status" in result) return result;
     const user = result.user;
 
@@ -78,7 +92,10 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Record not found" }, { status: 404 });
     }
 
-    if (record.approvalStatus === APPROVED) {
+    // Attendance records are checked after the employee scope is verified
+    // inside the transaction below, so an unauthorized caller cannot learn a
+    // record's approval status.
+    if (entity !== "attendance" && record.approvalStatus === APPROVED) {
       return NextResponse.json({ success: false, error: "Record is already approved" }, { status: 400 });
     }
 
@@ -94,6 +111,42 @@ export async function POST(
       };
 
       let currentRecord = record;
+      if (entity === "attendance") {
+        const employeeId = record.employeeId as string;
+        const actor = await resolveActiveActor(tx, user);
+        if (!actor) throw new Error("Session no longer active");
+        // Serialize the attendance write with employee grant/revoke so the
+        // access decision cannot race an access change.
+        await lockEmployeeAccess(tx, employeeId);
+        const access = await resolveAttendanceAccess(actor, tx);
+        if (!access.canManage) throw new Error("Record not found");
+        if (
+          !access.companyManage &&
+          !(await employeeInAttendanceScope(
+            tx,
+            employeeId,
+            access.employeeManageScope
+          ))
+        ) {
+          throw new Error("Record not found");
+        }
+        const current = await tx.attendance.findFirst({
+          where: {
+            id,
+            ...(access.companyManage
+              ? {}
+              : { employee: { is: access.employeeManageScope } }),
+          },
+        });
+        if (!current) throw new Error("Record not found");
+        if (current.approvalStatus === APPROVED) {
+          throw new Error("Record is already approved");
+        }
+        if (current.approvalStatus !== record.approvalStatus) {
+          throw new Error("attendance changed during approval; retry the action");
+        }
+        currentRecord = current as unknown as Record<string, unknown>;
+      }
       if (entity === "cashTransaction" || entity === "loan") {
         const employeeId = record.employeeId as string;
         const lockedEmployeeCount = await tx.$executeRaw`
@@ -186,11 +239,16 @@ export async function POST(
   } catch (error) {
     console.error("Approval action error:", error);
     const message = error instanceof Error ? error.message : "Failed to process approval";
-    const status = /record not found|wallet not found or not accessible|selected wallet not found/i.test(message)
-      ? 404
-      : /changed during approval|retry the action|exceeds the current outstanding loan balance|loan is no longer active|loan repayment must reference a loan|loan repayment amount must be positive and finite|database is locked|SQLITE_BUSY|P2034|P1008|insufficient balance|wallet .* inactive/i.test(message)
-        ? 409
-        : 500;
+    if (/session no longer active/i.test(message)) {
+      return NextResponse.json({ success: false, error: message }, { status: 401 });
+    }
+    const status = /already approved/i.test(message)
+      ? 400
+      : /record not found|wallet not found or not accessible|selected wallet not found/i.test(message)
+        ? 404
+        : /changed during approval|retry the action|exceeds the current outstanding loan balance|loan is no longer active|loan repayment must reference a loan|loan repayment amount must be positive and finite|database is locked|SQLITE_BUSY|P2034|P1008|insufficient balance|wallet .* inactive/i.test(message)
+          ? 409
+          : 500;
     return NextResponse.json({ success: false, error: message }, { status });
   }
 }

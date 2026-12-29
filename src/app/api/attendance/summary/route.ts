@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
-import { buildAggregateScope, withScope } from "@/lib/access-control";
-import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import {
+  requireAttendancePermission,
+  resolveAttendanceAccess,
+  employeeInAttendanceScope,
+  ATTENDANCE_READ_PERMISSION,
+} from "@/lib/attendance-access";
+import { isValidDateOnly, parseDateOnly } from "@/lib/attendance-date";
 
 // GET /api/attendance/summary?employeeId=X&dateFrom=Y&dateTo=Z
 export async function GET(request: NextRequest) {
   try {
-    const result = await requirePermission(request, "employees:view");
+    const result = await requireAttendancePermission(request, ATTENDANCE_READ_PERMISSION);
     if ("status" in result) return result;
     const user = result.user;
 
@@ -23,28 +27,46 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { scope: employeeScope } = await buildAttendanceEmployeeScope(user);
-    const employee = await db.employee.findFirst({
-      where: withScope({ id: employeeId }, employeeScope),
-      select: { id: true },
-    });
-    if (!employee) {
+    if ((dateFrom && !isValidDateOnly(dateFrom)) || (dateTo && !isValidDateOnly(dateTo))) {
       return NextResponse.json(
-        { success: false, error: "Employee not found" },
-        { status: 404 }
+        { success: false, error: "dateFrom and dateTo must be YYYY-MM-DD" },
+        { status: 400 }
+      );
+    }
+
+    // Resolve attendance read scope: ownership + explicit read grants.
+    // Company-wide read requires explicit employees:attendance:view:company permission.
+    const access = await resolveAttendanceAccess(user, db);
+    const employeeReadable =
+      access.canRead &&
+      (access.companyRead ||
+        (await employeeInAttendanceScope(
+          db,
+          employeeId,
+          access.employeeReadScope
+        )));
+
+    if (!employeeReadable) {
+      return NextResponse.json(
+        { success: false, error: "You do not have permission to read this employee's attendance" },
+        { status: 403 }
       );
     }
 
     const where: Record<string, unknown> = { employeeId };
     if (dateFrom || dateTo) {
       const dateFilter: Record<string, Date> = {};
-      if (dateFrom) dateFilter.gte = new Date(dateFrom);
-      if (dateTo) dateFilter.lte = new Date(dateTo + "T23:59:59.999Z");
+      if (dateFrom) dateFilter.gte = parseDateOnly(dateFrom)!;
+      if (dateTo) {
+        const end = parseDateOnly(dateTo)!;
+        end.setUTCHours(23, 59, 59, 999);
+        dateFilter.lte = end;
+      }
       where.date = dateFilter;
     }
 
     const records = await db.attendance.findMany({
-      where: withScope(where, await buildAggregateScope(user, "attendance")),
+      where,
       select: { status: true, overtimeHours: true },
     });
 

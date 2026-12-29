@@ -41,8 +41,16 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
+/**
+ * Build a cache key that is specific to the authenticated user and the current
+ * session generation. Including the bearer token prevents one user's cached
+ * attendance (or any other authorization-sensitive GET) response from being
+ * returned to another user, and incrementing sessionGeneration on login,
+ * logout and refresh invalidates cached data across account switches.
+ */
 function getCacheKey(endpoint: string, method: string): string {
-  return `${method}:${endpoint}`;
+  const token = getToken();
+  return `${method}:${endpoint}:${token ?? ""}:${sessionGeneration}`;
 }
 
 function getCached<T>(endpoint: string, method: string): T | null {

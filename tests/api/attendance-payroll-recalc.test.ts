@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { db } from "@/lib/db";
-import { seedUsers, buildRequest, type SeedResult } from "../helpers";
+import { seedUsers, buildRequest, grantRecordAccess, type SeedResult } from "../helpers";
 import { POST as createAttendance } from "@/app/api/attendance/route";
 import {
   PUT as updateAttendance,
@@ -37,6 +37,8 @@ describe("Attendance routes recalculate affected payrolls (Plan-payroll.pdf §1)
   beforeEach(async () => {
     s = await seedUsers();
     emp = await makeEmployee(s.admin.id);
+    await grantRecordAccess("employee", emp.id, s.user.id, "edit");
+    await grantRecordAccess("employee", emp.id, s.manager.id, "edit");
     await db.salaryHistory.create({
       data: {
         employeeId: emp.id,

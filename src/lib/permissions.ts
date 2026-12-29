@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { getAuthenticatedUser } from "./auth-middleware";
 import { db } from "./db";
 import {
@@ -8,6 +9,7 @@ import {
 } from "./permission-catalog";
 
 export type AuthUser = NonNullable<Awaited<ReturnType<typeof getAuthenticatedUser>>>;
+export type PermissionClient = typeof db | Prisma.TransactionClient;
 
 export { ROLES };
 
@@ -41,7 +43,8 @@ function resolvedRolePermissions(role: string): string[] {
 export async function checkUserPermission(
   userId: string,
   role: string,
-  permission: string
+  permission: string,
+  client: PermissionClient = db
 ): Promise<boolean> {
   if (ADMIN_ROLES.includes(role)) return true;
 
@@ -52,10 +55,10 @@ export async function checkUserPermission(
 
   const hasByRole = rolePerms.includes(permission);
 
-  const perm = await db.permission.findUnique({ where: { name: permission } });
+  const perm = await client.permission.findUnique({ where: { name: permission } });
   if (!perm) return hasByRole;
 
-  const override = await db.userPermission.findUnique({
+  const override = await client.userPermission.findUnique({
     where: { userId_permissionId: { userId, permissionId: perm.id } },
   });
 
@@ -64,7 +67,11 @@ export async function checkUserPermission(
   return hasByRole;
 }
 
-export async function getEffectivePermissions(userId: string, role: string): Promise<Record<string, boolean>> {
+export async function getEffectivePermissions(
+  userId: string,
+  role: string,
+  client: PermissionClient = db
+): Promise<Record<string, boolean>> {
   if (ADMIN_ROLES.includes(role)) {
     return { "*": true };
   }
@@ -73,7 +80,7 @@ export async function getEffectivePermissions(userId: string, role: string): Pro
   const perms: Record<string, boolean> = {};
   for (const p of rolePerms) perms[p] = true;
 
-  const overrides = await db.userPermission.findMany({
+  const overrides = await client.userPermission.findMany({
     where: { userId },
     include: { permission: true },
   });
