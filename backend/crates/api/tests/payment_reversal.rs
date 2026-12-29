@@ -309,6 +309,70 @@ async fn wallet_payment_without_original_wallet_transaction_cannot_be_reversed()
 }
 
 #[tokio::test]
+async fn non_wallet_payment_reversal_rejects_an_orphaned_wallet_source_row() {
+    let Some(f) = fixture(500).await else { return };
+    let suffix = Uuid::now_v7().simple().to_string();
+    let wallet_account: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounting.account (company_id,code,name,root_type,account_type,normal_balance) VALUES ($1,$2,'Orphan Wallet','ASSET','CASH','DEBIT') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("ORPHAN-WALLET-ACCT-{suffix}"))
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    let wallet: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets.wallet (company_id,code,name,wallet_type,holder_type,holder_name,account_id,currency) VALUES ($1,$2,'Orphan Wallet','CUSTODIAL','OTHER','Orphan Holder',$3,'AFN') RETURNING id",
+    )
+    .bind(f.company)
+    .bind(format!("ORPHAN-WALLET-{suffix}"))
+    .bind(wallet_account)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+
+    // The payment itself is cash-account funded (wallet_id IS NULL), but an
+    // orphaned wallet row claims the same payment source identity. Reversal
+    // must not leave that mirror entry behind.
+    sqlx::query(
+        "INSERT INTO wallets.wallet_transaction (company_id,wallet_id,transaction_type,amount_minor,journal_id,cost_center_id,description,source_type,source_id,created_by) VALUES ($1,$2,'PAYMENT',-500,$3,$4,'Orphan payment wallet row','PAYMENT',$5,$6)",
+    )
+    .bind(f.company)
+    .bind(wallet)
+    .bind(f.journal)
+    .bind(f.cost_center)
+    .bind(f.payment)
+    .bind(f.user)
+    .execute(&f.pool)
+    .await
+    .expect("insert orphaned wallet source row");
+
+    let result = payments::reverse_payment(
+        state(f.pool.clone()),
+        actor(f.user, f.company),
+        Path(f.payment),
+        payload(),
+    )
+    .await;
+    assert!(
+        matches!(&result, Err(AppError::Conflict(_))),
+        "cash-account payment with a wallet source row must not be reversed: {result:?}"
+    );
+    let (payment_status, journal_status, paid_minor): (String, String, i64) = sqlx::query_as(
+        "SELECT p.status, je.status, si.paid_minor FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id JOIN procurement.supplier_invoice si ON si.company_id=p.company_id AND si.id=$3 WHERE p.company_id=$1 AND p.id=$2",
+    )
+    .bind(f.company)
+    .bind(f.payment)
+    .bind(f.invoice)
+    .fetch_one(&f.pool)
+    .await
+    .expect("read payment after orphaned wallet row rejection");
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(paid_minor, 500);
+    f.pool.close().await;
+}
+
+#[tokio::test]
 async fn wallet_reversal_links_to_the_reversal_journal_and_mirrors_amount() {
     let Some(f) = fixture(500).await else { return };
     let suffix = Uuid::now_v7().simple().to_string();
