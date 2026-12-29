@@ -780,7 +780,7 @@ pub async fn reverse(
 
 #[cfg(test)]
 mod reversal_integrity_tests {
-    use super::validate_journal_totals;
+    use super::{validate_journal_totals, validate_reversal_line_count};
 
     #[test]
     fn reversal_rejects_header_totals_that_disagree_with_journal_lines() {
