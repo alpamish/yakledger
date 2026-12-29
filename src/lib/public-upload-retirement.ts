@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, realpath, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
+import sharp from "sharp";
 
 export interface RetireLegacyPublicUploadsOptions {
   sourceRoot: string;
@@ -33,9 +34,10 @@ async function isSanitizedPng(filePath: string, publicRoot: string): Promise<boo
     if (!info.isFile() || info.isSymbolicLink()) return false;
     const actual = await realpath(filePath);
     if (!isWithin(publicRoot, actual)) return false;
-    const bytes = await readFile(actual);
-    return bytes.length >= 8 &&
-      bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    const metadata = await sharp(actual).metadata();
+    return metadata.format === "png" &&
+      typeof metadata.width === "number" && metadata.width > 0 &&
+      typeof metadata.height === "number" && metadata.height > 0;
   } catch {
     return false;
   }
