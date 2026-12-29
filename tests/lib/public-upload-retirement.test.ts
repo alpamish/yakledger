@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { retireLegacyPublicUploads } from "@/lib/public-upload-retirement";
 
@@ -110,7 +111,14 @@ describe("retireLegacyPublicUploads", () => {
 
     const safeLogo = path.join(publicRoot, "company-logos", "logo-legacy.png");
     await mkdir(path.dirname(safeLogo), { recursive: true });
-    await writeFile(safeLogo, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    await sharp({
+      create: {
+        width: 1,
+        height: 1,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 1 },
+      },
+    }).png().toFile(safeLogo);
 
     const result = await retireLegacyPublicUploads({
       sourceRoot,
