@@ -1027,6 +1027,48 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         .bind(company_id).bind(po_line_id).execute(&pool).await
         .expect("restore received quantity for successful reversal");
 
+    // A stock movement with the right item/warehouse/quantity/value but
+    // corrupted project dimensions and unit cost must not be reversed. Doing
+    // so would leave stock subledger balances under dimensions that differ
+    // from the receipt source and its GL journal.
+    sqlx::query(
+        "UPDATE inventory.stock_move SET project_id = NULL, cost_center_id = NULL, unit_cost = 2 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(receipt_stock_move_id)
+    .execute(&pool)
+    .await
+    .expect("corrupt receipt movement dimensions and unit cost");
+    let movement_dimension_mismatch = procurement::reverse_goods_receipt(
+        State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
+    ).await;
+    assert!(
+        matches!(movement_dimension_mismatch, Err(AppError::Conflict(message)) if message.contains("dimensions")),
+        "receipt reversal must reject mismatched stock movement dimensions and unit cost: {movement_dimension_mismatch:?}"
+    );
+    let (receipt_status_after_dimension_rejection, journal_status_after_dimension_rejection, dimension_reversal_count): (String, String, i64) =
+        sqlx::query_as(
+            "SELECT grn.status, je.status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id=grn.company_id AND r.reversal_of_id=grn.journal_id) FROM procurement.goods_receipt grn JOIN accounting.journal_entry je ON je.company_id=grn.company_id AND je.id=grn.journal_id WHERE grn.company_id=$1 AND grn.id=$2",
+        )
+        .bind(company_id)
+        .bind(grn_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read receipt state after dimensional mismatch rejection");
+    assert_eq!(receipt_status_after_dimension_rejection, "POSTED");
+    assert_eq!(journal_status_after_dimension_rejection, "POSTED");
+    assert_eq!(dimension_reversal_count, 0);
+    sqlx::query(
+        "UPDATE inventory.stock_move SET project_id = $3, cost_center_id = $4, unit_cost = 1 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(receipt_stock_move_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .execute(&pool)
+    .await
+    .expect("restore receipt movement dimensions and unit cost");
+
     // Race two independent requests against the same posted receipt. The row
     // lock must serialize them so exactly one reversal commits.
     let (first, second) = tokio::join!(
