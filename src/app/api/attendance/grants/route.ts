@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: "employeeId is required" }, { status: 400 });
     }
     if (!(await canManageAttendanceAccess(user.id, user.role, db))) {
-      return NextResponse.json({ success: false, error: "Attendance manage permission is required" }, { status: 403 });
+      return NextResponse.json({ success: false, error: "Attendance grant-management permission is required" }, { status: 403 });
     }
 
     const { scope } = await buildAttendanceEmployeeScope(user, "manage");
@@ -103,7 +103,7 @@ export async function POST(request: NextRequest) {
       const actor = await resolveActiveActor(tx, user);
       if (!actor) throw new AttendanceGrantError("Session is no longer active", 401);
       if (!(await canManageAttendanceAccess(actor.id, actor.role, tx))) {
-        throw new AttendanceGrantError("Attendance manage permission is required", 403);
+        throw new AttendanceGrantError("Attendance grant-management permission is required", 403);
       }
       await requireScopedEmployee(actor, employeeId, tx);
 
@@ -191,7 +191,7 @@ export async function DELETE(request: NextRequest) {
       const actor = await resolveActiveActor(tx, user);
       if (!actor) throw new AttendanceGrantError("Session is no longer active", 401);
       if (!(await canManageAttendanceAccess(actor.id, actor.role, tx))) {
-        throw new AttendanceGrantError("Attendance manage permission is required", 403);
+        throw new AttendanceGrantError("Attendance grant-management permission is required", 403);
       }
       await requireScopedEmployee(actor, employeeId, tx);
 
