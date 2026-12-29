@@ -202,6 +202,78 @@ describe("GET /api/payroll/export", () => {
     });
   });
 
+  it("exports only payroll rows for employees in the caller's attendance roster", async () => {
+    const payrollView = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:payroll:view" },
+    });
+    const attendanceView = await db.permission.findUniqueOrThrow({
+      where: { name: "employees:attendance:view" },
+    });
+    for (const permission of [payrollView, attendanceView]) {
+      await db.userPermission.upsert({
+        where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } },
+        create: { userId: tokens.user.id, permissionId: permission.id, granted: true },
+        update: { granted: true },
+      });
+    }
+
+    const scopedEmployee = await db.employee.create({
+      data: {
+        fullName: "Scoped Export Employee",
+        fatherName: "Scoped",
+        phoneNumber: "0700000088",
+        jobTitle: "Engineer",
+        department: "ENGINEERING",
+        hireDate: new Date("2026-01-01"),
+        createdBy: tokens.user.id,
+      },
+    });
+    const outOfScopeEmployee = await db.employee.create({
+      data: {
+        fullName: "Out of Scope Export Employee",
+        fatherName: "Other",
+        phoneNumber: "0700000087",
+        jobTitle: "Engineer",
+        department: "ENGINEERING",
+        hireDate: new Date("2026-01-01"),
+        createdBy: TEST_ADMIN.id,
+      },
+    });
+    for (const employeeId of [scopedEmployee.id, outOfScopeEmployee.id]) {
+      await db.payroll.create({
+        data: {
+          employeeId,
+          periodStart: new Date("2026-08-01"),
+          periodEnd: new Date("2026-08-31"),
+          status: "APPROVED",
+          createdById: TEST_ADMIN.id,
+          lines: {
+            create: {
+              employeeId,
+              grossPayMinor: toMinor(10000),
+              netPayableMinor: toMinor(10000),
+              paymentStatus: "UNPAID",
+            },
+          },
+        },
+      });
+    }
+
+    const res = await GET(
+      buildRequest("/api/payroll/export?format=json", { token: tokens.userToken })
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.data).toHaveLength(1);
+    expect(json.data[0].employee.id).toBe(scopedEmployee.id);
+    expect(json.data.some((row: any) => row.employee.id === outOfScopeEmployee.id)).toBe(false);
+
+    await db.userPermission.deleteMany({
+      where: { userId: tokens.user.id, permissionId: { in: [payrollView.id, attendanceView.id] } },
+    });
+  });
+
   it("denies a user without payroll view permission", async () => {
     const res = await GET(
       buildRequest("/api/payroll/export?format=json", { token: tokens.userToken })
