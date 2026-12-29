@@ -973,6 +973,24 @@ pub async fn reverse_payment(
     )
     .await?;
 
+    // The wallet mirror must agree with the source document in both
+    // directions: a wallet-funded payment has exactly one original ledger
+    // row, while a cash-account payment must not have an orphaned wallet row.
+    let wallet_source_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'PAYMENT' AND source_id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(payment.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let expected_wallet_rows = if payment.wallet_id.is_some() { 1 } else { 0 };
+    if wallet_source_rows != expected_wallet_rows {
+        return Err(AppError::Conflict(format!(
+            "payment {} wallet ledger row count does not match its funding source",
+            payment.payment_no
+        )));
+    }
+
     // Mirror the reversal in the wallet subledger.
     if let Some(wallet_id) = payment.wallet_id {
         #[derive(sqlx::FromRow)]
