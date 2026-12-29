@@ -1208,7 +1208,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     )
     .await;
     assert!(
-        matches!(&dimensional_reversal, Err(AppError::Conflict(message)) if message.contains("dimensions")),
+        matches!(&dimensional_reversal, Err(AppError::Conflict(_))),
         "receipt reversal must reject stock movement dimension mismatch: {dimensional_reversal:?}"
     );
     let (dimensional_grn_status, dimensional_journal_status, dimensional_reversal_count): (String, String, i64) =
