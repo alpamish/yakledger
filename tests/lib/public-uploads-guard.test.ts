@@ -29,12 +29,15 @@ describe("assertNoPublicUploads", () => {
     await mkdir(privateArea, { recursive: true });
     await writeFile(path.join(privateArea, "identity-front.jpg"), "private fixture");
 
-    await expect(assertNoPublicUploads(root)).rejects.toThrow(
-      "1 legacy file(s) under public/uploads"
-    );
-    await expect(assertNoPublicUploads(root)).rejects.not.toThrow(
-      "identity-front.jpg"
-    );
+    let caught: unknown;
+    try {
+      await assertNoPublicUploads(root);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain("1 legacy file(s) under public/uploads");
+    expect((caught as Error).message).not.toContain("identity-front.jpg");
   });
 
   it("rejects symlinks under the legacy public directory", async () => {
