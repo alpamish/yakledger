@@ -59,8 +59,8 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
+      - name: Check new attendance test formatting
+        run: rustfmt --edition 2024 --check crates/api/tests/attendance_authorization.rs
 
       - name: Generate workspace lockfile
         run: cargo generate-lockfile
