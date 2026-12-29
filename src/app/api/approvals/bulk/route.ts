@@ -15,6 +15,11 @@ import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim } from "@/services/contractor-claim.service";
 import { recalculatePayrollsForAttendance } from "@/services/hr.service";
 import { buildLoanScopeWhere } from "@/lib/loan-access";
+import {
+  buildCashTransactionApprovalWhere,
+  buildTransferApprovalWhere,
+  lockApprovalEmployees,
+} from "@/lib/approval-scope";
 
 const bulkApproveSchema = z.object({
   items: z
@@ -84,7 +89,11 @@ export async function POST(request: NextRequest) {
         const model = db[cfg.model as keyof typeof db] as unknown as ApprovalModel;
         const cashTransactionScope =
           entity === "cashTransaction"
-            ? await buildAccessScope(user, "cashTransaction")
+            ? await buildCashTransactionApprovalWhere(user, db)
+            : null;
+        const transferScope =
+          entity === "transfer"
+            ? await buildTransferApprovalWhere(user, db)
             : null;
 
         const record =
@@ -92,24 +101,28 @@ export async function POST(request: NextRequest) {
             ? (await db.cashTransaction.findFirst({
                 where: withScope({ id }, cashTransactionScope ?? {}),
               })) as unknown as Record<string, unknown> | null
-            : entity === "attendance"
-              ? await (async () => {
-                  const access = await resolveAttendanceAccess(user, db);
-                  if (!access.canManage) return null;
-                  return db.attendance.findFirst({
-                    where: {
-                      id,
-                      ...(access.companyManage
-                        ? {}
-                        : { employee: { is: access.employeeManageScope } }),
-                    },
-                  }) as unknown as Record<string, unknown> | null;
-                })()
-              : entity === "loan"
-                ? ((await db.loan.findFirst({
-                    where: withScope({ id }, await buildLoanScopeWhere(user, db)),
-                  })) as unknown as Record<string, unknown> | null)
-                : await model.findUnique({ where: { id } });
+            : entity === "transfer"
+              ? (await db.transfer.findFirst({
+                  where: withScope({ id }, transferScope ?? {}),
+                })) as unknown as Record<string, unknown> | null
+              : entity === "attendance"
+                ? await (async () => {
+                    const access = await resolveAttendanceAccess(user, db);
+                    if (!access.canManage) return null;
+                    return db.attendance.findFirst({
+                      where: {
+                        id,
+                        ...(access.companyManage
+                          ? {}
+                          : { employee: { is: access.employeeManageScope } }),
+                      },
+                    }) as unknown as Record<string, unknown> | null;
+                  })()
+                : entity === "loan"
+                  ? ((await db.loan.findFirst({
+                      where: withScope({ id }, await buildLoanScopeWhere(user, db)),
+                    })) as unknown as Record<string, unknown> | null)
+                  : await model.findUnique({ where: { id } });
         if (!record) {
           skipped++;
           errors.push(`${entity}:${id} - not found`);
@@ -160,27 +173,64 @@ export async function POST(request: NextRequest) {
             }
             currentRecord = current as unknown as Record<string, unknown>;
           }
-          if (entity === "cashTransaction" || entity === "loan") {
-            const employeeId = record.employeeId as string;
-            const lockedEmployeeCount = await tx.$executeRaw`
-              UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
-            `;
-            if (lockedEmployeeCount !== 1) throw new Error("Record not found");
+          if (entity === "cashTransaction" || entity === "transfer" || entity === "loan") {
+            const linkedEmployeeIds =
+              entity === "transfer"
+                ? [record.fromEmployeeId as string, record.toEmployeeId as string]
+                : [record.employeeId as string];
+            await lockApprovalEmployees(tx, linkedEmployeeIds);
 
             const current =
               entity === "cashTransaction"
                 ? await tx.cashTransaction.findFirst({
-                    where: withScope({ id }, cashTransactionScope ?? {}),
+                    where: withScope(
+                      { id },
+                      await buildCashTransactionApprovalWhere(user, tx)
+                    ),
                   })
-                : await tx.loan.findFirst({
-                    where: withScope({ id }, await buildLoanScopeWhere(user, tx)),
-                  });
+                : entity === "transfer"
+                  ? await tx.transfer.findFirst({
+                      where: withScope(
+                        { id },
+                        await buildTransferApprovalWhere(user, tx)
+                      ),
+                    })
+                  : await tx.loan.findFirst({
+                      where: withScope(
+                        { id },
+                        await buildLoanScopeWhere(user, tx)
+                      ),
+                    });
             if (!current) throw new Error("Record not found");
+            const currentFields = current as unknown as Record<string, unknown>;
+            if (
+              entity === "cashTransaction" &&
+              currentFields.employeeId !== record.employeeId
+            ) {
+              throw new Error(
+                "cashTransaction changed during approval; retry the action"
+              );
+            }
+            if (
+              entity === "transfer" &&
+              (currentFields.fromEmployeeId !== record.fromEmployeeId ||
+                currentFields.toEmployeeId !== record.toEmployeeId)
+            ) {
+              throw new Error(
+                "transfer changed during approval; retry the action"
+              );
+            }
+            if (entity === "loan" && currentFields.employeeId !== record.employeeId) {
+              throw new Error("loan changed during approval; retry the action");
+            }
             if (
               current.approvalStatus !== record.approvalStatus ||
               current.approvalStatus === APPROVED
             ) {
               throw new Error(`${entity} changed during approval; retry the action`);
+            }
+            if (entity === "loan" && currentFields.status !== "PENDING") {
+              throw new Error("loan changed during approval; retry the action");
             }
             currentRecord = current as unknown as Record<string, unknown>;
           }
@@ -224,7 +274,10 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         console.error(`Bulk approval failed for ${entity}:${id}:`, err);
         skipped++;
-        errors.push(`${entity}:${id} - ${err instanceof Error ? err.message : "error"}`);
+        const message = err instanceof Error ? err.message : "error";
+        errors.push(
+          `${entity}:${id} - ${/^Record not found$/i.test(message) ? "not found" : message}`
+        );
       }
     }
 

@@ -5,6 +5,10 @@ import { checkUserPermission } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { buildLoanScopeWhere } from "@/lib/loan-access";
 import {
+  buildCashTransactionApprovalWhere,
+  buildTransferApprovalWhere,
+} from "@/lib/approval-scope";
+import {
   resolveAttendanceAccess,
   attendanceEmployeeWhere,
 } from "@/lib/attendance-access";
@@ -173,12 +177,19 @@ export async function GET(request: NextRequest) {
           })),
         }));
 
+    const [cashTransactionScope, transferScope] = await Promise.all([
+      buildCashTransactionApprovalWhere(user, db),
+      buildTransferApprovalWhere(user, db),
+    ]);
+    const cashTransactionWhere = withScope(where, cashTransactionScope);
+    const transferWhere = withScope(where, transferScope);
+
     const fetchCashTransactions = !canFetch(canCash, "cashTransaction")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
-          db.cashTransaction.count({ where }),
+          db.cashTransaction.count({ where: cashTransactionWhere }),
           db.cashTransaction.findMany({
-            where,
+            where: cashTransactionWhere,
             include: {
               creator: { select: { id: true, name: true } },
               employee: { select: { fullName: true } },
@@ -204,9 +215,9 @@ export async function GET(request: NextRequest) {
     const fetchTransfers = !canFetch(canCash, "transfer")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
-          db.transfer.count({ where }),
+          db.transfer.count({ where: transferWhere }),
           db.transfer.findMany({
-            where,
+            where: transferWhere,
             include: {
               creator: { select: { id: true, name: true } },
               fromEmployee: { select: { fullName: true } },
