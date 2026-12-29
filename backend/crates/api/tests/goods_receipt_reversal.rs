@@ -1043,7 +1043,7 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
     ).await;
     assert!(
-        matches!(movement_dimension_mismatch, Err(AppError::Conflict(message)) if message.contains("dimensions")),
+        matches!(&movement_dimension_mismatch, Err(AppError::Conflict(message)) if message.contains("dimensions")),
         "receipt reversal must reject mismatched stock movement dimensions and unit cost: {movement_dimension_mismatch:?}"
     );
     let (receipt_status_after_dimension_rejection, journal_status_after_dimension_rejection, dimension_reversal_count): (String, String, i64) =
