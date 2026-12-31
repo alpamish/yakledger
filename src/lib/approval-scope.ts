@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { buildAccessScope } from "@/lib/access-control";
+import { lockAttendanceEmployee } from "@/lib/attendance-access";
 import type { AuthUser } from "@/lib/permissions";
 
 type ApprovalScopeActor = Pick<AuthUser, "id" | "role">;
@@ -41,14 +42,18 @@ export async function buildTransferApprovalWhere(
  * mutations. Acquire employee row locks in deterministic order to avoid
  * deadlocks when a transfer touches two employees.
  *
- * This intentionally uses the target branch's PostgreSQL Employee row-lock
- * convention; it does not import the source attendance lock implementation.
+ * This uses the target branch's existing employee advisory-lock convention
+ * (also used by employee access grant/revoke), followed by the Employee row
+ * lock shared with payroll, loan and wallet mutations.
  */
 export async function lockApprovalEmployees(
   tx: Prisma.TransactionClient,
   employeeIds: string[]
 ): Promise<void> {
   const ids = [...new Set(employeeIds)].sort();
+  for (const employeeId of ids) {
+    await lockAttendanceEmployee(tx, employeeId);
+  }
   for (const employeeId of ids) {
     const locked = await tx.$executeRaw`
       UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
