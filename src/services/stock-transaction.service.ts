@@ -587,6 +587,21 @@ export async function reverseStockTransaction(
 
     const original = await tx.stockTransaction.findUnique({ where: { id: txnId } });
     if (!original) throw new InventoryError("Transaction not found", 404);
+
+    // Source documents must own their reversal lifecycle. A generic inventory
+    // reversal would restore stock but leave machinery-supply settlement,
+    // contractor-claim deductions, and the supply status untouched.
+    const machinerySupply = await tx.machinerySupply.findUnique({
+      where: { stockTransactionId: original.id },
+      select: { id: true, supplyNumber: true },
+    });
+    if (machinerySupply) {
+      throw new InventoryError(
+        `This movement belongs to machinery supply ${machinerySupply.supplyNumber}; reverse the supply through its dedicated action so settlement and claim accounting are updated together`,
+        409
+      );
+    }
+
     if (original.status !== "POSTED") {
       throw new InventoryError(`Only POSTED movements can be reversed (${original.txnNumber} is ${original.status})`, 409);
     }
