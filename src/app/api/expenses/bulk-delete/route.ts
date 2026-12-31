@@ -83,10 +83,12 @@ export async function POST(request: NextRequest) {
       // deleted, so a concurrent duplicate delete cannot refund twice.
       const lockedExpenses: Expense[] = [];
       for (const candidate of [...expenses].sort((a, b) => a.id.localeCompare(b.id))) {
-        const locked = await tx.$executeRaw`
-          UPDATE "Expense" SET "updatedAt" = "updatedAt" WHERE "id" = ${candidate.id}
+        // FOR UPDATE prevents a concurrent AccountingEntry insert from
+        // attaching a ledger row after the integrity check below.
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "Expense" WHERE "id" = ${candidate.id} FOR UPDATE
         `;
-        if (locked !== 1) continue;
+        if (locked.length !== 1) continue;
         const current = await tx.expense.findFirst({
           where: withScope({ id: candidate.id }, scope),
         });
@@ -95,9 +97,24 @@ export async function POST(request: NextRequest) {
         lockedExpenses.push(current);
       }
 
-      // Credit back any approved company-wallet deductions BEFORE deleting the
-      // expenses so the reversal transactions can still reference their ids.
-      for (const expense of lockedExpenses) {
+      // A ledger-linked expense is not deletable: onDelete:SetNull would
+      // detach the accounting entry from its source document. The row locks
+      // above serialize this check against new foreign-key references.
+      const accountingLinks = lockedExpenses.length > 0
+        ? await tx.accountingEntry.findMany({
+            where: { expenseId: { in: lockedExpenses.map((expense) => expense.id) } },
+            select: { expenseId: true },
+          })
+        : [];
+      const ledgerLinkedIds = new Set(
+        accountingLinks.map((entry) => entry.expenseId).filter((id): id is string => Boolean(id))
+      );
+      const deletableExpenses = lockedExpenses.filter((expense) => !ledgerLinkedIds.has(expense.id));
+      const ledgerSkipped = lockedExpenses.length - deletableExpenses.length;
+
+      // Credit back approved company-wallet deductions BEFORE deleting the
+      // eligible expenses so reversal transactions retain their source ids.
+      for (const expense of deletableExpenses) {
         if (expense.approvalStatus === APPROVED && expense.walletId) {
           await companyWalletService.reverseExpenseDeduction(
             tx,
@@ -109,28 +126,29 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (lockedExpenses.length > 0) {
+      if (deletableExpenses.length > 0) {
         await tx.auditLog.createMany({
-          data: lockedExpenses.map((expense) => ({
+          data: deletableExpenses.map((expense) => ({
             action: "BULK_DELETE",
             entity: "Expense",
             entityId: expense.id,
-            details: `Bulk deleted expense: ${expense.title} ($${expense.amount})`,
+            details: `Bulk deleted expense: ${expense.title} (${expense.amount})`,
             userId: user.id,
           })),
         });
       }
 
-      const result = lockedExpenses.length > 0
+      const result = deletableExpenses.length > 0
         ? await tx.expense.deleteMany({
-            where: { id: { in: lockedExpenses.map((e) => e.id) } },
+            where: { id: { in: deletableExpenses.map((e) => e.id) } },
           })
         : { count: 0 };
 
       return {
         count: result.count,
-        lockedExpenses,
+        lockedExpenses: deletableExpenses,
         raceSkipped: expenses.length - lockedExpenses.length,
+        ledgerSkipped,
       };
     });
 
@@ -151,8 +169,8 @@ export async function POST(request: NextRequest) {
       catch (e) { console.warn("Wallet reconcile on bulk delete failed:", e); }
     }
 
-    const totalSkipped = skipped + deleted.raceSkipped;
-    const totalSkippedOther = skippedOther + deleted.raceSkipped;
+    const totalSkipped = skipped + deleted.raceSkipped + deleted.ledgerSkipped;
+    const totalSkippedOther = skippedOther + deleted.raceSkipped + deleted.ledgerSkipped;
     const remainingMessage =
       totalSkipped === 0
         ? `${deleted.count} expense(s) deleted successfully`
