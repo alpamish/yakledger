@@ -8,6 +8,7 @@ import { POST as SUPPLY_ACTION } from "@/app/api/machinery-supplies/[id]/actions
 import { GET as LIST_SETTLEMENTS } from "@/app/api/machinery-supplies/settlements/route";
 import { GET as LIST_INSTALLATIONS } from "@/app/api/machinery-supplies/installations/route";
 import { GET as CONSUMPTION_REPORT } from "@/app/api/machinery-supplies/reports/consumption/route";
+import { POST as INVENTORY_TRANSACTION_ACTIONS } from "@/app/api/inventory/transactions/[id]/actions/route";
 import {
   POST as APPLY_SETTLEMENT,
   DELETE as DETACH_SETTLEMENT,
@@ -347,6 +348,44 @@ describe("/api/machinery-supplies/[id]/actions", () => {
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(body.data.nextDueMeter).toBe(1150);
+  });
+
+  it("blocks generic inventory reversal of a machinery-supply source movement", async () => {
+    const created = await createSupply(2);
+    const supply = (await created.json()).data;
+    const stockBefore = await db.stockTransaction.findUniqueOrThrow({
+      where: { id: supply.stockTransactionId },
+    });
+    const balanceBefore = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    const settlementBefore = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+
+    const response = await INVENTORY_TRANSACTION_ACTIONS(
+      buildRequest(`/api/inventory/transactions/${supply.stockTransactionId}/actions`, {
+        token: adminToken,
+        method: "POST",
+        body: { action: "REVERSE", reason: "generic reversal must not bypass supply workflow" },
+      }),
+      { params: Promise.resolve({ id: supply.stockTransactionId }) }
+    );
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("machinery supply");
+
+    const [stockAfter, balanceAfter, supplyAfter, settlementAfter] = await Promise.all([
+      db.stockTransaction.findUniqueOrThrow({ where: { id: supply.stockTransactionId } }),
+      db.inventoryBalance.findUniqueOrThrow({
+        where: { itemId_warehouseId: { itemId, warehouseId } },
+      }),
+      db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } }),
+      db.supplySettlement.findUniqueOrThrow({ where: { machinerySupplyId: supply.id } }),
+    ]);
+    expect(stockAfter.status).toBe(stockBefore.status);
+    expect(balanceAfter.quantity).toBe(balanceBefore.quantity);
+    expect(supplyAfter.status).toBe("ACTIVE");
+    expect(settlementAfter.status).toBe(settlementBefore.status);
   });
 
   it("reverses a supply (approval permission)", async () => {
