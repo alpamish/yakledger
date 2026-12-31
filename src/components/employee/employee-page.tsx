@@ -33,6 +33,9 @@ export function EmployeePage() {
   const { canView, canCreate, canEdit, canDelete, hasPermission } = usePermissions();
   const canViewSalary = hasPermission('employees:salary:view');
   const canExportPdf = hasPermission('reports:generatePdf');
+  const canViewAttendance =
+    hasPermission('employees:attendance:view') ||
+    hasPermission('employees:attendance:view_all');
 
   const openForm = useEmployeeStore((s) => s.openForm);
   const deleteEmployee = useEmployeeStore((s) => s.deleteEmployee);
@@ -42,7 +45,9 @@ export function EmployeePage() {
   const fetchEmployeeProfile = useEmployeeStore((s) => s.fetchEmployeeProfile);
   const clearSelectedEmployee = useEmployeeStore((s) => s.clearSelectedEmployee);
 
-  const [view, setView] = useState<EmployeeView>('dashboard');
+  const [view, setView] = useState<EmployeeView>(() =>
+    canView('employees') ? 'dashboard' : 'attendance'
+  );
   // Where to return when the profile is closed (also used by browser Back).
   const returnView = useRef<EmployeeView>('list');
   // Keeps the dashboard/list header stable while its content swaps in.
@@ -204,7 +209,7 @@ export function EmployeePage() {
   }, [canViewSalary, filters]);
 
   // Permission gate stays after every hook so the hook order never changes.
-  if (!canView('employees')) return null;
+  if (!canView('employees') && !canViewAttendance) return null;
 
   if (profileActive) {
     return (
@@ -264,22 +269,28 @@ export function EmployeePage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-0.5 rounded-lg border bg-card p-1 shadow-sm">
-            {VIEWS.map(({ value, label, icon: Icon }) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => handleChangeView(value)}
-                aria-pressed={view === value}
-                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                  view === value
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </button>
-            ))}
+            {VIEWS.filter(
+              (entry) =>
+                canView('employees') ||
+                (entry.value !== 'dashboard' && entry.value !== 'list')
+            )
+              .filter((entry) => entry.value !== 'attendance' || canViewAttendance)
+              .map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => handleChangeView(value)}
+                  aria-pressed={view === value}
+                  className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                    view === value
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {label}
+                </button>
+              ))}
           </div>
 
           {canExportPdf && view === 'list' && (
@@ -311,7 +322,7 @@ export function EmployeePage() {
         />
       )}
 
-      {view === 'attendance' && <AttendancePanel />}
+      {view === 'attendance' && canViewAttendance && <AttendancePanel />}
 
       {/* Employee Form Dialog */}
       <EmployeeForm />

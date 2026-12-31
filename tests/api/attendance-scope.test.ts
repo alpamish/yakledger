@@ -82,9 +82,9 @@ const postBulk = (token: string, records: unknown[]) =>
     })
   );
 
-const summary = (token: string, employeeId: string) =>
+const summary = (token: string, employeeId: string, extra = "") =>
   getSummary(
-    buildRequest(`/api/attendance/summary?employeeId=${employeeId}`, {
+    buildRequest(`/api/attendance/summary?employeeId=${employeeId}${extra}`, {
       token,
     })
   );
@@ -826,5 +826,33 @@ describe("Attendance employee scoping", () => {
 
     const res = await summary(s.userToken, shared.id);
     expect(res.status).toBe(200);
+  });
+
+  it("validates attendance summary date filters", async () => {
+    const owned = await makeEmployee(s.user.id, "Summary Date Validation");
+
+    const invalidFrom = await summary(
+      s.userToken,
+      owned.id,
+      "&dateFrom=2026-02-31"
+    );
+    expect(invalidFrom.status).toBe(400);
+    expect((await invalidFrom.json()).error).toBe(
+      "dateFrom and dateTo must be YYYY-MM-DD"
+    );
+
+    const invalidTo = await summary(
+      s.userToken,
+      owned.id,
+      "&dateTo=not-a-date"
+    );
+    expect(invalidTo.status).toBe(400);
+
+    const valid = await summary(
+      s.userToken,
+      owned.id,
+      "&dateFrom=2026-09-01&dateTo=2026-09-30"
+    );
+    expect(valid.status).toBe(200);
   });
 });

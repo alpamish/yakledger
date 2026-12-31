@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { db } from "@/lib/db";
 import { EmployeeStatus, Department } from "@prisma/client";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
-import { GET as getDay } from "@/app/api/attendance/day/route";
+import { GET as getDay, POST as postDay } from "@/app/api/attendance/day/route";
 import { POST as createAttendance } from "@/app/api/attendance/route";
 
 async function makeEmployee(
@@ -53,6 +53,15 @@ async function grantAttendancePermission(userId: string, name: string) {
 
 const roster = (token: string, query: string) =>
   getDay(buildRequest(`/api/attendance/day?${query}`, { token }));
+
+const markDay = (token: string, body: Record<string, unknown>) =>
+  postDay(
+    buildRequest("/api/attendance/day", {
+      token,
+      method: "POST",
+      body,
+    })
+  );
 
 describe("/api/attendance/day", () => {
   let s: SeedResult;
@@ -223,6 +232,109 @@ describe("/api/attendance/day", () => {
         },
       },
     });
+  });
+
+  it("validates day POST input", async () => {
+    const emp = await makeEmployee(s.admin.id, "Day Post Validation");
+
+    const missing = await markDay(s.adminToken, { date: "2026-10-19" });
+    expect(missing.status).toBe(400);
+
+    const badDate = await markDay(s.adminToken, {
+      employeeId: emp.id,
+      date: "2026-02-31",
+      status: "PRESENT",
+    });
+    expect(badDate.status).toBe(400);
+
+    const badStatus = await markDay(s.adminToken, {
+      employeeId: emp.id,
+      date: "2026-10-19",
+      status: "UNKNOWN",
+    });
+    expect(badStatus.status).toBe(400);
+    expect(
+      await db.attendance.count({ where: { employeeId: emp.id } })
+    ).toBe(0);
+  });
+
+  it("creates and updates a calendar day for an authorized employee", async () => {
+    const emp = await makeEmployee(s.admin.id, "Day Post Upsert");
+    const created = await markDay(s.adminToken, {
+      employeeId: emp.id,
+      date: "2026-10-19",
+      status: "PRESENT",
+      notes: "first",
+    });
+    expect(created.status).toBe(200);
+    const createdBody = await created.json();
+    expect(createdBody.data.status).toBe("PRESENT");
+    expect(createdBody.data.approvalStatus).toBe("APPROVED");
+    expect(createdBody.data.createdBy).toBe(s.admin.id);
+
+    const updated = await markDay(s.adminToken, {
+      employeeId: emp.id,
+      date: "2026-10-19",
+      status: "ABSENT",
+      notes: "corrected",
+    });
+    expect(updated.status).toBe(200);
+    const updatedBody = await updated.json();
+    expect(updatedBody.data.id).toBe(createdBody.data.id);
+    expect(updatedBody.data.status).toBe("ABSENT");
+    expect(updatedBody.data.notes).toBe("corrected");
+    expect(
+      await db.attendance.count({ where: { employeeId: emp.id } })
+    ).toBe(1);
+  });
+
+  it("rejects day POST for an out-of-scope employee without mutating existing rows", async () => {
+    const foreign = await makeEmployee(s.admin.id, "Day Post Foreign");
+    const seeded = await markDay(s.adminToken, {
+      employeeId: foreign.id,
+      date: "2026-10-19",
+      status: "PRESENT",
+    });
+    expect(seeded.status).toBe(200);
+
+    const denied = await markDay(s.userToken, {
+      employeeId: foreign.id,
+      date: "2026-10-19",
+      status: "ABSENT",
+    });
+    expect(denied.status).toBe(404);
+    expect((await denied.json()).error).toBe("Employee not found");
+    const saved = await db.attendance.findUniqueOrThrow({
+      where: {
+        employeeId_date: {
+          employeeId: foreign.id,
+          date: new Date("2026-10-19"),
+        },
+      },
+    });
+    expect(saved.status).toBe("PRESENT");
+
+    const missing = await markDay(s.userToken, {
+      employeeId: "missing-employee-id",
+      date: "2026-10-19",
+      status: "PRESENT",
+    });
+    expect(missing.status).toBe(404);
+  });
+
+  it("allows company-wide manage permission to mark any company employee", async () => {
+    await grantAttendancePermission(s.user.id, "employees:attendance:manage_all");
+    const shared = await makeEmployee(s.admin.id, "Day Post Shared");
+    const res = await markDay(s.userToken, {
+      employeeId: shared.id,
+      date: "2026-10-19",
+      status: "HALF_DAY",
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.status).toBe("HALF_DAY");
+    expect(body.data.approvalStatus).toBe("PENDING");
+    expect(body.data.createdBy).toBe(s.user.id);
   });
 
   it("keeps company-wide attendance read and manage permissions independent", async () => {
