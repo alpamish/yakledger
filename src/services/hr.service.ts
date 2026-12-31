@@ -1002,7 +1002,13 @@ export async function approvePayroll(
       _sum: { amountMinor: true },
       where: { payrollId },
     });
-    const paidMinor = Math.min(paidAgg._sum.amountMinor ?? 0, netPayMinor);
+    const recordedPaidMinor = paidAgg._sum.amountMinor ?? 0;
+    if (recordedPaidMinor > netPayMinor) {
+      throw new Error(
+        `Recorded payroll payments (${fromMinor(recordedPaidMinor)} AFN) exceed the recalculated net pay (${fromMinor(netPayMinor)} AFN); add an explicit payroll adjustment for the overpayment before re-approval`
+      );
+    }
+    const paidMinor = recordedPaidMinor;
     const fullyPaid = netPayMinor > 0 && paidMinor >= netPayMinor;
     const status =
       paidMinor <= 0 ? "APPROVED" : fullyPaid ? "PAID" : "PARTIALLY_PAID";
