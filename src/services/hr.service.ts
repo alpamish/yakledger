@@ -893,108 +893,115 @@ export async function approvePayroll(
   approvedById: string,
   client: Prisma.TransactionClient | typeof db = db
 ) {
-  const payroll = await client.payroll.findUnique({
-    where: { id: payrollId },
-    include: { lines: true },
-  });
-  if (!payroll) throw new Error("Payroll not found");
-  if (payroll.status === "APPROVED") return payroll;
-  if (payroll.status === "PARTIALLY_PAID" || payroll.status === "PAID") {
-    return payroll; // already approved; payments are tracked separately
-  }
-
-  const line = payroll.lines[0];
-  if (!line) throw new Error("Payroll has no line items");
-
-  // Attendance may have been approved after this draft was generated, and
-  // manual adjustments may have been created: refresh both first so
-  // approval freezes the current truth (Plan-payroll.pdf §1).
-  const adj = await computeAdjustmentFigures(payroll.employeeId, payrollId, client);
-  const att = await computeAttendanceFigures(
-    payroll.employeeId,
-    payroll.periodStart,
-    payroll.periodEnd,
-    payroll.daysPerMonth || 31,
-    { ...line, ...adj },
-    client
-  );
-
-  // Recompute final figures at approval time (ledger may have changed).
-  const fig = await computePayrollFigures(
-    payroll.employeeId,
-    payroll.periodStart,
-    payroll.periodEnd,
-    att.grossPayMinor,
-    { deductExpenses: line.deductExpenses },
-    client
-  );
-
-  const employeeId = payroll.employeeId;
-  // Loan repayment (§1 "Loans"): an explicit HR override wins, validated
-  // against what is still payable after the advance offset; otherwise the
-  // auto-deduction proposal is taken fresh — the ledger may have changed
-  // since the draft was generated.
-  const loanCapMinor = Math.max(fig.netPayableMinor, 0);
-  let loanDeductionMinor: number;
-  if (line.loanDeductionOverridden) {
-    validateLoanDeduction(line.loanDeductionMinor, loanCapMinor);
-    loanDeductionMinor = line.loanDeductionMinor;
-  } else {
-    loanDeductionMinor = (
-      await loanService.proposeDeduction(employeeId, loanCapMinor, client, {
-        effectivePayrollId: payrollId,
-      })
-    ).totalMinor;
-  }
-  const netPayableMinor = fig.netPayableMinor - loanDeductionMinor;
-  const netPayMinor = Math.max(netPayableMinor, 0);
-
-  // Payments recorded before a revert are preserved (PDF §1 "Payroll Editing
-  // & Correction") and re-attach to the payroll when it is approved again.
-  const paidAgg = await client.payrollPayment.aggregate({
-    _sum: { amountMinor: true },
-    where: { payrollId },
-  });
-  const paidMinor = Math.min(paidAgg._sum.amountMinor ?? 0, netPayMinor);
-  const fullyPaid = netPayMinor > 0 && paidMinor >= netPayMinor;
-  const status =
-    paidMinor <= 0 ? "APPROVED" : fullyPaid ? "PAID" : "PARTIALLY_PAID";
-
-  const [emp, approver] = await Promise.all([
-    client.employee.findUnique({
-      where: { id: employeeId },
-      select: { fullName: true },
-    }),
-    client.user.findUnique({
-      where: { id: approvedById },
-      select: { name: true },
-    }),
-  ]);
-  const employeeName = emp?.fullName ?? "Employee";
-  const approverName = approver?.name ?? "Manager";
-  const periodLabel = `${payroll.periodStart.toISOString().slice(0, 10)}–${payroll.periodEnd.toISOString().slice(0, 10)}`;
-
-  const applyApproval = async (tx: Prisma.TransactionClient) => {
-    // Serialize approval with attendance roster writes as well as payroll payments.
+  const run = async (tx: Prisma.TransactionClient) => {
+    // Lock the employee first, then re-read and compute everything under that
+    // lock. A payment, another approval, a line edit or a reversion for the
+    // same employee may have committed between a caller's preflight read and
+    // this transaction; computing before the lock could freeze stale
+    // carry-forward figures, loan proposals or advance allocations.
+    const preflight = await tx.payroll.findUnique({
+      where: { id: payrollId },
+      select: { employeeId: true },
+    });
+    if (!preflight) throw new Error("Payroll not found");
+    const employeeId = preflight.employeeId;
+    // Preserve the target branch's attendance advisory-lock convention and
+    // serialize against payment/repricing through the Employee row lock.
     await lockAttendanceEmployee(tx, employeeId);
-    // Serialize with recordPayrollPayment: both paths lock the same employee
-    // row, so an approval cannot race a payment's carry-forward reprice.
     const lockedEmployeeCount = await tx.$executeRaw`
       UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
     `;
     if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
 
-    const fresh = await tx.payroll.findUnique({
+    const payroll = await tx.payroll.findUnique({
       where: { id: payrollId },
-      select: { status: true },
+      include: { lines: true },
     });
-    if (!fresh || (fresh.status !== payroll.status && fresh.status !== "APPROVED")) {
-      throw new Error("Payroll changed during approval; retry");
+    if (!payroll) throw new Error("Payroll not found");
+    if (payroll.employeeId !== employeeId) {
+      throw new Error("Payroll employee changed during approval; retry");
     }
+    if (
+      payroll.status === "APPROVED" ||
+      payroll.status === "PARTIALLY_PAID" ||
+      payroll.status === "PAID"
+    ) {
+      return payroll; // already approved; payments are tracked separately
+    }
+
+    const line = payroll.lines[0];
+    if (!line) throw new Error("Payroll has no line items");
+
+    // Attendance may have been approved after this draft was generated, and
+    // manual adjustments may have been created: refresh both first so
+    // approval freezes the current truth (Plan-payroll.pdf §1).
+    const adj = await computeAdjustmentFigures(payroll.employeeId, payrollId, tx);
+    const att = await computeAttendanceFigures(
+      payroll.employeeId,
+      payroll.periodStart,
+      payroll.periodEnd,
+      payroll.daysPerMonth || 31,
+      { ...line, ...adj },
+      tx
+    );
+
+    // Recompute final figures at approval time (ledger may have changed).
+    const fig = await computePayrollFigures(
+      payroll.employeeId,
+      payroll.periodStart,
+      payroll.periodEnd,
+      att.grossPayMinor,
+      { deductExpenses: line.deductExpenses },
+      tx
+    );
+
+    // Loan repayment (§1 "Loans"): an explicit HR override wins, validated
+    // against what is still payable after the advance offset; otherwise the
+    // auto-deduction proposal is taken fresh — the ledger may have changed
+    // since the draft was generated.
+    const loanCapMinor = Math.max(fig.netPayableMinor, 0);
+    let loanDeductionMinor: number;
+    if (line.loanDeductionOverridden) {
+      validateLoanDeduction(line.loanDeductionMinor, loanCapMinor);
+      loanDeductionMinor = line.loanDeductionMinor;
+    } else {
+      loanDeductionMinor = (
+        await loanService.proposeDeduction(payroll.employeeId, loanCapMinor, tx, {
+          effectivePayrollId: payrollId,
+        })
+      ).totalMinor;
+    }
+    const netPayableMinor = fig.netPayableMinor - loanDeductionMinor;
+    const netPayMinor = Math.max(netPayableMinor, 0);
+
+    // Payments recorded before a revert are preserved (PDF §1 "Payroll Editing
+    // & Correction") and re-attach to the payroll when it is approved again.
+    const paidAgg = await tx.payrollPayment.aggregate({
+      _sum: { amountMinor: true },
+      where: { payrollId },
+    });
+    const paidMinor = Math.min(paidAgg._sum.amountMinor ?? 0, netPayMinor);
+    const fullyPaid = netPayMinor > 0 && paidMinor >= netPayMinor;
+    const status =
+      paidMinor <= 0 ? "APPROVED" : fullyPaid ? "PAID" : "PARTIALLY_PAID";
+
+    const [emp, approver] = await Promise.all([
+      tx.employee.findUnique({
+        where: { id: payroll.employeeId },
+        select: { fullName: true },
+      }),
+      tx.user.findUnique({
+        where: { id: approvedById },
+        select: { name: true },
+      }),
+    ]);
+    const employeeName = emp?.fullName ?? "Employee";
+    const approverName = approver?.name ?? "Manager";
+    const periodLabel = `${payroll.periodStart.toISOString().slice(0, 10)}–${payroll.periodEnd.toISOString().slice(0, 10)}`;
 
     const allocatedMinor = await allocateAdvances(
       tx,
-      employeeId,
+      payroll.employeeId,
       payroll.periodEnd,
       payrollId,
       fig.amountAlreadyReceivedMinor
@@ -1002,12 +1009,12 @@ export async function approvePayroll(
 
     // Take the loan repayment out of the outstanding balances; throws (and
     // rolls the approval back) if HR's override exceeds them.
-    await loanService.allocate(tx, employeeId, payrollId, loanDeductionMinor);
+    await loanService.allocate(tx, payroll.employeeId, payrollId, loanDeductionMinor);
 
     // Post the adjustments that were included in this approval's figures, so
     // they never apply to a later payroll as well (Plan-payroll.pdf §1).
     await tx.payrollAdjustment.updateMany({
-      where: { employeeId, payrollId: null },
+      where: { employeeId: payroll.employeeId, payrollId: null },
       data: { payrollId },
     });
 
@@ -1072,7 +1079,7 @@ export async function approvePayroll(
 
     await tx.employeeAuditEvent.create({
       data: {
-        employeeId,
+        employeeId: payroll.employeeId,
         action: "PAYROLL_APPROVED",
         newValue: payrollId,
         performedById: approvedById,
@@ -1080,7 +1087,7 @@ export async function approvePayroll(
     });
     await logPayrollChange(tx, {
       payrollId,
-      employeeId,
+      employeeId: payroll.employeeId,
       action: "APPROVED",
       summary: `${periodLabel} → ${status}`,
       oldValues: { status: payroll.status, grossPayMinor: line.grossPayMinor },
@@ -1096,24 +1103,23 @@ export async function approvePayroll(
 
     // Refresh later payrolls' carry-forward figures inside the same
     // transaction so no concurrent payment can read stale balances.
-    await repriceLaterPayrolls(employeeId, payroll.periodStart, approvedById, tx);
+    await repriceLaterPayrolls(payroll.employeeId, payroll.periodStart, approvedById, tx);
 
     // The wallet now counts the approved earnings against the employee.
-    await walletService.recomputeBalance(employeeId, tx);
+    await walletService.recomputeBalance(payroll.employeeId, tx);
+
+    const approvedPayroll = await tx.payroll.findUnique({
+      where: { id: payrollId },
+      include: { lines: true },
+    });
+    if (!approvedPayroll) throw new Error("Payroll disappeared during approval");
+    return approvedPayroll;
   };
 
   if ("$transaction" in client) {
-    await client.$transaction(applyApproval);
-  } else {
-    await applyApproval(client);
+    return client.$transaction(run);
   }
-
-  const approvedPayroll = await client.payroll.findUnique({
-    where: { id: payrollId },
-    include: { lines: true },
-  });
-  if (!approvedPayroll) throw new Error("Payroll disappeared during approval");
-  return approvedPayroll;
+  return run(client as Prisma.TransactionClient);
 }
 
 /**
