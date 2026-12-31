@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, requireAnyPermission, checkUserPermission, resolveActiveActor } from "@/lib/permissions";
 import { buildAttendanceEmployeeScope, lockAttendanceEmployee } from "@/lib/attendance-access";
-import { APPROVED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/access-control";
+import { APPROVED, APPROVAL_ENTITIES, withScope } from "@/lib/access-control";
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim } from "@/services/contractor-claim.service";
 import { recalculatePayrollsForAttendance } from "@/services/hr.service";
@@ -217,7 +217,7 @@ export async function POST(request: NextRequest) {
           // approval can move the record out of the observed status, so wallet
           // effects below run exactly once.
           const expectedStatus = currentRecord.approvalStatus;
-          const conditionalWhere: Record<string, unknown> = {
+          let conditionalWhere: Record<string, unknown> = {
             id,
             ...(typeof expectedStatus === "string"
               ? { approvalStatus: expectedStatus }
