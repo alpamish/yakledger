@@ -463,9 +463,9 @@ describe("Payroll concurrency remediation", () => {
       data: Array.from({ length: 30 }, (_, day) => ({
         employeeId: emp.id,
         date: new Date(Date.UTC(2026, 5, day + 1)),
-        status: "ABSENT",
+        status: "ABSENT" as const,
         createdBy: user.id,
-        approvalStatus: "APPROVED",
+        approvalStatus: "APPROVED" as const,
       })),
     });
 
