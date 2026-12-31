@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
 import { POST as postAttendanceDay } from "@/app/api/attendance/day/route";
@@ -17,7 +18,7 @@ async function makeEmployee() {
     data: {
       fullName: `Attendance Day Route ${seq}`,
       fatherName: "Test",
-      phoneNumber: `079${String(seq).padStart(7, "0")}`,
+      phoneNumber: `079${randomUUID().replace(/-/g, "").slice(0, 7)}`,
       jobTitle: "Worker",
       department: "OPERATIONS",
       hireDate: new Date("2026-01-01"),
