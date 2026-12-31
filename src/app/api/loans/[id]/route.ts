@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { LoanAccessError, findScopedLoan } from "@/lib/loan-access";
+import { lockAttendanceEmployee } from "@/lib/attendance-access";
 
 const updateLoanSchema = z.object({
   autoDeduct: z.boolean().optional(),
@@ -47,6 +48,7 @@ export async function PATCH(
     const updated = await db.$transaction(async (tx) => {
       // Serialize with payroll approval, repayments, and loan approval using
       // the same per-employee lock, then re-resolve scope under the lock.
+      await lockAttendanceEmployee(tx, initial.employeeId);
       const locked = await tx.$executeRaw`
         UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${initial.employeeId}
       `;
