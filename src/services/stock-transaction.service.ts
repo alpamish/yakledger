@@ -595,7 +595,11 @@ export async function reverseStockTransaction(
       where: { stockTransactionId: original.id },
       select: { id: true, supplyNumber: true },
     });
-    if (machinerySupply) {
+    // A caller-supplied transaction client is used by the dedicated
+    // machinery-supply orchestrator, which finalizes the source document and
+    // settlements in this same transaction. Public generic callers have no
+    // such client and must not bypass that orchestration.
+    if (machinerySupply && !client) {
       throw new InventoryError(
         `This movement belongs to machinery supply ${machinerySupply.supplyNumber}; reverse the supply through its dedicated action so settlement and claim accounting are updated together`,
         409
