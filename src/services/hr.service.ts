@@ -2012,7 +2012,18 @@ export async function updatePayrollLine(
       userId: editedById ?? null,
     });
 
-    shouldRecomputeBalance = payroll.status !== "DRAFT";
+    // An edit to an approved/partially paid payroll changes this period's
+    // carry-forward. Reprice later open payrolls and refresh the wallet inside
+    // this same transaction so payments/approvals cannot observe stale figures.
+    if (payroll.status !== "DRAFT") {
+      await repriceLaterPayrolls(
+        line.employeeId,
+        payroll.periodStart,
+        editedById ?? payroll.approvedById ?? payroll.createdById,
+        tx
+      );
+      await walletService.recomputeBalance(line.employeeId, tx);
+    }
   });
 
   if (shouldRecomputeBalance) {
@@ -2032,14 +2043,7 @@ export async function updatePayrollLine(
  * Revert an approved payroll back to DRAFT so it can be corrected and
  * re-approved. Removes the settlement (salary payment + advance allocations)
  * and recomputes the employee wallet balance.
- */
-export async function revertPayroll(
-  payrollId: string,
-  userId: string,
-  reason?: string,
-  client: Prisma.TransactionClient | typeof db = db
-) {
-  // Read only the employee key before opening the transaction. All mutable
+ */ng the transaction. All mutable
   // payroll state is re-read after acquiring the employee lock below.
   const preflight = await client.payroll.findUnique({
     where: { id: payrollId },
