@@ -290,7 +290,8 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         console.error(`Bulk approval failed for ${entity}:${id}:`, err);
         skipped++;
-        errors.push(`${entity}:${id} - ${err instanceof Error ? err.message : "error"}`);
+        const message = err instanceof Error ? err.message : "error";
+        errors.push(`${entity}:${id} - ${/^Record not found$/i.test(message) ? "not found" : message}`);
       }
     }
 
