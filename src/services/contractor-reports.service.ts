@@ -50,10 +50,18 @@ function parseDate(value: string | undefined | null): Date | undefined {
 
 function windowOf(from?: string, to?: string) {
   const fromDate = parseDate(from);
-  const toDate = parseDate(to);
+  const parsedToDate = parseDate(to);
+  // Date-only `to` values are inclusive calendar dates. Parsing YYYY-MM-DD
+  // directly produces midnight at the start of that day, which would omit
+  // ledger entries posted later on the requested final day. Preserve exact
+  // timestamp semantics when callers provide a time component.
+  const toDate =
+    parsedToDate && to && /^\\d{4}-\\d{2}-\\d{2}$/.test(to)
+      ? new Date(`${to}T23:59:59.999Z`)
+      : parsedToDate;
   return {
     from: fromDate ? fromDate.toISOString() : null,
-    to: toDate ? toDate.toISOString() : null,
+    to: parsedToDate ? parsedToDate.toISOString() : null,
     fromDate,
     toDate,
   };
