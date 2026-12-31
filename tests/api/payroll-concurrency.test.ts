@@ -446,4 +446,73 @@ describe("Payroll concurrency remediation", () => {
     expect(await db.payroll.count({ where: { employeeId: emp.id } })).toBe(1);
   });
 
+
+  it("rejects re-approval when preserved payments exceed the recalculated net and keeps all payment history intact", async () => {
+    const june = await generatePayroll({ employeeId: emp.id, ...JUNE, createdById: user.id });
+    await approvePayroll(june.payroll.id, user.id);
+    await recordPayrollPayment(june.payroll.id, user.id, {
+      paymentMethod: "CASH",
+      amountMinor: toMinor(10000),
+    });
+
+    await revertPayroll(june.payroll.id, user.id, "Correct attendance before re-approval");
+
+    // The corrected attendance now produces zero payable salary, while the
+    // historical cash payment remains a real, non-reversible payment record.
+    await db.attendance.createMany({
+      data: Array.from({ length: 30 }, (_, day) => ({
+        employeeId: emp.id,
+        date: new Date(Date.UTC(2026, 5, day + 1)),
+        status: "ABSENT",
+        createdBy: user.id,
+        approvalStatus: "APPROVED",
+      })),
+    });
+
+    const before = {
+      payroll: await db.payroll.findUnique({
+        where: { id: june.payroll.id },
+        include: { lines: true, payments: true },
+      }),
+      cash: await db.cashTransaction.count({
+        where: { employeeId: emp.id, type: "SALARY_PAYMENT" },
+      }),
+      paymentEntries: await db.accountingEntry.count({
+        where: { payrollId: june.payroll.id, type: "PAYROLL_PAYMENT" },
+      }),
+      approvalEntries: await db.accountingEntry.count({
+        where: { payrollId: june.payroll.id, type: "PAYROLL_APPROVAL" },
+      }),
+    };
+
+    await expect(approvePayroll(june.payroll.id, user.id)).rejects.toThrow(
+      /Recorded payroll payments .* exceed the recalculated net pay/
+    );
+
+    const after = {
+      payroll: await db.payroll.findUnique({
+        where: { id: june.payroll.id },
+        include: { lines: true, payments: true },
+      }),
+      cash: await db.cashTransaction.count({
+        where: { employeeId: emp.id, type: "SALARY_PAYMENT" },
+      }),
+      paymentEntries: await db.accountingEntry.count({
+        where: { payrollId: june.payroll.id, type: "PAYROLL_PAYMENT" },
+      }),
+      approvalEntries: await db.accountingEntry.count({
+        where: { payrollId: june.payroll.id, type: "PAYROLL_APPROVAL" },
+      }),
+    };
+
+    expect(after.payroll!.status).toBe("DRAFT");
+    expect(after.payroll!.totalPaidMinor).toBe(toMinor(10000));
+    expect(after.payroll!.payments.reduce((sum, p) => sum + p.amountMinor, 0)).toBe(
+      toMinor(10000)
+    );
+    expect(after.cash).toBe(before.cash);
+    expect(after.paymentEntries).toBe(before.paymentEntries);
+    expect(after.approvalEntries).toBe(before.approvalEntries);
+  });
+
 });
