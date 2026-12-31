@@ -298,6 +298,84 @@ describe("Deleting cash advances", () => {
     })).toBeTruthy();
   });
 
+  it("blocks deleting a return linked to accounting entries and preserves the ledger link", async () => {
+    const response = await createListTransaction(
+      buildRequest("/api/cash-transactions", {
+        token: s.adminToken,
+        method: "POST",
+        body: { employeeId: s.employee.id, type: "RETURN", amount: 2500 },
+      })
+    );
+    expect(response.status).toBe(201);
+    const transaction = (await response.json()).data;
+    const entry = await db.accountingEntry.create({
+      data: {
+        type: "CASH_RETURN_TEST",
+        amountMinor: toMinor(2500),
+        description: "Cash return deletion guard regression",
+        cashTransactionId: transaction.id,
+      },
+    });
+
+    const res = await DELETE(
+      buildRequest(`/api/cash-transactions/${transaction.id}`, {
+        token: s.adminToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: transaction.id }) }
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("accounting entries");
+    expect(await db.cashTransaction.findUnique({ where: { id: transaction.id } })).toBeTruthy();
+    expect(await db.accountingEntry.findUnique({ where: { id: entry.id } })).toMatchObject({
+      cashTransactionId: transaction.id,
+      amountMinor: toMinor(2500),
+    });
+  });
+
+  it("blocks deleting an advance allocated to payroll and preserves the allocation", async () => {
+    const employee = await createUserOwnedEmployee();
+    const advance = await issueAdvance(s.userToken, {
+      employeeId: employee.id,
+      amount: 5000,
+    });
+    expect(advance.approvalStatus).toBe("PENDING");
+
+    const payroll = await db.payroll.create({
+      data: {
+        employeeId: employee.id,
+        periodStart: new Date("2026-08-01"),
+        periodEnd: new Date("2026-08-31"),
+        createdById: TEST_ADMIN.id,
+      },
+    });
+    const allocation = await db.payrollAdvanceAllocation.create({
+      data: {
+        payrollId: payroll.id,
+        cashTransactionId: advance.id,
+        amountMinor: toMinor(1500),
+      },
+    });
+
+    const res = await DELETE(
+      buildRequest(`/api/cash-transactions/${advance.id}`, {
+        token: s.adminToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: advance.id }) }
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("allocated to payroll");
+    expect(await db.cashTransaction.findUnique({ where: { id: advance.id } })).toBeTruthy();
+    expect(await db.payrollAdvanceAllocation.findUnique({
+      where: { id: allocation.id },
+    })).toMatchObject({
+      cashTransactionId: advance.id,
+      payrollId: payroll.id,
+      amountMinor: toMinor(1500),
+    });
+  });
+
   it("deletes a pending advance", async () => {
     const employee = await createUserOwnedEmployee();
     const advance = await issueAdvance(s.userToken, {
