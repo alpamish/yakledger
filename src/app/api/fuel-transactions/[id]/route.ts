@@ -16,8 +16,8 @@ async function lockLinkedExpenses(tx: Prisma.TransactionClient, fuelTransactionI
     orderBy: { id: "asc" },
   });
   for (const ref of refs) {
-    await tx.$executeRaw`
-      UPDATE "Expense" SET "updatedAt" = "updatedAt" WHERE "id" = ${ref.id}
+    await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Expense" WHERE "id" = ${ref.id} FOR UPDATE
     `;
   }
   return tx.expense.findMany({
@@ -209,6 +209,15 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // the status/amount read here stays valid through the wallet delta.
       const linkedExpenses = await lockLinkedExpenses(tx, id);
       if (linkedExpenses.length > 0) {
+        const accountingEntryCount = await tx.accountingEntry.count({
+          where: { expenseId: { in: linkedExpenses.map((expense) => expense.id) } },
+        });
+        if (accountingEntryCount > 0) {
+          throw new InventoryError(
+            "A fuel purchase with accounting entries cannot be edited; preserve its posted accounting history.",
+            409
+          );
+        }
         if (effectiveType !== "PURCHASE") {
           throw new InventoryError(
             "A fuel purchase with a linked expense cannot change transaction type",
@@ -409,6 +418,17 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
       // wallet refund, so a concurrent approval cannot post a deduction that
       // this delete misses.
       const linkedExpenses = await lockLinkedExpenses(tx, id);
+      const accountingEntryCount = linkedExpenses.length > 0
+        ? await tx.accountingEntry.count({
+            where: { expenseId: { in: linkedExpenses.map((expense) => expense.id) } },
+          })
+        : 0;
+      if (accountingEntryCount > 0) {
+        throw new InventoryError(
+          "A fuel transaction with accounting-linked purchase expenses cannot be deleted; preserve the accounting audit trail.",
+          409
+        );
+      }
       for (const expense of linkedExpenses) {
         if (expense.approvalStatus === APPROVED && expense.walletId) {
           await companyWalletService.reverseExpenseDeduction(
