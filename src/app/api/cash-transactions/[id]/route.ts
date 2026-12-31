@@ -161,6 +161,13 @@ export async function DELETE(
       `;
       if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
 
+      // Lock the source row as well: an AccountingEntry or payroll
+      // allocation inserted concurrently must not attach after the checks.
+      const lockedTransaction = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "CashTransaction" WHERE "id" = ${id} FOR UPDATE
+      `;
+      if (lockedTransaction.length !== 1) throw new Error("Transaction not found");
+
       const current = await tx.cashTransaction.findFirst({
         where: withScope({ id }, scope),
       });
