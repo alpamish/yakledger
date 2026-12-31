@@ -4,6 +4,7 @@ import { requireAnyPermission } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { isValidDateOnly, parseDateOnly } from "@/lib/attendance-date";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { POST as upsertAttendance } from "../route";
 
 const VIEW_PERMISSIONS = ["employees:attendance:view", "employees:attendance:view_all"];
 
@@ -144,4 +145,12 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+
+// POST /api/attendance/day - use the canonical scoped attendance upsert.
+// Keeping one write implementation prevents the day endpoint from drifting
+// from roster validation, employee locks, authorization, and payroll refresh.
+export async function POST(request: NextRequest) {
+  return upsertAttendance(request);
 }
