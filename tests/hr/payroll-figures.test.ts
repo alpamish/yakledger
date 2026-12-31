@@ -739,7 +739,7 @@ describe("updatePayrollLine", () => {
 
     const updated = await updatePayrollLine(line.id, {
       overtimeHours: 10,
-    });
+    }, user.id, { actor: user });
 
     const updatedLine = updated!.lines[0];
     expect(updatedLine.overtimeHours).toBe(10);

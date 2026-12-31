@@ -45,14 +45,15 @@ export async function PATCH(
       );
     }
 
-    const changesAttendance = d.overtimeHours !== undefined;
+    const changesAttendance =
+      d.overtimeHours !== undefined || d.extraDaysPayMinor !== undefined;
     if (changesAttendance) {
       const canManageAttendance =
         (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:manage")) ||
         (await checkUserPermission(result.user.id, result.user.role, "employees:attendance:manage_all"));
       if (!canManageAttendance) {
         return NextResponse.json(
-          { success: false, error: "Attendance manage permission is required to change overtime hours" },
+          { success: false, error: "Attendance manage permission is required to change attendance-derived payroll fields" },
           { status: 403 }
         );
       }
@@ -167,7 +168,7 @@ export async function PATCH(
       ...(d.remainingEmployeeDebtMinor !== undefined && { remainingEmployeeDebtMinor: toMinor(d.remainingEmployeeDebtMinor) }),
       ...(d.deductExpenses !== undefined && { deductExpenses: d.deductExpenses }),
       ...(d.walletId !== undefined && { walletId: d.walletId }),
-    }, result.user.id, authorizePayrollEdit);
+    }, result.user.id, authorizePayrollEdit, { actor: result.user });
 
     return NextResponse.json(
       canReadUpdatedLine ? { success: true, data: updated } : { success: true }
