@@ -8,6 +8,7 @@ import {
 } from "@/lib/loan-access";
 import { walletService } from "@/services/wallet.service";
 import { fromMinor } from "@/lib/money";
+import { lockAttendanceEmployee } from "@/lib/attendance-access";
 
 type Actor = { id: string; role: string };
 
@@ -69,7 +70,9 @@ export const loanService = {
     const approvedNow = approvalStatus === APPROVED;
 
     return db.$transaction(async (tx) => {
-      // Serialize loan issuance with payroll, repayments, and loan approval.
+      // Serialize with employee grant/revoke, attendance writes, payroll,
+      // repayments, and loan approval using the target's shared lock key.
+      await lockAttendanceEmployee(tx, params.employeeId);
       const lockedEmployeeCount = await tx.$executeRaw`
         UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${params.employeeId}
       `;
@@ -188,6 +191,7 @@ export const loanService = {
 
     const approvalStatus = resolveApprovalStatusOnCreate(user);
     return db.$transaction(async (tx) => {
+      await lockAttendanceEmployee(tx, initialLoan.employeeId);
       const lockedEmployeeCount = await tx.$executeRaw`
         UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${initialLoan.employeeId}
       `;
