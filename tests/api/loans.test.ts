@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   seedUsers,
   buildRequest,
+  grantRecordAccess,
   type SeedResult,
 } from "../helpers";
 import { GET as GET_LOANS, POST as POST_LOAN } from "@/app/api/loans/route";
@@ -38,6 +39,8 @@ describe("Loans API (Plan-payroll.pdf §1)", () => {
       where: { id: s.employee.id },
       data: { hireDate: new Date("2026-01-01") },
     });
+    // Manager actions are employee-scoped; share the fixture employee.
+    await grantRecordAccess("employee", s.employee.id, s.manager.id, "edit");
   });
 
   describe("POST /api/loans", () => {

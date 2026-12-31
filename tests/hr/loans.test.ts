@@ -67,7 +67,9 @@ describe("Loans (Plan-payroll.pdf §1)", () => {
   beforeEach(async () => {
     admin = await makeUser("ADMIN", `loan-admin-${Date.now()}-${Math.random()}@t.co`);
     manager = await makeUser("MANAGER", `loan-mgr-${Date.now()}-${Math.random()}@t.co`);
-    emp = await makeEmployee(admin.id);
+    // Manager-issued loans/repayments require the employee to be in the
+    // manager's employee scope; admin bypasses record scope.
+    emp = await makeEmployee(manager.id);
     await addSalary(emp.id);
   });
 
