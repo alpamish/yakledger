@@ -6,6 +6,7 @@ import {
   approvePayroll,
   recordPayrollPayment,
   revertPayroll,
+  updatePayrollLine,
 } from "@/services/hr.service";
 import { toMinor } from "@/lib/money";
 
@@ -278,6 +279,171 @@ describe("Payroll concurrency remediation", () => {
         payroll.totalPaidMinor
       );
     }
+  });
+
+
+  it("approving a later payroll after a concurrent earlier payment freezes the updated carry-forward", async () => {
+    const june = await generatePayroll({ employeeId: emp.id, ...JUNE, createdById: user.id });
+    await approvePayroll(june.payroll.id, user.id);
+    const july = await generatePayroll({ employeeId: emp.id, ...JULY, createdById: user.id });
+
+    const results = await Promise.allSettled([
+      recordPayrollPayment(june.payroll.id, user.id, { paymentMethod: "CASH" }),
+      approvePayroll(july.payroll.id, user.id),
+    ]);
+    expect(results.every((r) => r.status === "fulfilled")).toBe(true);
+
+    const juneAfter = await db.payroll.findUnique({
+      where: { id: june.payroll.id },
+      include: { lines: true },
+    });
+    const julyAfter = await db.payroll.findUnique({
+      where: { id: july.payroll.id },
+      include: { lines: true },
+    });
+    expect(juneAfter!.status).toBe("PAID");
+    expect(juneAfter!.totalPaidMinor).toBe(JUNE_GROSS);
+    expect(julyAfter!.status).toBe("APPROVED");
+    expect(julyAfter!.totalPaidMinor).toBe(0);
+    // The approved later payroll must carry only its own period once June is
+    // settled, whichever operation acquired the employee lock first.
+    expect(julyAfter!.lines[0].netPayMinor).toBe(toMinor(25000));
+  });
+
+  it("editing an earlier approved payroll reprices later approved payroll carry-forward in the same transaction", async () => {
+    const june = await generatePayroll({ employeeId: emp.id, ...JUNE, createdById: user.id });
+    await approvePayroll(june.payroll.id, user.id);
+    const july = await generatePayroll({ employeeId: emp.id, ...JULY, createdById: user.id });
+    await approvePayroll(july.payroll.id, user.id);
+
+    await updatePayrollLine(
+      june.payroll.lines[0].id,
+      { allowancesMinor: toMinor(500) },
+      user.id
+    );
+
+    const juneAfter = await db.payroll.findUnique({
+      where: { id: june.payroll.id },
+      include: { lines: true },
+    });
+    const julyAfter = await db.payroll.findUnique({
+      where: { id: july.payroll.id },
+      include: { lines: true },
+    });
+    expect(juneAfter!.lines[0].grossPayMinor).toBe(JUNE_GROSS + toMinor(500));
+    expect(julyAfter!.status).toBe("APPROVED");
+    expect(julyAfter!.lines[0].netPayMinor).toBe(
+      toMinor(25000) + JUNE_GROSS + toMinor(500)
+    );
+  });
+
+  it("rolls back a payment and all derivative repricing when a later payroll cannot be repriced, then succeeds on retry", async () => {
+    const june = await generatePayroll({ employeeId: emp.id, ...JUNE, createdById: user.id });
+    await approvePayroll(june.payroll.id, user.id);
+    const july = await generatePayroll({ employeeId: emp.id, ...JULY, createdById: user.id });
+    await approvePayroll(july.payroll.id, user.id);
+
+    // A pending attendance row in July makes repricing July fail after the
+    // payment rows and cash/expense/accounting rows were staged in the tx.
+    const pending = await db.attendance.create({
+      data: {
+        employeeId: emp.id,
+        date: new Date("2026-07-10"),
+        status: "PRESENT",
+        createdBy: user.id,
+        approvalStatus: "PENDING",
+      },
+    });
+
+    const before = {
+      payments: await db.payrollPayment.count({ where: { payrollId: june.payroll.id } }),
+      cash: await db.cashTransaction.count({ where: { employeeId: emp.id } }),
+      expenses: await db.expense.count({ where: { payrollId: june.payroll.id } }),
+      entries: await db.accountingEntry.count({ where: { payrollId: june.payroll.id } }),
+      julyNet: (await db.payroll.findUnique({
+        where: { id: july.payroll.id },
+        include: { lines: true },
+      }))!.lines[0].netPayMinor,
+    };
+
+    await expect(
+      recordPayrollPayment(june.payroll.id, user.id, { paymentMethod: "CASH" })
+    ).rejects.toThrow(/Pending attendance must be approved or rejected/);
+
+    const afterFailed = {
+      payments: await db.payrollPayment.count({ where: { payrollId: june.payroll.id } }),
+      cash: await db.cashTransaction.count({ where: { employeeId: emp.id } }),
+      expenses: await db.expense.count({ where: { payrollId: june.payroll.id } }),
+      entries: await db.accountingEntry.count({ where: { payrollId: june.payroll.id } }),
+      julyNet: (await db.payroll.findUnique({
+        where: { id: july.payroll.id },
+        include: { lines: true },
+      }))!.lines[0].netPayMinor,
+    };
+    expect(afterFailed).toEqual(before);
+    const juneStillOpen = await db.payroll.findUnique({
+      where: { id: june.payroll.id },
+    });
+    expect(juneStillOpen!.status).toBe("APPROVED");
+    expect(juneStillOpen!.totalPaidMinor).toBe(0);
+
+    // Recovery: clear the blocking attendance and retry the same payment.
+    await db.attendance.delete({ where: { id: pending.id } });
+    await recordPayrollPayment(june.payroll.id, user.id, { paymentMethod: "CASH" });
+
+    const junePaid = await db.payroll.findUnique({ where: { id: june.payroll.id } });
+    const julyRepriced = await db.payroll.findUnique({
+      where: { id: july.payroll.id },
+      include: { lines: true },
+    });
+    expect(junePaid!.status).toBe("PAID");
+    expect(junePaid!.totalPaidMinor).toBe(JUNE_GROSS);
+    expect(julyRepriced!.lines[0].netPayMinor).toBe(toMinor(25000));
+  });
+
+  it("concurrent duplicate approvals post accounting once and reprice dependent payrolls once", async () => {
+    const june = await generatePayroll({ employeeId: emp.id, ...JUNE, createdById: user.id });
+    const july = await generatePayroll({ employeeId: emp.id, ...JULY, createdById: user.id });
+    await approvePayroll(july.payroll.id, user.id);
+
+    const results = await Promise.allSettled([
+      approvePayroll(june.payroll.id, user.id),
+      approvePayroll(june.payroll.id, user.id),
+    ]);
+    expect(results.every((r) => r.status === "fulfilled")).toBe(true);
+
+    const approvals = await db.accountingEntry.count({
+      where: { payrollId: june.payroll.id, type: "PAYROLL_APPROVAL" },
+    });
+    expect(approvals).toBe(1);
+    const approvedAudits = await db.employeeAuditEvent.count({
+      where: {
+        employeeId: emp.id,
+        action: "PAYROLL_APPROVED",
+        newValue: june.payroll.id,
+      },
+    });
+    expect(approvedAudits).toBe(1);
+
+    const julyAfter = await db.payroll.findUnique({
+      where: { id: july.payroll.id },
+      include: { lines: true },
+    });
+    expect(julyAfter!.lines[0].netPayMinor).toBe(JUNE_GROSS + toMinor(25000));
+    const julyRepriceAudits = await db.payrollAuditLog.count({
+      where: { payrollId: july.payroll.id, action: "RECALCULATED" },
+    });
+    expect(julyRepriceAudits).toBe(1);
+  });
+
+  it("concurrent generation of the same period returns one payroll without duplicates", async () => {
+    const results = await Promise.all([
+      generatePayroll({ employeeId: emp.id, ...JUNE, createdById: user.id }),
+      generatePayroll({ employeeId: emp.id, ...JUNE, createdById: user.id }),
+    ]);
+    expect(results[0].payroll.id).toBe(results[1].payroll.id);
+    expect(results.filter((r) => r.created).length).toBe(1);
+    expect(await db.payroll.count({ where: { employeeId: emp.id } })).toBe(1);
   });
 
 });
