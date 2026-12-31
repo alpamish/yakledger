@@ -499,6 +499,78 @@ describe("Advances", () => {
     expect(closedClaim?.paidAmount).toBe(810);
   });
 
+  it("reversing an unpaid claim restores every advance recovery without deleting its ledger audit", async () => {
+    const advanceRes = await POST_ADVANCE(
+      buildRequest("/api/contractor-advances", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { contractorId, amount: 700, date: "2026-05-11", recoveryPercent: 37 },
+      })
+    );
+    expect(advanceRes.status).toBe(201);
+    const advance = (await advanceRes.json()).data;
+
+    const claim = await createDraftClaim([await makeTimesheet("2026-05-12")]);
+    await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "submit" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    const approved = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "approve" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(approved.status).toBe(200);
+
+    const recoveredAdvance = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
+    expect(recoveredAdvance?.recoveredAmount).toBe(259); // 37% of the 700? capped by 37% of claim net (399.60) and advance balance.
+    expect(recoveredAdvance?.status).toBe("PARTIALLY_RECOVERED");
+    const recovery = await db.advanceRecovery.findFirst({
+      where: { advanceId: advance.id, claimId: claim.id },
+    });
+    expect(recovery?.amount).toBe(399.6);
+
+    const recoveryAudit = await db.contractorLedgerEntry.findFirst({
+      where: { advanceId: advance.id, claimId: claim.id, type: "ADVANCE_RECOVERY" },
+    });
+    expect(recoveryAudit).toBeTruthy();
+    expect(recoveryAudit?.amount).toBe(0);
+
+    const reversed = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "reverse", reason: "source document correction" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(reversed.status).toBe(200);
+
+    const restoredAdvance = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
+    expect(restoredAdvance?.recoveredAmount).toBe(0);
+    expect(restoredAdvance?.status).toBe("OUTSTANDING");
+    expect(await db.advanceRecovery.count({ where: { claimId: claim.id } })).toBe(0);
+
+    // Keep the original zero-value recovery event as an immutable audit row.
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { advanceId: advance.id, claimId: claim.id, type: "ADVANCE_RECOVERY" },
+      })
+    ).toBe(1);
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { claimId: claim.id, type: "CLAIM_REVERSAL", amount: -1080 },
+      })
+    ).toBe(1);
+  });
+
   it("write-off forgives the remainder", async () => {
     const advance = await db.contractorAdvance.findFirst({
       where: { contractorId, status: "PARTIALLY_RECOVERED" },
