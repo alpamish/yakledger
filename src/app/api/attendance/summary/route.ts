@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireAnyPermission } from "@/lib/permissions";
 import { withScope } from "@/lib/access-control";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
+import { isValidDateOnly, parseDateOnly } from "@/lib/attendance-date";
 
 // GET /api/attendance/summary?employeeId=X&dateFrom=Y&dateTo=Z
 export async function GET(request: NextRequest) {
@@ -23,6 +24,13 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    if ((dateFrom && !isValidDateOnly(dateFrom)) || (dateTo && !isValidDateOnly(dateTo))) {
+      return NextResponse.json(
+        { success: false, error: "dateFrom and dateTo must be YYYY-MM-DD" },
+        { status: 400 }
+      );
+    }
+
     const { scope: employeeScope } = await buildAttendanceEmployeeScope(user, "read");
     const employee = await db.employee.findFirst({
       where: withScope({ id: employeeId }, employeeScope),
@@ -38,8 +46,12 @@ export async function GET(request: NextRequest) {
     const where: Record<string, unknown> = { employeeId };
     if (dateFrom || dateTo) {
       const dateFilter: Record<string, Date> = {};
-      if (dateFrom) dateFilter.gte = new Date(dateFrom);
-      if (dateTo) dateFilter.lte = new Date(dateTo + "T23:59:59.999Z");
+      if (dateFrom) dateFilter.gte = parseDateOnly(dateFrom)!;
+      if (dateTo) {
+        const end = parseDateOnly(dateTo)!;
+        end.setUTCHours(23, 59, 59, 999);
+        dateFilter.lte = end;
+      }
       where.date = dateFilter;
     }
 
