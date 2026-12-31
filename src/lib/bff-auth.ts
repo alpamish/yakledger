@@ -98,6 +98,16 @@ export function clearLegacyTokenCookie(): Record<string, string> {
   };
 }
 
+/**
+ * Clear a refresh cookie left at the root path by an older release. Without
+ * this the browser sends two `yl_rt` values to /api/bff and rotation can read
+ * the stale one.
+ */
+export function clearStaleRefreshCookie(): string {
+  const secure = process.env.NODE_ENV === "production" ? " Secure" : "";
+  return `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`;
+}
+
 /** Clear auth cookies (logout). */
 export function clearAuthCookies(): Record<string, string> {
   const secure = process.env.NODE_ENV === "production" ? " Secure" : "";
@@ -105,6 +115,7 @@ export function clearAuthCookies(): Record<string, string> {
     "Set-Cookie": [
       `${ACCESS_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
       `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/api/bff; Max-Age=0`,
+      `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
       `${LEGACY_TOKEN_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
     ].join(", "),
   };

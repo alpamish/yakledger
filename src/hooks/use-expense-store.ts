@@ -7,7 +7,14 @@ import type {
   User,
   PermissionsMap,
 } from "@/types/expense";
-import { authApi, expensesApi, getToken, setToken, clearToken } from "@/services/api";
+import {
+  authApi,
+  expensesApi,
+  getToken,
+  setToken,
+  clearToken,
+  setSessionExpiredListener,
+} from "@/services/api";
 
 interface ExpenseStore {
   // Auth state
@@ -39,6 +46,7 @@ interface ExpenseStore {
   login: (email: string, password: string, companyCode?: string) => Promise<void>;
   register: (email: string, name: string, password: string) => Promise<void>;
   logout: () => void;
+  expireSession: () => void;
   checkAuth: () => Promise<void>;
   fetchPermissions: () => Promise<void>;
 
@@ -85,6 +93,7 @@ const DEFAULT_SORTING = { sortBy: "createdAt", sortOrder: "desc" as const };
 // A separate check revision also makes overlapping /auth/me checks last-writer-wins.
 let authMutationRevision = 0;
 let authCheckRevision = 0;
+let authCheckPromise: Promise<void> | null = null;
 
 export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   // ─── Auth state ────────────────────────────────────────────────
@@ -116,6 +125,7 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
 
   login: async (email: string, password: string, companyCode?: string) => {
     const operationRevision = ++authMutationRevision;
+    authCheckPromise = null;
     set({ isLoadingAuth: true, error: null });
     try {
       const response = await authApi.login({ email, password, ...(companyCode ? { company_code: companyCode } : {}) });
@@ -172,6 +182,7 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
   logout: () => {
     authMutationRevision += 1;
     authCheckRevision += 1;
+    authCheckPromise = null;
     clearToken();
     set({
       user: null,
@@ -194,24 +205,73 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
     authApi.logout().catch(() => {});
   },
 
-  checkAuth: async () => {
+  expireSession: () => {
+    // Expiry can be reported by several concurrent requests. Only the first
+    // one changes state; the rest are no-ops.
+    if (!get().isAuthenticated && !get().isLoadingAuth) return;
+    authMutationRevision += 1;
+    authCheckRevision += 1;
+    authCheckPromise = null;
+    clearToken();
+    set({
+      user: null,
+      token: null,
+      isAuthenticated: false,
+      isLoadingAuth: false,
+      userPermissions: {},
+      expenses: [],
+      selectedExpenseIds: new Set<string>(),
+      filters: { ...DEFAULT_FILTERS },
+      pagination: { ...DEFAULT_PAGINATION },
+      sorting: { ...DEFAULT_SORTING },
+      isFormOpen: false,
+      editingExpense: null,
+      isLoading: false,
+      dashboardStats: null,
+      error: null,
+    });
+  },
+
+  checkAuth: () => {
+    if (authCheckPromise) return authCheckPromise;
     // The API client owns single-flight refresh and stale-response handling.
     // Keep store revisions here so a late check cannot overwrite login/logout.
     const mutationRevision = authMutationRevision;
     const checkRevision = ++authCheckRevision;
     set({ isLoadingAuth: true });
-    try {
-      const response = await authApi.me();
-      if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
-      if (response.data) {
-        set({
-          user: response.data.user,
-          token: getToken(),
-          isAuthenticated: true,
-          isLoadingAuth: false,
-          userPermissions: response.data.permissions ?? {},
-        });
-      } else {
+    const run = async () => {
+      try {
+        const response = await authApi.me();
+        if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
+        if (response.data) {
+          set({
+            user: response.data.user,
+            token: getToken(),
+            isAuthenticated: true,
+            isLoadingAuth: false,
+            userPermissions: response.data.permissions ?? {},
+          });
+        } else {
+          clearToken();
+          set({
+            isAuthenticated: false,
+            isLoadingAuth: false,
+            user: null,
+            token: null,
+            userPermissions: {},
+          });
+        }
+      } catch (err) {
+        if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
+        const status = (err as { status?: number } | null)?.status;
+        if (status !== 401) {
+          // Preserve an existing session through a network or upstream error.
+          set({
+            isLoadingAuth: false,
+            error: err instanceof Error ? err.message : "Unable to verify session",
+          });
+          return;
+        }
         clearToken();
         set({
           isAuthenticated: false,
@@ -221,17 +281,12 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
           userPermissions: {},
         });
       }
-    } catch {
-      if (mutationRevision !== authMutationRevision || checkRevision !== authCheckRevision) return;
-      clearToken();
-      set({
-        isAuthenticated: false,
-        isLoadingAuth: false,
-        user: null,
-        token: null,
-        userPermissions: {},
-      });
-    }
+    };
+    const promise = run().finally(() => {
+      if (authCheckPromise === promise) authCheckPromise = null;
+    });
+    authCheckPromise = promise;
+    return promise;
   },
 
   fetchPermissions: async () => {
@@ -472,3 +527,9 @@ export const useExpenseStore = create<ExpenseStore>((set, get) => ({
     set({ error: null });
   },
 }));
+
+// The API client reports a definitively expired session here. Rendering the
+// login screen from state keeps the document and its unsaved UI alive.
+setSessionExpiredListener(() => {
+  useExpenseStore.getState().expireSession();
+});

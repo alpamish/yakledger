@@ -6,6 +6,7 @@ import {
   ACCESS_COOKIE,
   REFRESH_COOKIE,
   LEGACY_TOKEN_COOKIE,
+  clearStaleRefreshCookie,
   getSetCookieHeaders,
   rustApiUrl,
   setLegacyTokenCookie,
@@ -21,12 +22,26 @@ function clearRustCookies(): string[] {
   return [
     `${ACCESS_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
     `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/api/bff; Max-Age=0`,
+    clearStaleRefreshCookie(),
   ];
+}
+
+function isSameOrigin(request: NextRequest, origin: string): boolean {
+  try {
+    const originUrl = new URL(origin);
+    const host = request.headers.get("host");
+    if (!host) return origin === request.nextUrl.origin;
+    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const protocol = forwardedProto || request.nextUrl.protocol.replace(/:$/, "");
+    return originUrl.protocol === `${protocol}:` && originUrl.host === host;
+  } catch {
+    return false;
+  }
 }
 
 export async function POST(request: NextRequest) {
   const origin = request.headers.get("origin");
-  if (origin && origin !== request.nextUrl.origin) {
+  if (origin && !isSameOrigin(request, origin)) {
     return NextResponse.json(
       { success: false, error: "Invalid request origin" },
       { status: 403 }
@@ -133,6 +148,7 @@ export async function POST(request: NextRequest) {
     company_id: rustBody.company_id,
   });
 
+  response.headers.append("Set-Cookie", clearStaleRefreshCookie());
   for (const cookie of rustCookies) {
     response.headers.append("Set-Cookie", cookie);
   }

@@ -13,6 +13,7 @@ function clearAuthCookies(): string[] {
   return [
     `${ACCESS_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
     `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/api/bff; Max-Age=0`,
+    `${REFRESH_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
     `${LEGACY_TOKEN_COOKIE}=; HttpOnly${secure}; SameSite=Lax; Path=/; Max-Age=0`,
   ];
 }

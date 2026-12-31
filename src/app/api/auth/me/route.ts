@@ -29,9 +29,10 @@ export async function GET(request: NextRequest) {
     );
   }
   if (!rustResponse.ok) {
+    // A Rust outage is not proof that the user's session expired.
     return NextResponse.json(
-      { success: false, error: "Invalid or expired session" },
-      { status: 401 }
+      { success: false, error: "Authentication service is unavailable" },
+      { status: 502 }
     );
   }
 
