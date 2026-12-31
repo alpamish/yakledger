@@ -203,6 +203,8 @@ describe("Expense wallet deduction", () => {
       build(tokens.adminToken, "/api/expenses", "POST", expenseBody({
         title: "Bulk ledger-linked expense",
         amount: 75,
+        paidById: tokens.employee.id,
+        deductFromWallet: false,
       }))
     );
     expect(created.status).toBe(201);
