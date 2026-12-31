@@ -217,7 +217,7 @@ export async function DELETE(
     const message = error instanceof Error ? error.message : "Failed to delete transaction";
     const status = /transaction not found/i.test(message)
       ? 404
-      : /paid advances cannot be deleted/i.test(message)
+      : /paid advances cannot be deleted|accounting entries cannot be deleted|allocated to payroll cannot be deleted/i.test(message)
         ? 409
         : 500;
     return NextResponse.json({ success: false, error: message }, { status });
