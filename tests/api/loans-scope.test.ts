@@ -7,8 +7,12 @@ import { seedUsers, buildRequest, type SeedResult } from "../helpers";
 import { GET as GET_LOANS, POST as POST_LOAN } from "@/app/api/loans/route";
 import { PATCH as PATCH_LOAN } from "@/app/api/loans/[id]/route";
 import { POST as POST_REPAYMENT } from "@/app/api/loans/[id]/repayment/route";
+import { POST as POST_APPROVAL } from "@/app/api/approvals/[entity]/[id]/route";
 
 const LOAN_PARAMS = (id: string) => ({ params: Promise.resolve({ id }) });
+const APPROVAL_PARAMS = (entity: string, id: string) => ({
+  params: Promise.resolve({ entity, id }),
+});
 let employeeSeq = 0;
 
 async function makeEmployee(ownerId: string, label: string) {
@@ -231,5 +235,31 @@ describe("Loan employee scope authorization", () => {
         )
       )
     ).rejects.toThrow(/employee does not match the loan/i);
+  });
+
+  it("blocks a manager approving an out-of-scope loan through the approvals route", async () => {
+    const foreign = await createAdminLoan(s.adminToken, foreignEmployee.id);
+    // Reset the admin-approved loan to pending to exercise approval scoping.
+    await db.loan.update({
+      where: { id: foreign.id },
+      data: {
+        approvalStatus: "PENDING",
+        status: "PENDING",
+        approvedById: null,
+        approvedAt: null,
+      },
+    });
+
+    const approve = await POST_APPROVAL(
+      buildRequest(`/api/approvals/loan/${foreign.id}`, {
+        token: s.managerToken,
+        method: "POST",
+        body: { action: "approve" },
+      }),
+      APPROVAL_PARAMS("loan", foreign.id)
+    );
+    expect(approve.status).toBe(404);
+    const after = await db.loan.findUniqueOrThrow({ where: { id: foreign.id } });
+    expect(after.approvalStatus).toBe("PENDING");
   });
 });
