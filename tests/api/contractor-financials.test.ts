@@ -530,7 +530,7 @@ describe("Advances", () => {
     expect(approved.status).toBe(200);
 
     const recoveredAdvance = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
-    expect(recoveredAdvance?.recoveredAmount).toBe(259); // 37% of the 700? capped by 37% of claim net (399.60) and advance balance.
+    expect(recoveredAdvance?.recoveredAmount).toBe(399.6); // 37% of claim net (1080), below the advance balance.
     expect(recoveredAdvance?.status).toBe("PARTIALLY_RECOVERED");
     const recovery = await db.advanceRecovery.findFirst({
       where: { advanceId: advance.id, claimId: claim.id },
