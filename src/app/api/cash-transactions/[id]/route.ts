@@ -171,6 +171,24 @@ export async function DELETE(
         throw new Error("Paid advances cannot be deleted. Edit the advance instead.");
       }
 
+      // Keep source links and payroll deduction history intact. These checks
+      // run after the employee lock so a concurrent payroll posting cannot
+      // create an allocation between validation and deletion.
+      const [accountingEntryCount, payrollAllocationCount] = await Promise.all([
+        tx.accountingEntry.count({ where: { cashTransactionId: id } }),
+        tx.payrollAdvanceAllocation.count({ where: { cashTransactionId: id } }),
+      ]);
+      if (accountingEntryCount > 0) {
+        throw new Error(
+          "Cash transactions linked to accounting entries cannot be deleted; preserve the accounting audit trail."
+        );
+      }
+      if (payrollAllocationCount > 0) {
+        throw new Error(
+          "Cash advances allocated to payroll cannot be deleted; preserve the payroll deduction history."
+        );
+      }
+
       const deleted = await tx.cashTransaction.deleteMany({
         where: withScope({ id }, scope),
       });
