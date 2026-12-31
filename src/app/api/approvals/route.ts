@@ -182,7 +182,7 @@ export async function GET(request: NextRequest) {
       : Promise.all([
           db.cashTransaction.count({ where: cashTransactionWhere }),
           db.cashTransaction.findMany({
-            where,
+            where: cashTransactionWhere,
             include: {
               creator: { select: { id: true, name: true } },
               employee: { select: { fullName: true } },
@@ -210,7 +210,7 @@ export async function GET(request: NextRequest) {
       : Promise.all([
           db.transfer.count({ where: transferWhere }),
           db.transfer.findMany({
-            where,
+            where: transferWhere,
             include: {
               creator: { select: { id: true, name: true } },
               fromEmployee: { select: { fullName: true } },
@@ -296,7 +296,7 @@ export async function GET(request: NextRequest) {
       : Promise.all([
           db.loan.count({ where: loanWhere }),
           db.loan.findMany({
-            where,
+            where: loanWhere,
             include: {
               createdBy: { select: { id: true, name: true } },
               employee: { select: { fullName: true } },
