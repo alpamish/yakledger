@@ -7,6 +7,12 @@ import { APPROVED, APPROVAL_ENTITIES, buildAccessScope, withScope } from "@/lib/
 import { ENTITY_CONFIG, applyWalletEffect } from "@/lib/approvals";
 import { approveAndPostClaim } from "@/services/contractor-claim.service";
 import { recalculatePayrollsForAttendance } from "@/services/hr.service";
+import { buildLoanScopeWhere } from "@/lib/loan-access";
+import {
+  buildCashTransactionApprovalWhere,
+  buildTransferApprovalWhere,
+  lockApprovalEmployees,
+} from "@/lib/approval-scope";
 
 const bulkApproveSchema = z.object({
   items: z
@@ -81,21 +87,33 @@ export async function POST(request: NextRequest) {
         const model = db[cfg.model as keyof typeof db] as unknown as ApprovalModel;
         const cashTransactionScope =
           entity === "cashTransaction"
-            ? await buildAccessScope(user, "cashTransaction")
+            ? await buildCashTransactionApprovalWhere(user, db)
             : null;
+        const transferScope =
+          entity === "transfer" ? await buildTransferApprovalWhere(user, db) : null;
+        const loanScopeWhere =
+          entity === "loan" ? await buildLoanScopeWhere(user, db) : null;
 
         const record =
           entity === "cashTransaction"
             ? (await db.cashTransaction.findFirst({
                 where: withScope({ id }, cashTransactionScope ?? {}),
               })) as unknown as Record<string, unknown> | null
-            : entity === "attendance"
-              ? (await db.attendance.findFirst({
-                  where: withScope({ id }, {
-                    employee: { is: attendanceScope ?? { id: { in: [] } } },
-                  }),
+            : entity === "transfer"
+              ? (await db.transfer.findFirst({
+                  where: withScope({ id }, transferScope ?? {}),
                 })) as unknown as Record<string, unknown> | null
-              : await model.findUnique({ where: { id } });
+              : entity === "loan"
+                ? (await db.loan.findFirst({
+                    where: withScope({ id }, loanScopeWhere ?? {}),
+                  })) as unknown as Record<string, unknown> | null
+                : entity === "attendance"
+                  ? (await db.attendance.findFirst({
+                      where: withScope({ id }, {
+                        employee: { is: attendanceScope ?? { id: { in: [] } } },
+                      }),
+                    })) as unknown as Record<string, unknown> | null
+                  : await model.findUnique({ where: { id } });
         if (!record) {
           skipped++;
           errors.push(`${entity}:${id} - not found`);
@@ -134,25 +152,63 @@ export async function POST(request: NextRequest) {
             }
             attendanceScope = lockedScope.scope;
             currentRecord = current as unknown as Record<string, unknown>;
-          } else if (entity === "cashTransaction" || entity === "loan") {
-            const employeeId = record.employeeId as string;
-            const lockedEmployeeCount = await tx.$executeRaw`
-              UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${employeeId}
-            `;
-            if (lockedEmployeeCount !== 1) throw new Error("Record not found");
+          } else if (
+            entity === "cashTransaction" ||
+            entity === "transfer" ||
+            entity === "loan"
+          ) {
+            const linkedEmployeeIds =
+              entity === "transfer"
+                ? [record.fromEmployeeId, record.toEmployeeId].filter(
+                    (value): value is string => typeof value === "string"
+                  )
+                : typeof record.employeeId === "string"
+                  ? [record.employeeId]
+                  : [];
+            if (linkedEmployeeIds.length === 0) throw new Error("Record not found");
+            await lockApprovalEmployees(tx, linkedEmployeeIds);
 
             const current =
               entity === "cashTransaction"
                 ? await tx.cashTransaction.findFirst({
-                    where: withScope({ id }, cashTransactionScope ?? {}),
+                    where: withScope(
+                      { id },
+                      await buildCashTransactionApprovalWhere(user, tx)
+                    ),
                   })
-                : await tx.loan.findUnique({ where: { id } });
+                : entity === "transfer"
+                  ? await tx.transfer.findFirst({
+                      where: withScope({ id }, await buildTransferApprovalWhere(user, tx)),
+                    })
+                  : await tx.loan.findFirst({
+                      where: withScope({ id }, await buildLoanScopeWhere(user, tx)),
+                    });
             if (!current) throw new Error("Record not found");
+            const currentFields = current as unknown as Record<string, unknown>;
+            if (
+              entity === "cashTransaction" &&
+              currentFields.employeeId !== record.employeeId
+            ) {
+              throw new Error("cashTransaction changed during approval; retry the action");
+            }
+            if (
+              entity === "transfer" &&
+              (currentFields.fromEmployeeId !== record.fromEmployeeId ||
+                currentFields.toEmployeeId !== record.toEmployeeId)
+            ) {
+              throw new Error("transfer changed during approval; retry the action");
+            }
+            if (entity === "loan" && currentFields.employeeId !== record.employeeId) {
+              throw new Error("loan changed during approval; retry the action");
+            }
             if (
               current.approvalStatus !== record.approvalStatus ||
               current.approvalStatus === APPROVED
             ) {
               throw new Error(`${entity} changed during approval; retry the action`);
+            }
+            if (entity === "loan" && currentFields.status !== "PENDING") {
+              throw new Error("loan changed during approval; retry the action");
             }
             currentRecord = current as unknown as Record<string, unknown>;
           }
@@ -171,6 +227,21 @@ export async function POST(request: NextRequest) {
             conditionalWhere.employee = {
               is: attendanceScope ?? { id: { in: [] } },
             };
+          } else if (entity === "cashTransaction") {
+            Object.assign(
+              conditionalWhere,
+              await buildCashTransactionApprovalWhere(user, tx)
+            );
+          } else if (entity === "transfer") {
+            conditionalWhere = withScope(
+              conditionalWhere,
+              await buildTransferApprovalWhere(user, tx)
+            );
+          } else if (entity === "loan") {
+            conditionalWhere = withScope(
+              conditionalWhere,
+              await buildLoanScopeWhere(user, tx)
+            );
           }
           const conditional = await txModel.updateMany({
             where: conditionalWhere,
