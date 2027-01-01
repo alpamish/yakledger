@@ -366,6 +366,77 @@ async fn payment_reversal_rejects_invoice_paid_balance_drift_against_all_posted_
     f.pool.close().await;
 }
 
+
+#[tokio::test]
+async fn invoice_payment_reversal_rejects_changed_source_status_or_supplier() {
+    let Some(f) = fixture(500).await else { return };
+
+    sqlx::query("UPDATE procurement.supplier_invoice SET status='DRAFT' WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.invoice).execute(&f.pool).await.unwrap();
+    let draft_result = payments::reverse_payment(
+        state(f.pool.clone()), actor(f.user, f.company), Path(f.payment), payload(),
+    ).await;
+    assert!(matches!(draft_result, Err(AppError::Conflict(_))),
+        "invoice no longer POSTED must block reversal: {draft_result:?}");
+    sqlx::query("UPDATE procurement.supplier_invoice SET status='POSTED' WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.invoice).execute(&f.pool).await.unwrap();
+
+    let other_supplier: Uuid = sqlx::query_scalar(
+        "INSERT INTO procurement.supplier (company_id,code,name) VALUES ($1,$2,'Other supplier') RETURNING id",
+    ).bind(f.company).bind(format!("SUP-OTHER-{}", Uuid::now_v7().simple()))
+        .fetch_one(&f.pool).await.unwrap();
+    sqlx::query("UPDATE payments.payment SET party_id=$1 WHERE company_id=$2 AND id=$3")
+        .bind(other_supplier).bind(f.company).bind(f.payment).execute(&f.pool).await.unwrap();
+    let wrong_party_result = payments::reverse_payment(
+        state(f.pool.clone()), actor(f.user, f.company), Path(f.payment), payload(),
+    ).await;
+    assert!(matches!(wrong_party_result, Err(AppError::Conflict(_))),
+        "invoice supplier mismatch must block reversal: {wrong_party_result:?}");
+
+    let (payment_status, journal_status, paid): (String, String, i64) = sqlx::query_as(
+        "SELECT p.status, je.status, i.paid_minor FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id JOIN procurement.supplier_invoice i ON i.company_id=p.company_id AND i.id=$3 WHERE p.company_id=$1 AND p.id=$2",
+    ).bind(f.company).bind(f.payment).bind(f.invoice).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(paid, 500);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn claim_payment_reversal_rejects_changed_source_status_or_contractor() {
+    let Some(f) = claim_fixture(500).await else { return };
+
+    sqlx::query("UPDATE contractors.claim SET status='DRAFT' WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.claim).execute(&f.pool).await.unwrap();
+    let draft_result = payments::reverse_payment(
+        state(f.pool.clone()), actor(f.user, f.company), Path(f.payment), payload(),
+    ).await;
+    assert!(matches!(draft_result, Err(AppError::Conflict(_))),
+        "claim no longer POSTED must block reversal: {draft_result:?}");
+    sqlx::query("UPDATE contractors.claim SET status='POSTED' WHERE company_id=$1 AND id=$2")
+        .bind(f.company).bind(f.claim).execute(&f.pool).await.unwrap();
+
+    let other_contractor: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id,code,name) VALUES ($1,$2,'Other contractor') RETURNING id",
+    ).bind(f.company).bind(format!("CTR-OTHER-{}", Uuid::now_v7().simple()))
+        .fetch_one(&f.pool).await.unwrap();
+    sqlx::query("UPDATE payments.payment SET party_id=$1 WHERE company_id=$2 AND id=$3")
+        .bind(other_contractor).bind(f.company).bind(f.payment).execute(&f.pool).await.unwrap();
+    let wrong_party_result = payments::reverse_payment(
+        state(f.pool.clone()), actor(f.user, f.company), Path(f.payment), payload(),
+    ).await;
+    assert!(matches!(wrong_party_result, Err(AppError::Conflict(_))),
+        "claim contractor mismatch must block reversal: {wrong_party_result:?}");
+
+    let (payment_status, journal_status, paid): (String, String, i64) = sqlx::query_as(
+        "SELECT p.status, je.status, c.paid_minor FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id JOIN contractors.claim c ON c.company_id=p.company_id AND c.id=$3 WHERE p.company_id=$1 AND p.id=$2",
+    ).bind(f.company).bind(f.payment).bind(f.claim).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(paid, 500);
+    f.pool.close().await;
+}
+
 #[tokio::test]
 async fn wallet_payment_without_original_wallet_transaction_cannot_be_reversed() {
     let Some(f) = fixture(500).await else { return };
