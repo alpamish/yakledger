@@ -3,6 +3,7 @@ name: Frontend validation
 on:
   push:
     branches:
+      - "assistant/**"
       - "phase1a/**"
       - "phase1b/**"
       - "phase1c/**"

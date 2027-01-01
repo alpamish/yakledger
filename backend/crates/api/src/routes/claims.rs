@@ -1339,26 +1339,65 @@ pub async fn reverse_claim(
     .await?;
 
     // Restore advances and retain the recovery rows as an audit trail.
+    // Lock advances before recovery rows, matching claim posting and advance
+    // reversal. This gives every recovery mutation one deterministic lock order.
     #[derive(sqlx::FromRow)]
-    struct RecoveryRow {
-        advance_id: Uuid,
-        amount_minor: i64,
+    struct RecoveryRef { advance_id: Uuid }
+    let recovery_refs = sqlx::query_as::<_, RecoveryRef>(
+        r#"SELECT advance_id FROM contractors.claim_advance_recovery
+           WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
+           ORDER BY advance_id"#,
+    )
+    .bind(user.0.company_id).bind(claim.id).fetch_all(&mut *tx).await?;
+
+    let mut advance_ids: Vec<Uuid> = recovery_refs.iter().map(|row| row.advance_id).collect();
+    advance_ids.sort_unstable();
+    advance_ids.dedup();
+
+    #[derive(sqlx::FromRow)]
+    struct AdvanceRecoveryState {
+        id: Uuid, contractor_id: Uuid, project_id: Uuid,
+        amount_minor: i64, recovered_minor: i64, status: String,
     }
-    let recoveries = sqlx::query_as::<_, RecoveryRow>(
+    let advances = sqlx::query_as::<_, AdvanceRecoveryState>(
         r#"
-        SELECT advance_id, amount_minor
-        FROM contractors.claim_advance_recovery
-        WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
-        ORDER BY advance_id
+        SELECT id, contractor_id, project_id, amount_minor, recovered_minor, status
+        FROM contractors.contractor_advance
+        WHERE company_id = $1 AND id = ANY($2)
+        ORDER BY advance_date ASC, id ASC
         FOR UPDATE
         "#,
     )
-    .bind(user.0.company_id)
-    .bind(claim.id)
-    .fetch_all(&mut *tx)
-    .await?;
+    .bind(user.0.company_id).bind(&advance_ids).fetch_all(&mut *tx).await?;
+    if advances.len() != advance_ids.len() {
+        return Err(AppError::Conflict(
+            "claim recovery references a missing contractor advance; manual reconciliation required".into(),
+        ));
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct ActiveRecoveryRow { claim_id: Uuid, advance_id: Uuid, amount_minor: i64 }
+    // Lock all active recovery rows only after locking their advances.
+    let active_recoveries = sqlx::query_as::<_, ActiveRecoveryRow>(
+        r#"
+        SELECT claim_id, advance_id, amount_minor
+        FROM contractors.claim_advance_recovery
+        WHERE company_id = $1 AND advance_id = ANY($2) AND reversed_at IS NULL
+        ORDER BY advance_id, claim_id, id
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id).bind(&advance_ids).fetch_all(&mut *tx).await?;
+
+    let claim_recoveries: Vec<&ActiveRecoveryRow> = active_recoveries.iter()
+        .filter(|recovery| recovery.claim_id == claim.id).collect();
+    if claim_recoveries.len() != recovery_refs.len() {
+        return Err(AppError::Conflict(
+            "claim advance recovery history changed during reversal; manual reconciliation required".into(),
+        ));
+    }
     let recovered_total = checked_sum_minor(
-        recoveries.iter().map(|recovery| recovery.amount_minor),
+        claim_recoveries.iter().map(|recovery| recovery.amount_minor),
         "claim advance recovery total",
     )?;
     if recovered_total != claim.advance_recovery_minor {
@@ -1366,45 +1405,63 @@ pub async fn reverse_claim(
             "claim advance recovery records do not reconcile with the claim balance".into(),
         ));
     }
-    for recovery in &recoveries {
+
+    for advance in &advances {
+        if advance.contractor_id != claim.contractor_id || advance.project_id != claim.project_id {
+            return Err(AppError::Conflict(
+                "claim advance recovery references an advance for a different contractor or project".into(),
+            ));
+        }
+        if !matches!(advance.status.as_str(), "OPEN" | "PARTIALLY_RECOVERED" | "RECOVERED") {
+            return Err(AppError::Conflict(
+                "claim advance recovery references an advance that is no longer recoverable".into(),
+            ));
+        }
+        let active_total = checked_sum_minor(
+            active_recoveries.iter().filter(|recovery| recovery.advance_id == advance.id)
+                .map(|recovery| recovery.amount_minor),
+            "advance active recovery total",
+        )?;
+        if active_total != advance.recovered_minor || active_total > advance.amount_minor {
+            return Err(AppError::Conflict(
+                "contractor advance recovered balance does not reconcile with its active claim recoveries".into(),
+            ));
+        }
+    }
+
+    for recovery in &claim_recoveries {
         let updated = sqlx::query(
             r#"
             UPDATE contractors.contractor_advance
             SET recovered_minor = recovered_minor - $1,
-                status = CASE
-                    WHEN recovered_minor - $1 = 0 THEN 'OPEN'
-                    ELSE 'PARTIALLY_RECOVERED'
-                END,
+                status = CASE WHEN recovered_minor - $1 = 0 THEN 'OPEN'
+                              ELSE 'PARTIALLY_RECOVERED' END,
                 version = version + 1
-            WHERE id = $2
-              AND company_id = $3
-              AND project_id = $4
+            WHERE id = $2 AND company_id = $3 AND project_id = $4
+              AND contractor_id = $5
+              AND status IN ('OPEN','PARTIALLY_RECOVERED','RECOVERED')
               AND recovered_minor >= $1
             "#,
         )
-        .bind(recovery.amount_minor)
-        .bind(recovery.advance_id)
-        .bind(user.0.company_id)
-        .bind(claim.project_id)
-        .execute(&mut *tx)
-        .await?;
+        .bind(recovery.amount_minor).bind(recovery.advance_id)
+        .bind(user.0.company_id).bind(claim.project_id).bind(claim.contractor_id)
+        .execute(&mut *tx).await?;
         if updated.rows_affected() != 1 {
             return Err(AppError::Conflict(
                 "contractor advance recovery cannot be reconciled during claim reversal".into(),
             ));
         }
     }
-    sqlx::query(
-        r#"
-        UPDATE contractors.claim_advance_recovery
-        SET reversed_at = now()
-        WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
-        "#,
+    let archived = sqlx::query(
+        r#"UPDATE contractors.claim_advance_recovery SET reversed_at = now()
+           WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL"#,
     )
-    .bind(user.0.company_id)
-    .bind(claim.id)
-    .execute(&mut *tx)
-    .await?;
+    .bind(user.0.company_id).bind(claim.id).execute(&mut *tx).await?;
+    if archived.rows_affected() != claim_recoveries.len() as u64 {
+        return Err(AppError::Conflict(
+            "claim advance recovery history changed during reversal".into(),
+        ));
+    }
 
     // Release contractor-deduction equipment issues only after the claim's
     // journals have been reversed. Keep the original deduction rows as

@@ -764,6 +764,50 @@ describe("Payments", () => {
 });
 
 describe("Ledger, outstanding and claim reversal", () => {
+  it("requires the dedicated claims:reverse permission rather than claims:approve", async () => {
+    const permissions = await db.permission.findMany({
+      where: { name: { in: ["contractors:claims:approve", "contractors:claims:reverse"] } },
+    });
+    expect(permissions).toHaveLength(2);
+    const originalOverrides = await db.userPermission.findMany({
+      where: { userId: tokens.user.id, permissionId: { in: permissions.map((permission) => permission.id) } },
+    });
+    const approve = permissions.find((permission) => permission.name === "contractors:claims:approve")!;
+    const reverse = permissions.find((permission) => permission.name === "contractors:claims:reverse")!;
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: approve.id } },
+      create: { userId: tokens.user.id, permissionId: approve.id, granted: true },
+      update: { granted: true },
+    });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: reverse.id } },
+      create: { userId: tokens.user.id, permissionId: reverse.id, granted: false },
+      update: { granted: false },
+    });
+    try {
+      const denied = await CLAIM_ACTION(
+        buildRequest("/api/contractor-claims/permission-check", {
+          token: tokens.userToken, method: "POST",
+          body: { action: "reverse", reason: "permission regression" },
+        }),
+        { params: Promise.resolve({ id: "permission-check" }) }
+      );
+      expect(denied.status).toBe(403);
+    } finally {
+      await db.userPermission.deleteMany({
+        where: { userId: tokens.user.id, permissionId: { in: permissions.map((permission) => permission.id) } },
+      });
+      if (originalOverrides.length > 0) {
+        await db.userPermission.createMany({
+          data: originalOverrides.map((override) => ({
+            userId: override.userId, permissionId: override.permissionId, granted: override.granted,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    }
+  });
+
   it("the statement balance equals the sum of all entries", async () => {
     const res = await GET_LEDGER(
       buildRequest(`/api/contractors/${contractorId}/ledger?pageSize=200`, { token: tokens.adminToken }),

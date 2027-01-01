@@ -940,9 +940,10 @@ pub async fn reverse_advance(
     .bind(journal_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if expected_journal_source_id.is_none()
+    if expected_journal_source_id != Some(advance.id)
         || !journal_identity.is_some_and(|(source_type, source_id, status)| {
             source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
+                && source_id == Some(advance.id)
                 && source_id == expected_journal_source_id
                 && status == "POSTED"
         })

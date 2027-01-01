@@ -145,9 +145,9 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     // Money/approval actions carry stronger permissions than draft edits.
     const permission =
-      action === "approve" || action === "reverse" || action === "releaseRetention"
-        ? "contractors:claims:approve"
-        : action === "reject"
+      action === "reverse"
+        ? "contractors:claims:reverse"
+        : action === "approve" || action === "releaseRetention" || action === "reject"
           ? "contractors:claims:approve"
           : "contractors:claims:edit";
     const result = await requirePermission(request, permission);
