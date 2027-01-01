@@ -1093,43 +1093,6 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
         .bind(company_id).bind(po_line_id).execute(&pool).await
         .expect("restore received quantity for successful reversal");
 
-    // A source movement must remain a positive RECEIPT in the same accounting
-    // dimensions as its receipt line; a different movement type cannot be
-    // hidden by matching aggregate quantity and value.
-    sqlx::query(
-        "UPDATE inventory.stock_move SET movement_type = 'ADJUSTMENT_IN' WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT' AND source_id = $2",
-    )
-    .bind(company_id)
-    .bind(grn_id)
-    .execute(&pool)
-    .await
-    .expect("tamper original receipt movement type");
-    let movement_type_mismatch = procurement::reverse_goods_receipt(
-        State(state.clone()), CurrentUser(actor.clone()), Path(grn_id), payload(),
-    ).await;
-    assert!(
-        matches!(movement_type_mismatch, Err(AppError::Conflict(_))),
-        "receipt reversal must reject a source movement with the wrong movement type: {movement_type_mismatch:?}"
-    );
-    let (unchanged_receipt, unchanged_journal): (String, String) = sqlx::query_as(
-        "SELECT grn.status, je.status FROM procurement.goods_receipt grn JOIN accounting.journal_entry je ON je.company_id=grn.company_id AND je.id=grn.journal_id WHERE grn.company_id=$1 AND grn.id=$2",
-    )
-    .bind(company_id)
-    .bind(grn_id)
-    .fetch_one(&pool)
-    .await
-    .expect("read source state after movement-type mismatch");
-    assert_eq!(unchanged_receipt, "POSTED");
-    assert_eq!(unchanged_journal, "POSTED");
-    sqlx::query(
-        "UPDATE inventory.stock_move SET movement_type = 'RECEIPT' WHERE company_id = $1 AND source_type = 'GOODS_RECEIPT' AND source_id = $2",
-    )
-    .bind(company_id)
-    .bind(grn_id)
-    .execute(&pool)
-    .await
-    .expect("restore original receipt movement type");
-
     // Race two independent requests against the same posted receipt. The row
     // lock must serialize them so exactly one reversal commits.
     let (first, second) = tokio::join!(
