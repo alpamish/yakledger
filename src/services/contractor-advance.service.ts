@@ -380,11 +380,38 @@ export async function reverseAdvance(input: {
       throw new AdvanceError("An advance with claim recoveries cannot be reversed; reverse the related claims first", 409);
     }
     const ledgerEntries = await tx.contractorLedgerEntry.findMany({ where: { advanceId } });
-    if (ledgerEntries.length !== 1 || ledgerEntries[0].type !== "ADVANCE_DISBURSED" ||
-      ledgerEntries[0].contractorId !== advance.contractorId || ledgerEntries[0].contractId !== advance.contractId ||
-      round2(ledgerEntries[0].amount) !== -round2(advance.amount) || ledgerEntries[0].claimId !== null ||
-      ledgerEntries[0].paymentId !== null || ledgerEntries[0].retentionReleaseId !== null) {
+    const disbursementEntries = ledgerEntries.filter((entry) => entry.type === "ADVANCE_DISBURSED");
+    const recoveryAuditEntries = ledgerEntries.filter((entry) => entry.type === "ADVANCE_RECOVERY");
+    if (disbursementEntries.length !== 1 ||
+      disbursementEntries[0].contractorId !== advance.contractorId ||
+      disbursementEntries[0].contractId !== advance.contractId ||
+      round2(disbursementEntries[0].amount) !== -round2(advance.amount) ||
+      disbursementEntries[0].claimId !== null ||
+      disbursementEntries[0].paymentId !== null ||
+      disbursementEntries[0].retentionReleaseId !== null ||
+      ledgerEntries.length !== disbursementEntries.length + recoveryAuditEntries.length) {
       throw new AdvanceError("Advance ledger does not match its original disbursement; reversal was blocked", 409);
+    }
+
+    // Claim reversal deletes live AdvanceRecovery rows but deliberately keeps
+    // their zero-value ledger entries. Permit only those immutable VOID-claim
+    // audit rows when reversing an advance restored to OUTSTANDING.
+    const recoveryClaimIds = [...new Set(recoveryAuditEntries.map((entry) => entry.claimId).filter((id): id is string => id !== null))];
+    const recoveryClaims = recoveryClaimIds.length
+      ? await tx.contractorClaim.findMany({
+          where: { id: { in: recoveryClaimIds } },
+          select: { id: true, contractorId: true, contractId: true, status: true, advanceRecoveryTotal: true },
+        })
+      : [];
+    const recoveryClaimMap = new Map(recoveryClaims.map((claim) => [claim.id, claim]));
+    for (const entry of recoveryAuditEntries) {
+      const claim = entry.claimId ? recoveryClaimMap.get(entry.claimId) : null;
+      if (!claim || claim.contractorId !== advance.contractorId || claim.status !== "VOID" ||
+        round2(claim.advanceRecoveryTotal) !== 0 || entry.contractorId !== advance.contractorId ||
+        entry.amount !== 0 || entry.contractId !== claim.contractId ||
+        entry.paymentId !== null || entry.retentionReleaseId !== null) {
+        throw new AdvanceError("Advance recovery audit ledger does not match a reversed claim; reversal was blocked", 409);
+      }
     }
     if (!advance.expenseId) throw new AdvanceError("The original advance expense is missing; reversal was blocked", 409);
     // Lock the source expense before checking its accounting and wallet links.

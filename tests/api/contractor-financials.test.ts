@@ -573,6 +573,18 @@ describe("Advances", () => {
         where: { claimId: claim.id, type: "CLAIM_REVERSAL", amount: -1080 },
       })
     ).toBe(1);
+
+    const advanceReversed = await REVERSE_ADVANCE(
+      buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { reason: "claim recovery was already reversed" },
+      }),
+      { params: Promise.resolve({ id: advance.id }) }
+    );
+    expect(advanceReversed.status).toBe(200);
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("REVERSED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(1);
   });
 
   it("write-off forgives the remainder", async () => {
