@@ -438,11 +438,31 @@ export async function reversePayment(input: {
     const expectedWalletDeduction = payment.method === "CASH" && !!payment.walletId;
     if (!expense || expense.approvalStatus !== "APPROVED" ||
       round2(expense.amount) !== round2(payment.amount) ||
+      expense.expenseDate.getTime() !== payment.paymentDate.getTime() ||
+      expense.currency !== "AFN" ||
+      expense.createdBy !== payment.createdBy ||
+      expense.approvedById !== payment.createdBy ||
+      !expense.approvedAt ||
+      expense.paidBy !== `Contractor payment ${payment.paymentNumber}` ||
+      !expense.paidTo.trim() ||
+      expense.paidById !== null ||
+      expense.paidToId !== null ||
       expense.paidToContractorId !== payment.contractorId ||
+      expense.paidByContractorId !== null ||
+      expense.payrollId !== null ||
+      expense.assetId !== null ||
+      expense.fuelTransactionId !== null ||
+      expense.reimbursedAt !== null ||
+      expense.reimbursedById !== null ||
+      expense.reimbursementMethod !== null ||
+      expense.reimbursementTransactionId !== null ||
       expense.walletId !== payment.walletId ||
       expense.paymentMethod !== expectedExpenseMethod ||
       expense.deductFromWallet !== expectedWalletDeduction) {
       throw new PaymentError("The original payment expense no longer matches the payment; reversal was blocked", 409);
+    }
+    if (await tx.fuelUsage.count({ where: { linkedExpenseId: payment.expenseId } }) > 0) {
+      throw new PaymentError("The payment expense is linked to fuel usage; reverse that source link first", 409);
     }
     if (await tx.accountingEntry.count({ where: { expenseId: payment.expenseId } }) > 0) {
       throw new PaymentError("The payment expense has accounting entries; reverse them through the accounting workflow first", 409);

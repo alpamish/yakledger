@@ -1365,6 +1365,61 @@ describe("Payments", () => {
     expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
   });
 
+  it("refuses payment reversal when the source expense is reimbursed or linked to fuel usage", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 45, paymentDate: "2026-06-25", method: "BANK_TRANSFER" },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+
+    await db.expense.update({
+      where: { id: payment.expenseId },
+      data: {
+        reimbursedAt: new Date(),
+        reimbursedById: tokens.admin.id,
+        reimbursementMethod: "CASH",
+      },
+    });
+    const reimbursed = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { reason: "reimbursed source expense guard" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+    expect(reimbursed.status).toBe(409);
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+
+    await db.expense.update({
+      where: { id: payment.expenseId },
+      data: { reimbursedAt: null, reimbursedById: null, reimbursementMethod: null },
+    });
+    const fuelUsage = await db.fuelUsage.create({
+      data: {
+        contractorId,
+        fuelType: "DIESEL",
+        quantity: 1,
+        unitPrice: 100,
+        totalCost: 100,
+        date: new Date("2026-06-25T00:00:00.000Z"),
+        linkedExpenseId: payment.expenseId,
+        createdBy: tokens.admin.id,
+      },
+    });
+    try {
+      const fuelLinked = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { reason: "fuel-linked source expense guard" },
+      }), { params: Promise.resolve({ id: payment.id }) });
+      expect(fuelLinked.status).toBe(409);
+      expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+      expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+    } finally {
+      await db.fuelUsage.delete({ where: { id: fuelUsage.id } });
+    }
+  });
+
   it("refuses payment reversal when the original wallet deduction is missing", async () => {
     const testWallet = await companyWalletService.create({
       name: `Missing payment deduction wallet ${Date.now()}`,
