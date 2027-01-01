@@ -869,9 +869,22 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
         409
       );
     }
+    const allAdvanceRecoveries = recoveries.length > 0
+      ? await tx.advanceRecovery.groupBy({
+          by: ["advanceId"],
+          where: { advanceId: { in: [...recoveryAmountsByAdvance.keys()] } },
+          _sum: { amount: true },
+        })
+      : [];
+    const allRecoveredByAdvance = new Map(
+      allAdvanceRecoveries.map((row) => [row.advanceId, round2(row._sum.amount ?? 0)])
+    );
     for (const recovery of recoveries) {
-      const expectedForAdvance = recoveryAmountsByAdvance.get(recovery.advanceId) ?? 0;
-      if (recovery.advance.recoveredAmount + 0.009 < expectedForAdvance) {
+      const allRecordedForAdvance = allRecoveredByAdvance.get(recovery.advanceId) ?? 0;
+      if (
+        Math.abs(allRecordedForAdvance - recovery.advance.recoveredAmount) > 0.009 ||
+        recovery.advance.recoveredAmount > recovery.advance.amount + 0.009
+      ) {
         throw new ClaimError(
           `Advance ${recovery.advance.advanceNumber} has an inconsistent recovered balance; reconcile it before reversing this claim`,
           409
