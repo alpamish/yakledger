@@ -109,6 +109,12 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     return NextResponse.json({ success: true, data: advance });
   } catch (error) {
+    if (error instanceof Error && error.message === "Advance not found or access revoked") {
+      return NextResponse.json({ success: false, error: "Advance not found" }, { status: 404 });
+    }
+    if (error instanceof Error && error.message === "A written-off advance cannot be edited") {
+      return NextResponse.json({ success: false, error: error.message }, { status: 409 });
+    }
     console.error("PUT /api/contractor-advances/[id] error:", error);
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
