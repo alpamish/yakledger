@@ -381,10 +381,7 @@ async fn invoice_payment_reversal_rejects_changed_source_status_or_supplier() {
     sqlx::query("UPDATE procurement.supplier_invoice SET status='POSTED' WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(f.invoice).execute(&f.pool).await.unwrap();
 
-    let other_supplier: Uuid = sqlx::query_scalar(
-        "INSERT INTO procurement.supplier (company_id,code,name) VALUES ($1,$2,'Other supplier') RETURNING id",
-    ).bind(f.company).bind(format!("SUP-OTHER-{}", Uuid::now_v7().simple()))
-        .fetch_one(&f.pool).await.unwrap();
+    let other_supplier = Uuid::now_v7();
     sqlx::query("UPDATE payments.payment SET party_id=$1 WHERE company_id=$2 AND id=$3")
         .bind(other_supplier).bind(f.company).bind(f.payment).execute(&f.pool).await.unwrap();
     let wrong_party_result = payments::reverse_payment(
@@ -416,10 +413,7 @@ async fn claim_payment_reversal_rejects_changed_source_status_or_contractor() {
     sqlx::query("UPDATE contractors.claim SET status='POSTED' WHERE company_id=$1 AND id=$2")
         .bind(f.company).bind(f.claim).execute(&f.pool).await.unwrap();
 
-    let other_contractor: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.contractor (company_id,code,name) VALUES ($1,$2,'Other contractor') RETURNING id",
-    ).bind(f.company).bind(format!("CTR-OTHER-{}", Uuid::now_v7().simple()))
-        .fetch_one(&f.pool).await.unwrap();
+    let other_contractor = Uuid::now_v7();
     sqlx::query("UPDATE payments.payment SET party_id=$1 WHERE company_id=$2 AND id=$3")
         .bind(other_contractor).bind(f.company).bind(f.payment).execute(&f.pool).await.unwrap();
     let wrong_party_result = payments::reverse_payment(
