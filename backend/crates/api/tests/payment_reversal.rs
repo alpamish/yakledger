@@ -284,6 +284,47 @@ async fn insufficient_claim_paid_balance_rolls_back_payment_and_journal_reversal
 }
 
 #[tokio::test]
+async fn payment_reversal_rejects_claim_paid_balance_drift_against_all_posted_allocations() {
+    let Some(f) = claim_fixture(600).await else { return };
+    let result = payments::reverse_payment(
+        state(f.pool.clone()),
+        actor(f.user, f.company),
+        Path(f.payment),
+        payload(),
+    ).await;
+    match result {
+        Err(AppError::Conflict(message)) => assert!(
+            message.contains("claim") && message.contains("paid balance does not reconcile"),
+            "expected claim allocation reconciliation failure, got: {message}"
+        ),
+        other => panic!("claim paid balance drift must block payment reversal: {other:?}"),
+    }
+
+    let (payment_status, journal_status, paid): (String, String, i64) = sqlx::query_as(
+        "SELECT p.status, je.status, c.paid_minor FROM payments.payment p JOIN accounting.journal_entry je ON je.company_id=p.company_id AND je.id=p.journal_id JOIN contractors.claim c ON c.company_id=p.company_id AND c.id=$3 WHERE p.company_id=$1 AND p.id=$2",
+    )
+    .bind(f.company)
+    .bind(f.payment)
+    .bind(f.claim)
+    .fetch_one(&f.pool)
+    .await
+    .expect("read unchanged payment, journal, and claim");
+    assert_eq!(payment_status, "POSTED");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(paid, 600);
+    let reversal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id=$1 AND reversal_of_id=$2",
+    )
+    .bind(f.company)
+    .bind(f.journal)
+    .fetch_one(&f.pool)
+    .await
+    .expect("count reversal journals");
+    assert_eq!(reversal_count, 0);
+    f.pool.close().await;
+}
+
+#[tokio::test]
 async fn wallet_payment_without_original_wallet_transaction_cannot_be_reversed() {
     let Some(f) = fixture(500).await else { return };
     let suffix = Uuid::now_v7().simple().to_string();
