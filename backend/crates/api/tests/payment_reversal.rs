@@ -285,7 +285,7 @@ async fn insufficient_claim_paid_balance_rolls_back_payment_and_journal_reversal
 
 #[tokio::test]
 async fn payment_reversal_rejects_claim_paid_balance_drift_against_all_posted_allocations() {
-    let Some(f) = claim_fixture(600).await else { return };
+    let Some(f) = claim_fixture(400).await else { return };
     let result = payments::reverse_payment(
         state(f.pool.clone()),
         actor(f.user, f.company),
@@ -311,7 +311,7 @@ async fn payment_reversal_rejects_claim_paid_balance_drift_against_all_posted_al
     .expect("read unchanged payment, journal, and claim");
     assert_eq!(payment_status, "POSTED");
     assert_eq!(journal_status, "POSTED");
-    assert_eq!(paid, 600);
+    assert_eq!(paid, 400);
     let reversal_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)::bigint FROM accounting.journal_entry WHERE company_id=$1 AND reversal_of_id=$2",
     )
