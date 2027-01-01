@@ -47,6 +47,18 @@ fn cumulative_receipt_quantity(
     Ok(cumulative)
 }
 
+fn resolved_receipt_line_dimensions(
+    line_project: Option<Uuid>,
+    line_cost_center: Option<Uuid>,
+    default_project: Option<Uuid>,
+    default_cost_center: Option<Uuid>,
+) -> (Option<Uuid>, Option<Uuid>) {
+    match (line_project, line_cost_center) {
+        (None, None) => (default_project, default_cost_center),
+        dimensions => dimensions,
+    }
+}
+
 fn receipt_source_movement_is_valid(
     journal_matches: bool,
     movement_type: &str,
@@ -1355,13 +1367,14 @@ pub async fn reverse_goods_receipt(
     let mut expected_stock_moves =
         BTreeMap::<(Uuid, Uuid, Option<Uuid>, Option<Uuid>), (Decimal, i64, i64)>::new();
     for line in &lines {
+        let dimensions = resolved_receipt_line_dimensions(
+            line.project_id,
+            line.cost_center_id,
+            default_project,
+            default_cost_center,
+        );
         let entry = expected_stock_moves
-            .entry((
-                line.item_id,
-                grn.warehouse_id,
-                line.project_id.or(default_project),
-                line.cost_center_id.or(default_cost_center),
-            ))
+            .entry((line.item_id, grn.warehouse_id, dimensions.0, dimensions.1))
             .or_insert((Decimal::ZERO, 0, 0));
         entry.0 = entry.0.checked_add(line.quantity).ok_or_else(|| {
             AppError::Validation("goods receipt source movement quantity overflow".into())
@@ -1561,8 +1574,18 @@ pub async fn reverse_goods_receipt(
                 quantity: reversal_quantity,
                 unit_cost: Some(line.unit_cost),
                 value_minor: reversal_value,
-                project_id: line.project_id.or(default_project),
-                cost_center_id: line.cost_center_id.or(default_cost_center),
+                project_id: resolved_receipt_line_dimensions(
+                    line.project_id,
+                    line.cost_center_id,
+                    default_project,
+                    default_cost_center,
+                ).0,
+                cost_center_id: resolved_receipt_line_dimensions(
+                    line.project_id,
+                    line.cost_center_id,
+                    default_project,
+                    default_cost_center,
+                ).1,
                 journal_id: reversal_journal_id,
                 source_type: "GOODS_RECEIPT_REVERSAL",
                 source_id: grn.id,
@@ -2171,6 +2194,7 @@ mod goods_receipt_reversal_tests {
     use super::{
         cumulative_receipt_quantity, ensure_po_line_receipt_available,
         ensure_receipt_quantity_available, receipt_source_movement_is_valid,
+        resolved_receipt_line_dimensions,
         validate_po_invoice_tax,
     };
     use rust_decimal::Decimal;
@@ -2235,6 +2259,26 @@ mod goods_receipt_reversal_tests {
         assert!(ensure_po_line_receipt_available(
             Decimal::new(0, 0), Decimal::new(0, 0),
         ).is_err());
+    }
+
+    #[test]
+    fn receipt_line_dimensions_preserve_pair_fallback_semantics() {
+        let default_project = Some(Uuid::now_v7());
+        let default_cost_center = Some(Uuid::now_v7());
+        assert_eq!(
+            resolved_receipt_line_dimensions(None, None, default_project, default_cost_center),
+            (default_project, default_cost_center),
+        );
+        let explicit_project = Some(Uuid::now_v7());
+        assert_eq!(
+            resolved_receipt_line_dimensions(explicit_project, None, default_project, default_cost_center),
+            (explicit_project, None),
+        );
+        let explicit_cost_center = Some(Uuid::now_v7());
+        assert_eq!(
+            resolved_receipt_line_dimensions(None, explicit_cost_center, default_project, default_cost_center),
+            (None, explicit_cost_center),
+        );
     }
 
     #[test]
