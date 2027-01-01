@@ -218,6 +218,16 @@ export async function allocatePayment(input: AllocateInput) {
     const claimMap = new Map<string, (typeof claimRows)[number]>(
       claimRows.map((c) => [c.id, c])
     );
+    const claimAllocationRows = claimIds.length
+      ? await tx.paymentAllocation.groupBy({
+          by: ["claimId"],
+          where: { claimId: { in: claimIds } },
+          _sum: { amount: true },
+        })
+      : [];
+    const claimAllocationTotals = new Map(
+      claimAllocationRows.map((row) => [row.claimId, round2(row._sum.amount ?? 0)])
+    );
 
     const results: Array<{ id: string }> = [];
     for (const [claimId, requestedAmount] of requestedByClaim) {
@@ -235,11 +245,7 @@ export async function allocatePayment(input: AllocateInput) {
           409
         );
       }
-      const activeClaimAllocations = await tx.paymentAllocation.aggregate({
-        where: { claimId },
-        _sum: { amount: true },
-      });
-      if (Math.abs(round2(activeClaimAllocations._sum.amount ?? 0) - round2(claim.paidAmount)) > 0.009) {
+      if (Math.abs((claimAllocationTotals.get(claimId) ?? 0) - round2(claim.paidAmount)) > 0.009) {
         throw new PaymentError("Claim paid counter does not match its active payment allocations; allocation was blocked", 409);
       }
       const outstanding = round2(claim.netAmount - claim.advanceRecoveryTotal - claim.paidAmount);
