@@ -376,7 +376,7 @@ async fn posted_expense_payment_reversal_releases_allocation_and_reverses_its_jo
         .bind(payment_id).bind(expense_id).execute(&pool).await.unwrap();
     let rejected = yl_api::routes::payments::reverse_payment(
         State(AppState { pool: pool.clone(), config: Config::default() }),
-        actor.clone(),
+        CurrentUser(actor.0.clone()),
         Path(payment_id),
         Json(ReverseJournal {
             reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
