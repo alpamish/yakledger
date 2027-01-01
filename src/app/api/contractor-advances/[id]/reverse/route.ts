@@ -25,10 +25,21 @@ export async function POST(request: NextRequest, { params }: Params) {
     }
     const updated = await reverseAdvance({
       advanceId: id, reason: parsed.data.reason, userId: user.id,
-      authorize: async (tx, contractorId) => {
+      authorize: async (tx, contractorId, contractId, walletId) => {
         const currentScope = await buildAccessScope(user, "contractor", tx);
         const visible = await tx.contractor.findFirst({ where: withScope({ id: contractorId }, currentScope), select: { id: true } });
-        return !!visible;
+        if (!visible) return false;
+        if (contractId) {
+          const contractScope = await buildAccessScope(user, "contract", tx);
+          const contract = await tx.contractorContract.findFirst({ where: withScope({ id: contractId, contractorId }, contractScope), select: { id: true } });
+          if (!contract) return false;
+        }
+        if (walletId) {
+          const wallet = await tx.wallet.findFirst({ where: { id: walletId }, include: { users: { select: { userId: true } } } });
+          const privilegedWalletUser = user.role === "ADMIN" || user.role === "MANAGER";
+          if (!wallet || (!privilegedWalletUser && wallet.users.length > 0 && !wallet.users.some((walletUser) => walletUser.userId === user.id))) return false;
+        }
+        return true;
       },
     });
     return NextResponse.json({ success: true, data: updated });

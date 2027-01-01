@@ -256,7 +256,7 @@ export async function reverseAdvance(input: {
   advanceId: string;
   reason: string;
   userId: string;
-  authorize: (tx: Prisma.TransactionClient, contractorId: string) => Promise<boolean>;
+  authorize: (tx: Prisma.TransactionClient, contractorId: string, contractId: string | null, walletId: string | null) => Promise<boolean>;
 }) {
   const { advanceId, reason, userId, authorize } = input;
 
@@ -264,9 +264,11 @@ export async function reverseAdvance(input: {
     const advanceRef = await tx.contractorAdvance.findUnique({ where: { id: advanceId }, select: { contractorId: true } });
     if (!advanceRef) throw new AdvanceError("Advance not found", 404);
     await lockContractor(tx, advanceRef.contractorId);
-    if (!(await authorize(tx, advanceRef.contractorId))) throw new AdvanceError("Advance not found", 404);
     const advance = await tx.contractorAdvance.findUnique({ where: { id: advanceId, contractorId: advanceRef.contractorId } });
     if (!advance) throw new AdvanceError("Advance not found", 404);
+    if (!(await authorize(tx, advance.contractorId, advance.contractId, advance.walletId))) {
+      throw new AdvanceError("Advance not found", 404);
+    }
     if (advance.status === "REVERSED") throw new AdvanceError("Advance is already reversed", 409);
     if (advance.status !== "OUTSTANDING" || round2(advance.recoveredAmount) !== 0 || advance.writtenOffAt) {
       throw new AdvanceError("Only an unrecovered, non-written-off advance can be reversed", 409);
