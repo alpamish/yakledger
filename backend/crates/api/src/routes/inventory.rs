@@ -1732,6 +1732,15 @@ pub async fn create_equipment_issue(
             "equipment issue stock journal source identity is missing or inconsistent".into(),
         ));
     }
+    // Do not attach an equipment-usage record to a stock issue whose GL
+    // journal is balanced but does not represent the movement's actual value.
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx,
+        user.0.company_id,
+        journal_id,
+        movement.value_minor,
+    )
+    .await?;
 
     validate_project_dimensions_in_company(&mut tx, user.0.company_id, movement.project_id, movement.cost_center_id).await?;
     validate_equipment_issue_asset_dimensions(
