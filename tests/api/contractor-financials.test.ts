@@ -8,6 +8,7 @@ import { POST as ADD_DEDUCTION, DELETE as DELETE_DEDUCTION } from "@/app/api/con
 import { POST as POST_APPROVAL_ACTION } from "@/app/api/approvals/[entity]/[id]/route";
 import { GET as GET_APPROVALS } from "@/app/api/approvals/route";
 import { POST as POST_ADVANCE } from "@/app/api/contractor-advances/route";
+import { writeOffAdvance, AdvanceError } from "@/services/contractor-advance.service";
 import { POST as WRITE_OFF } from "@/app/api/contractor-advances/[id]/write-off/route";
 import { POST as POST_PAYMENT, GET as GET_PAYMENTS } from "@/app/api/contractor-payments/route";
 import { GET as GET_PAYMENT_DETAIL } from "@/app/api/contractor-payments/[id]/route";
@@ -614,6 +615,37 @@ describe("Advances", () => {
     );
 
     expect(response.status).toBe(404);
+    const unchanged = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
+    expect(unchanged?.status).toBe("OUTSTANDING");
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { advanceId: advance.id, type: "WRITE_OFF" },
+      })
+    ).toBe(0);
+  });
+  it("rechecks contractor authorization inside the locked write-off transaction", async () => {
+    const created = await POST_ADVANCE(
+      buildRequest("/api/contractor-advances", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { contractorId, amount: 95, date: "2026-05-22" },
+      })
+    );
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+
+    await expect(
+      writeOffAdvance({
+        advanceId: advance.id,
+        reason: "authorization revoked before write",
+        userId: tokens.manager.id,
+        authorize: async () => false,
+      })
+    ).rejects.toMatchObject({
+      name: "AdvanceError",
+      status: 404,
+    } satisfies Partial<AdvanceError>);
+
     const unchanged = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
     expect(unchanged?.status).toBe("OUTSTANDING");
     expect(
