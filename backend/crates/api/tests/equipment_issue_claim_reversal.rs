@@ -550,7 +550,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date) VALUES ($1, $2, $3, $4, 'Other advance contract', DATE '2026-01-01') RETURNING id",
     )
     .bind(company_id).bind(contractor_id).bind(project_id)
-    .bind(format!("EQ-API-OTHER-CON-{suffix}"))
+    .bind(format!("EQ-API-OTHER-CON-{}-{}", suffix, Uuid::now_v7().simple()))
     .fetch_one(&pool).await.expect("insert alternate same-contractor contract");
     sqlx::query("UPDATE contractors.contractor_advance SET contract_id = $3 WHERE company_id = $1 AND id = $2")
         .bind(company_id).bind(advance_id).bind(other_contract_id)
