@@ -18,29 +18,30 @@ import { db } from "@/lib/db";
  */
 export async function seedPermissions(): Promise<void> {
   await db.$transaction(async (tx) => {
-    for (const permission of PERMISSIONS) {
-      await tx.permission.upsert({
-        where: { name: permission.name },
-        create: permission,
-        update: {},
-      });
-    }
+    await tx.permission.createMany({
+      data: PERMISSIONS,
+      skipDuplicates: true,
+    });
 
     const stored = await tx.permission.findMany({
       select: { id: true, name: true },
     });
     const idByName = new Map(stored.map((row) => [row.name, row.id]));
 
+    const rolePermissions: { role: string; permissionId: string }[] = [];
     for (const role of ROLES) {
       for (const name of resolveRolePermissions(role)) {
         const permissionId = idByName.get(name);
         if (!permissionId) continue;
-        await tx.rolePermission.upsert({
-          where: { role_permissionId: { role, permissionId } },
-          create: { role, permissionId },
-          update: {},
-        });
+        rolePermissions.push({ role, permissionId });
       }
+    }
+
+    if (rolePermissions.length > 0) {
+      await tx.rolePermission.createMany({
+        data: rolePermissions,
+        skipDuplicates: true,
+      });
     }
   });
 }

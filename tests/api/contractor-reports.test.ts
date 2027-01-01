@@ -248,9 +248,14 @@ describe("Contractor statement report", () => {
   });
 
   it("windows the statement around explicit ledger dates", async () => {
+    // Claim postings stamp occurredAt at posting time, so keep the upper bound
+    // relative to today while the fixed boundary separates the advance.
+    const to = new Date(Date.now() + 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
     // Entries strictly before 2026-03-01: only the advance (−500).
     const res = await GET_STATEMENT(
-      buildRequest(`/api/contractors/reports/statement?contractorId=${contractorId}&from=2026-03-01&to=2026-12-31`, {
+      buildRequest(`/api/contractors/reports/statement?contractorId=${contractorId}&from=2026-03-01&to=${to}`, {
         token: tokens.adminToken,
       })
     );
