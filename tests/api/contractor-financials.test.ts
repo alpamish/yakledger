@@ -596,6 +596,60 @@ describe("Advances", () => {
     expect(entry?.amount).toBe(230); // 500 − 270 recovered
   });
 
+  it("rejects an advance contract belonging to a different contractor", async () => {
+    const otherContractorRes = await POST_CONTRACTOR(buildRequest("/api/contractors", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorName: "Foreign Advance Contractor", fatherName: "Father", phoneNumber: "0788888888", contractorType: "MACHINERY_CONTRACTOR" },
+    }));
+    expect(otherContractorRes.status).toBe(201);
+    const otherContractor = (await otherContractorRes.json()).data;
+    const otherContractRes = await POST_CONTRACT(buildRequest("/api/contracts", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId: otherContractor.id, title: "Foreign contract", startDate: "2026-01-01", contractType: "MACHINERY_HIRE" },
+    }));
+    expect(otherContractRes.status).toBe(201);
+    const otherContract = (await otherContractRes.json()).data;
+
+    const response = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, contractId: otherContract.id, amount: 100, date: "2026-05-28" },
+    }));
+    expect(response.status).toBe(400);
+    expect(await db.contractorAdvance.count({ where: { contractorId, contractId: otherContract.id } })).toBe(0);
+  });
+
+  it("requires access to the selected contract and company wallet before advance disbursement", async () => {
+    const contractRes = await POST_CONTRACT(buildRequest("/api/contracts", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, title: "Private advance contract", startDate: "2026-01-01", contractType: "MACHINERY_HIRE" },
+    }));
+    expect(contractRes.status).toBe(201);
+    const privateContract = (await contractRes.json()).data;
+    const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:advances:create" } });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } },
+      update: { granted: true },
+      create: { userId: tokens.user.id, permissionId: permission.id, granted: true },
+    });
+
+    const privateWallet = await companyWalletService.create({
+      name: `Restricted advance wallet ${Date.now()}`, type: "CASH", currency: "AFN", initialBalance: 500, createdBy: tokens.admin.id,
+    });
+    await db.walletUser.create({ data: { walletId: privateWallet.id, userId: tokens.admin.id } });
+
+    const contractDenied = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.userToken, method: "POST",
+      body: { contractorId, contractId: privateContract.id, amount: 50, date: "2026-05-29" },
+    }));
+    expect(contractDenied.status).toBe(404);
+
+    const walletDenied = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.userToken, method: "POST",
+      body: { contractorId, amount: 50, date: "2026-05-30", walletId: privateWallet.id },
+    }));
+    expect(walletDenied.status).toBe(404);
+    expect(await db.contractorAdvance.count({ where: { createdBy: tokens.user.id } })).toBe(0);
+  });
   it("reverses an unrecovered advance and preserves its source and ledger history", async () => {
     const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 145, date: "2026-05-23" } }));
     expect(created.status).toBe(201);

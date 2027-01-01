@@ -40,6 +40,8 @@ export interface CreateAdvanceInput {
   walletId?: string | null;
   notes?: string | null;
   userId: string;
+  /** Required authorization recheck, executed under the contractor financial lock. */
+  authorize: (tx: Prisma.TransactionClient, contractorId: string, contractId: string | null, walletId: string | null) => Promise<boolean>;
 }
 
 /**
@@ -56,6 +58,7 @@ export async function createAdvance(input: CreateAdvanceInput) {
     walletId = null,
     notes = null,
     userId,
+    authorize,
   } = input;
 
   if (amount <= 0) throw new AdvanceError("Advance amount must be positive");
@@ -63,18 +66,36 @@ export async function createAdvance(input: CreateAdvanceInput) {
     throw new AdvanceError("Recovery percent must be between 0 and 100");
   }
 
-  const contractor = await db.contractor.findUnique({
-    where: { id: contractorId },
-    select: { id: true, contractorName: true },
-  });
-  if (!contractor) throw new AdvanceError("Contractor not found", 404);
-
   return db.$transaction(async (tx) => {
     // Serialize advances with every other financial mutation for this
     // contractor (claims, payments, other advances). The disbursement, its
     // expense row, the wallet debit and the ledger entry stay in this one
     // transaction.
     await lockContractor(tx, contractorId);
+
+    const contractor = await tx.contractor.findUnique({
+      where: { id: contractorId },
+      select: { id: true, contractorName: true },
+    });
+    if (!contractor) throw new AdvanceError("Contractor not found", 404);
+
+    if (contractId) {
+      const contract = await tx.contractorContract.findFirst({
+        where: { id: contractId, contractorId },
+        select: { id: true, advanceAllowed: true },
+      });
+      if (!contract) throw new AdvanceError("Contract does not belong to the selected contractor", 400);
+      if (!contract.advanceAllowed) throw new AdvanceError("The selected contract does not permit advances", 409);
+    }
+
+    if (walletId) {
+      const wallet = await tx.wallet.findFirst({ where: { id: walletId, isActive: true }, select: { id: true } });
+      if (!wallet) throw new AdvanceError("Company wallet not found or inactive", 404);
+    }
+
+    if (!(await authorize(tx, contractorId, contractId, walletId))) {
+      throw new AdvanceError("Contractor, contract, or company wallet not found or not accessible", 404);
+    }
 
     const advanceNumber = await generateBusinessNumber(tx, ADVANCE_NUMBER);
 
