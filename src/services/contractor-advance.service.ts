@@ -462,6 +462,9 @@ export async function reverseAdvance(input: {
       expense.paymentMethod !== "CASH") {
       throw new AdvanceError("The original advance expense no longer matches the disbursement; reversal was blocked", 409);
     }
+    if (await tx.fuelUsage.count({ where: { linkedExpenseId: advance.expenseId } }) > 0) {
+      throw new AdvanceError("The advance expense is linked to fuel usage; reverse that source link first", 409);
+    }
     if (await tx.accountingEntry.count({ where: { expenseId: advance.expenseId } }) > 0) {
       throw new AdvanceError("The advance expense has accounting entries; reverse them through the accounting workflow first", 409);
     }

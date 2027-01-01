@@ -912,6 +912,33 @@ describe("Advances", () => {
       where: { id: advance.expenseId },
       data: { reimbursedAt: null, reimbursedById: null, reimbursementMethod: null },
     });
+    const fuelUsage = await db.fuelUsage.create({
+      data: {
+        contractorId,
+        fuelType: "DIESEL",
+        quantity: 1,
+        unitPrice: 100,
+        totalCost: 100,
+        date: new Date("2026-05-23T00:00:00.000Z"),
+        linkedExpenseId: advance.expenseId,
+        createdBy: tokens.admin.id,
+      },
+    });
+    try {
+      const fuelLinkedSource = await REVERSE_ADVANCE(
+        buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+          token: tokens.adminToken,
+          method: "POST",
+          body: { reason: "must not reverse a fuel-linked source expense" },
+        }),
+        { params: Promise.resolve({ id: advance.id }) }
+      );
+      expect(fuelLinkedSource.status).toBe(409);
+      expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+      expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+    } finally {
+      await db.fuelUsage.delete({ where: { id: fuelUsage.id } });
+    }
 
     const reversed = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "duplicate disbursement" } }), { params: Promise.resolve({ id: advance.id }) });
     expect(reversed.status).toBe(200);
