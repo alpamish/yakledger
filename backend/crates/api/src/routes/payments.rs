@@ -954,9 +954,8 @@ pub async fn reverse_payment(
         )));
     }
 
-    // Lock payable sources before the journal. Source-document reversals use
-    // this same source→journal order; reversing it here can deadlock when a
-    // payment reversal races an expense, claim, or invoice reversal.
+    // Lock payable sources before the journal, matching the source→journal
+    // ordering used by the corresponding source-document reversal workflows.
     let paid_allocations = sqlx::query_as::<_, PaymentAllocation>(
         "SELECT pa.id, pa.payment_id, pa.target_type, pa.target_id, pa.amount_minor \\
          FROM payments.payment_allocation pa \\
