@@ -1,4 +1,4 @@
 -- Preserve source history while allowing only fully unrecovered contractor advances to be reversed.
-ALTER TYPE "AdvanceStatus" ADD VALUE 'REVERSED';
-ALTER TYPE "ContractorLedgerEntryType" ADD VALUE 'ADVANCE_REVERSAL';
-ALTER TABLE "ContractorAdvance" ADD COLUMN "reversedAt" TIMESTAMP(3);
+ALTER TYPE "AdvanceStatus" ADD VALUE IF NOT EXISTS 'REVERSED';
+ALTER TYPE "ContractorLedgerEntryType" ADD VALUE IF NOT EXISTS 'ADVANCE_REVERSAL';
+ALTER TABLE "ContractorAdvance" ADD COLUMN IF NOT EXISTS "reversedAt" TIMESTAMP(3);
