@@ -329,103 +329,108 @@ export async function reversePayment(input: {
   paymentId: string;
   reason: string;
   userId: string;
+  authorize: (tx: Prisma.TransactionClient, contractorId: string, contractId: string | null, walletId: string | null) => Promise<boolean>;
 }) {
-  const { paymentId, reason, userId } = input;
+  const { paymentId, reason, userId, authorize } = input;
 
   return db.$transaction(async (tx) => {
-    // Serialize reversals per contractor: two concurrent reverses must not
-    // both pass the COMPLETED check and credit the wallet twice.
-    const paymentRef = await tx.contractorPayment.findUnique({
-      where: { id: paymentId },
-      select: { contractorId: true },
-    });
+    const paymentRef = await tx.contractorPayment.findUnique({ where: { id: paymentId }, select: { contractorId: true } });
     if (!paymentRef) throw new PaymentError("Payment not found", 404);
     await lockContractor(tx, paymentRef.contractorId);
-
     const payment = await tx.contractorPayment.findUnique({ where: { id: paymentId } });
     if (!payment) throw new PaymentError("Payment not found", 404);
-    if (payment.status !== "COMPLETED") {
-      throw new PaymentError(`A ${payment.status.toLowerCase()} payment cannot be reversed`, 409);
+    if (payment.status !== "COMPLETED") throw new PaymentError(`A ${payment.status.toLowerCase()} payment cannot be reversed`, 409);
+    if (!(await authorize(tx, payment.contractorId, payment.contractId, payment.walletId))) {
+      throw new PaymentError("Payment not found", 404);
     }
 
-    // 1. Unwind allocations. Aggregate per claim so a claim with multiple
-    // allocations is debited once instead of every iteration overwriting the
-    // stale batched paidAmount.
-    const allocations = await tx.paymentAllocation.findMany({ where: { paymentId } });
-    const ownedByClaim = new Map<string, number>();
-    for (const alloc of allocations) {
-      ownedByClaim.set(
-        alloc.claimId,
-        round2((ownedByClaim.get(alloc.claimId) ?? 0) + alloc.amount)
-      );
+    // Lock and verify the original expense before inspecting accounting and wallet
+    // links. New foreign-key references cannot be attached after these checks.
+    if (!payment.expenseId) throw new PaymentError("The original payment expense is missing; reversal was blocked", 409);
+    const expenseRows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Expense" WHERE "id" = ${payment.expenseId} FOR UPDATE
+    `;
+    if (expenseRows.length !== 1) throw new PaymentError("The original payment expense is missing; reversal was blocked", 409);
+    const expense = await tx.expense.findUnique({ where: { id: payment.expenseId } });
+    if (!expense || expense.approvalStatus !== "APPROVED" || round2(expense.amount) !== round2(payment.amount) ||
+      expense.paidToContractorId !== payment.contractorId || expense.walletId !== payment.walletId) {
+      throw new PaymentError("The original payment expense no longer matches the payment; reversal was blocked", 409);
     }
-    const allocClaimIds = [...ownedByClaim.keys()];
-    const allocClaims = allocClaimIds.length
-      ? await tx.contractorClaim.findMany({ where: { id: { in: allocClaimIds } } })
-      : [];
-    for (const claim of allocClaims) {
+    if (await tx.accountingEntry.count({ where: { expenseId: payment.expenseId } }) > 0) {
+      throw new PaymentError("The payment expense has accounting entries; reverse them through the accounting workflow first", 409);
+    }
+
+    const ledgerEntries = await tx.contractorLedgerEntry.findMany({ where: { paymentId } });
+    if (ledgerEntries.length !== 1 || ledgerEntries[0].type !== "PAYMENT" ||
+      ledgerEntries[0].contractorId !== payment.contractorId || ledgerEntries[0].contractId !== payment.contractId ||
+      round2(ledgerEntries[0].amount) !== -round2(payment.amount) || ledgerEntries[0].claimId !== null ||
+      ledgerEntries[0].advanceId !== null || ledgerEntries[0].retentionReleaseId !== null) {
+      throw new PaymentError("Payment ledger does not match the original disbursement; reversal was blocked", 409);
+    }
+
+    const walletTransactions = await tx.walletTransaction.findMany({ where: { expenseId: payment.expenseId } });
+    if (payment.walletId) {
+      if (walletTransactions.length !== 1 || walletTransactions[0].type !== "EXPENSE" ||
+        walletTransactions[0].walletId !== payment.walletId || round2(walletTransactions[0].amount) !== -round2(payment.amount)) {
+        throw new PaymentError("The original company-wallet deduction does not match the payment; reversal was blocked", 409);
+      }
+      const walletRows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Wallet" WHERE "id" = ${payment.walletId} FOR UPDATE`;
+      if (walletRows.length !== 1) throw new PaymentError("The original company wallet is missing; reversal was blocked", 409);
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "WalletUser" WHERE "walletId" = ${payment.walletId} ORDER BY "id" FOR UPDATE`;
+    } else if (walletTransactions.length !== 0) {
+      throw new PaymentError("Unexpected wallet transactions are linked to the payment expense; reversal was blocked", 409);
+    }
+
+    // Unwind allocations only after proving that every allocation still belongs
+    // to this contractor and is represented in the claim's paidAmount counter.
+    const allocations = await tx.paymentAllocation.findMany({ where: { paymentId } });
+    if (allocations.some((allocation) => allocation.amount <= 0)) {
+      throw new PaymentError("Payment allocations contain invalid amounts; reversal was blocked", 409);
+    }
+    const allocationTotal = round2(allocations.reduce((sum, allocation) => sum + allocation.amount, 0));
+    if (allocationTotal > round2(payment.amount)) {
+      throw new PaymentError("Payment allocations exceed the payment amount; reversal was blocked", 409);
+    }
+    const ownedByClaim = new Map<string, number>();
+    for (const allocation of allocations) {
+      ownedByClaim.set(allocation.claimId, round2((ownedByClaim.get(allocation.claimId) ?? 0) + allocation.amount));
+    }
+    const claimIds = [...ownedByClaim.keys()];
+    const claims = claimIds.length ? await tx.contractorClaim.findMany({ where: { id: { in: claimIds } } }) : [];
+    if (claims.length !== claimIds.length) throw new PaymentError("A payment allocation references a missing claim; reversal was blocked", 409);
+    for (const claim of claims) {
+      const allocated = ownedByClaim.get(claim.id) ?? 0;
+      if (claim.contractorId !== payment.contractorId || claim.status === "REVERSED" || round2(claim.paidAmount) < allocated) {
+        throw new PaymentError("A payment allocation no longer matches its contractor claim; reversal was blocked", 409);
+      }
+    }
+    for (const claim of claims) {
       const allocated = ownedByClaim.get(claim.id) ?? 0;
       const newPaid = round2(Math.max(0, claim.paidAmount - allocated));
       await tx.contractorClaim.update({
         where: { id: claim.id },
-        data: {
-          paidAmount: newPaid,
-          status: newPaid <= 0 ? "POSTED" : "PARTIALLY_PAID",
-        },
+        data: { paidAmount: newPaid, status: newPaid <= 0 ? "POSTED" : "PARTIALLY_PAID" },
       });
     }
     await tx.paymentAllocation.deleteMany({ where: { paymentId } });
 
-    // 2. Credit the wallet back for cash payments.
-    if (payment.walletId && payment.expenseId) {
-      await companyWalletService.reverseExpenseDeduction(
-        tx,
-        payment.walletId,
-        payment.amount,
-        userId,
-        payment.expenseId
-      );
+    if (payment.walletId) {
+      await companyWalletService.reverseExpenseDeduction(tx, payment.walletId, payment.amount, userId, payment.expenseId);
     }
-
-    // 3. Reverse the linked cash-out Expense (never delete it) so approved
-    // expense aggregates no longer count a reversed payment.
-    if (payment.expenseId) {
-      await tx.expense.updateMany({
-        where: { id: payment.expenseId },
-        data: {
-          approvalStatus: "REJECTED",
-          approvalNote: `Reversed with payment ${payment.paymentNumber}: ${reason}`,
-        },
-      });
-    }
-
-    // 3. Compensating ledger entry — never delete the original.
+    await tx.expense.update({
+      where: { id: payment.expenseId },
+      data: { approvalStatus: "REJECTED", approvalNote: `Reversed with payment ${payment.paymentNumber}: ${reason}` },
+    });
     await writeLedgerEntry(tx, {
-      contractorId: payment.contractorId,
-      contractId: payment.contractId,
-      paymentId,
-      type: "PAYMENT_REVERSAL",
-      amount: payment.amount,
-      reference: `Reversal of ${payment.paymentNumber}: ${reason}`,
-      occurredAt: new Date(),
-      createdBy: userId,
+      contractorId: payment.contractorId, contractId: payment.contractId, paymentId,
+      type: "PAYMENT_REVERSAL", amount: payment.amount,
+      reference: `Reversal of ${payment.paymentNumber}: ${reason}`, occurredAt: new Date(), createdBy: userId,
     });
-
-    const updated = await tx.contractorPayment.update({
-      where: { id: paymentId },
-      data: { status: "REVERSED" },
-    });
-
-    await tx.auditLog.create({
-      data: {
-        action: "UPDATE",
-        entity: "ContractorPayment",
-        entityId: paymentId,
-        details: `Reversed payment ${payment.paymentNumber} (${payment.amount}): ${reason}`,
-        userId,
-      },
-    });
-
+    const updated = await tx.contractorPayment.update({ where: { id: paymentId }, data: { status: "REVERSED" } });
+    await tx.auditLog.create({ data: {
+      action: "UPDATE", entity: "ContractorPayment", entityId: paymentId,
+      details: `Reversed payment ${payment.paymentNumber} (${payment.amount}): ${reason}`, userId,
+    } });
     return updated;
   });
 }

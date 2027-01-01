@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, type AuthUser } from "@/lib/permissions";
+import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { reversePayment, PaymentError } from "@/services/contractor-payment.service";
 
@@ -39,6 +39,22 @@ export async function POST(request: NextRequest, { params }: Params) {
       paymentId: id,
       reason: parsed.data.reason,
       userId: user.id,
+      authorize: async (tx, contractorId, contractId, walletId) => {
+        const currentContractorScope = await buildAccessScope(user, "contractor", tx);
+        const visibleContractor = await tx.contractor.findFirst({ where: withScope({ id: contractorId }, currentContractorScope), select: { id: true } });
+        if (!visibleContractor) return false;
+        if (contractId) {
+          const contractScope = await buildAccessScope(user, "contract", tx);
+          const visibleContract = await tx.contractorContract.findFirst({ where: withScope({ id: contractId, contractorId }, contractScope), select: { id: true } });
+          if (!visibleContract) return false;
+        }
+        if (walletId) {
+          const wallet = await tx.wallet.findFirst({ where: { id: walletId }, include: { users: { select: { userId: true } } } });
+          const privilegedWalletUser = user.role === "ADMIN" || user.role === "MANAGER";
+          if (!wallet || (!privilegedWalletUser && wallet.users.length > 0 && !wallet.users.some((walletUser) => walletUser.userId === user.id))) return false;
+        }
+        return true;
+      },
     });
 
     return NextResponse.json({ success: true, data: updated });

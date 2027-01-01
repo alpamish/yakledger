@@ -935,6 +935,56 @@ describe("Payments", () => {
     expect(claimOutstanding - 300).toBe(780);
   });
 
+  it("refuses payment reversal when the source expense has accounting entries", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 45, paymentDate: "2026-06-21", method: "BANK_TRANSFER" },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+    await db.accountingEntry.create({ data: { type: "MANUAL_PAYMENT_POSTING", amountMinor: 4500, expenseId: payment.expenseId } });
+    const response = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken, method: "POST", body: { reason: "accounting guard" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+    expect(response.status).toBe(409);
+    expect((await db.contractorPayment.findUnique({ where: { id: payment.id } }))?.status).toBe("COMPLETED");
+    expect((await db.expense.findUnique({ where: { id: payment.expenseId } }))?.approvalStatus).toBe("APPROVED");
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses payment reversal when the original wallet deduction is missing", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 60, paymentDate: "2026-06-22", method: "CASH", walletId },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+    const balanceBefore = (await db.wallet.findUniqueOrThrow({ where: { id: walletId } })).balance;
+    await db.walletTransaction.deleteMany({ where: { expenseId: payment.expenseId, type: "EXPENSE" } });
+    const response = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken, method: "POST", body: { reason: "missing source deduction guard" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+    expect(response.status).toBe(409);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: walletId } })).balance).toBe(balanceBefore);
+    expect((await db.contractorPayment.findUnique({ where: { id: payment.id } }))?.status).toBe("COMPLETED");
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses payment reversal when the original contractor ledger entry is inconsistent", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 75, paymentDate: "2026-06-23", method: "BANK_TRANSFER" },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+    await db.contractorLedgerEntry.updateMany({ where: { paymentId: payment.id, type: "PAYMENT" }, data: { amount: -74 } });
+    const response = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken, method: "POST", body: { reason: "ledger mismatch guard" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+    expect(response.status).toBe(409);
+    expect((await db.contractorPayment.findUnique({ where: { id: payment.id } }))?.status).toBe("COMPLETED");
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
   it("reversing a payment unwinds allocations and the ledger", async () => {
     const payments = await GET_PAYMENTS(
       buildRequest(`/api/contractor-payments?contractorId=${contractorId}`, { token: tokens.adminToken })
