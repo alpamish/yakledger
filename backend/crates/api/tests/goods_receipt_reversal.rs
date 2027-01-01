@@ -284,6 +284,71 @@ async fn reversal_rejects_duplicate_receipt_lines_when_aggregate_stock_was_consu
     .expect("count reversal movements");
     assert_eq!(reversal_moves, 0);
 
+    // Restore enough quantity at a lower cost so the quantity guard passes,
+    // while the original receipt's full historical value is no longer present.
+    let low_value_replenishment_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO inventory.stock_move (company_id, move_no, move_date, item_id, warehouse_id, movement_type, quantity, unit_cost, value_minor, project_id, cost_center_id, journal_id, source_type, source_id, description, created_by) VALUES ($1, $2, DATE '2026-01-21', $3, $4, 'ADJUSTMENT_IN', 3, 50, 150, $5, $6, NULL, 'STOCK_ADJUSTMENT', $7, 'Low-value replacement stock', $8)",
+    )
+    .bind(company_id)
+    .bind(format!("SM-GRN-LOW-{suffix}"))
+    .bind(item_id)
+    .bind(warehouse_id)
+    .bind(project_id)
+    .bind(cost_center_id)
+    .bind(low_value_replenishment_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("insert lower-value replacement stock");
+
+    let (available_quantity, available_value): (rust_decimal::Decimal, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(quantity), 0), COALESCE(SUM(value_minor), 0)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
+    )
+    .bind(company_id)
+    .bind(item_id)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read quantity-sufficient, value-insufficient stock");
+    assert_eq!(available_quantity, rust_decimal::Decimal::new(12, 0));
+    assert_eq!(available_value, 1_050);
+
+    let insufficient_value_reversal = procurement::reverse_goods_receipt(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(AuthUser {
+            user_id,
+            company_id,
+            email: format!("grn-reversal-{suffix}@test.invalid"),
+            session_id: Uuid::now_v7(),
+            is_super_admin: false,
+            permissions: PermissionSet(["procurement:goodsReceipts:reverse".to_string()].into_iter().collect()),
+            project_scope: ProjectScope { all: true, ids: Vec::new() },
+        }),
+        Path(grn_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 22).unwrap()),
+            reason: Some("reject reversal with insufficient historical stock value".to_string()),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(insufficient_value_reversal, Err(AppError::Conflict(_))),
+        "goods receipt reversal must reject sufficient quantity with insufficient stock value: {insufficient_value_reversal:?}"
+    );
+
+    let (quantity_after_value_rejection, value_after_value_rejection): (rust_decimal::Decimal, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(quantity), 0), COALESCE(SUM(value_minor), 0)::bigint FROM inventory.stock_move WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3",
+    )
+    .bind(company_id)
+    .bind(item_id)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify value rejection leaves stock unchanged");
+    assert_eq!(quantity_after_value_rejection, rust_decimal::Decimal::new(12, 0));
+    assert_eq!(value_after_value_rejection, 1_050);
+
     let journal_status: String = sqlx::query_scalar(
         "SELECT status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
     )

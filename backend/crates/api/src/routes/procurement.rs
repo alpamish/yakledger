@@ -1418,18 +1418,23 @@ pub async fn reverse_goods_receipt(
     // Aggregate duplicate item lines before checking stock, then acquire
     // item locks in stable order. This prevents both concurrent issues and
     // duplicate GRN lines from making the compensating movement overdraw stock.
-    let mut required_by_item = BTreeMap::<Uuid, Decimal>::new();
+    let mut required_by_item = BTreeMap::<Uuid, (Decimal, i64)>::new();
     for line in &lines {
-        let current = required_by_item.entry(line.item_id).or_insert(Decimal::ZERO);
-        *current = current.checked_add(line.quantity).ok_or_else(|| {
+        let current = required_by_item
+            .entry(line.item_id)
+            .or_insert((Decimal::ZERO, 0));
+        current.0 = current.0.checked_add(line.quantity).ok_or_else(|| {
             AppError::Validation("goods receipt stock quantity aggregation overflow".into())
+        })?;
+        current.1 = current.1.checked_add(line.value_minor).ok_or_else(|| {
+            AppError::Validation("goods receipt stock value aggregation overflow".into())
         })?;
     }
     for item_id in required_by_item.keys() {
         lock_item(&mut tx, user.0.company_id, *item_id).await?;
     }
-    for (item_id, required_quantity) in &required_by_item {
-        let (on_hand, _) = stock_balance(
+    for (item_id, (required_quantity, required_value)) in &required_by_item {
+        let (on_hand, on_value) = stock_balance(
             &mut tx,
             user.0.company_id,
             *item_id,
@@ -1437,6 +1442,16 @@ pub async fn reverse_goods_receipt(
         )
         .await?;
         ensure_receipt_quantity_available(on_hand, *required_quantity)?;
+        // Reversing a receipt removes both its units and its historical value.
+        // Quantity alone is insufficient after cheaper stock replaces consumed
+        // high-value stock; otherwise this compensation can make inventory GL
+        // valuation negative while the quantity balance remains non-negative.
+        if on_value < *required_value {
+            return Err(AppError::Conflict(format!(
+                "cannot reverse goods receipt {}: item {} has {} minor value available but {} is required",
+                grn.grn_no, item_id, on_value, required_value
+            )));
+        }
     }
 
     let reversal = yl_accounting::posting::reverse(
