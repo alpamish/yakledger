@@ -1734,6 +1734,7 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
             contractorId={selectedContractor.id}
             canCreate={hasPermission('contractors:advances:create')}
             canWriteOff={hasPermission('contractors:advances:writeOff')}
+            canReverse={hasPermission('contractors:advances:reverse')}
           />
         </TabsContent>
 
