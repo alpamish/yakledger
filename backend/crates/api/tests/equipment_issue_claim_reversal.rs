@@ -606,6 +606,24 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     )
     .bind(company_id).bind(first_claim_id).execute(&pool).await.expect("restore equipment issue recovery amount");
 
+    // An active recovery row linked to a draft claim is corrupt history and
+    // must block reversal of another claim sharing the same advance.
+    sqlx::query(
+        "INSERT INTO contractors.claim_advance_recovery (company_id, claim_id, advance_id, amount_minor) VALUES ($1, $2, $3, 1)",
+    )
+    .bind(company_id).bind(second_claim_id).bind(advance_id)
+    .execute(&pool).await.expect("insert recovery linked to draft claim");
+    let draft_recovery_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject active recovery linked to draft claim".to_string()) }),
+    ).await;
+    assert!(matches!(&draft_recovery_mismatch, Err(AppError::Conflict(message)) if message.contains("inconsistent tenant or foreign-key data")),
+        "claim reversal must reject active recovery linked to a draft claim: {draft_recovery_mismatch:?}");
+    sqlx::query("DELETE FROM contractors.claim_advance_recovery WHERE company_id = $1 AND claim_id = $2 AND advance_id = $3 AND amount_minor = 1 AND reversed_at IS NULL")
+        .bind(company_id).bind(second_claim_id).bind(advance_id)
+        .execute(&pool).await.expect("remove corrupt draft recovery fixture");
+
     // A reversed advance must never be reopened by reversing an old claim.
     sqlx::query("UPDATE contractors.contractor_advance SET status = 'REVERSED' WHERE company_id = $1 AND id = $2")
         .bind(company_id).bind(advance_id).execute(&pool).await.expect("mark advance reversed");
