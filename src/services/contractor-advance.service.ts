@@ -204,6 +204,9 @@ export async function writeOffAdvance(input: {
       where: { id: advanceId, contractorId: advanceRef.contractorId },
     });
     if (!advance) throw new AdvanceError("Advance not found", 404);
+    if (advance.status === "REVERSED") {
+      throw new AdvanceError("A reversed advance cannot be written off", 409);
+    }
     if (advance.status === "RECOVERED") {
       throw new AdvanceError("A fully recovered advance cannot be written off", 409);
     }

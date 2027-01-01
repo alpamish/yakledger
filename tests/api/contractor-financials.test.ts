@@ -708,6 +708,32 @@ describe("Advances", () => {
     expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
   });
 
+  it("does not allow a reversed advance to be written off", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 75, date: "2026-05-22" },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    const reversed = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { reason: "terminal state guard" },
+    }), { params: Promise.resolve({ id: advance.id }) });
+    expect(reversed.status).toBe(200);
+
+    await expect(writeOffAdvance({
+      advanceId: advance.id,
+      reason: "must not write off a reversed advance",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 409 } satisfies Partial<AdvanceError>);
+
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("REVERSED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "WRITE_OFF" } })).toBe(0);
+  });
+
   it("reverses an unrecovered advance and preserves its source and ledger history", async () => {
     const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 145, date: "2026-05-23" } }));
     expect(created.status).toBe(201);
