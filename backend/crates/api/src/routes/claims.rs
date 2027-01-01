@@ -1410,7 +1410,10 @@ pub async fn reverse_claim(
                (a.cost_center_id IS NULL OR cc.id IS NOT NULL) AS cost_center_valid,
                ca.id IS NOT NULL AS cash_account_valid,
                (a.wallet_id IS NULL OR w.id IS NOT NULL) AS wallet_valid,
-               (a.journal_id IS NULL OR je.id IS NOT NULL) AS journal_valid,
+               ((a.journal_id IS NULL AND a.journal_source_id IS NULL)
+                 OR (je.id IS NOT NULL AND je.source_type = 'CONTRACTOR_ADVANCE'
+                     AND je.source_id = a.journal_source_id
+                     AND a.journal_source_id = a.id AND je.status = 'POSTED')) AS journal_valid,
                (a.created_by IS NULL OR u.id IS NOT NULL) AS creator_valid
         FROM contractors.contractor_advance a
         LEFT JOIN contractors.contract ct
