@@ -1610,7 +1610,6 @@ pub async fn reverse_claim(
     // settlement uniqueness.
     #[derive(sqlx::FromRow)]
     struct EquipmentDeductionSource {
-        equipment_issue_id: Uuid,
         amount_minor: i64,
         source_valid: bool,
     }
@@ -1619,7 +1618,7 @@ pub async fn reverse_claim(
     // represents this contractor's recoverable amount or its posted stock source.
     let equipment_deductions = sqlx::query_as::<_, EquipmentDeductionSource>(
         r#"
-        SELECT ei.id AS equipment_issue_id, cd.amount_minor,
+        SELECT cd.amount_minor,
                COALESCE(
                    ei.settlement_mode = 'CONTRACTOR_DEDUCTION'
                    AND ei.settled_claim_id = cd.claim_id
