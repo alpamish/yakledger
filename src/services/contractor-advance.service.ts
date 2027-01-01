@@ -61,8 +61,11 @@ export async function createAdvance(input: CreateAdvanceInput) {
     authorize,
   } = input;
 
-  if (amount <= 0) throw new AdvanceError("Advance amount must be positive");
-  if (recoveryPercent != null && (recoveryPercent <= 0 || recoveryPercent > 100)) {
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new AdvanceError("Advance amount must be finite and positive");
+  }
+  if (recoveryPercent != null &&
+    (!Number.isFinite(recoveryPercent) || recoveryPercent <= 0 || recoveryPercent > 100)) {
     throw new AdvanceError("Recovery percent must be between 0 and 100");
   }
 

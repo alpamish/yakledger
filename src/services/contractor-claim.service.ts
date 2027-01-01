@@ -636,26 +636,57 @@ export async function approveAndPostClaim(claimId: string, userId: ActorInput, n
       orderBy: { date: "asc" },
     });
 
-    let remainingNet = round2(claim.netAmount);
+    const claimNet = round2(claim.netAmount);
+    if (!Number.isFinite(claimNet) || claimNet < 0) {
+      throw new ClaimError("Claim net amount is invalid; reconcile before posting", 409);
+    }
+    let remainingNet = claimNet;
     let recoveryTotal = 0;
     const now = new Date();
 
     for (const advance of advances) {
       if (remainingNet <= 0) break;
+      // Refuse to build on top of an invalid source counter or status. The
+      // write-off and reversal paths apply the same outstanding-balance rules.
+      const advanceAmount = round2(advance.amount);
+      const recoveredAmount = round2(advance.recoveredAmount);
+      const percent = advance.recoveryPercent ?? 0;
+      if (
+        !Number.isFinite(advanceAmount) || advanceAmount <= 0 ||
+        !Number.isFinite(recoveredAmount) || recoveredAmount < 0 ||
+        recoveredAmount > advanceAmount + 0.009 ||
+        !Number.isFinite(percent) || percent < 0 || percent > 100 ||
+        (advance.status === "OUTSTANDING" && recoveredAmount > 0.009) ||
+        (advance.status === "PARTIALLY_RECOVERED" &&
+          (recoveredAmount <= 0.009 || recoveredAmount >= advanceAmount - 0.009))
+      ) {
+        throw new ClaimError(
+          `Advance ${advance.advanceNumber} has an invalid recovered balance or status; reconcile before posting`,
+          409
+        );
+      }
+      if (percent <= 0) continue;
       // Recover per the advance's configured percent of the claim's net
       // payable, capped at the advance's outstanding balance.
-      const percent = advance.recoveryPercent ?? 0;
-      if (percent <= 0) continue;
-      const byPercent = round2((claim.netAmount * percent) / 100);
-      const advanceOutstanding = round2(advance.amount - advance.recoveredAmount);
+      const byPercent = round2((claimNet * percent) / 100);
+      const advanceOutstanding = round2(advanceAmount - recoveredAmount);
+      if (!Number.isFinite(byPercent) || !Number.isFinite(advanceOutstanding) || advanceOutstanding <= 0) {
+        throw new ClaimError(`Advance ${advance.advanceNumber} has an invalid outstanding balance; reconcile before posting`, 409);
+      }
       const amount = round2(Math.min(byPercent, advanceOutstanding, remainingNet));
+      if (!Number.isFinite(amount)) {
+        throw new ClaimError("Advance recovery calculation is invalid; reconcile before posting", 409);
+      }
       if (amount <= 0) continue;
 
       await tx.advanceRecovery.create({
         data: { advanceId: advance.id, claimId, amount, date: now },
       });
 
-      const newRecovered = round2(advance.recoveredAmount + amount);
+      const newRecovered = round2(recoveredAmount + amount);
+      if (!Number.isFinite(newRecovered) || newRecovered > advanceAmount + 0.009) {
+        throw new ClaimError("Advance recovered balance would become invalid; reconcile before posting", 409);
+      }
       await tx.contractorAdvance.update({
         where: { id: advance.id },
         data: {
@@ -682,6 +713,9 @@ export async function approveAndPostClaim(claimId: string, userId: ActorInput, n
 
       remainingNet = round2(remainingNet - amount);
       recoveryTotal = round2(recoveryTotal + amount);
+      if (!Number.isFinite(remainingNet) || !Number.isFinite(recoveryTotal)) {
+        throw new ClaimError("Advance recovery totals are invalid; reconcile before posting", 409);
+      }
     }
 
     // 2. Recovery is tracked separately: claim.netAmount stays the claim's

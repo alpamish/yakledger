@@ -10,7 +10,7 @@ import { GET as GET_APPROVALS } from "@/app/api/approvals/route";
 import { POST as POST_ADVANCE } from "@/app/api/contractor-advances/route";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { POST as REVERSE_ADVANCE } from "@/app/api/contractor-advances/[id]/reverse/route";
-import { writeOffAdvance, reverseAdvance, AdvanceError } from "@/services/contractor-advance.service";
+import { createAdvance, writeOffAdvance, reverseAdvance, AdvanceError } from "@/services/contractor-advance.service";
 import { allocatePayment, removeAllocation, reversePayment, PaymentError } from "@/services/contractor-payment.service";
 import { POST as WRITE_OFF } from "@/app/api/contractor-advances/[id]/write-off/route";
 import { POST as POST_PAYMENT, GET as GET_PAYMENTS } from "@/app/api/contractor-payments/route";
@@ -441,6 +441,56 @@ describe("Claim workflow + approvals integration (D3)", () => {
 });
 
 describe("Advances", () => {
+  it("rejects non-finite advance creation inputs at the service boundary", async () => {
+    const common = {
+      contractorId,
+      date: new Date("2026-05-01T00:00:00.000Z"),
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    };
+    await expect(createAdvance({
+      ...common,
+      amount: Number.POSITIVE_INFINITY,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 400 } satisfies Partial<AdvanceError>);
+    await expect(createAdvance({
+      ...common,
+      amount: 100,
+      recoveryPercent: Number.NaN,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 400 } satisfies Partial<AdvanceError>);
+    expect(await db.contractorAdvance.count({ where: { contractorId } })).toBe(0);
+  });
+
+  it("rejects claim posting when an outstanding advance has an invalid recovered counter", async () => {
+    const advanceRes = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 700, date: "2026-05-02", recoveryPercent: 37 },
+    }));
+    expect(advanceRes.status).toBe(201);
+    const advance = (await advanceRes.json()).data;
+    const claim = await createDraftClaim([await makeTimesheet("2026-05-03")]);
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "submit" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { recoveredAmount: -1 },
+    });
+    const posted = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "approve" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+
+    expect(posted.status).toBe(409);
+    expect((await posted.json()).error).toContain("invalid recovered balance or status");
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("SUBMITTED");
+    expect(await db.advanceRecovery.count({ where: { advanceId: advance.id } })).toBe(0);
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { recoveredAmount: 0 },
+    });
+  });
+
   it("disburses an advance and posts ADVANCE_DISBURSED", async () => {
     const res = await POST_ADVANCE(
       buildRequest("/api/contractor-advances", {
