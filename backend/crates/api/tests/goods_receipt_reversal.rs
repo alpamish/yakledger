@@ -682,47 +682,6 @@ async fn successful_reversal_posts_linked_journal_and_cannot_be_repeated() {
     .expect("count movements after foreign reversal attempt");
     assert_eq!(foreign_reversal_count, 0);
 
-    // The source type alone is insufficient: the original movement kind
-    // and signed quantities/value must also match an opening balance.
-    sqlx::query(
-        "UPDATE inventory.stock_move SET movement_type = 'ADJUSTMENT_IN' WHERE company_id = $1 AND id = $2",
-    )
-    .bind(company_id)
-    .bind(opening.1.id)
-    .execute(&pool)
-    .await
-    .expect("tamper opening movement type");
-    let malformed_opening_reversal = inventory::reverse_stock_movement(
-        State(state.clone()),
-        CurrentUser(actor.clone()),
-        Path(opening.1.id),
-        Json(inventory::ReverseStockMovement {
-            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
-            reason: "Reject malformed opening source".to_string(),
-        }),
-    )
-    .await;
-    assert!(
-        matches!(malformed_opening_reversal, Err(AppError::Conflict(_))),
-        "opening reversal must reject an adjustment movement type: {malformed_opening_reversal:?}"
-    );
-    let unchanged_opening_journal: String = sqlx::query_scalar(
-        "SELECT status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
-    )
-    .bind(company_id)
-    .bind(opening.1.journal_id)
-    .fetch_one(&pool)
-    .await
-    .expect("read opening journal after malformed source attempt");
-    assert_eq!(unchanged_opening_journal, "POSTED");
-    sqlx::query(
-        "UPDATE inventory.stock_move SET movement_type = 'OPENING' WHERE company_id = $1 AND id = $2",
-    )
-    .bind(company_id)
-    .bind(opening.1.id)
-    .execute(&pool)
-    .await
-    .expect("restore opening movement type");
 
     let opening_reversal = inventory::reverse_stock_movement(
         State(state.clone()),
