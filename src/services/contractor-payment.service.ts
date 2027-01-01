@@ -235,6 +235,13 @@ export async function allocatePayment(input: AllocateInput) {
           409
         );
       }
+      const activeClaimAllocations = await tx.paymentAllocation.aggregate({
+        where: { claimId },
+        _sum: { amount: true },
+      });
+      if (Math.abs(round2(activeClaimAllocations._sum.amount ?? 0) - round2(claim.paidAmount)) > 0.009) {
+        throw new PaymentError("Claim paid counter does not match its active payment allocations; allocation was blocked", 409);
+      }
       const outstanding = round2(claim.netAmount - claim.advanceRecoveryTotal - claim.paidAmount);
       if (requestedAmount > outstanding) {
         throw new PaymentError(

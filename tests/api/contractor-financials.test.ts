@@ -1067,6 +1067,12 @@ describe("Payments", () => {
     await expect(removeAllocation({
       paymentId: payment.id, allocationId: allocation.id, userId: tokens.admin.id, authorize: async () => true,
     })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    await expect(allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 5 }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
     expect(await db.paymentAllocation.count({ where: { id: allocation.id } })).toBe(1);
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(50);
   });
