@@ -135,6 +135,7 @@ describe("PostgreSQL financial reconciliation", () => {
       walletId: wallet.id,
       recoveryPercent: 10,
       userId: adminId,
+      authorize: async () => true,
     });
 
     // Claim 1: recover 90 from the advance, pay 400, allocate 300, release 80 retention.
@@ -639,6 +640,7 @@ describe("PostgreSQL financial reconciliation", () => {
       date: new Date("2026-08-01"),
       recoveryPercent: 10,
       userId: adminId,
+      authorize: async () => true,
     });
     const claim = await makeClaim({
       contractorId,
