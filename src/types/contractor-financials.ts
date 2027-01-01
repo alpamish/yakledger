@@ -199,6 +199,7 @@ export const ADVANCE_STATUSES = [
   "PARTIALLY_RECOVERED",
   "RECOVERED",
   "WRITTEN_OFF",
+  "REVERSED",
 ] as const;
 export type AdvanceStatus = (typeof ADVANCE_STATUSES)[number];
 
@@ -207,6 +208,7 @@ export const ADVANCE_STATUS_LABELS: Record<AdvanceStatus, string> = {
   PARTIALLY_RECOVERED: "Partially Recovered",
   RECOVERED: "Recovered",
   WRITTEN_OFF: "Written Off",
+  REVERSED: "Reversed",
 };
 
 export const ADVANCE_STATUS_COLORS: Record<AdvanceStatus, string> = {
@@ -214,6 +216,7 @@ export const ADVANCE_STATUS_COLORS: Record<AdvanceStatus, string> = {
   PARTIALLY_RECOVERED: "#06b6d4",
   RECOVERED: "#22c55e",
   WRITTEN_OFF: "#94a3b8",
+  REVERSED: "#64748b",
 };
 
 export interface ContractorAdvance {
@@ -229,6 +232,7 @@ export interface ContractorAdvance {
   walletId: string | null;
   expenseId: string | null;
   writtenOffAt: string | null;
+  reversedAt: string | null;
   notes: string | null;
   createdBy: string;
   createdAt: string;
@@ -318,6 +322,7 @@ export const LEDGER_ENTRY_TYPES = [
   "PAYMENT",
   "PAYMENT_REVERSAL",
   "WRITE_OFF",
+  "ADVANCE_REVERSAL",
 ] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 
@@ -331,6 +336,7 @@ export const LEDGER_ENTRY_TYPE_LABELS: Record<LedgerEntryType, string> = {
   PAYMENT: "Payment",
   PAYMENT_REVERSAL: "Payment Reversal",
   WRITE_OFF: "Write Off",
+  ADVANCE_REVERSAL: "Advance Reversal",
 };
 
 /** Types that increase what the company owes the contractor. */
@@ -338,6 +344,7 @@ export const POSITIVE_LEDGER_TYPES: string[] = [
   "CLAIM_POSTED",
   "RETENTION_HELD",
   "WRITE_OFF",
+  "ADVANCE_REVERSAL",
 ];
 
 export interface ContractorLedgerEntry {

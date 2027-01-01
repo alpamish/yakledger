@@ -8,6 +8,7 @@ import { POST as ADD_DEDUCTION, DELETE as DELETE_DEDUCTION } from "@/app/api/con
 import { POST as POST_APPROVAL_ACTION } from "@/app/api/approvals/[entity]/[id]/route";
 import { GET as GET_APPROVALS } from "@/app/api/approvals/route";
 import { POST as POST_ADVANCE } from "@/app/api/contractor-advances/route";
+import { companyWalletService } from "@/services/company-wallet.service";
 import { POST as REVERSE_ADVANCE } from "@/app/api/contractor-advances/[id]/reverse/route";
 import { writeOffAdvance, AdvanceError } from "@/services/contractor-advance.service";
 import { POST as WRITE_OFF } from "@/app/api/contractor-advances/[id]/write-off/route";
@@ -617,6 +618,32 @@ describe("Advances", () => {
     expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(1);
   });
 
+  it("credits the original company wallet exactly once when reversing a wallet-backed advance", async () => {
+    const wallet = await companyWalletService.create({
+      name: `Advance reversal wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 1000,
+      createdBy: tokens.admin.id,
+    });
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 125, date: "2026-05-27", walletId: wallet.id },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(875);
+
+    const response = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+      token: tokens.adminToken, method: "POST", body: { reason: "wallet refund regression" },
+    }), { params: Promise.resolve({ id: advance.id }) });
+    expect(response.status).toBe(200);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(1000);
+    const walletRows = await db.walletTransaction.findMany({ where: { expenseId: advance.expenseId }, orderBy: { createdAt: "asc" } });
+    expect(walletRows).toHaveLength(2);
+    expect(walletRows[0]).toMatchObject({ type: "EXPENSE", amount: -125, walletId: wallet.id });
+    expect(walletRows[1]).toMatchObject({ type: "REVERSAL", amount: 125, walletId: wallet.id });
+  });
   it("refuses to reverse an advance after any claim recovery", async () => {
     const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 300, date: "2026-05-24", recoveryPercent: 25 } }));
     expect(created.status).toBe(201);

@@ -261,6 +261,13 @@ export async function reverseAdvance(input: {
       throw new AdvanceError("Advance ledger does not match its original disbursement; reversal was blocked", 409);
     }
     if (!advance.expenseId) throw new AdvanceError("The original advance expense is missing; reversal was blocked", 409);
+    // Lock the source expense before checking its accounting and wallet links.
+    // This conflicts with new FK references and prevents a ledger row being
+    // attached after the integrity checks but before the reversal commits.
+    const lockedExpense = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Expense" WHERE "id" = ${advance.expenseId} FOR UPDATE
+    `;
+    if (lockedExpense.length !== 1) throw new AdvanceError("The original advance expense is missing; reversal was blocked", 409);
     const expense = await tx.expense.findUnique({ where: { id: advance.expenseId } });
     if (!expense || expense.approvalStatus !== "APPROVED" || round2(expense.amount) !== round2(advance.amount) || expense.walletId !== advance.walletId) {
       throw new AdvanceError("The original advance expense no longer matches the disbursement; reversal was blocked", 409);
