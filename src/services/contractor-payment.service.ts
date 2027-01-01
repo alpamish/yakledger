@@ -14,7 +14,7 @@ import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
 import { generateBusinessNumber, PAYMENT_NUMBER } from "@/lib/business-number";
 import { writeLedgerEntry, lockContractor } from "@/services/contractor-ledger.service";
-import { companyWalletService } from "@/services/company-wallet.service";
+import { companyWalletService, lockWalletAccess } from "@/services/company-wallet.service";
 import { checkPaymentAllowed } from "@/services/contractor-compliance.service";
 
 export const PAYMENT_METHODS = ["CASH", "BANK_TRANSFER", "CHEQUE"] as const;
@@ -181,6 +181,9 @@ export async function allocatePayment(input: AllocateInput) {
 
     const payment = await tx.contractorPayment.findUnique({ where: { id: paymentId } });
     if (!payment) throw new PaymentError("Payment not found", 404);
+    if (payment.walletId && !(await lockWalletAccess(tx, payment.walletId))) {
+      throw new PaymentError("Payment not found", 404);
+    }
     if (!(await input.authorize(tx, payment.contractorId, payment.contractId, payment.walletId))) {
       throw new PaymentError("Payment not found", 404);
     }
@@ -311,6 +314,9 @@ export async function removeAllocation(input: {
       include: { claim: true, payment: true },
     });
     if (!allocation) throw new PaymentError("Allocation not found", 404);
+    if (allocation.payment.walletId && !(await lockWalletAccess(tx, allocation.payment.walletId))) {
+      throw new PaymentError("Allocation not found", 404);
+    }
     if (!(await input.authorize(tx, allocation.payment.contractorId, allocation.payment.contractId, allocation.payment.walletId))) {
       throw new PaymentError("Allocation not found", 404);
     }
@@ -379,6 +385,9 @@ export async function reversePayment(input: {
     const payment = await tx.contractorPayment.findUnique({ where: { id: paymentId } });
     if (!payment) throw new PaymentError("Payment not found", 404);
     if (payment.status !== "COMPLETED") throw new PaymentError(`A ${payment.status.toLowerCase()} payment cannot be reversed`, 409);
+    if (payment.walletId && !(await lockWalletAccess(tx, payment.walletId))) {
+      throw new PaymentError("The original company wallet is missing; reversal was blocked", 409);
+    }
     if (!(await authorize(tx, payment.contractorId, payment.contractId, payment.walletId))) {
       throw new PaymentError("Payment not found", 404);
     }
@@ -413,9 +422,6 @@ export async function reversePayment(input: {
         walletTransactions[0].walletId !== payment.walletId || round2(walletTransactions[0].amount) !== -round2(payment.amount)) {
         throw new PaymentError("The original company-wallet deduction does not match the payment; reversal was blocked", 409);
       }
-      const walletRows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Wallet" WHERE "id" = ${payment.walletId} FOR UPDATE`;
-      if (walletRows.length !== 1) throw new PaymentError("The original company wallet is missing; reversal was blocked", 409);
-      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "WalletUser" WHERE "walletId" = ${payment.walletId} ORDER BY "id" FOR UPDATE`;
     } else if (walletTransactions.length !== 0) {
       throw new PaymentError("Unexpected wallet transactions are linked to the payment expense; reversal was blocked", 409);
     }

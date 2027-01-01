@@ -10,7 +10,7 @@ import type { Prisma } from "@prisma/client";
 import { round2 } from "@/lib/money";
 import { generateBusinessNumber, ADVANCE_NUMBER } from "@/lib/business-number";
 import { writeLedgerEntry, lockContractor } from "@/services/contractor-ledger.service";
-import { companyWalletService } from "@/services/company-wallet.service";
+import { companyWalletService, lockWalletAccess } from "@/services/company-wallet.service";
 
 export const ADVANCE_STATUSES = [
   "OUTSTANDING",
@@ -89,6 +89,9 @@ export async function createAdvance(input: CreateAdvanceInput) {
     }
 
     if (walletId) {
+      if (!(await lockWalletAccess(tx, walletId))) {
+        throw new AdvanceError("Company wallet not found or inactive", 404);
+      }
       const wallet = await tx.wallet.findFirst({ where: { id: walletId, isActive: true }, select: { id: true } });
       if (!wallet) throw new AdvanceError("Company wallet not found or inactive", 404);
     }
@@ -369,6 +372,9 @@ export async function reverseAdvance(input: {
     await lockContractor(tx, advanceRef.contractorId);
     const advance = await tx.contractorAdvance.findUnique({ where: { id: advanceId, contractorId: advanceRef.contractorId } });
     if (!advance) throw new AdvanceError("Advance not found", 404);
+    if (advance.walletId && !(await lockWalletAccess(tx, advance.walletId))) {
+      throw new AdvanceError("The original company wallet is missing; reversal was blocked", 409);
+    }
     if (!(await authorize(tx, advance.contractorId, advance.contractId, advance.walletId))) {
       throw new AdvanceError("Advance not found", 404);
     }

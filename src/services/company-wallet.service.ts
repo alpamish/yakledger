@@ -21,6 +21,22 @@ async function lockWalletLedger(tx: Tx, walletId: string) {
   if (lockedCount !== 1) throw new Error("Selected wallet not found");
 }
 
+/**
+ * Hold the wallet row and its current user-assignment rows while a caller's
+ * wallet scope is checked and a related financial mutation is committed.
+ * The wallet row lock also blocks concurrent WalletUser inserts through its FK.
+ */
+export async function lockWalletAccess(tx: Tx, walletId: string): Promise<boolean> {
+  const walletRows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "Wallet" WHERE "id" = ${walletId} FOR UPDATE
+  `;
+  if (walletRows.length !== 1) return false;
+  await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "WalletUser" WHERE "walletId" = ${walletId} ORDER BY "id" FOR UPDATE
+  `;
+  return true;
+}
+
 async function apply(
   tx: Tx,
   walletId: string,
