@@ -315,6 +315,13 @@ export async function removeAllocation(input: {
     ) {
       throw new PaymentError("Payment allocation no longer matches its claim balance; removal was blocked", 409);
     }
+    const activeAllocations = await tx.paymentAllocation.aggregate({
+      where: { claimId: claim.id },
+      _sum: { amount: true },
+    });
+    if (Math.abs(round2(activeAllocations._sum.amount ?? 0) - round2(claim.paidAmount)) > 0.009) {
+      throw new PaymentError("Claim paid counter does not match its active payment allocations; removal was blocked", 409);
+    }
     const newPaid = round2(claim.paidAmount - allocation.amount);
     await tx.contractorClaim.update({
       where: { id: claim.id },
