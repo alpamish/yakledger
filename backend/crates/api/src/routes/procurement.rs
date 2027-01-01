@@ -1321,10 +1321,11 @@ pub async fn reverse_goods_receipt(
     // The stock ledger is an independent source of truth. Require its original
     // receipt movements to reconcile line-by-line (aggregated by item/warehouse)
     // and to point to the same posted journal before creating compensation.
-    let mut expected_stock_moves = BTreeMap::<(Uuid, Uuid), (Decimal, i64, i64)>::new();
+    let mut expected_stock_moves =
+        BTreeMap::<(Uuid, Uuid, Option<Uuid>, Option<Uuid>), (Decimal, i64, i64)>::new();
     for line in &lines {
         let entry = expected_stock_moves
-            .entry((line.item_id, grn.warehouse_id))
+            .entry((line.item_id, grn.warehouse_id, line.project_id, line.cost_center_id))
             .or_insert((Decimal::ZERO, 0, 0));
         entry.0 = entry.0.checked_add(line.quantity).ok_or_else(|| {
             AppError::Validation("goods receipt source movement quantity overflow".into())
@@ -1336,16 +1337,25 @@ pub async fn reverse_goods_receipt(
             AppError::Validation("goods receipt source movement count overflow".into())
         })?;
     }
-    let source_stock_moves = sqlx::query_as::<_, (Uuid, Uuid, Decimal, i64, i64, bool)>(
+    let source_stock_moves = sqlx::query_as::<
+        _,
+        (Uuid, Uuid, Option<Uuid>, Option<Uuid>, Decimal, i64, i64, bool),
+    >(
         r#"
-        SELECT item_id, warehouse_id, COALESCE(SUM(quantity), 0)::numeric,
+        SELECT item_id, warehouse_id, project_id, cost_center_id,
+               COALESCE(SUM(quantity), 0)::numeric,
                COALESCE(SUM(value_minor), 0)::bigint, COUNT(*)::bigint,
-               BOOL_AND(journal_id IS NOT DISTINCT FROM $3)
+               BOOL_AND(
+                   journal_id IS NOT DISTINCT FROM $3
+                   AND movement_type = 'RECEIPT'
+                   AND quantity > 0
+                   AND value_minor >= 0
+               )
           FROM inventory.stock_move
          WHERE company_id = $1
            AND source_type = 'GOODS_RECEIPT'
            AND source_id = $2
-         GROUP BY item_id, warehouse_id
+         GROUP BY item_id, warehouse_id, project_id, cost_center_id
         "#,
     )
     .bind(user.0.company_id)
@@ -1358,9 +1368,19 @@ pub async fn reverse_goods_receipt(
             "goods receipt stock movements do not reconcile with its source lines".into(),
         ));
     }
-    for (item_id, warehouse_id, quantity, value_minor, move_count, journal_matches) in source_stock_moves {
-        if !journal_matches
-            || expected_stock_moves.remove(&(item_id, warehouse_id))
+    for (
+        item_id,
+        warehouse_id,
+        project_id,
+        cost_center_id,
+        quantity,
+        value_minor,
+        move_count,
+        source_matches,
+    ) in source_stock_moves
+    {
+        if !source_matches
+            || expected_stock_moves.remove(&(item_id, warehouse_id, project_id, cost_center_id))
                 != Some((quantity, value_minor, move_count))
         {
             return Err(AppError::Conflict(
