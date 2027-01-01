@@ -839,7 +839,14 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
 
     const recoveryLedgerEntries = await tx.contractorLedgerEntry.findMany({
       where: { claimId, type: "ADVANCE_RECOVERY" },
-      select: { advanceId: true, amount: true },
+      select: {
+        advanceId: true,
+        amount: true,
+        contractorId: true,
+        contractId: true,
+        paymentId: true,
+        retentionReleaseId: true,
+      },
     });
     const recoveryAmountsByAdvance = new Map<string, number>();
     for (const recovery of recoveries) {
@@ -853,7 +860,15 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
     }
     const ledgerCountsByAdvance = new Map<string, number>();
     for (const entry of recoveryLedgerEntries) {
-      if (entry.amount !== 0 || !entry.advanceId) {
+      if (
+        entry.amount !== 0 ||
+        !entry.advanceId ||
+        !recoveryAmountsByAdvance.has(entry.advanceId) ||
+        entry.contractorId !== claim.contractorId ||
+        entry.contractId !== claim.contractId ||
+        entry.paymentId !== null ||
+        entry.retentionReleaseId !== null
+      ) {
         throw new ClaimError("Claim advance-recovery ledger history is inconsistent; reconcile it before reversal", 409);
       }
       ledgerCountsByAdvance.set(entry.advanceId, (ledgerCountsByAdvance.get(entry.advanceId) ?? 0) + 1);
