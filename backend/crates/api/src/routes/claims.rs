@@ -1611,6 +1611,8 @@ pub async fn reverse_claim(
     #[derive(sqlx::FromRow)]
     struct EquipmentDeductionSource {
         amount_minor: i64,
+        stock_journal_id: Option<Uuid>,
+        stock_value_minor: Option<i64>,
         source_valid: bool,
     }
     // Lock and validate every active equipment source before releasing it.
@@ -1618,7 +1620,8 @@ pub async fn reverse_claim(
     // represents this contractor's recoverable amount or its posted stock source.
     let equipment_deductions = sqlx::query_as::<_, EquipmentDeductionSource>(
         r#"
-        SELECT cd.amount_minor,
+        SELECT cd.amount_minor, sm.journal_id AS stock_journal_id,
+               sm.value_minor AS stock_value_minor,
                COALESCE(
                    ei.settlement_mode = 'CONTRACTOR_DEDUCTION'
                    AND ei.settled_claim_id = cd.claim_id
@@ -1626,6 +1629,8 @@ pub async fn reverse_claim(
                    AND ei.recoverable_minor = cd.amount_minor
                    AND ei.reversed_at IS NULL
                    AND sm.movement_type = 'ISSUE'
+                   AND sm.quantity < 0
+                   AND sm.value_minor < 0
                    AND sm.source_type = 'STOCK_ISSUE'
                    AND je.source_type = 'STOCK_ISSUE'
                    AND je.source_id = sm.source_id
@@ -1656,6 +1661,17 @@ pub async fn reverse_claim(
         return Err(AppError::Conflict(
             "equipment issue deduction does not match its active contractor source and posted stock journal; manual reconciliation required".into(),
         ));
+    }
+    for source in &equipment_deductions {
+        let journal_id = source.stock_journal_id.ok_or_else(|| AppError::Conflict(
+            "equipment issue stock movement has no journal; manual reconciliation required".into(),
+        ))?;
+        let stock_value = source.stock_value_minor.ok_or_else(|| AppError::Conflict(
+            "equipment issue stock movement has no value; manual reconciliation required".into(),
+        ))?;
+        yl_accounting::posting::verify_source_journal_amount(
+            &mut tx, user.0.company_id, journal_id, stock_value,
+        ).await?;
     }
 
     if equipment_deduction_count > 0 {
