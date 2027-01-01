@@ -2194,6 +2194,7 @@ mod goods_receipt_reversal_tests {
         validate_po_invoice_tax,
     };
     use rust_decimal::Decimal;
+    use uuid::Uuid;
 
     #[test]
     fn purchase_order_invoice_tax_requires_configured_input_tax_account() {
