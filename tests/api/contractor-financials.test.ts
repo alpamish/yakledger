@@ -473,22 +473,30 @@ describe("Advances", () => {
       token: tokens.adminToken, method: "POST", body: { action: "submit" },
     }), { params: Promise.resolve({ id: claim.id }) });
 
-    await db.contractorAdvance.update({
-      where: { id: advance.id },
-      data: { recoveredAmount: -1 },
-    });
-    const posted = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
-      token: tokens.adminToken, method: "POST", body: { action: "approve" },
-    }), { params: Promise.resolve({ id: claim.id }) });
+    try {
+      await db.contractorAdvance.update({
+        where: { id: advance.id },
+        data: { recoveredAmount: -1 },
+      });
+      const posted = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken, method: "POST", body: { action: "approve" },
+      }), { params: Promise.resolve({ id: claim.id }) });
 
-    expect(posted.status).toBe(409);
-    expect((await posted.json()).error).toContain("invalid recovered balance or status");
-    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("SUBMITTED");
-    expect(await db.advanceRecovery.count({ where: { advanceId: advance.id } })).toBe(0);
-    await db.contractorAdvance.update({
-      where: { id: advance.id },
-      data: { recoveredAmount: 0 },
-    });
+      expect(posted.status).toBe(409);
+      expect((await posted.json()).error).toContain("invalid recovered balance or status");
+      expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("SUBMITTED");
+      expect(await db.advanceRecovery.count({ where: { advanceId: advance.id } })).toBe(0);
+    } finally {
+      await db.advanceRecovery.deleteMany({ where: { advanceId: advance.id } });
+      await db.contractorLedgerEntry.deleteMany({ where: { advanceId: advance.id } });
+      await db.contractorLedgerEntry.deleteMany({ where: { claimId: claim.id } });
+      await db.contractorClaim.update({
+        where: { id: claim.id },
+        data: { status: "SUBMITTED", postedAt: null, advanceRecoveryTotal: 0 },
+      });
+      await db.contractorAdvance.delete({ where: { id: advance.id } });
+      await db.expense.delete({ where: { id: advance.expenseId } });
+    }
   });
 
   it("disburses an advance and posts ADVANCE_DISBURSED", async () => {
