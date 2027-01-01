@@ -775,7 +775,7 @@ pub async fn post_claim(
         user.0.company_id,
         claim.contractor_id,
         claim.project_id,
-        claim.contract_id,
+        Some(claim.contract_id),
     )
     .await?;
     let mut open_recovery: i64 = 0;
