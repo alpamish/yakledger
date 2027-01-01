@@ -1118,8 +1118,8 @@ pub async fn create_goods_receipt(
         .bind(line.quantity)
         .bind(line.unit_cost)
         .bind(line.value_minor)
-        .bind(line.project_id)
-        .bind(line.cost_center_id)
+        .bind(line.project_id.or(default_project))
+        .bind(line.cost_center_id.or(default_cc))
         .execute(&mut *tx)
         .await?;
 
