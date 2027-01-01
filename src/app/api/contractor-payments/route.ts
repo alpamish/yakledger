@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, type AuthUser } from "@/lib/permissions";
+import { requirePermission, hasActivePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { recordPayment, PaymentError } from "@/services/contractor-payment.service";
 
@@ -117,6 +117,7 @@ export async function POST(request: NextRequest) {
       idempotencyKey,
       userId: user.id,
       authorize: async (tx, contractorId, contractId, walletId) => {
+        if (!(await hasActivePermission(tx, user, "contractors:payments:create"))) return false;
         const currentContractorScope = await buildAccessScope(user, "contractor", tx);
         const visibleContractor = await tx.contractor.findFirst({ where: withScope({ id: contractorId }, currentContractorScope), select: { id: true } });
         if (!visibleContractor) return false;

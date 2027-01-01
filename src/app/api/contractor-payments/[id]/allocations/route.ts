@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, type AuthUser } from "@/lib/permissions";
+import { requirePermission, hasActivePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { allocatePayment, removeAllocation, PaymentError } from "@/services/contractor-payment.service";
 
@@ -51,6 +51,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       allocations: parsed.data.allocations,
       userId: user.id,
       authorize: async (tx, contractorId, contractId, walletId) => {
+        if (!(await hasActivePermission(tx, user, "contractors:payments:create"))) return false;
         const contractorScope = await buildAccessScope(user, "contractor", tx);
         const contractor = await tx.contractor.findFirst({ where: withScope({ id: contractorId }, contractorScope), select: { id: true } });
         if (!contractor) return false;
@@ -102,6 +103,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       allocationId,
       userId: user.id,
       authorize: async (tx, contractorId, contractId, walletId) => {
+        if (!(await hasActivePermission(tx, user, "contractors:payments:create"))) return false;
         const contractorScope = await buildAccessScope(user, "contractor", tx);
         const contractor = await tx.contractor.findFirst({ where: withScope({ id: contractorId }, contractorScope), select: { id: true } });
         if (!contractor) return false;

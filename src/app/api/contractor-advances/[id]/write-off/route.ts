@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, type AuthUser } from "@/lib/permissions";
+import { requirePermission, hasActivePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { writeOffAdvance, AdvanceError } from "@/services/contractor-advance.service";
 
@@ -43,6 +43,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       // same transaction, after the contractor lock and immediately before
       // mutating the advance.
       authorize: async (tx, contractorId) => {
+        if (!(await hasActivePermission(tx, user, "contractors:advances:writeOff"))) return false;
         const currentScope = await buildAccessScope(user, "contractor", tx);
         const visibleContractor = await tx.contractor.findFirst({
           where: withScope({ id: contractorId }, currentScope),

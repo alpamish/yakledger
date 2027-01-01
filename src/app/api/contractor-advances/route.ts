@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, type AuthUser } from "@/lib/permissions";
+import { requirePermission, hasActivePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { createAdvance, AdvanceError } from "@/services/contractor-advance.service";
 
@@ -107,6 +107,7 @@ export async function POST(request: NextRequest) {
       notes: data.notes ?? null,
       userId: user.id,
       authorize: async (tx, contractorId, contractId, walletId) => {
+        if (!(await hasActivePermission(tx, user, "contractors:advances:create"))) return false;
         const currentContractorScope = await buildAccessScope(user, "contractor", tx);
         const visibleContractor = await tx.contractor.findFirst({
           where: withScope({ id: contractorId }, currentContractorScope),

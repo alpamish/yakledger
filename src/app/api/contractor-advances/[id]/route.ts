@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, type AuthUser } from "@/lib/permissions";
+import { requirePermission, hasActivePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { lockContractor } from "@/services/contractor-ledger.service";
 
@@ -74,6 +74,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // contractor. The preliminary read above is only for friendly 404/409
       // handling; re-check ownership after acquiring the financial lock.
       await lockContractor(tx, existing.contractorId);
+      if (!(await hasActivePermission(tx, user, "contractors:advances:create"))) {
+        throw new Error("Advance permission revoked");
+      }
       const contractorScope = await buildAccessScope(user, "contractor", tx);
       const current = await tx.contractorAdvance.findFirst({
         where: withScope(
@@ -109,6 +112,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     return NextResponse.json({ success: true, data: advance });
   } catch (error) {
+    if (error instanceof Error && error.message === "Advance permission revoked") {
+      return NextResponse.json({ success: false, error: "Forbidden: insufficient permissions" }, { status: 403 });
+    }
     if (error instanceof Error && error.message === "Advance not found or access revoked") {
       return NextResponse.json({ success: false, error: "Advance not found" }, { status: 404 });
     }

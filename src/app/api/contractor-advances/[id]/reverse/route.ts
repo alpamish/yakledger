@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, hasActivePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { reverseAdvance, AdvanceError } from "@/services/contractor-advance.service";
 
@@ -26,6 +26,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     const updated = await reverseAdvance({
       advanceId: id, reason: parsed.data.reason, userId: user.id,
       authorize: async (tx, contractorId, contractId, walletId) => {
+        if (!(await hasActivePermission(tx, user, "contractors:advances:reverse"))) return false;
         const currentScope = await buildAccessScope(user, "contractor", tx);
         const visible = await tx.contractor.findFirst({ where: withScope({ id: contractorId }, currentScope), select: { id: true } });
         if (!visible) return false;
