@@ -826,6 +826,59 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
       );
     }
 
+    // The claim summary, recovery rows, advance counters, and zero-value
+    // contractor-ledger audit rows are four representations of the same
+    // recovery event. Refuse to mutate any of them when they disagree.
+    const recordedRecoveryTotal = round2(recoveries.reduce((sum, recovery) => sum + recovery.amount, 0));
+    if (Math.abs(recordedRecoveryTotal - claim.advanceRecoveryTotal) > 0.009) {
+      throw new ClaimError(
+        "Claim advance-recovery total does not match its recovery records; reconcile the claim before reversal",
+        409
+      );
+    }
+
+    const recoveryLedgerEntries = await tx.contractorLedgerEntry.findMany({
+      where: { claimId, type: "ADVANCE_RECOVERY" },
+      select: { advanceId: true, amount: true },
+    });
+    const recoveryAmountsByAdvance = new Map<string, number>();
+    for (const recovery of recoveries) {
+      if (recovery.advance.contractorId !== claim.contractorId) {
+        throw new ClaimError("Claim recovery references an advance belonging to another contractor", 409);
+      }
+      recoveryAmountsByAdvance.set(
+        recovery.advanceId,
+        round2((recoveryAmountsByAdvance.get(recovery.advanceId) ?? 0) + recovery.amount)
+      );
+    }
+    const ledgerCountsByAdvance = new Map<string, number>();
+    for (const entry of recoveryLedgerEntries) {
+      if (entry.amount !== 0 || !entry.advanceId) {
+        throw new ClaimError("Claim advance-recovery ledger history is inconsistent; reconcile it before reversal", 409);
+      }
+      ledgerCountsByAdvance.set(entry.advanceId, (ledgerCountsByAdvance.get(entry.advanceId) ?? 0) + 1);
+    }
+    if (
+      recoveryLedgerEntries.length !== recoveries.length ||
+      [...recoveryAmountsByAdvance.keys()].some((advanceId) =>
+        ledgerCountsByAdvance.get(advanceId) !== recoveries.filter((recovery) => recovery.advanceId === advanceId).length
+      )
+    ) {
+      throw new ClaimError(
+        "Claim advance-recovery ledger history does not match its recovery records; reconcile before reversal",
+        409
+      );
+    }
+    for (const recovery of recoveries) {
+      const expectedForAdvance = recoveryAmountsByAdvance.get(recovery.advanceId) ?? 0;
+      if (recovery.advance.recoveredAmount + 0.009 < expectedForAdvance) {
+        throw new ClaimError(
+          `Advance ${recovery.advance.advanceNumber} has an inconsistent recovered balance; reconcile it before reversing this claim`,
+          409
+        );
+      }
+    }
+
     const now = new Date();
 
     // Reverse the ledger: negate CLAIM_POSTED and RETENTION_HELD.
@@ -852,10 +905,19 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
       });
     }
 
-    // Restore advance recovery bookkeeping.
-    for (const rec of recoveries) {
-      const advance = rec.advance;
-      const newRecovered = round2(Math.max(0, advance.recoveredAmount - rec.amount));
+    // Restore each advance exactly once using the aggregate amount recovered
+    // by this claim. This remains correct even if legacy/corrupt data contains
+    // more than one recovery row for the same advance and claim.
+    const advancesToRestore = new Map<string, { advance: (typeof recoveries)[number]["advance"]; amount: number }>();
+    for (const recovery of recoveries) {
+      const existing = advancesToRestore.get(recovery.advanceId);
+      advancesToRestore.set(recovery.advanceId, {
+        advance: recovery.advance,
+        amount: round2((existing?.amount ?? 0) + recovery.amount),
+      });
+    }
+    for (const { advance, amount } of advancesToRestore.values()) {
+      const newRecovered = round2(advance.recoveredAmount - amount);
       await tx.contractorAdvance.update({
         where: { id: advance.id },
         data: {
