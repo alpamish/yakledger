@@ -1410,6 +1410,41 @@ describe("Ledger, outstanding and claim reversal", () => {
     expect(Math.round(((balanceAfter._sum.amount ?? 0) - (balanceBefore._sum.amount ?? 0)) * 100) / 100).toBe(-1200);
   });
 
+  it("refuses claim reversal when the recovery summary is non-finite", async () => {
+    const advanceRes = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 700, date: "2026-07-03", recoveryPercent: 37 },
+    }));
+    expect(advanceRes.status).toBe(201);
+    const advance = (await advanceRes.json()).data;
+    const claim = await createDraftClaim([await makeTimesheet("2026-07-04")]);
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "submit" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+    const posted = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "approve" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+    expect(posted.status).toBe(200);
+
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { advanceRecoveryTotal: Number.NaN },
+    });
+
+    const reversed = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { action: "reverse", reason: "reject non-finite recovery summary" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+
+    expect(reversed.status).toBe(409);
+    expect((await reversed.json()).error).toContain("values are invalid");
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("POSTED");
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).recoveredAmount).toBe(399.6);
+    expect(await db.advanceRecovery.count({ where: { advanceId: advance.id, claimId: claim.id } })).toBe(1);
+  });
+
   it("refuses claim reversal when an advance-recovery ledger row has mismatched source links", async () => {
     const advanceRes = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
       token: tokens.adminToken,

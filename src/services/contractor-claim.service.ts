@@ -829,8 +829,24 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
     // The claim summary, recovery rows, advance counters, and zero-value
     // contractor-ledger audit rows are four representations of the same
     // recovery event. Refuse to mutate any of them when they disagree.
+    if (
+      !Number.isFinite(claim.advanceRecoveryTotal) ||
+      recoveries.some((recovery) =>
+        !Number.isFinite(recovery.amount) ||
+        recovery.amount <= 0 ||
+        !Number.isFinite(recovery.advance.amount) ||
+        recovery.advance.amount <= 0 ||
+        !Number.isFinite(recovery.advance.recoveredAmount) ||
+        recovery.advance.recoveredAmount < 0
+      )
+    ) {
+      throw new ClaimError(
+        "Claim advance-recovery values are invalid; reconcile the claim before reversal",
+        409
+      );
+    }
     const recordedRecoveryTotal = round2(recoveries.reduce((sum, recovery) => sum + recovery.amount, 0));
-    if (Math.abs(recordedRecoveryTotal - claim.advanceRecoveryTotal) > 0.009) {
+    if (!Number.isFinite(recordedRecoveryTotal) || Math.abs(recordedRecoveryTotal - claim.advanceRecoveryTotal) > 0.009) {
       throw new ClaimError(
         "Claim advance-recovery total does not match its recovery records; reconcile the claim before reversal",
         409
@@ -897,6 +913,7 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
     for (const recovery of recoveries) {
       const allRecordedForAdvance = allRecoveredByAdvance.get(recovery.advanceId) ?? 0;
       if (
+        !Number.isFinite(allRecordedForAdvance) ||
         Math.abs(allRecordedForAdvance - recovery.advance.recoveredAmount) > 0.009 ||
         recovery.advance.recoveredAmount > recovery.advance.amount + 0.009
       ) {
