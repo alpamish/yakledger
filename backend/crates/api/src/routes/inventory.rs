@@ -1884,6 +1884,36 @@ mod equipment_issue_dimension_tests {
             Err(AppError::Validation(_))
         ));
     }
+
+    #[test]
+    fn stock_movement_reversal_requires_source_consistent_movement_shape() {
+        use rust_decimal::Decimal;
+        let positive = Decimal::new(10, 0);
+        let negative = Decimal::new(-10, 0);
+
+        assert!(super::validate_stock_movement_source_shape("STOCK_OPENING", "OPENING", positive, 2_500).is_ok());
+        assert!(matches!(
+            super::validate_stock_movement_source_shape("STOCK_OPENING", "ADJUSTMENT_IN", positive, 2_500),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            super::validate_stock_movement_source_shape("STOCK_OPENING", "OPENING", negative, -2_500),
+            Err(AppError::Conflict(_))
+        ));
+
+        assert!(super::validate_stock_movement_source_shape("STOCK_ISSUE", "ISSUE", negative, -2_500).is_ok());
+        assert!(matches!(
+            super::validate_stock_movement_source_shape("STOCK_ISSUE", "ADJUSTMENT_OUT", negative, -2_500),
+            Err(AppError::Conflict(_))
+        ));
+
+        assert!(super::validate_stock_movement_source_shape("STOCK_ADJUSTMENT", "ADJUSTMENT_IN", positive, 2_500).is_ok());
+        assert!(super::validate_stock_movement_source_shape("STOCK_ADJUSTMENT", "ADJUSTMENT_OUT", negative, -2_500).is_ok());
+        assert!(matches!(
+            super::validate_stock_movement_source_shape("STOCK_ADJUSTMENT", "OPENING", positive, 2_500),
+            Err(AppError::Conflict(_))
+        ));
+    }
 }
 
 
