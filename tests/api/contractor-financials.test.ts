@@ -880,6 +880,43 @@ describe("Ledger, outstanding and claim reversal", () => {
     expect(Math.round(((balanceAfter._sum.amount ?? 0) - (balanceBefore._sum.amount ?? 0)) * 100) / 100).toBe(-1200);
   });
 
+  it("refuses claim reversal when the recovery summary disagrees with recovery rows", async () => {
+    const claim = await createDraftClaim([await makeTimesheet("2026-07-05")]);
+    await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken, method: "POST", body: { action: "submit" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    const posted = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken, method: "POST", body: { action: "approve" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(posted.status).toBe(200);
+
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { advanceRecoveryTotal: 1 },
+    });
+
+    const res = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "reverse", reason: "recovery integrity regression" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("does not match its recovery records");
+
+    const unchanged = await db.contractorClaim.findUnique({ where: { id: claim.id } });
+    expect(unchanged?.status).toBe("POSTED");
+    expect(unchanged?.advanceRecoveryTotal).toBe(1);
+  });
+
   it("a claim with payments cannot be reversed", async () => {
     const claim = await createDraftClaim([await makeTimesheet("2026-07-10")]);
     await CLAIM_ACTION(
