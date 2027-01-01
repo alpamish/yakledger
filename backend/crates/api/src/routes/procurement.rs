@@ -1330,6 +1330,25 @@ pub async fn reverse_goods_receipt(
         ));
     }
 
+    // Receipt creation inherits missing line dimensions from its purchase
+    // order when it writes stock movements. Reconstruct those same defaults
+    // here rather than comparing movements against the nullable source-line
+    // fields alone.
+    let (default_project, default_cost_center) = if let Some(po_id) = grn.po_id {
+        sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
+            "SELECT project_id, cost_center_id FROM procurement.purchase_order WHERE company_id = $1 AND id = $2",
+        )
+        .bind(user.0.company_id)
+        .bind(po_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Conflict(
+            "goods receipt purchase order is missing during source reconciliation".into(),
+        ))?
+    } else {
+        (None, None)
+    };
+
     // The stock ledger is an independent source of truth. Require its original
     // receipt movements to reconcile line-by-line (aggregated by item/warehouse)
     // and to point to the same posted journal before creating compensation.
@@ -1337,7 +1356,12 @@ pub async fn reverse_goods_receipt(
         BTreeMap::<(Uuid, Uuid, Option<Uuid>, Option<Uuid>), (Decimal, i64, i64)>::new();
     for line in &lines {
         let entry = expected_stock_moves
-            .entry((line.item_id, grn.warehouse_id, line.project_id, line.cost_center_id))
+            .entry((
+                line.item_id,
+                grn.warehouse_id,
+                line.project_id.or(default_project),
+                line.cost_center_id.or(default_cost_center),
+            ))
             .or_insert((Decimal::ZERO, 0, 0));
         entry.0 = entry.0.checked_add(line.quantity).ok_or_else(|| {
             AppError::Validation("goods receipt source movement quantity overflow".into())
