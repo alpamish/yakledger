@@ -10,7 +10,7 @@ import { GET as GET_APPROVALS } from "@/app/api/approvals/route";
 import { POST as POST_ADVANCE } from "@/app/api/contractor-advances/route";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { POST as REVERSE_ADVANCE } from "@/app/api/contractor-advances/[id]/reverse/route";
-import { writeOffAdvance, AdvanceError } from "@/services/contractor-advance.service";
+import { writeOffAdvance, reverseAdvance, AdvanceError } from "@/services/contractor-advance.service";
 import { allocatePayment, removeAllocation, PaymentError } from "@/services/contractor-payment.service";
 import { POST as WRITE_OFF } from "@/app/api/contractor-advances/[id]/write-off/route";
 import { POST as POST_PAYMENT, GET as GET_PAYMENTS } from "@/app/api/contractor-payments/route";
@@ -651,6 +651,27 @@ describe("Advances", () => {
     expect(walletDenied.status).toBe(404);
     expect(await db.contractorAdvance.count({ where: { createdBy: tokens.user.id } })).toBe(0);
   });
+  it("requires transaction-scoped authorization for service-level advance reversal", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 90, date: "2026-05-22" },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+
+    await expect(reverseAdvance({
+      advanceId: advance.id,
+      reason: "scope revoked before reversal",
+      userId: tokens.manager.id,
+      authorize: async () => false,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 404 } satisfies Partial<AdvanceError>);
+
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+    expect((await db.expense.findUniqueOrThrow({ where: { id: advance.expenseId } })).approvalStatus).toBe("APPROVED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+  });
+
   it("reverses an unrecovered advance and preserves its source and ledger history", async () => {
     const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 145, date: "2026-05-23" } }));
     expect(created.status).toBe(201);

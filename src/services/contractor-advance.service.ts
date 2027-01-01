@@ -182,7 +182,7 @@ export async function writeOffAdvance(input: {
    * Re-authorize the caller after the contractor financial lock is held.
    * Route-level prechecks alone are vulnerable to access revocation races.
    */
-  authorize?: (tx: Prisma.TransactionClient, contractorId: string) => Promise<boolean>;
+  authorize: (tx: Prisma.TransactionClient, contractorId: string) => Promise<boolean>;
 }) {
   const { advanceId, reason, userId, authorize } = input;
 
@@ -196,7 +196,7 @@ export async function writeOffAdvance(input: {
     if (!advanceRef) throw new AdvanceError("Advance not found", 404);
     await lockContractor(tx, advanceRef.contractorId);
 
-    if (authorize && !(await authorize(tx, advanceRef.contractorId))) {
+    if (!(await authorize(tx, advanceRef.contractorId))) {
       throw new AdvanceError("Advance not found", 404);
     }
 
@@ -256,7 +256,7 @@ export async function reverseAdvance(input: {
   advanceId: string;
   reason: string;
   userId: string;
-  authorize?: (tx: Prisma.TransactionClient, contractorId: string) => Promise<boolean>;
+  authorize: (tx: Prisma.TransactionClient, contractorId: string) => Promise<boolean>;
 }) {
   const { advanceId, reason, userId, authorize } = input;
 
@@ -264,7 +264,7 @@ export async function reverseAdvance(input: {
     const advanceRef = await tx.contractorAdvance.findUnique({ where: { id: advanceId }, select: { contractorId: true } });
     if (!advanceRef) throw new AdvanceError("Advance not found", 404);
     await lockContractor(tx, advanceRef.contractorId);
-    if (authorize && !(await authorize(tx, advanceRef.contractorId))) throw new AdvanceError("Advance not found", 404);
+    if (!(await authorize(tx, advanceRef.contractorId))) throw new AdvanceError("Advance not found", 404);
     const advance = await tx.contractorAdvance.findUnique({ where: { id: advanceId, contractorId: advanceRef.contractorId } });
     if (!advance) throw new AdvanceError("Advance not found", 404);
     if (advance.status === "REVERSED") throw new AdvanceError("Advance is already reversed", 409);
