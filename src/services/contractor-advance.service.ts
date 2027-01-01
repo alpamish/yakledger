@@ -17,6 +17,7 @@ export const ADVANCE_STATUSES = [
   "PARTIALLY_RECOVERED",
   "RECOVERED",
   "WRITTEN_OFF",
+  "REVERSED",
 ] as const;
 export type AdvanceStatus = (typeof ADVANCE_STATUSES)[number];
 
@@ -222,5 +223,76 @@ export async function writeOffAdvance(input: {
     });
 
     return { ...advance, status: "WRITTEN_OFF" as const, writtenOffAt: now };
+  });
+}
+/**
+ * Reverse an unrecovered advance through its source records. The operation
+ * is intentionally fail-closed: recoveries, write-offs, accounting postings,
+ * or inconsistent source ledgers must be corrected through their own
+ * workflows rather than silently detached.
+ */
+export async function reverseAdvance(input: {
+  advanceId: string;
+  reason: string;
+  userId: string;
+  authorize?: (tx: Prisma.TransactionClient, contractorId: string) => Promise<boolean>;
+}) {
+  const { advanceId, reason, userId, authorize } = input;
+
+  return db.$transaction(async (tx) => {
+    const advanceRef = await tx.contractorAdvance.findUnique({ where: { id: advanceId }, select: { contractorId: true } });
+    if (!advanceRef) throw new AdvanceError("Advance not found", 404);
+    await lockContractor(tx, advanceRef.contractorId);
+    if (authorize && !(await authorize(tx, advanceRef.contractorId))) throw new AdvanceError("Advance not found", 404);
+    const advance = await tx.contractorAdvance.findUnique({ where: { id: advanceId, contractorId: advanceRef.contractorId } });
+    if (!advance) throw new AdvanceError("Advance not found", 404);
+    if (advance.status === "REVERSED") throw new AdvanceError("Advance is already reversed", 409);
+    if (advance.status !== "OUTSTANDING" || round2(advance.recoveredAmount) !== 0 || advance.writtenOffAt) {
+      throw new AdvanceError("Only an unrecovered, non-written-off advance can be reversed", 409);
+    }
+    if (await tx.advanceRecovery.count({ where: { advanceId } }) !== 0) {
+      throw new AdvanceError("An advance with claim recoveries cannot be reversed; reverse the related claims first", 409);
+    }
+    const ledgerEntries = await tx.contractorLedgerEntry.findMany({ where: { advanceId } });
+    if (ledgerEntries.length !== 1 || ledgerEntries[0].type !== "ADVANCE_DISBURSED" ||
+      ledgerEntries[0].contractorId !== advance.contractorId || ledgerEntries[0].contractId !== advance.contractId ||
+      round2(ledgerEntries[0].amount) !== -round2(advance.amount) || ledgerEntries[0].claimId !== null ||
+      ledgerEntries[0].paymentId !== null || ledgerEntries[0].retentionReleaseId !== null) {
+      throw new AdvanceError("Advance ledger does not match its original disbursement; reversal was blocked", 409);
+    }
+    if (!advance.expenseId) throw new AdvanceError("The original advance expense is missing; reversal was blocked", 409);
+    const expense = await tx.expense.findUnique({ where: { id: advance.expenseId } });
+    if (!expense || expense.approvalStatus !== "APPROVED" || round2(expense.amount) !== round2(advance.amount) || expense.walletId !== advance.walletId) {
+      throw new AdvanceError("The original advance expense no longer matches the disbursement; reversal was blocked", 409);
+    }
+    if (await tx.accountingEntry.count({ where: { expenseId: advance.expenseId } }) > 0) {
+      throw new AdvanceError("The advance expense has accounting entries; reverse them through the accounting workflow first", 409);
+    }
+    const walletTransactions = await tx.walletTransaction.findMany({ where: { expenseId: advance.expenseId } });
+    if (advance.walletId) {
+      if (walletTransactions.length !== 1 || walletTransactions[0].type !== "EXPENSE" ||
+        walletTransactions[0].walletId !== advance.walletId || round2(walletTransactions[0].amount) !== -round2(advance.amount)) {
+        throw new AdvanceError("The original company-wallet deduction does not match the advance; reversal was blocked", 409);
+      }
+      await companyWalletService.reverseExpenseDeduction(tx, advance.walletId, advance.amount, userId, advance.expenseId);
+    } else if (walletTransactions.length !== 0) {
+      throw new AdvanceError("Unexpected wallet transactions are linked to the advance expense; reversal was blocked", 409);
+    }
+    await tx.expense.update({ where: { id: advance.expenseId }, data: {
+      approvalStatus: "REJECTED",
+      approvalNote: `Reversed with advance ${advance.advanceNumber}: ${reason}`,
+    } });
+    const now = new Date();
+    const updated = await tx.contractorAdvance.update({ where: { id: advanceId }, data: { status: "REVERSED", reversedAt: now } });
+    await writeLedgerEntry(tx, {
+      contractorId: advance.contractorId, contractId: advance.contractId, advanceId,
+      type: "ADVANCE_REVERSAL", amount: advance.amount,
+      reference: `Reversal of ${advance.advanceNumber}: ${reason}`, occurredAt: now, createdBy: userId,
+    });
+    await tx.auditLog.create({ data: {
+      action: "UPDATE", entity: "ContractorAdvance", entityId: advanceId,
+      details: `Reversed advance ${advance.advanceNumber} (${advance.amount}): ${reason}`, userId,
+    } });
+    return updated;
   });
 }

@@ -8,6 +8,7 @@ import { POST as ADD_DEDUCTION, DELETE as DELETE_DEDUCTION } from "@/app/api/con
 import { POST as POST_APPROVAL_ACTION } from "@/app/api/approvals/[entity]/[id]/route";
 import { GET as GET_APPROVALS } from "@/app/api/approvals/route";
 import { POST as POST_ADVANCE } from "@/app/api/contractor-advances/route";
+import { POST as REVERSE_ADVANCE } from "@/app/api/contractor-advances/[id]/reverse/route";
 import { writeOffAdvance, AdvanceError } from "@/services/contractor-advance.service";
 import { POST as WRITE_OFF } from "@/app/api/contractor-advances/[id]/write-off/route";
 import { POST as POST_PAYMENT, GET as GET_PAYMENTS } from "@/app/api/contractor-payments/route";
@@ -594,6 +595,51 @@ describe("Advances", () => {
     expect(entry?.amount).toBe(230); // 500 − 270 recovered
   });
 
+  it("reverses an unrecovered advance and preserves its source and ledger history", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 145, date: "2026-05-23" } }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    expect((await db.expense.findUnique({ where: { id: advance.expenseId } }))?.approvalStatus).toBe("APPROVED");
+    const reversed = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "duplicate disbursement" } }), { params: Promise.resolve({ id: advance.id }) });
+    expect(reversed.status).toBe(200);
+    const body = (await reversed.json()).data;
+    expect(body.status).toBe("REVERSED");
+    expect(body.reversedAt).toBeTruthy();
+    const expense = await db.expense.findUnique({ where: { id: advance.expenseId } });
+    expect(expense?.approvalStatus).toBe("REJECTED");
+    expect(expense?.approvalNote).toContain("duplicate disbursement");
+    const entries = await db.contractorLedgerEntry.findMany({ where: { advanceId: advance.id } });
+    expect(entries).toHaveLength(2);
+    expect(entries.find((entry) => entry.type === "ADVANCE_DISBURSED")?.amount).toBe(-145);
+    expect(entries.find((entry) => entry.type === "ADVANCE_REVERSAL")?.amount).toBe(145);
+    const duplicate = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "duplicate retry" } }), { params: Promise.resolve({ id: advance.id }) });
+    expect(duplicate.status).toBe(409);
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(1);
+  });
+
+  it("refuses to reverse an advance after any claim recovery", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 300, date: "2026-05-24", recoveryPercent: 25 } }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    const claim = await createDraftClaim([await makeTimesheet("2026-05-25")]);
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, { token: tokens.adminToken, method: "POST", body: { action: "submit" } }), { params: Promise.resolve({ id: claim.id }) });
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, { token: tokens.adminToken, method: "POST", body: { action: "approve" } }), { params: Promise.resolve({ id: claim.id }) });
+    const response = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "must not reverse recovered advance" } }), { params: Promise.resolve({ id: advance.id }) });
+    expect(response.status).toBe(409);
+    expect((await db.contractorAdvance.findUnique({ where: { id: advance.id } }))?.status).toBe("PARTIALLY_RECOVERED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses advance reversal when its expense has accounting entries", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 80, date: "2026-05-26" } }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    await db.accountingEntry.create({ data: { type: "MANUAL_EXPENSE_POSTING", amountMinor: 8000, expenseId: advance.expenseId } });
+    const response = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "accounting guard" } }), { params: Promise.resolve({ id: advance.id }) });
+    expect(response.status).toBe(409);
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+    expect((await db.contractorAdvance.findUnique({ where: { id: advance.id } }))?.status).toBe("OUTSTANDING");
+  });
   it("does not write off an advance outside the caller's current contractor scope", async () => {
     const created = await POST_ADVANCE(
       buildRequest("/api/contractor-advances", {
