@@ -512,6 +512,7 @@ describe("Contractor advance concurrency", () => {
         walletId,
         recoveryPercent: 10,
         userId: users.admin.id,
+        authorize: async () => true,
       });
 
     const results = await Promise.allSettled([disburse(), disburse()]);
@@ -535,6 +536,7 @@ describe("Contractor advance concurrency", () => {
         walletId,
         recoveryPercent: 10,
         userId: users.admin.id,
+        authorize: async () => true,
       });
 
     const results = await Promise.allSettled([disburse(), disburse()]);
@@ -554,6 +556,7 @@ describe("Contractor advance concurrency", () => {
       date: new Date("2026-03-03"),
       recoveryPercent: 10,
       userId: users.admin.id,
+      authorize: async () => true,
     });
 
     const writeOff = () =>

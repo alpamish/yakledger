@@ -108,6 +108,7 @@ describe("Linked expense protection", () => {
       amount: 450,
       date: new Date("2026-06-02"),
       userId: TEST_ADMIN.id,
+      authorize: async () => true,
     });
     const expenseId = advance.expenseId!;
 
