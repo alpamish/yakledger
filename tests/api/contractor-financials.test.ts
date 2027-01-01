@@ -605,6 +605,27 @@ describe("Advances", () => {
     expect(recoveryAudit).toBeTruthy();
     expect(recoveryAudit?.amount).toBe(0);
 
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { status: "REVERSED" },
+    });
+    const reversedAdvanceGuard = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "reverse", reason: "must not reopen a reversed advance" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(reversedAdvanceGuard.status).toBe(409);
+    expect((await reversedAdvanceGuard.json()).error).toContain("reversed advance");
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("POSTED");
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).recoveredAmount).toBe(399.6);
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { status: "PARTIALLY_RECOVERED" },
+    });
+
     const reversed = await CLAIM_ACTION(
       buildRequest(`/api/contractor-claims/${claim.id}`, {
         token: tokens.adminToken,
