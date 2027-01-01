@@ -152,23 +152,43 @@ struct AdvanceRow {
     id: Uuid,
     amount_minor: i64,
     recovered_minor: i64,
+    status: String,
 }
 
-/// Fetch only advances belonging to the claim's own project. Contractor
-/// advances are project dimensions, not a cross-project contractor balance.
+fn validate_open_advance(advance: &AdvanceRow) -> AppResult<()> {
+    let valid = advance.amount_minor > 0
+        && match advance.status.as_str() {
+            "OPEN" => advance.recovered_minor == 0,
+            "PARTIALLY_RECOVERED" => {
+                advance.recovered_minor > 0 && advance.recovered_minor < advance.amount_minor
+            }
+            _ => false,
+        };
+    if !valid {
+        return Err(AppError::Conflict(
+            "contractor advance balance and status disagree; reconcile before claim posting".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Fetch only advances belonging to the claim's project and, when assigned,
+/// its contract. Unassigned advances remain eligible for that project's claims.
 async fn open_advances_for_claim(
     conn: &mut sqlx::PgConnection,
     company_id: Uuid,
     contractor_id: Uuid,
     project_id: Uuid,
+    contract_id: Option<Uuid>,
 ) -> AppResult<Vec<AdvanceRow>> {
     Ok(sqlx::query_as::<_, AdvanceRow>(
         r#"
-        SELECT id, amount_minor, recovered_minor
+        SELECT id, amount_minor, recovered_minor, status
         FROM contractors.contractor_advance
         WHERE company_id = $1
           AND contractor_id = $2
           AND project_id = $3
+          AND (contract_id IS NULL OR contract_id = $4)
           AND status IN ('OPEN','PARTIALLY_RECOVERED')
         ORDER BY advance_date ASC, id ASC
         FOR UPDATE
@@ -177,6 +197,7 @@ async fn open_advances_for_claim(
     .bind(company_id)
     .bind(contractor_id)
     .bind(project_id)
+    .bind(contract_id)
     .fetch_all(&mut *conn)
     .await?)
 }
@@ -754,12 +775,14 @@ pub async fn post_claim(
         user.0.company_id,
         claim.contractor_id,
         claim.project_id,
+        claim.contract_id,
     )
     .await?;
     let mut open_recovery: i64 = 0;
     let mut recoveries: Vec<(Uuid, i64)> = Vec::new();
     let mut remaining = recovery_limit;
     for advance in advances {
+        validate_open_advance(&advance)?;
         let outstanding = advance
             .amount_minor
             .checked_sub(advance.recovered_minor)
@@ -1856,6 +1879,7 @@ mod project_scoped_advance_recovery_tests {
             company_id: Uuid,
             contractor_id: Uuid,
             project_id: Uuid,
+            contract_id: Option<Uuid>,
             account_id: Uuid,
             advance_no: &str,
             advance_date: NaiveDate,
@@ -1864,15 +1888,16 @@ mod project_scoped_advance_recovery_tests {
             sqlx::query_scalar(
                 r#"
                 INSERT INTO contractors.contractor_advance
-                    (company_id, contractor_id, project_id, advance_no,
+                    (company_id, contractor_id, project_id, contract_id, advance_no,
                      advance_date, amount_minor, cash_account_id, status)
-                VALUES ($1, $2, $3, $4, $5, 1000, $6, $7)
+                VALUES ($1, $2, $3, $4, $5, $6, 1000, $7, $8)
                 RETURNING id
                 "#,
             )
             .bind(company_id)
             .bind(contractor_id)
             .bind(project_id)
+            .bind(contract_id)
             .bind(advance_no)
             .bind(advance_date)
             .bind(account_id)
@@ -1882,17 +1907,34 @@ mod project_scoped_advance_recovery_tests {
             .expect("insert test contractor advance")
         }
 
+        let claim_contract_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date) VALUES ($1, $2, $3, $4, 'Claim contract', DATE '2026-01-01') RETURNING id",
+        )
+        .bind(company_id).bind(contractor_id).bind(project_a)
+        .bind(format!("ADV-CLAIM-CON-{suffix}"))
+        .fetch_one(&pool).await.expect("insert claim contract");
+        let other_contract_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date) VALUES ($1, $2, $3, $4, 'Other contract', DATE '2026-01-01') RETURNING id",
+        )
+        .bind(company_id).bind(contractor_id).bind(project_a)
+        .bind(format!("ADV-OTHER-CON-{suffix}"))
+        .fetch_one(&pool).await.expect("insert other contract");
+
         let advance_a1 = insert_advance(
-            &pool, company_id, contractor_id, project_a, account_id,
+            &pool, company_id, contractor_id, project_a, None, account_id,
             &format!("ADV-A1-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), "OPEN",
         ).await;
         let advance_a2 = insert_advance(
-            &pool, company_id, contractor_id, project_a, account_id,
+            &pool, company_id, contractor_id, project_a, None, account_id,
             &format!("ADV-A2-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(), "PARTIALLY_RECOVERED",
         ).await;
         let _advance_b = insert_advance(
-            &pool, company_id, contractor_id, project_b, account_id,
+            &pool, company_id, contractor_id, project_b, None, account_id,
             &format!("ADV-B-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), "OPEN",
+        ).await;
+        let _advance_other_contract = insert_advance(
+            &pool, company_id, contractor_id, project_a, Some(other_contract_id), account_id,
+            &format!("ADV-OTHER-{suffix}"), NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(), "OPEN",
         ).await;
 
         let mut conn = pool.acquire().await.expect("acquire test connection");
@@ -1901,6 +1943,7 @@ mod project_scoped_advance_recovery_tests {
             company_id,
             contractor_id,
             project_a,
+            Some(claim_contract_id),
         )
         .await
         .expect("load advances for project A");
@@ -1924,6 +1967,11 @@ mod project_scoped_advance_recovery_tests {
         .fetch_one(&pool)
         .await
         .expect("read test contractor business partner");
+        sqlx::query("DELETE FROM contractors.contract WHERE company_id = $1")
+            .bind(company_id)
+            .execute(&pool)
+            .await
+            .expect("delete test contracts");
         sqlx::query("DELETE FROM contractors.contractor WHERE id = $1")
             .bind(contractor_id)
             .execute(&pool)
@@ -1966,6 +2014,28 @@ mod project_scoped_advance_recovery_tests {
     }
 }
 
+
+#[cfg(test)]
+mod advance_recovery_state_tests {
+    use super::{validate_open_advance, AdvanceRow};
+    use uuid::Uuid;
+
+    fn row(status: &str, amount_minor: i64, recovered_minor: i64) -> AdvanceRow {
+        AdvanceRow { id: Uuid::nil(), amount_minor, recovered_minor, status: status.into() }
+    }
+
+    #[test]
+    fn open_and_partial_advance_states_must_match_their_balances() {
+        assert!(validate_open_advance(&row("OPEN", 1_000, 0)).is_ok());
+        assert!(validate_open_advance(&row("PARTIALLY_RECOVERED", 1_000, 300)).is_ok());
+        assert!(validate_open_advance(&row("OPEN", 1_000, 300)).is_err());
+        assert!(validate_open_advance(&row("PARTIALLY_RECOVERED", 1_000, 0)).is_err());
+        assert!(validate_open_advance(&row("PARTIALLY_RECOVERED", 1_000, 1_000)).is_err());
+        assert!(validate_open_advance(&row("OPEN", -1, 0)).is_err());
+        assert!(validate_open_advance(&row("OPEN", 1_000, -1)).is_err());
+        assert!(validate_open_advance(&row("REVERSED", 1_000, 0)).is_err());
+    }
+}
 
 #[cfg(test)]
 mod claim_financial_arithmetic_tests {
@@ -2091,6 +2161,7 @@ mod concurrent_advance_recovery_tests {
             company_id,
             contractor_id,
             project_id,
+            None,
         )
         .await
         .expect("first claim locks the FIFO advance");
@@ -2107,6 +2178,7 @@ mod concurrent_advance_recovery_tests {
                 company_id,
                 contractor_id,
                 project_id,
+                None,
             )
             .await
             .expect("second claim reads the locked advance after commit");
