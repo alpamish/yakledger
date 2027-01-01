@@ -211,7 +211,7 @@ describe("PostgreSQL financial reconciliation", () => {
     // Reversing claim 2 restores its 45 recovery; claim 1's 90 remains.
     expect(r2(advanceAfterClaim2Reverse.recoveredAmount)).toBe(90);
 
-    await writeOffAdvance({ advanceId: advance.id, reason: "reconciliation write-off", userId: adminId });
+    await writeOffAdvance({ advanceId: advance.id, reason: "reconciliation write-off", userId: adminId, authorize: async () => true });
 
     // A payment that is reversed must leave no net cash effect.
     const payment2 = await recordPayment({
@@ -659,7 +659,7 @@ describe("PostgreSQL financial reconciliation", () => {
     expect(afterRecovery.recoveredAmount).toBe(100);
     expect(afterRecovery.status).toBe("PARTIALLY_RECOVERED");
 
-    await writeOffAdvance({ advanceId: advance.id, reason: "finalize remaining balance", userId: adminId });
+    await writeOffAdvance({ advanceId: advance.id, reason: "finalize remaining balance", userId: adminId, authorize: async () => true });
     await expect(
       reverseClaim(claim.id, adminId, "must not undo a written-off recovery")
     ).rejects.toThrow("A claim linked to a written-off advance cannot be reversed");
