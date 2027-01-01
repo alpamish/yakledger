@@ -1046,7 +1046,8 @@ pub async fn reverse_payment(
         "SELECT pa.id, pa.payment_id, pa.target_type, pa.target_id, pa.amount_minor \
          FROM payments.payment_allocation pa \
          JOIN payments.payment p ON p.id = pa.payment_id AND p.company_id = $1 \
-         WHERE pa.payment_id = $2",
+         WHERE pa.payment_id = $2
+         ORDER BY pa.target_type, pa.target_id",
     )
     .bind(user.0.company_id)
     .bind(payment.id)
