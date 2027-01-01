@@ -1963,6 +1963,14 @@ pub async fn reverse_equipment_issue(
     .bind(issue_id)
     .fetch_one(&mut *tx)
     .await?;
+    // Reconcile the references read before locking the issue row with the
+    // locked row itself. A concurrent or out-of-band reassignment must not
+    // let this reversal act on a stale asset or stock-movement reference.
+    if issue.fixed_asset_id != asset_id || issue.stock_move_id != stock_move_id {
+        return Err(AppError::Conflict(
+            "equipment issue asset or stock movement changed while reversal was starting; manual reconciliation required".into(),
+        ));
+    }
     if issue.reversed_at.is_some() || issue.reversal_journal_id.is_some() {
         return Err(AppError::Conflict("equipment issue has already been reversed".into()));
     }
