@@ -672,6 +672,42 @@ describe("Advances", () => {
     expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
   });
 
+  it("rechecks wallet access before reversing a wallet-backed advance", async () => {
+    const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:advances:reverse" } });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } },
+      update: { granted: true },
+      create: { userId: tokens.user.id, permissionId: permission.id, granted: true },
+    });
+    const wallet = await companyWalletService.create({
+      name: `Private advance reversal wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 500,
+      createdBy: tokens.admin.id,
+    });
+    await db.walletUser.create({ data: { walletId: wallet.id, userId: tokens.admin.id } });
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 55, date: "2026-05-22", walletId: wallet.id },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    const balanceBefore = (await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance;
+
+    const denied = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+      token: tokens.userToken,
+      method: "POST",
+      body: { reason: "wallet scope must be enforced" },
+    }), { params: Promise.resolve({ id: advance.id }) });
+
+    expect(denied.status).toBe(404);
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(balanceBefore);
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+  });
+
   it("reverses an unrecovered advance and preserves its source and ledger history", async () => {
     const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 145, date: "2026-05-23" } }));
     expect(created.status).toBe(201);
