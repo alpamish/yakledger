@@ -437,7 +437,26 @@ export async function reverseAdvance(input: {
     if (lockedExpense.length !== 1) throw new AdvanceError("The original advance expense is missing; reversal was blocked", 409);
     const expense = await tx.expense.findUnique({ where: { id: advance.expenseId } });
     if (!expense || expense.approvalStatus !== "APPROVED" ||
+      expense.category !== "MISCELLANEOUS" ||
       round2(expense.amount) !== round2(advance.amount) ||
+      expense.expenseDate.getTime() !== advance.date.getTime() ||
+      expense.currency !== "AFN" ||
+      expense.createdBy !== advance.createdBy ||
+      expense.approvedById !== advance.createdBy ||
+      !expense.approvedAt ||
+      expense.paidBy !== `Contractor advance ${advance.advanceNumber}` ||
+      !expense.paidTo.trim() ||
+      expense.paidById !== null ||
+      expense.paidToId !== null ||
+      expense.paidToContractorId !== null ||
+      expense.paidByContractorId !== null ||
+      expense.payrollId !== null ||
+      expense.assetId !== null ||
+      expense.fuelTransactionId !== null ||
+      expense.reimbursedAt !== null ||
+      expense.reimbursedById !== null ||
+      expense.reimbursementMethod !== null ||
+      expense.reimbursementTransactionId !== null ||
       expense.walletId !== advance.walletId ||
       expense.deductFromWallet !== !!advance.walletId ||
       expense.paymentMethod !== "CASH") {

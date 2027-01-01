@@ -889,6 +889,30 @@ describe("Advances", () => {
     expect(created.status).toBe(201);
     const advance = (await created.json()).data;
     expect((await db.expense.findUnique({ where: { id: advance.expenseId } }))?.approvalStatus).toBe("APPROVED");
+    await db.expense.update({
+      where: { id: advance.expenseId },
+      data: {
+        reimbursedAt: new Date(),
+        reimbursedById: tokens.admin.id,
+        reimbursementMethod: "CASH",
+      },
+    });
+    const reimbursedSource = await REVERSE_ADVANCE(
+      buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { reason: "must not reverse a reimbursed source expense" },
+      }),
+      { params: Promise.resolve({ id: advance.id }) }
+    );
+    expect(reimbursedSource.status).toBe(409);
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+    await db.expense.update({
+      where: { id: advance.expenseId },
+      data: { reimbursedAt: null, reimbursedById: null, reimbursementMethod: null },
+    });
+
     const reversed = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "duplicate disbursement" } }), { params: Promise.resolve({ id: advance.id }) });
     expect(reversed.status).toBe(200);
     const body = (await reversed.json()).data;
