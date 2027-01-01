@@ -172,6 +172,7 @@ describe("PostgreSQL financial reconciliation", () => {
       paymentId: payment1.payment.id,
       allocations: [{ claimId: claim1.id, amount: 300 }],
       userId: adminId,
+      authorize: async () => true,
     });
     await releaseRetention({
       claimId: claim1.id,

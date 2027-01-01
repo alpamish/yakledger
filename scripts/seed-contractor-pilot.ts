@@ -236,6 +236,7 @@ async function seed() {
     paymentId: paymentResult.payment.id,
     allocations: [{ claimId, amount: 800 }],
     userId: admin.id,
+    authorize: async (tx) => (await tx.user.findUnique({ where: { id: admin.id }, select: { role: true } }))?.role === "ADMIN",
   });
 
   // Variations: one approved (+25k applied to contract.value, like the API's
