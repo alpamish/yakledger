@@ -306,7 +306,16 @@ export async function removeAllocation(input: {
     }
 
     const claim = allocation.claim;
-    const newPaid = round2(Math.max(0, claim.paidAmount - allocation.amount));
+    if (
+      allocation.amount <= 0 ||
+      claim.contractorId !== allocation.payment.contractorId ||
+      claim.status === "VOID" ||
+      claim.status === "REJECTED" ||
+      round2(claim.paidAmount) < round2(allocation.amount)
+    ) {
+      throw new PaymentError("Payment allocation no longer matches its claim balance; removal was blocked", 409);
+    }
+    const newPaid = round2(claim.paidAmount - allocation.amount);
     await tx.contractorClaim.update({
       where: { id: claim.id },
       data: {

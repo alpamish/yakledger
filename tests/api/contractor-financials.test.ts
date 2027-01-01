@@ -1052,6 +1052,24 @@ describe("Payments", () => {
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(25);
   });
 
+  it("refuses to remove a payment allocation when the claim paid counter is inconsistent", async () => {
+    const claim = await createPostedClaim("2026-09-11");
+    const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 100, paymentDate: "2026-09-12", method: "BANK_TRANSFER" },
+    }));
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+    await allocatePayment({ paymentId: payment.id, allocations: [{ claimId: claim.id, amount: 25 }], userId: tokens.admin.id, authorize: async () => true });
+    const allocation = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id, claimId: claim.id } });
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: 10 } });
+
+    await expect(removeAllocation({
+      paymentId: payment.id, allocationId: allocation.id, userId: tokens.admin.id, authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    expect(await db.paymentAllocation.count({ where: { id: allocation.id } })).toBe(1);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(10);
+  });
   it("allocates across claims and guards the outstanding balance", async () => {
     const payments = await GET_PAYMENTS(
       buildRequest(`/api/contractor-payments?contractorId=${contractorId}`, { token: tokens.adminToken })
