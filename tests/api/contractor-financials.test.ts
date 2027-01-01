@@ -593,6 +593,35 @@ describe("Advances", () => {
     expect(entry?.amount).toBe(230); // 500 − 270 recovered
   });
 
+  it("does not write off an advance outside the caller's current contractor scope", async () => {
+    const created = await POST_ADVANCE(
+      buildRequest("/api/contractor-advances", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { contractorId, amount: 125, date: "2026-05-21" },
+      })
+    );
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+
+    const response = await WRITE_OFF(
+      buildRequest(`/api/contractor-advances/${advance.id}/write-off`, {
+        token: tokens.managerToken,
+        method: "POST",
+        body: { reason: "out-of-scope attempt" },
+      }),
+      { params: Promise.resolve({ id: advance.id }) }
+    );
+
+    expect(response.status).toBe(404);
+    const unchanged = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
+    expect(unchanged?.status).toBe("OUTSTANDING");
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { advanceId: advance.id, type: "WRITE_OFF" },
+      })
+    ).toBe(0);
+  });
   it("requires advances:writeOff (USER gets 403)", async () => {
     const advance = await POST_ADVANCE(
       buildRequest("/api/contractor-advances", {

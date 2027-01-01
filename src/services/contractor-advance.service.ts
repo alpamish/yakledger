@@ -6,6 +6,7 @@
 // outstanding advances FIFO, recovering `recoveryPercent` of each claim's net
 // payable and writing ADVANCE_RECOVERY entries.
 import { db } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 import { round2 } from "@/lib/money";
 import { generateBusinessNumber, ADVANCE_NUMBER } from "@/lib/business-number";
 import { writeLedgerEntry, lockContractor } from "@/services/contractor-ledger.service";
@@ -155,8 +156,13 @@ export async function writeOffAdvance(input: {
   advanceId: string;
   reason: string;
   userId: string;
+  /**
+   * Re-authorize the caller after the contractor financial lock is held.
+   * Route-level prechecks alone are vulnerable to access revocation races.
+   */
+  authorize?: (tx: Prisma.TransactionClient, contractorId: string) => Promise<boolean>;
 }) {
-  const { advanceId, reason, userId } = input;
+  const { advanceId, reason, userId, authorize } = input;
 
   return db.$transaction(async (tx) => {
     // Find the owning contractor, lock, then re-read so a concurrent recovery
@@ -168,7 +174,13 @@ export async function writeOffAdvance(input: {
     if (!advanceRef) throw new AdvanceError("Advance not found", 404);
     await lockContractor(tx, advanceRef.contractorId);
 
-    const advance = await tx.contractorAdvance.findUnique({ where: { id: advanceId } });
+    if (authorize && !(await authorize(tx, advanceRef.contractorId))) {
+      throw new AdvanceError("Advance not found", 404);
+    }
+
+    const advance = await tx.contractorAdvance.findUnique({
+      where: { id: advanceId, contractorId: advanceRef.contractorId },
+    });
     if (!advance) throw new AdvanceError("Advance not found", 404);
     if (advance.status === "RECOVERED") {
       throw new AdvanceError("A fully recovered advance cannot be written off", 409);

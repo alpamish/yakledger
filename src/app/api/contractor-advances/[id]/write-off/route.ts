@@ -39,6 +39,17 @@ export async function POST(request: NextRequest, { params }: Params) {
       advanceId: id,
       reason: parsed.data.reason,
       userId: user.id,
+      // Rebuild and enforce the caller's current contractor scope inside the
+      // same transaction, after the contractor lock and immediately before
+      // mutating the advance.
+      authorize: async (tx, contractorId) => {
+        const currentScope = await buildAccessScope(user, "contractor", tx);
+        const visibleContractor = await tx.contractor.findFirst({
+          where: withScope({ id: contractorId }, currentScope),
+          select: { id: true },
+        });
+        return !!visibleContractor;
+      },
     });
 
     return NextResponse.json({ success: true, data: updated });
