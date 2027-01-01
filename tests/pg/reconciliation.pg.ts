@@ -166,6 +166,7 @@ describe("PostgreSQL financial reconciliation", () => {
       method: "CASH",
       walletId: wallet.id,
       userId: adminId,
+      authorize: async () => true,
     });
     await allocatePayment({
       paymentId: payment1.payment.id,
@@ -218,6 +219,7 @@ describe("PostgreSQL financial reconciliation", () => {
       paymentDate: new Date("2026-06-01"),
       method: "BANK_TRANSFER",
       userId: adminId,
+      authorize: async () => true,
     });
     await reversePayment({ paymentId: payment2.payment.id, reason: "reconciliation reversal", userId: adminId });
 

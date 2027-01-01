@@ -864,8 +864,43 @@ describe("Payments", () => {
     // Only one payment row exists for that key.
     const count = await db.contractorPayment.count({ where: { idempotencyKey: key } });
     expect(count).toBe(1);
+    const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:payments:create" } });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } },
+      update: { granted: true },
+      create: { userId: tokens.user.id, permissionId: permission.id, granted: true },
+    });
+    const otherActor = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.userToken, method: "POST", headers: { "Idempotency-Key": key },
+      body: { contractorId, amount: 50, paymentDate: "2026-06-11", method: "BANK_TRANSFER" },
+    }));
+    expect(otherActor.status).toBe(409);
+    expect((await otherActor.json()).error).toContain("different payload");
   });
 
+  it("rejects foreign contracts and contracts or wallets outside the caller's access scope for payments", async () => {
+    const foreignContractor = await POST_CONTRACTOR(buildRequest("/api/contractors", { token: tokens.adminToken, method: "POST", body: { contractorName: "Foreign Payment Contractor", fatherName: "Father", phoneNumber: "0788888889", contractorType: "MACHINERY_CONTRACTOR" } }));
+    expect(foreignContractor.status).toBe(201);
+    const foreign = (await foreignContractor.json()).data;
+    const foreignContractRes = await POST_CONTRACT(buildRequest("/api/contracts", { token: tokens.adminToken, method: "POST", body: { contractorId: foreign.id, title: "Foreign payment contract", startDate: "2026-01-01", contractType: "MACHINERY_HIRE" } }));
+    expect(foreignContractRes.status).toBe(201);
+    const foreignContract = (await foreignContractRes.json()).data;
+    const invalidContract = await POST_PAYMENT(buildRequest("/api/contractor-payments", { token: tokens.adminToken, method: "POST", body: { contractorId, contractId: foreignContract.id, amount: 25, paymentDate: "2026-06-12", method: "BANK_TRANSFER" } }));
+    expect(invalidContract.status).toBe(400);
+
+    const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:payments:create" } });
+    await db.userPermission.upsert({ where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } }, update: { granted: true }, create: { userId: tokens.user.id, permissionId: permission.id, granted: true } });
+    const privateContractRes = await POST_CONTRACT(buildRequest("/api/contracts", { token: tokens.adminToken, method: "POST", body: { contractorId, title: "Private payment contract", startDate: "2026-01-01", contractType: "MACHINERY_HIRE" } }));
+    expect(privateContractRes.status).toBe(201);
+    const privateContract = (await privateContractRes.json()).data;
+    const privateWallet = await companyWalletService.create({ name: `Restricted payment wallet ${Date.now()}`, type: "CASH", currency: "AFN", initialBalance: 500, createdBy: tokens.admin.id });
+    await db.walletUser.create({ data: { walletId: privateWallet.id, userId: tokens.admin.id } });
+    const deniedContract = await POST_PAYMENT(buildRequest("/api/contractor-payments", { token: tokens.userToken, method: "POST", body: { contractorId, contractId: privateContract.id, amount: 25, paymentDate: "2026-06-13", method: "BANK_TRANSFER" } }));
+    expect(deniedContract.status).toBe(404);
+    const deniedWallet = await POST_PAYMENT(buildRequest("/api/contractor-payments", { token: tokens.userToken, method: "POST", body: { contractorId, amount: 25, paymentDate: "2026-06-14", method: "CASH", walletId: privateWallet.id } }));
+    expect(deniedWallet.status).toBe(404);
+    expect(await db.contractorPayment.count({ where: { createdBy: tokens.user.id } })).toBe(0);
+  });
   it("allocates across claims and guards the outstanding balance", async () => {
     const payments = await GET_PAYMENTS(
       buildRequest(`/api/contractor-payments?contractorId=${contractorId}`, { token: tokens.adminToken })

@@ -11,6 +11,7 @@
 // On success the matched authorization is returned so the payment service can
 // stamp it plus an immutable snapshot.
 import { db } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 import { PAYMENT_BLOCKING_DOC_TYPES } from "@/types/contractor";
 
 const MS_PER_DAY = 24 * 3600 * 1000;
@@ -52,9 +53,10 @@ export async function checkPaymentAllowed(
   contractorId: string,
   amount: number,
   receiver: string | null,
-  at: Date = new Date()
+  at: Date = new Date(),
+  client: typeof db | Prisma.TransactionClient = db
 ): Promise<ComplianceCheck> {
-  const contractor = await db.contractor.findUnique({
+  const contractor = await client.contractor.findUnique({
     where: { id: contractorId },
     select: { id: true, contractorName: true, status: true },
   });
@@ -86,7 +88,7 @@ export async function checkPaymentAllowed(
   }
 
   // 2. Expired blocking documents (rows only — no rows, no block).
-  const expiredDocs = await db.contractorDocument.findMany({
+  const expiredDocs = await client.contractorDocument.findMany({
     where: {
       contractorId,
       docType: { in: PAYMENT_BLOCKING_DOC_TYPES },
@@ -104,7 +106,7 @@ export async function checkPaymentAllowed(
   }
 
   // 3. Authorization enforcement (only when live authorizations exist).
-  const liveAuths = await db.paymentAuthorization.findMany({
+  const liveAuths = await client.paymentAuthorization.findMany({
     where: {
       contractorId,
       revokedAt: null,

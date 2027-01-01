@@ -230,6 +230,7 @@ async function seed() {
     paymentDate: new Date("2026-09-20"),
     method: "BANK_TRANSFER",
     userId: admin.id,
+    authorize: async (tx) => (await tx.user.findUnique({ where: { id: admin.id }, select: { role: true } }))?.role === "ADMIN",
   });
   await allocatePayment({
     paymentId: paymentResult.payment.id,

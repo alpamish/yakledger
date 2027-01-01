@@ -426,6 +426,7 @@ describe("Contractor payment idempotency", () => {
       walletId,
       idempotencyKey,
       userId: users.admin.id,
+      authorize: async () => true,
     };
 
     const results = await Promise.all([recordPayment(args), recordPayment(args)]);
@@ -459,6 +460,7 @@ describe("Contractor payment idempotency", () => {
       method: "BANK_TRANSFER" as const,
       idempotencyKey,
       userId: users.admin.id,
+      authorize: async () => true,
     };
 
     const first = await recordPayment(args);
@@ -756,6 +758,7 @@ describe("Contractor allocation and reversal integrity", () => {
       paymentDate: new Date("2026-03-05"),
       method: "BANK_TRANSFER",
       userId: users.admin.id,
+      authorize: async () => true,
     });
     const expenseId = recorded.payment.expenseId!;
     expect((await db.expense.findUniqueOrThrow({ where: { id: expenseId } })).approvalStatus).toBe("APPROVED");

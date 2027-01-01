@@ -43,6 +43,8 @@ export interface RecordPaymentInput {
   notes?: string | null;
   idempotencyKey?: string | null;
   userId: string;
+  /** Required transaction-scoped check of contractor, contract, and wallet visibility. */
+  authorize: (tx: Prisma.TransactionClient, contractorId: string, contractId: string | null, walletId: string | null) => Promise<boolean>;
   /** Expense category for the cash-out row (must be a valid Category value). */
   category?: Category;
 }
@@ -52,274 +54,101 @@ export interface RecordPaymentInput {
  * retries. Free-text metadata (notes, category) is deliberately excluded so a
  * cosmetic difference does not break a legitimate retry.
  */
-function idempotentPayload(payment: {
-  contractorId: string;
-  contractId: string | null;
-  amount: number;
-  method: string;
-  paymentDate: Date;
-  walletId: string | null;
-}) {
-  return {
-    contractorId: payment.contractorId,
-    contractId: payment.contractId ?? null,
-    amount: round2(payment.amount),
-    method: payment.method,
-    paymentDate: payment.paymentDate.getTime(),
-    // Mirrors how the payment row stores the wallet: only CASH keeps it.
-    walletId: payment.method === "CASH" ? payment.walletId ?? null : null,
-  };
+function idempotentPayload(payment: { contractorId: string; contractId: string | null; amount: number; method: string; paymentDate: Date; walletId: string | null; createdBy: string }) {
+  return { contractorId: payment.contractorId, contractId: payment.contractId ?? null, amount: round2(payment.amount),
+    method: payment.method, paymentDate: payment.paymentDate.getTime(),
+    walletId: payment.method === "CASH" ? payment.walletId ?? null : null, createdBy: payment.createdBy };
 }
 
-function sameIdempotentPayload(
-  existing: {
-    contractorId: string;
-    contractId: string | null;
-    amount: number;
-    method: string;
-    paymentDate: Date;
-    walletId: string | null;
-  },
-  candidate: {
-    contractorId: string;
-    contractId: string | null;
-    amount: number;
-    method: string;
-    paymentDate: Date;
-    walletId: string | null;
-  }
-): boolean {
-  const a = idempotentPayload(existing);
-  const b = idempotentPayload(candidate);
-  return (
-    a.contractorId === b.contractorId &&
-    a.contractId === b.contractId &&
-    a.amount === b.amount &&
-    a.method === b.method &&
-    a.paymentDate === b.paymentDate &&
-    a.walletId === b.walletId
-  );
+function sameIdempotentPayload(existing: { contractorId: string; contractId: string | null; amount: number; method: string; paymentDate: Date; walletId: string | null; createdBy: string },
+  candidate: { contractorId: string; contractId: string | null; amount: number; method: string; paymentDate: Date; walletId: string | null; createdBy: string }): boolean {
+  const a = idempotentPayload(existing); const b = idempotentPayload(candidate);
+  return a.contractorId === b.contractorId && a.contractId === b.contractId && a.amount === b.amount &&
+    a.method === b.method && a.paymentDate === b.paymentDate && a.walletId === b.walletId && a.createdBy === b.createdBy;
 }
 
-/**
- * A payment already owns this idempotency key: either replay it (same
- * money/routing fields) or reject the key reuse (different payload).
- */
-function resolveIdempotentReplay(
-  existing: {
-    id: string;
-    contractorId: string;
-    contractId: string | null;
-    amount: number;
-    method: string;
-    paymentDate: Date;
-    walletId: string | null;
-    expenseId: string | null;
-  },
-  candidate: {
-    contractorId: string;
-    contractId: string | null;
-    amount: number;
-    method: string;
-    paymentDate: Date;
-    walletId: string | null;
-  }
-) {
-  if (!sameIdempotentPayload(existing, candidate)) {
-    throw new PaymentError(
-      "Idempotency key reused with a different payload",
-      409
-    );
-  }
+function resolveIdempotentReplay(existing: { id: string; contractorId: string; contractId: string | null; amount: number; method: string; paymentDate: Date; walletId: string | null; expenseId: string | null; createdBy: string },
+  candidate: { contractorId: string; contractId: string | null; amount: number; method: string; paymentDate: Date; walletId: string | null; createdBy: string }) {
+  if (!sameIdempotentPayload(existing, candidate)) throw new PaymentError("Idempotency key reused with a different payload", 409);
   return { payment: existing, idempotent: true as const };
 }
-
 /**
  * Record a payment to a contractor: creates the Expense cash-out row (D4),
  * deducts the wallet when requested, writes the PAYMENT ledger entry, all in
  * one $transaction. Retries with the same idempotencyKey return the original.
  */
 export async function recordPayment(input: RecordPaymentInput) {
-  const {
-    contractorId,
-    contractId = null,
-    amount,
-    paymentDate,
-    method,
-    walletId = null,
-    authorizedById = null,
-    notes = null,
-    idempotencyKey = null,
-    userId,
-    // Closest valid Category value; PG enforces the enum.
-    category = Category.EQUIPMENT_RENTAL,
-  } = input;
-
+  const { contractorId, contractId = null, amount, paymentDate, method, walletId = null, authorizedById = null, notes = null, idempotencyKey = null, userId, authorize, category = Category.EQUIPMENT_RENTAL } = input;
   if (amount <= 0) throw new PaymentError("Payment amount must be positive");
-
-  // Identity of this request for idempotent replays (money/routing fields).
-  const idempotentCandidate = {
-    contractorId,
-    contractId,
-    amount: round2(amount),
-    method,
-    paymentDate,
-    walletId: method === "CASH" ? walletId : null,
+  const effectiveWalletId = method === "CASH" ? walletId : null;
+  // Bind replay to the actor as well as the money-routing fields.
+  const idempotentCandidate = { contractorId, contractId, amount: round2(amount), method, paymentDate, walletId: effectiveWalletId, createdBy: userId };
+  const assertPaymentScope = async (tx: Prisma.TransactionClient) => {
+    if (contractId) {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "ContractorContract" WHERE "id" = ${contractId} AND "contractorId" = ${contractorId} FOR UPDATE`;
+      if (rows.length !== 1) throw new PaymentError("Contract does not belong to the selected contractor", 400);
+    }
+    if (effectiveWalletId) {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Wallet" WHERE "id" = ${effectiveWalletId} FOR UPDATE`;
+      if (rows.length !== 1) throw new PaymentError("Company wallet not found", 404);
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "WalletUser" WHERE "walletId" = ${effectiveWalletId} ORDER BY "id" FOR UPDATE`;
+      const wallet = await tx.wallet.findUnique({ where: { id: effectiveWalletId }, select: { isActive: true } });
+      if (!wallet?.isActive) throw new PaymentError("Company wallet not found or inactive", 404);
+    }
+    if (!(await authorize(tx, contractorId, contractId, effectiveWalletId))) throw new PaymentError("Contractor, contract, or company wallet not found or not accessible", 404);
   };
-
-  // Idempotency short-circuit: same key → replay the original, or reject a
-  // key reused with a different payload.
-  if (idempotencyKey) {
-    const existing = await db.contractorPayment.findUnique({
-      where: { idempotencyKey },
-    });
-    if (existing) return resolveIdempotentReplay(existing, idempotentCandidate);
-  }
-
-  const contractor = await db.contractor.findUnique({
-    where: { id: contractorId },
-    select: { id: true, contractorName: true },
-  });
-  if (!contractor) throw new PaymentError("Contractor not found", 404);
-
-  // Compliance gate (Phase 5) — runs BEFORE any money row is written, so a
-  // blocked payment never touches the wallet or ledger.
-  const compliance = await checkPaymentAllowed(
-    contractorId,
-    amount,
-    authorizedById,
-    paymentDate
-  );
-  if (!compliance.allowed) {
-    throw new PaymentError(compliance.reason ?? "Payment blocked by compliance rules", 403);
-  }
-  const auth = compliance.authorization;
-
   try {
     return await db.$transaction(async (tx) => {
-      // Serialize with the contractor's other financial operations (approvals,
-      // allocations, reversals) before touching the ledger.
       await lockContractor(tx, contractorId);
-
-      // Re-check under the lock: a concurrent retry with the same key may have
-      // committed while this request waited, so replay instead of inserting.
+      const contractor = await tx.contractor.findUnique({ where: { id: contractorId }, select: { id: true, contractorName: true } });
+      if (!contractor) throw new PaymentError("Contractor not found", 404);
+      await assertPaymentScope(tx);
       if (idempotencyKey) {
-        const replay = await tx.contractorPayment.findUnique({
-          where: { idempotencyKey },
-        });
+        const replay = await tx.contractorPayment.findUnique({ where: { idempotencyKey } });
         if (replay) return resolveIdempotentReplay(replay, idempotentCandidate);
       }
-
+      const compliance = await checkPaymentAllowed(contractorId, amount, authorizedById, paymentDate, tx);
+      if (!compliance.allowed) throw new PaymentError(compliance.reason ?? "Payment blocked by compliance rules", 403);
+      const auth = compliance.authorization;
       const paymentNumber = await generateBusinessNumber(tx, PAYMENT_NUMBER);
-
-      // 1. Expense row for the cash-out (D4: payments reuse the expense model
-      // so existing wallet/report plumbing keeps working).
-      const expense = await tx.expense.create({
-        data: {
-          title: `Contractor payment ${paymentNumber} — ${contractor.contractorName}`,
-          amount,
-          category,
-          paymentMethod: method === "CASH" ? "CASH" : method === "BANK_TRANSFER" ? "BANK_TRANSFER" : "CHECK",
-          expenseDate: paymentDate,
-          paidTo: contractor.contractorName,
-          paidBy: `Contractor payment ${paymentNumber}`,
-          paidToContractorId: contractorId,
-          walletId: method === "CASH" ? walletId : null,
-          deductFromWallet: method === "CASH" && !!walletId,
-          notes: notes ?? `Payment to ${contractor.contractorName}`,
-          createdBy: userId,
-          approvalStatus: "APPROVED",
-          approvedById: userId,
-          approvedAt: new Date(),
-        },
-      });
-
-      // 2. Wallet deduction for cash payments (inside the same transaction).
-      if (method === "CASH" && walletId) {
-        try {
-          await companyWalletService.deductForExpense(
-            tx,
-            walletId,
-            amount,
-            userId,
-            expense.id,
-            `Contractor payment ${paymentNumber}`
-          );
-        } catch (err) {
-          // Wallet problems (missing/inactive/insufficient balance) are
-          // client-fixable conditions, not server errors.
-          throw new PaymentError(err instanceof Error ? err.message : "Wallet deduction failed");
-        }
+      const expense = await tx.expense.create({ data: {
+        title: `Contractor payment ${paymentNumber} — ${contractor.contractorName}`, amount, category,
+        paymentMethod: method === "CASH" ? "CASH" : method === "BANK_TRANSFER" ? "BANK_TRANSFER" : "CHECK",
+        expenseDate: paymentDate, paidTo: contractor.contractorName, paidBy: `Contractor payment ${paymentNumber}`,
+        paidToContractorId: contractorId, walletId: effectiveWalletId, deductFromWallet: !!effectiveWalletId,
+        notes: notes ?? `Payment to ${contractor.contractorName}`, createdBy: userId,
+        approvalStatus: "APPROVED", approvedById: userId, approvedAt: new Date(),
+      } });
+      if (effectiveWalletId) {
+        try { await companyWalletService.deductForExpense(tx, effectiveWalletId, amount, userId, expense.id, `Contractor payment ${paymentNumber}`); }
+        catch (err) { throw new PaymentError(err instanceof Error ? err.message : "Wallet deduction failed"); }
       }
-
-      // 3. The payment row.
-      const payment = await tx.contractorPayment.create({
-        data: {
-          paymentNumber,
-          contractorId,
-          contractId,
-          amount,
-          paymentDate,
-          method,
-          walletId: method === "CASH" ? walletId : null,
-          authorizedById,
-          expenseId: expense.id,
-          paymentAuthorizationId: auth?.id ?? null,
-          authorizationSnapshot: auth
-            ? {
-                authorizationNumber: auth.authorizationNumber,
-                receiverName: auth.receiverName,
-                maxAmount: auth.maxAmount,
-                validFrom: auth.validFrom,
-                validTo: auth.validTo,
-                snapshotAt: new Date().toISOString(),
-                snapshottedBy: userId,
-              }
-            : Prisma.DbNull,
-          status: "COMPLETED",
-          idempotencyKey,
-          notes,
-          createdBy: userId,
-        },
-      });
-
-      // 4. Ledger: paying cash reduces what the company owes the contractor.
-      await writeLedgerEntry(tx, {
-        contractorId,
-        contractId,
-        paymentId: payment.id,
-        type: "PAYMENT",
-        amount: -amount,
-        reference: `Payment ${paymentNumber}`,
-        occurredAt: paymentDate,
-        createdBy: userId,
-      });
-
-      await tx.auditLog.create({
-        data: {
-          action: "CREATE",
-          entity: "ContractorPayment",
-          entityId: payment.id,
-          details: `Recorded payment ${paymentNumber}: ${amount} to ${contractor.contractorName} (${method})`,
-          userId,
-        },
-      });
-
+      const payment = await tx.contractorPayment.create({ data: {
+        paymentNumber, contractorId, contractId, amount, paymentDate, method, walletId: effectiveWalletId, authorizedById,
+        expenseId: expense.id, paymentAuthorizationId: auth?.id ?? null,
+        authorizationSnapshot: auth ? { authorizationNumber: auth.authorizationNumber, receiverName: auth.receiverName, maxAmount: auth.maxAmount,
+          validFrom: auth.validFrom, validTo: auth.validTo, snapshotAt: new Date().toISOString(), snapshottedBy: userId } : Prisma.DbNull,
+        status: "COMPLETED", idempotencyKey, notes, createdBy: userId,
+      } });
+      await writeLedgerEntry(tx, { contractorId, contractId, paymentId: payment.id, type: "PAYMENT", amount: -amount, reference: `Payment ${paymentNumber}`, occurredAt: paymentDate, createdBy: userId });
+      await tx.auditLog.create({ data: { action: "CREATE", entity: "ContractorPayment", entityId: payment.id, details: `Recorded payment ${paymentNumber}: ${amount} to ${contractor.contractorName} (${method})`, userId } });
       return { payment, idempotent: false as const };
     });
   } catch (err) {
-    // Cross-contractor fallback: the two requests did not share a lock, so the
-    // unique constraint adjudicated the race. Re-read and replay the winner.
     if (idempotencyKey && isPrismaErrorCode(err, "P2002")) {
-      const existing = await db.contractorPayment.findUnique({
-        where: { idempotencyKey },
+      const replay = await db.$transaction(async (tx) => {
+        await lockContractor(tx, contractorId);
+        const contractor = await tx.contractor.findUnique({ where: { id: contractorId }, select: { id: true } });
+        if (!contractor) throw new PaymentError("Contractor not found", 404);
+        await assertPaymentScope(tx);
+        const existing = await tx.contractorPayment.findUnique({ where: { idempotencyKey } });
+        return existing ? resolveIdempotentReplay(existing, idempotentCandidate) : null;
       });
-      if (existing) return resolveIdempotentReplay(existing, idempotentCandidate);
+      if (replay) return replay;
     }
     throw err;
   }
 }
-
 export interface AllocateInput {
   paymentId: string;
   allocations: Array<{ claimId: string; amount: number }>;
