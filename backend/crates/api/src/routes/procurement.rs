@@ -47,6 +47,18 @@ fn cumulative_receipt_quantity(
     Ok(cumulative)
 }
 
+fn receipt_source_movement_is_valid(
+    journal_matches: bool,
+    movement_type: &str,
+    quantity: Decimal,
+    value_minor: i64,
+) -> bool {
+    journal_matches
+        && movement_type == "RECEIPT"
+        && quantity > Decimal::ZERO
+        && value_minor >= 0
+}
+
 fn ensure_receipt_quantity_available(on_hand: Decimal, receipt_quantity: Decimal) -> AppResult<()> {
     if on_hand < receipt_quantity {
         return Err(AppError::Conflict(format!(
@@ -1339,50 +1351,53 @@ pub async fn reverse_goods_receipt(
     }
     let source_stock_moves = sqlx::query_as::<
         _,
-        (Uuid, Uuid, Option<Uuid>, Option<Uuid>, Decimal, i64, i64, bool),
+        (Uuid, Uuid, Option<Uuid>, Option<Uuid>, String, Decimal, i64, Option<Uuid>),
     >(
         r#"
         SELECT item_id, warehouse_id, project_id, cost_center_id,
-               COALESCE(SUM(quantity), 0)::numeric,
-               COALESCE(SUM(value_minor), 0)::bigint, COUNT(*)::bigint,
-               BOOL_AND(
-                   journal_id IS NOT DISTINCT FROM $3
-                   AND movement_type = 'RECEIPT'
-                   AND quantity > 0
-                   AND value_minor >= 0
-               )
+               movement_type, quantity, value_minor, journal_id
           FROM inventory.stock_move
          WHERE company_id = $1
            AND source_type = 'GOODS_RECEIPT'
            AND source_id = $2
-         GROUP BY item_id, warehouse_id, project_id, cost_center_id
+         ORDER BY item_id, warehouse_id, project_id NULLS FIRST,
+                  cost_center_id NULLS FIRST, id
         "#,
     )
     .bind(user.0.company_id)
     .bind(grn.id)
-    .bind(journal_id)
     .fetch_all(&mut *tx)
     .await?;
-    if source_stock_moves.len() != expected_stock_moves.len() {
+    let mut actual_stock_moves =
+        BTreeMap::<(Uuid, Uuid, Option<Uuid>, Option<Uuid>), (Decimal, i64, i64, bool)>::new();
+    for (item_id, warehouse_id, project_id, cost_center_id, movement_type, quantity, value_minor, movement_journal_id) in source_stock_moves {
+        let valid_shape = receipt_source_movement_is_valid(
+            movement_journal_id == Some(journal_id),
+            &movement_type,
+            quantity,
+            value_minor,
+        );
+        let entry = actual_stock_moves
+            .entry((item_id, warehouse_id, project_id, cost_center_id))
+            .or_insert((Decimal::ZERO, 0, 0, true));
+        entry.0 = entry.0.checked_add(quantity).ok_or_else(|| {
+            AppError::Conflict("goods receipt stock movement quantity overflow; manual reconciliation required".into())
+        })?;
+        entry.1 = entry.1.checked_add(value_minor).ok_or_else(|| {
+            AppError::Conflict("goods receipt stock movement value overflow; manual reconciliation required".into())
+        })?;
+        entry.2 = entry.2.checked_add(1).ok_or_else(|| {
+            AppError::Conflict("goods receipt stock movement count overflow; manual reconciliation required".into())
+        })?;
+        entry.3 &= valid_shape;
+    }
+    if actual_stock_moves.len() != expected_stock_moves.len() {
         return Err(AppError::Conflict(
             "goods receipt stock movements do not reconcile with its source lines".into(),
         ));
     }
-    for (
-        item_id,
-        warehouse_id,
-        project_id,
-        cost_center_id,
-        quantity,
-        value_minor,
-        move_count,
-        source_matches,
-    ) in source_stock_moves
-    {
-        if !source_matches
-            || expected_stock_moves.remove(&(item_id, warehouse_id, project_id, cost_center_id))
-                != Some((quantity, value_minor, move_count))
-        {
+    for (key, (quantity, value_minor, move_count, source_matches)) in actual_stock_moves {
+        if !source_matches || expected_stock_moves.remove(&key) != Some((quantity, value_minor, move_count)) {
             return Err(AppError::Conflict(
                 "goods receipt stock movement identity or value is inconsistent; manual reconciliation required".into(),
             ));
@@ -2131,7 +2146,8 @@ pub async fn reverse_supplier_invoice(
 mod goods_receipt_reversal_tests {
     use super::{
         cumulative_receipt_quantity, ensure_po_line_receipt_available,
-        ensure_receipt_quantity_available, validate_po_invoice_tax,
+        ensure_receipt_quantity_available, receipt_source_movement_is_valid,
+        validate_po_invoice_tax,
     };
     use rust_decimal::Decimal;
 
@@ -2195,6 +2211,28 @@ mod goods_receipt_reversal_tests {
         assert!(ensure_po_line_receipt_available(
             Decimal::new(0, 0), Decimal::new(0, 0),
         ).is_err());
+    }
+
+    #[test]
+    fn goods_receipt_reversal_rejects_malformed_immutable_source_movements() {
+        assert!(receipt_source_movement_is_valid(
+            true, "RECEIPT", Decimal::new(2, 0), 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            false, "RECEIPT", Decimal::new(2, 0), 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            true, "ADJUSTMENT_IN", Decimal::new(2, 0), 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            true, "RECEIPT", Decimal::ZERO, 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            true, "RECEIPT", Decimal::new(-1, 0), 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            true, "RECEIPT", Decimal::new(2, 0), -1,
+        ));
     }
 
     #[test]
