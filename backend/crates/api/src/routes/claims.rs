@@ -1342,30 +1342,92 @@ pub async fn reverse_claim(
     // Lock advances before recovery rows, matching claim posting and advance
     // reversal. This gives every recovery mutation one deterministic lock order.
     #[derive(sqlx::FromRow)]
-    struct RecoveryRef { advance_id: Uuid }
+    struct RecoveryRef {
+        company_id: Uuid,
+        claim_id: Uuid,
+        advance_id: Uuid,
+        amount_minor: i64,
+    }
+    // Discover by claim_id alone: filtering by company_id here would hide a
+    // corrupted recovery row whose tenant key no longer matches its parent.
+    // Do not lock recovery rows yet; advances are always locked first.
     let recovery_refs = sqlx::query_as::<_, RecoveryRef>(
-        r#"SELECT advance_id FROM contractors.claim_advance_recovery
-           WHERE company_id = $1 AND claim_id = $2 AND reversed_at IS NULL
-           ORDER BY advance_id"#,
+        r#"SELECT company_id, claim_id, advance_id, amount_minor
+           FROM contractors.claim_advance_recovery
+           WHERE claim_id = $1 AND reversed_at IS NULL
+           ORDER BY advance_id, id"#,
     )
-    .bind(user.0.company_id).bind(claim.id).fetch_all(&mut *tx).await?;
+    .bind(claim.id).fetch_all(&mut *tx).await?;
+    if recovery_refs.iter().any(|row| {
+        row.company_id != user.0.company_id || row.claim_id != claim.id || row.amount_minor <= 0
+    }) {
+        return Err(AppError::Conflict(
+            "claim advance recovery contains inconsistent tenant, claim, or amount data; manual reconciliation required".into(),
+        ));
+    }
 
     let mut advance_ids: Vec<Uuid> = recovery_refs.iter().map(|row| row.advance_id).collect();
     advance_ids.sort_unstable();
     advance_ids.dedup();
 
+    let claim_contract = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT contractor_id, project_id FROM contractors.contract WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id).bind(claim.contract_id).fetch_optional(&mut *tx).await?;
+    if !claim_contract.is_some_and(|(contractor_id, project_id)| {
+        contractor_id == claim.contractor_id && project_id == claim.project_id
+    }) {
+        return Err(AppError::Conflict(
+            "claim contract does not match its contractor and project; manual reconciliation required".into(),
+        ));
+    }
+
     #[derive(sqlx::FromRow)]
     struct AdvanceRecoveryState {
-        id: Uuid, contractor_id: Uuid, project_id: Uuid,
-        amount_minor: i64, recovered_minor: i64, status: String,
+        id: Uuid,
+        contractor_id: Uuid,
+        contract_id: Option<Uuid>,
+        linked_contract_id: Option<Uuid>,
+        linked_contract_contractor_id: Option<Uuid>,
+        linked_contract_project_id: Option<Uuid>,
+        project_id: Uuid,
+        amount_minor: i64,
+        recovered_minor: i64,
+        status: String,
+        cost_center_valid: bool,
+        cash_account_valid: bool,
+        wallet_valid: bool,
+        journal_valid: bool,
+        creator_valid: bool,
     }
     let advances = sqlx::query_as::<_, AdvanceRecoveryState>(
         r#"
-        SELECT id, contractor_id, project_id, amount_minor, recovered_minor, status
-        FROM contractors.contractor_advance
-        WHERE company_id = $1 AND id = ANY($2)
-        ORDER BY advance_date ASC, id ASC
-        FOR UPDATE
+        SELECT a.id, a.contractor_id, a.contract_id,
+               ct.id AS linked_contract_id,
+               ct.contractor_id AS linked_contract_contractor_id,
+               ct.project_id AS linked_contract_project_id,
+               a.project_id, a.amount_minor, a.recovered_minor, a.status,
+               (a.cost_center_id IS NULL OR cc.id IS NOT NULL) AS cost_center_valid,
+               ca.id IS NOT NULL AS cash_account_valid,
+               (a.wallet_id IS NULL OR w.id IS NOT NULL) AS wallet_valid,
+               (a.journal_id IS NULL OR je.id IS NOT NULL) AS journal_valid,
+               (a.created_by IS NULL OR u.id IS NOT NULL) AS creator_valid
+        FROM contractors.contractor_advance a
+        LEFT JOIN contractors.contract ct
+          ON ct.company_id = a.company_id AND ct.id = a.contract_id
+        LEFT JOIN projects.cost_center cc
+          ON cc.company_id = a.company_id AND cc.id = a.cost_center_id
+        LEFT JOIN accounting.account ca
+          ON ca.company_id = a.company_id AND ca.id = a.cash_account_id
+        LEFT JOIN wallets.wallet w
+          ON w.company_id = a.company_id AND w.id = a.wallet_id
+        LEFT JOIN accounting.journal_entry je
+          ON je.company_id = a.company_id AND je.id = a.journal_id
+        LEFT JOIN core.app_user u
+          ON u.company_id = a.company_id AND u.id = a.created_by
+        WHERE a.company_id = $1 AND a.id = ANY($2)
+        ORDER BY a.advance_date ASC, a.id ASC
+        FOR UPDATE OF a
         "#,
     )
     .bind(user.0.company_id).bind(&advance_ids).fetch_all(&mut *tx).await?;
@@ -1376,21 +1438,46 @@ pub async fn reverse_claim(
     }
 
     #[derive(sqlx::FromRow)]
-    struct ActiveRecoveryRow { claim_id: Uuid, advance_id: Uuid, amount_minor: i64 }
-    // Lock all active recovery rows only after locking their advances.
+    struct ActiveRecoveryRow {
+        company_id: Uuid,
+        claim_id: Uuid,
+        advance_id: Uuid,
+        amount_minor: i64,
+        linked_claim_company_id: Option<Uuid>,
+        linked_claim_contractor_id: Option<Uuid>,
+        linked_claim_contract_id: Option<Uuid>,
+        linked_claim_project_id: Option<Uuid>,
+    }
+    // Lock all active recovery rows only after locking their advances. Scan
+    // without a tenant filter so a malformed cross-tenant row cannot disappear
+    // from the aggregate used to restore an advance.
     let active_recoveries = sqlx::query_as::<_, ActiveRecoveryRow>(
         r#"
-        SELECT claim_id, advance_id, amount_minor
-        FROM contractors.claim_advance_recovery
-        WHERE company_id = $1 AND advance_id = ANY($2) AND reversed_at IS NULL
-        ORDER BY advance_id, claim_id, id
-        FOR UPDATE
+        SELECT r.company_id, r.claim_id, r.advance_id, r.amount_minor,
+               c.company_id AS linked_claim_company_id,
+               c.contractor_id AS linked_claim_contractor_id,
+               c.contract_id AS linked_claim_contract_id,
+               c.project_id AS linked_claim_project_id
+        FROM contractors.claim_advance_recovery r
+        LEFT JOIN contractors.claim c ON c.id = r.claim_id
+        WHERE r.advance_id = ANY($1) AND r.reversed_at IS NULL
+        ORDER BY r.advance_id, r.claim_id, r.id
+        FOR UPDATE OF r
         "#,
     )
-    .bind(user.0.company_id).bind(&advance_ids).fetch_all(&mut *tx).await?;
+    .bind(&advance_ids).fetch_all(&mut *tx).await?;
 
     let claim_recoveries: Vec<&ActiveRecoveryRow> = active_recoveries.iter()
         .filter(|recovery| recovery.claim_id == claim.id).collect();
+    if active_recoveries.iter().any(|recovery| {
+        recovery.company_id != user.0.company_id
+            || recovery.linked_claim_company_id != Some(user.0.company_id)
+            || recovery.amount_minor <= 0
+    }) {
+        return Err(AppError::Conflict(
+            "active advance recovery history contains inconsistent tenant or foreign-key data; manual reconciliation required".into(),
+        ));
+    }
     if claim_recoveries.len() != recovery_refs.len() {
         return Err(AppError::Conflict(
             "claim advance recovery history changed during reversal; manual reconciliation required".into(),
@@ -1412,10 +1499,38 @@ pub async fn reverse_claim(
                 "claim advance recovery references an advance for a different contractor or project".into(),
             ));
         }
+        if advance.contract_id.is_some()
+            && (advance.linked_contract_id != advance.contract_id
+                || advance.linked_contract_contractor_id != Some(advance.contractor_id)
+                || advance.linked_contract_project_id != Some(advance.project_id)
+                || advance.contract_id != Some(claim.contract_id))
+        {
+            return Err(AppError::Conflict(
+                "claim advance recovery references an advance for a different or inconsistent contract".into(),
+            ));
+        }
+        if !advance.cost_center_valid || !advance.cash_account_valid
+            || !advance.wallet_valid || !advance.journal_valid || !advance.creator_valid
+        {
+            return Err(AppError::Conflict(
+                "claim advance contains an invalid company-scoped foreign-key reference; manual reconciliation required".into(),
+            ));
+        }
         if !matches!(advance.status.as_str(), "OPEN" | "PARTIALLY_RECOVERED" | "RECOVERED") {
             return Err(AppError::Conflict(
                 "claim advance recovery references an advance that is no longer recoverable".into(),
             ));
+        }
+        for recovery in active_recoveries.iter().filter(|recovery| recovery.advance_id == advance.id) {
+            if recovery.linked_claim_contractor_id != Some(advance.contractor_id)
+                || recovery.linked_claim_project_id != Some(advance.project_id)
+                || (advance.contract_id.is_some()
+                    && recovery.linked_claim_contract_id != advance.contract_id)
+            {
+                return Err(AppError::Conflict(
+                    "advance recovery ledger links to a claim with a different contractor, contract, or project".into(),
+                ));
+            }
         }
         let active_total = checked_sum_minor(
             active_recoveries.iter().filter(|recovery| recovery.advance_id == advance.id)
