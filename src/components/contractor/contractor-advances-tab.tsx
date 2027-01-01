@@ -36,6 +36,7 @@ interface Props {
   contractorId: string;
   canCreate: boolean;
   canWriteOff: boolean;
+  canReverse: boolean;
 }
 
 function StatusBadge({ status }: { status: string }) {
@@ -48,7 +49,7 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-export function ContractorAdvancesTab({ contractorId, canCreate, canWriteOff }: Props) {
+export function ContractorAdvancesTab({ contractorId, canCreate, canWriteOff, canReverse }: Props) {
   const [advances, setAdvances] = useState<ContractorAdvance[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -64,6 +65,11 @@ export function ContractorAdvancesTab({ contractorId, canCreate, canWriteOff }: 
   const [writeOffTarget, setWriteOffTarget] = useState<ContractorAdvance | null>(null);
   const [writeOffReason, setWriteOffReason] = useState("");
   const [writeOffBusy, setWriteOffBusy] = useState(false);
+
+  // Reverse dialog (only unrecovered advances are eligible).
+  const [reverseTarget, setReverseTarget] = useState<ContractorAdvance | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
+  const [reverseBusy, setReverseBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -133,6 +139,26 @@ export function ContractorAdvancesTab({ contractorId, canCreate, canWriteOff }: 
     }
   };
 
+
+  const reverse = async () => {
+    if (!reverseTarget) return;
+    if (!reverseReason.trim()) {
+      toast.error("A reason is required");
+      return;
+    }
+    try {
+      setReverseBusy(true);
+      await contractorFinancialsApi.reverseAdvance(reverseTarget.id, reverseReason.trim());
+      toast.success(`Advance ${reverseTarget.advanceNumber} reversed`);
+      setReverseTarget(null);
+      setReverseReason("");
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Advance reversal failed");
+    } finally {
+      setReverseBusy(false);
+    }
+  };
   if (loading) return <LoadingSpinner />;
 
   return (
@@ -188,21 +214,27 @@ export function ContractorAdvancesTab({ contractorId, canCreate, canWriteOff }: 
                         <td className="py-2">
                           <StatusBadge status={a.status} />
                         </td>
-                        <td className="py-2 text-right">
-                          {canWriteOff &&
-                            ["OUTSTANDING", "PARTIALLY_RECOVERED"].includes(a.status) && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 text-xs text-red-500"
-                                onClick={() => {
-                                  setWriteOffTarget(a);
-                                  setWriteOffReason("");
-                                }}
-                              >
-                                Write Off
-                              </Button>
-                            )}
+                        <td className="py-2 text-right whitespace-nowrap">
+                          {canReverse && a.status === "OUTSTANDING" && a.recoveredAmount === 0 && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-red-600"
+                              onClick={() => { setReverseTarget(a); setReverseReason(""); }}
+                            >
+                              Reverse
+                            </Button>
+                          )}
+                          {canWriteOff && ["OUTSTANDING", "PARTIALLY_RECOVERED"].includes(a.status) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-red-500"
+                              onClick={() => { setWriteOffTarget(a); setWriteOffReason(""); }}
+                            >
+                              Write Off
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -264,6 +296,34 @@ export function ContractorAdvancesTab({ contractorId, canCreate, canWriteOff }: 
         </DialogContent>
       </Dialog>
 
+
+      {/* ── Reverse dialog ───────────────────────────────────────────────── */}
+      <Dialog open={!!reverseTarget} onOpenChange={(open) => !open && setReverseTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Reverse {reverseTarget?.advanceNumber}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              This will restore the contractor ledger, refund the original company wallet when used, and reject the linked expense. Reversal is allowed only before any claim recovery or write-off.
+            </p>
+            <div>
+              <Label>Reason (required)</Label>
+              <Textarea
+                value={reverseReason}
+                onChange={(e) => setReverseReason(e.target.value)}
+                placeholder="Explain why this disbursement is being reversed"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReverseTarget(null)}>Cancel</Button>
+            <Button variant="destructive" disabled={reverseBusy} onClick={reverse}>
+              {reverseBusy ? "Reversing…" : "Reverse Advance"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {/* ── Write-off dialog ─────────────────────────────────────────────── */}
       <Dialog open={!!writeOffTarget} onOpenChange={(open) => !open && setWriteOffTarget(null)}>
         <DialogContent className="max-w-md">

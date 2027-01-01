@@ -440,6 +440,7 @@ export function ContractorProfileView({
             contractorId={c.id}
             canCreate={hasPermission('contractors:advances:create')}
             canWriteOff={hasPermission('contractors:advances:writeOff')}
+            canReverse={hasPermission('contractors:advances:reverse')}
           />
         </TabsContent>
 
