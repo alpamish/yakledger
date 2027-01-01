@@ -400,7 +400,7 @@ export async function reversePayment(input: {
     if (claims.length !== claimIds.length) throw new PaymentError("A payment allocation references a missing claim; reversal was blocked", 409);
     for (const claim of claims) {
       const allocated = ownedByClaim.get(claim.id) ?? 0;
-      if (claim.contractorId !== payment.contractorId || claim.status === "REVERSED" || round2(claim.paidAmount) < allocated) {
+      if (claim.contractorId !== payment.contractorId || claim.status === "VOID" || claim.status === "REJECTED" || round2(claim.paidAmount) < allocated) {
         throw new PaymentError("A payment allocation no longer matches its contractor claim; reversal was blocked", 409);
       }
     }

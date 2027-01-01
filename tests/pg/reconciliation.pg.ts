@@ -221,7 +221,7 @@ describe("PostgreSQL financial reconciliation", () => {
       userId: adminId,
       authorize: async () => true,
     });
-    await reversePayment({ paymentId: payment2.payment.id, reason: "reconciliation reversal", userId: adminId });
+    await reversePayment({ paymentId: payment2.payment.id, reason: "reconciliation reversal", userId: adminId, authorize: async () => true });
 
     // --- Claim paid amount vs. allocations -------------------------------
     const claim1After = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim1.id } });
