@@ -588,6 +588,50 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         .bind(company_id).bind(first_claim_id).bind(contract_id)
         .execute(&pool).await.expect("restore claim contract");
 
+    // An advance explicitly assigned to a different same-company contract
+    // must not be restored against this claim, even when contractor/project match.
+    let other_contract_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date) VALUES ($1, $2, $3, $4, 'Other advance contract', DATE '2026-01-01') RETURNING id",
+    )
+    .bind(company_id).bind(contractor_id).bind(project_id)
+    .bind(format!("EQ-API-OTHER-CON-{suffix}"))
+    .fetch_one(&pool).await.expect("insert alternate same-contractor contract");
+    sqlx::query("UPDATE contractors.contractor_advance SET contract_id = $3 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id).bind(other_contract_id)
+        .execute(&pool).await.expect("assign advance to a different contract");
+    let advance_contract_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject advance contract mismatch".to_string()) }),
+    ).await;
+    assert!(matches!(&advance_contract_mismatch, Err(AppError::Conflict(message)) if message.contains("contract")),
+        "claim reversal must reject an advance assigned to another contract: {advance_contract_mismatch:?}");
+    sqlx::query("UPDATE contractors.contractor_advance SET contract_id = NULL WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id)
+        .execute(&pool).await.expect("restore uncontracted advance");
+
+    // The claim's own contract must also agree with its denormalized
+    // contractor/project dimensions; tenant-valid foreign keys alone are not enough.
+    let foreign_contract_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date) VALUES ($1, $2, $3, $4, 'Foreign contractor contract', DATE '2026-01-01') RETURNING id",
+    )
+    .bind(company_id).bind(foreign_contractor_id).bind(project_id)
+    .bind(format!("EQ-API-FOREIGN-CON-{suffix}"))
+    .fetch_one(&pool).await.expect("insert foreign contractor contract");
+    sqlx::query("UPDATE contractors.claim SET contract_id = $3 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(first_claim_id).bind(foreign_contract_id)
+        .execute(&pool).await.expect("corrupt claim contract relationship");
+    let claim_contract_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject claim contract mismatch".to_string()) }),
+    ).await;
+    assert!(matches!(&claim_contract_mismatch, Err(AppError::Conflict(message)) if message.contains("claim contract")),
+        "claim reversal must reject a contract belonging to another contractor: {claim_contract_mismatch:?}");
+    sqlx::query("UPDATE contractors.claim SET contract_id = $3 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(first_claim_id).bind(contract_id)
+        .execute(&pool).await.expect("restore claim contract");
+
     // A reversed advance must never be reopened by reversing an old claim.
     sqlx::query("UPDATE contractors.contractor_advance SET status = 'REVERSED' WHERE company_id = $1 AND id = $2")
         .bind(company_id).bind(advance_id).execute(&pool).await.expect("mark advance reversed");
