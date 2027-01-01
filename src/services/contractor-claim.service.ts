@@ -831,6 +831,7 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
     // recovery event. Refuse to mutate any of them when they disagree.
     if (
       !Number.isFinite(claim.advanceRecoveryTotal) ||
+      claim.advanceRecoveryTotal < 0 ||
       recoveries.some((recovery) =>
         !Number.isFinite(recovery.amount) ||
         recovery.amount <= 0 ||

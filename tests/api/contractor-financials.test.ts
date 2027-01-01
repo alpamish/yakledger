@@ -1111,16 +1111,21 @@ describe("Payments", () => {
       authorize: async () => true,
     })).rejects.toMatchObject({ name: "PaymentError", status: 400 } satisfies Partial<PaymentError>);
 
-    await db.$executeRaw`UPDATE "ContractorClaim" SET "paidAmount" = 'NaN'::double precision WHERE "id" = ${claim.id}`;
-    await expect(allocatePayment({
-      paymentId: payment.id,
-      allocations: [{ claimId: claim.id, amount: 10 }],
-      userId: tokens.admin.id,
-      authorize: async () => true,
-    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    const originalClaim = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: -1 } });
+    try {
+      await expect(allocatePayment({
+        paymentId: payment.id,
+        allocations: [{ claimId: claim.id, amount: 10 }],
+        userId: tokens.admin.id,
+        authorize: async () => true,
+      })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    } finally {
+      await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: originalClaim.paidAmount } });
+    }
 
     expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
-    expect(Number.isNaN((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount)).toBe(true);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(originalClaim.paidAmount);
   });
 
   it("refuses to remove a payment allocation when the claim paid counter is inconsistent", async () => {
@@ -1272,14 +1277,17 @@ describe("Payments", () => {
       authorize: async () => true,
     });
     const allocation = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id } });
-    await db.$executeRaw`UPDATE "PaymentAllocation" SET "amount" = 'NaN'::double precision WHERE "id" = ${allocation.id}`;
-
-    await expect(reversePayment({
-      paymentId: payment.id,
-      reason: "non-finite allocation guard",
-      userId: tokens.admin.id,
-      authorize: async () => true,
-    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    await db.paymentAllocation.update({ where: { id: allocation.id }, data: { amount: -1 } });
+    try {
+      await expect(reversePayment({
+        paymentId: payment.id,
+        reason: "invalid allocation amount guard",
+        userId: tokens.admin.id,
+        authorize: async () => true,
+      })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    } finally {
+      await db.paymentAllocation.update({ where: { id: allocation.id }, data: { amount: allocation.amount } });
+    }
 
     expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(25);
@@ -1487,16 +1495,23 @@ describe("Ledger, outstanding and claim reversal", () => {
     }), { params: Promise.resolve({ id: claim.id }) });
     expect(posted.status).toBe(200);
 
-    await db.$executeRaw`UPDATE "ContractorClaim" SET "advanceRecoveryTotal" = 'NaN'::double precision WHERE "id" = ${claim.id}`;
+    const originalClaim = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { advanceRecoveryTotal: -1 } });
+    try {
+      const reversed = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "reverse", reason: "reject negative recovery summary" },
+      }), { params: Promise.resolve({ id: claim.id }) });
 
-    const reversed = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
-      token: tokens.adminToken,
-      method: "POST",
-      body: { action: "reverse", reason: "reject non-finite recovery summary" },
-    }), { params: Promise.resolve({ id: claim.id }) });
-
-    expect(reversed.status).toBe(409);
-    expect((await reversed.json()).error).toContain("values are invalid");
+      expect(reversed.status).toBe(409);
+      expect((await reversed.json()).error).toContain("values are invalid");
+    } finally {
+      await db.contractorClaim.update({
+        where: { id: claim.id },
+        data: { advanceRecoveryTotal: originalClaim.advanceRecoveryTotal },
+      });
+    }
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("POSTED");
     expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).recoveredAmount).toBe(399.6);
     expect(await db.advanceRecovery.count({ where: { advanceId: advance.id, claimId: claim.id } })).toBe(1);
