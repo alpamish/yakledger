@@ -1259,6 +1259,40 @@ describe("Payments", () => {
     expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
   });
 
+  it("refuses payment reversal when an allocation amount is non-finite", async () => {
+    const claim = await createPostedClaim("2026-06-21");
+    const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 100, paymentDate: "2026-06-22", method: "BANK_TRANSFER" },
+    }));
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+    await allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 25 }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    });
+    const allocation = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id } });
+    await db.paymentAllocation.update({
+      where: { id: allocation.id },
+      data: { amount: Number.NaN },
+    });
+
+    await expect(reversePayment({
+      paymentId: payment.id,
+      reason: "non-finite allocation guard",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(25);
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(1);
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
+
   it("refuses payment reversal when the original contractor ledger entry is inconsistent", async () => {
     const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
       token: tokens.adminToken, method: "POST",

@@ -348,7 +348,10 @@ export async function removeAllocation(input: {
 
     const claim = allocation.claim;
     if (
+      !Number.isFinite(allocation.amount) ||
       allocation.amount <= 0 ||
+      !Number.isFinite(claim.paidAmount) ||
+      claim.paidAmount < 0 ||
       claim.contractorId !== allocation.payment.contractorId ||
       claim.status === "VOID" ||
       claim.status === "REJECTED" ||
@@ -360,7 +363,9 @@ export async function removeAllocation(input: {
       where: { claimId: claim.id },
       _sum: { amount: true },
     });
-    if (Math.abs(round2(activeAllocations._sum.amount ?? 0) - round2(claim.paidAmount)) > 0.009) {
+    const activeAllocated = round2(activeAllocations._sum.amount ?? 0);
+    if (!Number.isFinite(activeAllocated) || activeAllocated < 0 ||
+      Math.abs(activeAllocated - round2(claim.paidAmount)) > 0.009) {
       throw new PaymentError("Claim paid counter does not match its active payment allocations; removal was blocked", 409);
     }
     const newPaid = round2(claim.paidAmount - allocation.amount);
@@ -407,6 +412,9 @@ export async function reversePayment(input: {
     const payment = await tx.contractorPayment.findUnique({ where: { id: paymentId } });
     if (!payment) throw new PaymentError("Payment not found", 404);
     if (payment.status !== "COMPLETED") throw new PaymentError(`A ${payment.status.toLowerCase()} payment cannot be reversed`, 409);
+    if (!Number.isFinite(payment.amount) || payment.amount <= 0) {
+      throw new PaymentError("Payment amount is invalid; reversal was blocked", 409);
+    }
     if (payment.walletId && !(await lockWalletAccess(tx, payment.walletId))) {
       throw new PaymentError("The original company wallet is missing; reversal was blocked", 409);
     }
@@ -443,7 +451,7 @@ export async function reversePayment(input: {
     const ledgerEntries = await tx.contractorLedgerEntry.findMany({ where: { paymentId } });
     if (ledgerEntries.length !== 1 || ledgerEntries[0].type !== "PAYMENT" ||
       ledgerEntries[0].contractorId !== payment.contractorId || ledgerEntries[0].contractId !== payment.contractId ||
-      round2(ledgerEntries[0].amount) !== -round2(payment.amount) || ledgerEntries[0].claimId !== null ||
+      !Number.isFinite(ledgerEntries[0].amount) || round2(ledgerEntries[0].amount) !== -round2(payment.amount) || ledgerEntries[0].claimId !== null ||
       ledgerEntries[0].advanceId !== null || ledgerEntries[0].retentionReleaseId !== null) {
       throw new PaymentError("Payment ledger does not match the original disbursement; reversal was blocked", 409);
     }
@@ -461,11 +469,11 @@ export async function reversePayment(input: {
     // Unwind allocations only after proving that every allocation still belongs
     // to this contractor and is represented in the claim's paidAmount counter.
     const allocations = await tx.paymentAllocation.findMany({ where: { paymentId } });
-    if (allocations.some((allocation) => allocation.amount <= 0)) {
+    if (allocations.some((allocation) => !Number.isFinite(allocation.amount) || allocation.amount <= 0)) {
       throw new PaymentError("Payment allocations contain invalid amounts; reversal was blocked", 409);
     }
     const allocationTotal = round2(allocations.reduce((sum, allocation) => sum + allocation.amount, 0));
-    if (allocationTotal > round2(payment.amount)) {
+    if (!Number.isFinite(allocationTotal) || allocationTotal < 0 || allocationTotal > round2(payment.amount)) {
       throw new PaymentError("Payment allocations exceed the payment amount; reversal was blocked", 409);
     }
     const ownedByClaim = new Map<string, number>();
@@ -487,9 +495,12 @@ export async function reversePayment(input: {
     );
     for (const claim of claims) {
       const allocated = ownedByClaim.get(claim.id) ?? 0;
+      const activeAllocated = activeClaimAllocationTotals.get(claim.id) ?? 0;
       if (claim.contractorId !== payment.contractorId || claim.status === "VOID" || claim.status === "REJECTED" ||
+        !Number.isFinite(claim.paidAmount) || claim.paidAmount < 0 ||
+        !Number.isFinite(activeAllocated) || activeAllocated < 0 ||
         round2(claim.paidAmount) < allocated ||
-        Math.abs((activeClaimAllocationTotals.get(claim.id) ?? 0) - round2(claim.paidAmount)) > 0.009) {
+        Math.abs(activeAllocated - round2(claim.paidAmount)) > 0.009) {
         throw new PaymentError("A payment allocation no longer matches its contractor claim; reversal was blocked", 409);
       }
     }
