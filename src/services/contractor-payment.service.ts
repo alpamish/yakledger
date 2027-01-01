@@ -153,6 +153,8 @@ export interface AllocateInput {
   paymentId: string;
   allocations: Array<{ claimId: string; amount: number }>;
   userId: string;
+  /** Re-authorize contractor, contract, and wallet visibility under the financial lock. */
+  authorize: (tx: Prisma.TransactionClient, contractorId: string, contractId: string | null, walletId: string | null) => Promise<boolean>;
 }
 
 /**
@@ -179,6 +181,9 @@ export async function allocatePayment(input: AllocateInput) {
 
     const payment = await tx.contractorPayment.findUnique({ where: { id: paymentId } });
     if (!payment) throw new PaymentError("Payment not found", 404);
+    if (!(await input.authorize(tx, payment.contractorId, payment.contractId, payment.walletId))) {
+      throw new PaymentError("Payment not found", 404);
+    }
     if (payment.status !== "COMPLETED") {
       throw new PaymentError(`Cannot allocate a ${payment.status.toLowerCase()} payment`, 409);
     }
@@ -274,6 +279,8 @@ export async function removeAllocation(input: {
   paymentId: string;
   allocationId: string;
   userId: string;
+  /** Re-authorize contractor, contract, and wallet visibility under the financial lock. */
+  authorize: (tx: Prisma.TransactionClient, contractorId: string, contractId: string | null, walletId: string | null) => Promise<boolean>;
 }) {
   const { paymentId, allocationId, userId } = input;
   return db.$transaction(async (tx) => {
@@ -291,6 +298,9 @@ export async function removeAllocation(input: {
       include: { claim: true, payment: true },
     });
     if (!allocation) throw new PaymentError("Allocation not found", 404);
+    if (!(await input.authorize(tx, allocation.payment.contractorId, allocation.payment.contractId, allocation.payment.walletId))) {
+      throw new PaymentError("Allocation not found", 404);
+    }
     if (allocation.payment.status !== "COMPLETED") {
       throw new PaymentError("Cannot modify allocations of a reversed payment", 409);
     }

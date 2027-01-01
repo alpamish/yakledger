@@ -50,6 +50,22 @@ export async function POST(request: NextRequest, { params }: Params) {
       paymentId: id,
       allocations: parsed.data.allocations,
       userId: user.id,
+      authorize: async (tx, contractorId, contractId, walletId) => {
+        const contractorScope = await buildAccessScope(user, "contractor", tx);
+        const contractor = await tx.contractor.findFirst({ where: withScope({ id: contractorId }, contractorScope), select: { id: true } });
+        if (!contractor) return false;
+        if (contractId) {
+          const contractScope = await buildAccessScope(user, "contract", tx);
+          const contract = await tx.contractorContract.findFirst({ where: withScope({ id: contractId, contractorId }, contractScope), select: { id: true } });
+          if (!contract) return false;
+        }
+        if (walletId) {
+          const wallet = await tx.wallet.findFirst({ where: { id: walletId }, include: { users: { select: { userId: true } } } });
+          const privilegedWalletUser = user.role === "ADMIN" || user.role === "MANAGER";
+          if (!wallet || (!privilegedWalletUser && wallet.users.length > 0 && !wallet.users.some((walletUser) => walletUser.userId === user.id))) return false;
+        }
+        return true;
+      },
     });
 
     return NextResponse.json({ success: true, data: claims }, { status: 201 });
@@ -81,7 +97,27 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       return NextResponse.json({ success: false, error: "allocationId is required" }, { status: 400 });
     }
 
-    const removed = await removeAllocation({ paymentId: id, allocationId, userId: user.id });
+    const removed = await removeAllocation({
+      paymentId: id,
+      allocationId,
+      userId: user.id,
+      authorize: async (tx, contractorId, contractId, walletId) => {
+        const contractorScope = await buildAccessScope(user, "contractor", tx);
+        const contractor = await tx.contractor.findFirst({ where: withScope({ id: contractorId }, contractorScope), select: { id: true } });
+        if (!contractor) return false;
+        if (contractId) {
+          const contractScope = await buildAccessScope(user, "contract", tx);
+          const contract = await tx.contractorContract.findFirst({ where: withScope({ id: contractId, contractorId }, contractScope), select: { id: true } });
+          if (!contract) return false;
+        }
+        if (walletId) {
+          const wallet = await tx.wallet.findFirst({ where: { id: walletId }, include: { users: { select: { userId: true } } } });
+          const privilegedWalletUser = user.role === "ADMIN" || user.role === "MANAGER";
+          if (!wallet || (!privilegedWalletUser && wallet.users.length > 0 && !wallet.users.some((walletUser) => walletUser.userId === user.id))) return false;
+        }
+        return true;
+      },
+    });
     return NextResponse.json({ success: true, data: removed });
   } catch (error) {
     if (error instanceof PaymentError) {

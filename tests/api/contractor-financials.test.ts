@@ -11,6 +11,7 @@ import { POST as POST_ADVANCE } from "@/app/api/contractor-advances/route";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { POST as REVERSE_ADVANCE } from "@/app/api/contractor-advances/[id]/reverse/route";
 import { writeOffAdvance, AdvanceError } from "@/services/contractor-advance.service";
+import { allocatePayment, removeAllocation, PaymentError } from "@/services/contractor-payment.service";
 import { POST as WRITE_OFF } from "@/app/api/contractor-advances/[id]/write-off/route";
 import { POST as POST_PAYMENT, GET as GET_PAYMENTS } from "@/app/api/contractor-payments/route";
 import { GET as GET_PAYMENT_DETAIL } from "@/app/api/contractor-payments/[id]/route";
@@ -901,6 +902,44 @@ describe("Payments", () => {
     expect(deniedWallet.status).toBe(404);
     expect(await db.contractorPayment.count({ where: { createdBy: tokens.user.id } })).toBe(0);
   });
+  it("rechecks payment and allocation access under the contractor lock", async () => {
+    const claim = await createPostedClaim("2026-06-15");
+    const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 100, paymentDate: "2026-06-15", method: "BANK_TRANSFER" },
+    }));
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+
+    const deniedAuthorize = async () => false;
+    await expect(allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 25 }],
+      userId: tokens.user.id,
+      authorize: deniedAuthorize,
+    })).rejects.toMatchObject({ status: 404 });
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(0);
+
+    const allocated = await allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 25 }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    });
+    expect(allocated).toHaveLength(1);
+    const allocation = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id } });
+    await expect(removeAllocation({
+      paymentId: payment.id,
+      allocationId: allocation.id,
+      userId: tokens.user.id,
+      authorize: deniedAuthorize,
+    })).rejects.toMatchObject({ status: 404 });
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(1);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(25);
+  });
+
   it("allocates across claims and guards the outstanding balance", async () => {
     const payments = await GET_PAYMENTS(
       buildRequest(`/api/contractor-payments?contractorId=${contractorId}`, { token: tokens.adminToken })
