@@ -20,7 +20,10 @@ import type { AuthUser } from "@/lib/permissions";
 import { resolveActiveActor, type ActorInput } from "@/lib/access-actor";
 import { generateBusinessNumber } from "@/lib/business-number";
 import { SUPPLY_NUMBER, STOCK_NUMBER } from "@/lib/inventory-number";
-import { applyMovement } from "@/services/stock-transaction.service";
+import {
+  applyMovement,
+  reverseMachinerySupplyStockTransaction,
+} from "@/services/stock-transaction.service";
 import { InventoryError } from "@/services/inventory.service";
 import { fromMinor, round2 } from "@/lib/money";
 import { SETTLEMENT_METHODS } from "@/lib/inventory-constants";
@@ -554,7 +557,7 @@ export async function reverseMachinerySupply(supplyId: string, reason: string, u
   // Stock, supply, settlement, claim deduction and audit changes share one
   // transaction. A failure in any stage rolls the entire reversal back.
   return db.$transaction(async (tx) => {
-    const supply = await tx.machinerySupply.findFirst({
+    let supply = await tx.machinerySupply.findFirst({
       where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user)),
       include: { settlements: true },
     });
@@ -564,19 +567,28 @@ export async function reverseMachinerySupply(supplyId: string, reason: string, u
     }
 
     // Serialize with the contractor's financial mutations, then re-read the
-    // status so two concurrent reversals cannot both pass the ACTIVE check.
+    // supply, status and settlement state under the lock so two concurrent
+    // reversals (or a concurrent claim application/posting) cannot both pass
+    // stale pre-lock checks.
     if (supply.contractorId) {
       await lockContractor(tx, supply.contractorId);
-      const fresh = await tx.machinerySupply.findUnique({
-        where: { id: supplyId },
-        select: { status: true },
+      const fresh = await tx.machinerySupply.findFirst({
+        where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user, tx)),
+        include: { settlements: true },
       });
       if (!fresh || fresh.status !== "ACTIVE") {
         throw new InventoryError(`${supply.supplyNumber} was reversed concurrently`, 409);
       }
+      supply = fresh;
     }
 
     const settlement = supply.settlements[0];
+    if (settlement?.status === "POSTED") {
+      throw new InventoryError(
+        `Cannot reverse: the settlement for ${supply.supplyNumber} is already posted on a contractor claim`,
+        409
+      );
+    }
     if (settlement?.claimId && settlement.status === "APPLIED") {
       const claim = await tx.contractorClaim.findUnique({
         where: { id: settlement.claimId },
@@ -590,13 +602,14 @@ export async function reverseMachinerySupply(supplyId: string, reason: string, u
       }
     }
 
-    const { reverseStockTransaction } = await import("@/services/stock-transaction.service");
-    const { original: reversedTxn, reversal: stockReversal } = await reverseStockTransaction(
-      supply.stockTransactionId,
-      `Machinery supply reversal: ${reason}`,
-      userId,
-      tx
-    );
+    const { original: reversedTxn, reversal: stockReversal } =
+      await reverseMachinerySupplyStockTransaction(
+        tx,
+        supply.id,
+        supply.stockTransactionId,
+        `Machinery supply reversal: ${reason}`,
+        userId
+      );
     const finalized = await finalizeMachinerySupplyReversal(
       tx,
       supplyId,

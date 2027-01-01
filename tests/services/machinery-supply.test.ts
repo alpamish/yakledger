@@ -16,7 +16,7 @@ import {
   getSupply,
 } from "@/services/machinery-supply.service";
 import { InventoryError } from "@/services/inventory.service";
-import { postReceipt } from "@/services/stock-transaction.service";
+import { postReceipt, reverseStockTransaction } from "@/services/stock-transaction.service";
 import { approveAndPostClaim, reverseClaim } from "@/services/contractor-claim.service";
 import type { AuthUser } from "@/lib/permissions";
 import { toMinor, fromMinor, round2 } from "@/lib/money";
@@ -475,11 +475,229 @@ describe("machinery supply reversal", () => {
     expect(untouched.status).toBe("ACTIVE");
   });
 
+  it("blocks reversal of a posted claim settlement", async () => {
+    const supply = await issue(3);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await applySettlementToClaim(settlement.id, claim.id, adminActor);
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { status: "SUBMITTED" } });
+    await approveAndPostClaim(claim.id, adminId, "Approved");
+
+    await expect(
+      reverseMachinerySupply(supply.id, "posted settlement reversal", adminActor)
+    ).rejects.toMatchObject({ status: 409 });
+
+    const settlementAfter = await db.supplySettlement.findUniqueOrThrow({
+      where: { id: settlement.id },
+    });
+    const supplyAfter = await db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } });
+    expect(settlementAfter.status).toBe("POSTED");
+    expect(supplyAfter.status).toBe("ACTIVE");
+  });
+
   it("rejects a reversal without a reason", async () => {
     const supply = await issue(1);
     await expect(reverseMachinerySupply(supply.id, "   ", adminActor)).rejects.toMatchObject({
       status: 400,
     });
+  });
+
+  it("blocks generic stock reversal of a supply movement even inside a transaction client", async () => {
+    const supply = await issue(2);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const balanceAfterIssue = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+
+    await expect(
+      db.$transaction((tx) =>
+        reverseStockTransaction(supply.stockTransactionId, "attempted bypass", adminId, tx)
+      )
+    ).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("machinery supply"),
+    });
+
+    const [txn, balance, supplyRow, settlementRow, reversalCount] = await Promise.all([
+      db.stockTransaction.findUniqueOrThrow({ where: { id: supply.stockTransactionId } }),
+      db.inventoryBalance.findUniqueOrThrow({
+        where: { itemId_warehouseId: { itemId, warehouseId } },
+      }),
+      db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } }),
+      db.supplySettlement.findUniqueOrThrow({ where: { id: settlement.id } }),
+      db.stockTransaction.count({ where: { reversalOfId: supply.stockTransactionId } }),
+    ]);
+    expect(txn.status).toBe("POSTED");
+    expect(balance.quantity).toBe(balanceAfterIssue.quantity);
+    expect(supplyRow.status).toBe("ACTIVE");
+    expect(settlementRow.status).toBe("PENDING");
+    expect(reversalCount).toBe(0);
+  });
+
+  it("blocks generic reversal of a free company supply movement", async () => {
+    const supply = await issueMachinerySupply(
+      {
+        itemId,
+        warehouseId,
+        machineryId: companyMachineId,
+        quantity: 3,
+        supplyType: "OIL",
+        purpose: "TOPUP",
+        settlementMethod: "FREE_COMPANY_SUPPLIED",
+      },
+      adminActor
+    );
+    const balanceAfterIssue = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+
+    await expect(
+      reverseStockTransaction(supply.stockTransactionId, "generic free supply", adminId)
+    ).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("machinery supply"),
+    });
+
+    const [txn, balance, supplyRow, reversalCount] = await Promise.all([
+      db.stockTransaction.findUniqueOrThrow({ where: { id: supply.stockTransactionId } }),
+      db.inventoryBalance.findUniqueOrThrow({
+        where: { itemId_warehouseId: { itemId, warehouseId } },
+      }),
+      db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } }),
+      db.stockTransaction.count({ where: { reversalOfId: supply.stockTransactionId } }),
+    ]);
+    expect(txn.status).toBe("POSTED");
+    expect(balance.quantity).toBe(balanceAfterIssue.quantity);
+    expect(supplyRow.status).toBe("ACTIVE");
+    expect(reversalCount).toBe(0);
+  });
+
+  it("blocks generic reversal while a supply deduction sits on a draft claim", async () => {
+    const supply = await issue(2);
+    const settlement = await db.supplySettlement.findUniqueOrThrow({
+      where: { machinerySupplyId: supply.id },
+    });
+    const claim = await makeClaim(500);
+    await applySettlementToClaim(settlement.id, claim.id, adminActor);
+    const balanceAfterApply = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    const claimBefore = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+
+    await expect(
+      reverseStockTransaction(supply.stockTransactionId, "bypass claimed supply", adminId)
+    ).rejects.toMatchObject({ status: 409 });
+
+    const [txn, balance, supplyRow, settlementRow, claimAfter, deductionCount] =
+      await Promise.all([
+        db.stockTransaction.findUniqueOrThrow({ where: { id: supply.stockTransactionId } }),
+        db.inventoryBalance.findUniqueOrThrow({
+          where: { itemId_warehouseId: { itemId, warehouseId } },
+        }),
+        db.machinerySupply.findUniqueOrThrow({ where: { id: supply.id } }),
+        db.supplySettlement.findUniqueOrThrow({ where: { id: settlement.id } }),
+        db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } }),
+        db.contractorDeduction.count({ where: { supplySettlementId: settlement.id } }),
+      ]);
+    expect(txn.status).toBe("POSTED");
+    expect(balance.quantity).toBe(balanceAfterApply.quantity);
+    expect(supplyRow.status).toBe("ACTIVE");
+    expect(settlementRow.status).toBe("APPLIED");
+    expect(claimAfter.deductionsTotal).toBe(claimBefore.deductionsTotal);
+    expect(claimAfter.netAmount).toBe(claimBefore.netAmount);
+    expect(deductionCount).toBe(1);
+  });
+
+  it("reverses a free company supply without settlement accounting", async () => {
+    const balanceBefore = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    const supply = await issueMachinerySupply(
+      {
+        itemId,
+        warehouseId,
+        machineryId: companyMachineId,
+        quantity: 3,
+        supplyType: "FILTER",
+        purpose: "SCHEDULED_REPLACEMENT",
+        settlementMethod: "FREE_COMPANY_SUPPLIED",
+      },
+      adminActor
+    );
+
+    const result = await reverseMachinerySupply(supply.id, "Wrong company machine", adminActor);
+    expect(result.original.status).toBe("REVERSED");
+    expect(result.original.settlementStatus).toBe("NOT_APPLICABLE");
+
+    const restored = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(restored.quantity).toBe(balanceBefore.quantity);
+    expect(await db.supplySettlement.count({ where: { machinerySupplyId: supply.id } })).toBe(0);
+  });
+
+  it("rejects a repeated reversal and restores stock only once", async () => {
+    const balanceBefore = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    const supply = await issue(4);
+    await reverseMachinerySupply(supply.id, "first reversal", adminActor);
+    const restored = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    expect(restored.quantity).toBe(balanceBefore.quantity);
+
+    await expect(
+      reverseMachinerySupply(supply.id, "second reversal", adminActor)
+    ).rejects.toMatchObject({ status: 409 });
+
+    const [afterRepeat, twinCount, reversalCount, settlement] = await Promise.all([
+      db.inventoryBalance.findUniqueOrThrow({
+        where: { itemId_warehouseId: { itemId, warehouseId } },
+      }),
+      db.machinerySupply.count({ where: { reversalOfId: supply.id } }),
+      db.stockTransaction.count({ where: { reversalOfId: supply.stockTransactionId } }),
+      db.supplySettlement.findUniqueOrThrow({ where: { machinerySupplyId: supply.id } }),
+    ]);
+    expect(afterRepeat.quantity).toBe(balanceBefore.quantity);
+    expect(twinCount).toBe(1);
+    expect(reversalCount).toBe(1);
+    expect(settlement.status).toBe("REVERSED");
+  });
+
+  it("serializes concurrent reversal requests so stock is restored exactly once", async () => {
+    const balanceBefore = await db.inventoryBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
+    const supply = await issue(5);
+
+    const outcomes = await Promise.allSettled([
+      reverseMachinerySupply(supply.id, "concurrent first", adminActor),
+      reverseMachinerySupply(supply.id, "concurrent second", adminActor),
+    ]);
+
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = outcomes.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected"
+    );
+    expect(rejected?.reason).toMatchObject({ status: 409 });
+
+    const [balanceAfter, twinCount, reversalCount, settlement] = await Promise.all([
+      db.inventoryBalance.findUniqueOrThrow({
+        where: { itemId_warehouseId: { itemId, warehouseId } },
+      }),
+      db.machinerySupply.count({ where: { reversalOfId: supply.id } }),
+      db.stockTransaction.count({ where: { reversalOfId: supply.stockTransactionId } }),
+      db.supplySettlement.findUniqueOrThrow({ where: { machinerySupplyId: supply.id } }),
+    ]);
+    expect(balanceAfter.quantity).toBe(balanceBefore.quantity);
+    expect(twinCount).toBe(1);
+    expect(reversalCount).toBe(1);
+    expect(settlement.status).toBe("REVERSED");
   });
 });
 
