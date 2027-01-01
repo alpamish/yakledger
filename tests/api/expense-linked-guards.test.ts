@@ -64,6 +64,7 @@ describe("Linked expense protection", () => {
       paymentDate: new Date("2026-06-01"),
       method: "BANK_TRANSFER",
       userId: TEST_ADMIN.id,
+      authorize: async () => true,
     });
     const expenseId = recorded.payment.expenseId!;
 

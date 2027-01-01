@@ -480,6 +480,7 @@ describe("Contractor payment idempotency", () => {
       method: "CASH" as const,
       idempotencyKey,
       userId: users.admin.id,
+      authorize: async () => true,
     };
 
     const results = await Promise.allSettled([
