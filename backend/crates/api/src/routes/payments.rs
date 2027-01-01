@@ -1063,8 +1063,8 @@ pub async fn reverse_payment(
         matches!(allocation.target_type.as_str(), "CLAIM" | "INVOICE")
     }) {
         if allocation.target_type == "CLAIM" {
-            let current_paid = sqlx::query_scalar::<_, i64>(
-                "SELECT paid_minor FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            let (claim_status, contractor_id, current_paid) = sqlx::query_as::<_, (String, Uuid, i64)>(
+                "SELECT status, contractor_id, paid_minor FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE",
             )
             .bind(user.0.company_id)
             .bind(allocation.target_id)
@@ -1074,6 +1074,15 @@ pub async fn reverse_payment(
                 "claim {} is missing; manual reconciliation required",
                 allocation.target_id
             )))?;
+            if claim_status != "POSTED"
+                || payment.party_type.as_deref() != Some("CONTRACTOR")
+                || payment.party_id != Some(contractor_id)
+            {
+                return Err(AppError::Conflict(format!(
+                    "claim {} status or contractor does not match the posted payment; manual reconciliation required",
+                    allocation.target_id
+                )));
+            }
             let posted_allocations = sqlx::query_scalar::<_, i64>(
                 "SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint FROM payments.payment_allocation pa JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id WHERE pa.target_type = 'CLAIM' AND pa.target_id = $2 AND p.status = 'POSTED'",
             )
@@ -1105,8 +1114,8 @@ pub async fn reverse_payment(
                 )));
             }
         } else if allocation.target_type == "INVOICE" {
-            let current_paid = sqlx::query_scalar::<_, i64>(
-                "SELECT paid_minor FROM procurement.supplier_invoice WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            let (invoice_status, supplier_id, current_paid) = sqlx::query_as::<_, (String, Uuid, i64)>(
+                "SELECT status, supplier_id, paid_minor FROM procurement.supplier_invoice WHERE company_id = $1 AND id = $2 FOR UPDATE",
             )
             .bind(user.0.company_id)
             .bind(allocation.target_id)
@@ -1116,6 +1125,15 @@ pub async fn reverse_payment(
                 "supplier invoice {} is missing; manual reconciliation required",
                 allocation.target_id
             )))?;
+            if invoice_status != "POSTED"
+                || payment.party_type.as_deref() != Some("SUPPLIER")
+                || payment.party_id != Some(supplier_id)
+            {
+                return Err(AppError::Conflict(format!(
+                    "supplier invoice {} status or supplier does not match the posted payment; manual reconciliation required",
+                    allocation.target_id
+                )));
+            }
             let posted_allocations = sqlx::query_scalar::<_, i64>(
                 "SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint FROM payments.payment_allocation pa JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id WHERE pa.target_type = 'INVOICE' AND pa.target_id = $2 AND p.status = 'POSTED'",
             )
