@@ -224,6 +224,26 @@ fn validate_expense_outstanding(
     Ok(())
 }
 
+fn validate_expense_reversal_source(
+    status: &str,
+    expense_total_minor: i64,
+    active_allocations_minor: i64,
+    reversing_allocation_minor: i64,
+) -> AppResult<()> {
+    if status != "POSTED"
+        || expense_total_minor <= 0
+        || active_allocations_minor <= 0
+        || reversing_allocation_minor <= 0
+        || active_allocations_minor < reversing_allocation_minor
+        || active_allocations_minor > expense_total_minor
+    {
+        return Err(AppError::Conflict(
+            "expense status or active payment allocations do not reconcile with the expense total; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn ensure_unique_allocation_targets(allocations: &[AllocationRequest]) -> AppResult<()> {
     let mut seen = std::collections::HashSet::with_capacity(allocations.len());
     for allocation in allocations {
@@ -1059,10 +1079,34 @@ pub async fn reverse_payment(
         ));
     }
     validate_persisted_payment_allocations(payment.total_minor, payment.unallocated_minor, &paid_allocations)?;
-    for allocation in paid_allocations.into_iter().filter(|allocation| {
-        matches!(allocation.target_type.as_str(), "CLAIM" | "INVOICE")
-    }) {
-        if allocation.target_type == "CLAIM" {
+    for allocation in paid_allocations {
+        if allocation.target_type == "EXPENSE" {
+            let (expense_status, expense_total_minor) =
+                sqlx::query_as::<_, (String, i64)>(
+                    "SELECT status, amount_minor FROM expenses.expense WHERE company_id = $1 AND id = $2 FOR UPDATE",
+                )
+                .bind(user.0.company_id)
+                .bind(allocation.target_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| AppError::Conflict(format!(
+                    "expense {} is missing; manual reconciliation required",
+                    allocation.target_id
+                )))?;
+            let active_allocations_minor = sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint FROM payments.payment_allocation pa JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id WHERE pa.target_type = 'EXPENSE' AND pa.target_id = $2 AND p.status IN ('DRAFT', 'POSTED')",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            validate_expense_reversal_source(
+                &expense_status,
+                expense_total_minor,
+                active_allocations_minor,
+                allocation.amount_minor,
+            )?;
+        } else if allocation.target_type == "CLAIM" {
             let (claim_status, contractor_id, current_paid) = sqlx::query_as::<_, (String, Uuid, i64)>(
                 "SELECT status, contractor_id, paid_minor FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE",
             )
@@ -1211,7 +1255,7 @@ pub async fn reverse_payment(
 
 #[cfg(test)]
 mod allocation_validation_tests {
-    use super::{ensure_unique_allocation_targets, parse_party, payment_request_fingerprint, validate_persisted_payment_allocations, validate_supported_payment_shape, AllocationRequest, CreatePayment, PaymentAllocation};
+    use super::{ensure_unique_allocation_targets, parse_party, payment_request_fingerprint, validate_expense_reversal_source, validate_persisted_payment_allocations, validate_supported_payment_shape, AllocationRequest, CreatePayment, PaymentAllocation};
     use chrono::NaiveDate;
     use uuid::Uuid;
 
@@ -1300,6 +1344,16 @@ mod allocation_validation_tests {
         let error = validate_supported_payment_shape("PAY", &allocations)
             .expect_err("one payment cannot post different payable account families");
         assert!(error.to_string().contains("cannot mix allocation target types"));
+    }
+
+    #[test]
+    fn expense_reversal_requires_posted_source_and_reconciled_active_allocations() {
+        assert!(validate_expense_reversal_source("POSTED", 500, 300, 100).is_ok());
+        assert!(validate_expense_reversal_source("DRAFT", 500, 300, 100).is_err());
+        assert!(validate_expense_reversal_source("POSTED", 500, 50, 100).is_err());
+        assert!(validate_expense_reversal_source("POSTED", 500, 501, 100).is_err());
+        assert!(validate_expense_reversal_source("POSTED", 0, 100, 100).is_err());
+        assert!(validate_expense_reversal_source("POSTED", 500, 100, 0).is_err());
     }
 
     #[test]
