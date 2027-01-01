@@ -1608,18 +1608,56 @@ pub async fn reverse_claim(
     // journals have been reversed. Keep the original deduction rows as
     // immutable audit history; 0056 excludes reversed rows from active
     // settlement uniqueness.
-    let equipment_deduction_count: i64 = sqlx::query_scalar(
+    #[derive(sqlx::FromRow)]
+    struct EquipmentDeductionSource {
+        equipment_issue_id: Uuid,
+        amount_minor: i64,
+        source_valid: bool,
+    }
+    // Lock and validate every active equipment source before releasing it.
+    // The deduction FK alone proves tenant identity, not that the issue still
+    // represents this contractor's recoverable amount or its posted stock source.
+    let equipment_deductions = sqlx::query_as::<_, EquipmentDeductionSource>(
         r#"
-        SELECT count(*)
-        FROM contractors.claim_deduction
-        WHERE company_id = $1 AND claim_id = $2
-          AND equipment_issue_id IS NOT NULL AND reversed_at IS NULL
+        SELECT ei.id AS equipment_issue_id, cd.amount_minor,
+               COALESCE(
+                   ei.settlement_mode = 'CONTRACTOR_DEDUCTION'
+                   AND ei.settled_claim_id = cd.claim_id
+                   AND ei.contractor_id = $3
+                   AND ei.recoverable_minor = cd.amount_minor
+                   AND ei.reversed_at IS NULL
+                   AND sm.movement_type = 'ISSUE'
+                   AND sm.source_type = 'STOCK_ISSUE'
+                   AND je.source_type = 'STOCK_ISSUE'
+                   AND je.source_id = sm.source_id
+                   AND je.status = 'POSTED'
+                   AND je.posted_at IS NOT NULL,
+                   FALSE
+               ) AS source_valid
+        FROM contractors.claim_deduction cd
+        JOIN inventory.equipment_issue ei
+          ON ei.company_id = cd.company_id AND ei.id = cd.equipment_issue_id
+        LEFT JOIN inventory.stock_move sm
+          ON sm.company_id = ei.company_id AND sm.id = ei.stock_move_id
+        LEFT JOIN accounting.journal_entry je
+          ON je.company_id = sm.company_id AND je.id = sm.journal_id
+        WHERE cd.company_id = $1 AND cd.claim_id = $2
+          AND cd.equipment_issue_id IS NOT NULL AND cd.reversed_at IS NULL
+        ORDER BY ei.id
+        FOR UPDATE OF ei
         "#,
     )
     .bind(user.0.company_id)
     .bind(claim.id)
-    .fetch_one(&mut *tx)
+    .bind(claim.contractor_id)
+    .fetch_all(&mut *tx)
     .await?;
+    let equipment_deduction_count = equipment_deductions.len() as i64;
+    if equipment_deductions.iter().any(|row| !row.source_valid || row.amount_minor <= 0) {
+        return Err(AppError::Conflict(
+            "equipment issue deduction does not match its active contractor source and posted stock journal; manual reconciliation required".into(),
+        ));
+    }
 
     if equipment_deduction_count > 0 {
         let released = sqlx::query(
