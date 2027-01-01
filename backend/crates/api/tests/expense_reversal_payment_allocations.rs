@@ -368,6 +368,32 @@ async fn posted_expense_payment_reversal_releases_allocation_and_reverses_its_jo
         permissions: PermissionSet(["payments:reverse".to_string()].into_iter().collect()),
         project_scope: ProjectScope { all: true, ids: Vec::new() },
     });
+
+    // A tampered allocation total must fail before any journal or subledger
+    // mutation. Restore the allocation and prove the same source can then
+    // complete a valid reversal.
+    sqlx::query("UPDATE payments.payment_allocation SET amount_minor=400 WHERE payment_id=$1 AND target_type='EXPENSE' AND target_id=$2")
+        .bind(payment_id).bind(expense_id).execute(&pool).await.unwrap();
+    let rejected = yl_api::routes::payments::reverse_payment(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        actor.clone(),
+        Path(payment_id),
+        Json(ReverseJournal {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()),
+            reason: Some("reject corrupted expense allocation".to_string()),
+        }),
+    ).await;
+    assert!(matches!(rejected, Err(AppError::Conflict(_))),
+        "corrupted expense allocation must block payment reversal: {rejected:?}");
+    let (still_payment, still_payment_journal, still_expense): (String,String,String) =
+        sqlx::query_as("SELECT p.status,pj.status,e.status FROM payments.payment p JOIN accounting.journal_entry pj ON pj.company_id=p.company_id AND pj.id=p.journal_id JOIN expenses.expense e ON e.company_id=p.company_id AND e.id=$3 WHERE p.company_id=$1 AND p.id=$2")
+            .bind(company_id).bind(payment_id).bind(expense_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(still_payment, "POSTED");
+    assert_eq!(still_payment_journal, "POSTED");
+    assert_eq!(still_expense, "POSTED");
+    sqlx::query("UPDATE payments.payment_allocation SET amount_minor=500 WHERE payment_id=$1 AND target_type='EXPENSE' AND target_id=$2")
+        .bind(payment_id).bind(expense_id).execute(&pool).await.unwrap();
+
     let result = yl_api::routes::payments::reverse_payment(
         State(AppState { pool: pool.clone(), config: Config::default() }),
         actor,
