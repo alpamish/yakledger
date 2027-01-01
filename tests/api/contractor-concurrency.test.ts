@@ -316,8 +316,8 @@ describe("Contractor financial concurrency", () => {
     });
 
     const results = await Promise.allSettled([
-      reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id }),
-      reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id }),
+      reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id, authorize: async () => true }),
+      reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id, authorize: async () => true }),
     ]);
 
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -738,6 +738,7 @@ describe("Contractor allocation and reversal integrity", () => {
       paymentId: payment.id,
       reason: "multi-allocation reversal",
       userId: users.admin.id,
+      authorize: async () => true,
     });
 
     const after = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
@@ -768,6 +769,7 @@ describe("Contractor allocation and reversal integrity", () => {
       paymentId: recorded.payment.id,
       reason: "bounced transfer",
       userId: users.admin.id,
+      authorize: async () => true,
     });
 
     const expense = await db.expense.findUniqueOrThrow({ where: { id: expenseId } });

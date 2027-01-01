@@ -96,6 +96,7 @@ describe("Linked expense protection", () => {
       paymentId: recorded.payment.id,
       reason: "guard test reversal",
       userId: TEST_ADMIN.id,
+      authorize: async () => true,
     });
     const postReverseEdit = await editExpense(expenseId, { title: "Resurrected" });
     expect(postReverseEdit.status).toBe(400);

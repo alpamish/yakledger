@@ -953,6 +953,14 @@ describe("Payments", () => {
   });
 
   it("refuses payment reversal when the original wallet deduction is missing", async () => {
+    const testWallet = await companyWalletService.create({
+      name: `Missing payment deduction wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 500,
+      createdBy: tokens.admin.id,
+    });
+    const walletId = testWallet.id;
     const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
       token: tokens.adminToken, method: "POST",
       body: { contractorId, amount: 60, paymentDate: "2026-06-22", method: "CASH", walletId },
