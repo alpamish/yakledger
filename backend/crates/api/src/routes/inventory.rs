@@ -1119,6 +1119,38 @@ pub struct ReverseStockMovement {
     pub reason: String,
 }
 
+fn validate_stock_movement_source_shape(
+    source_type: &str,
+    movement_type: &str,
+    quantity: Decimal,
+    value_minor: i64,
+) -> AppResult<()> {
+    let valid = match source_type {
+        "STOCK_ISSUE" => {
+            movement_type == "ISSUE"
+                && quantity < Decimal::ZERO
+                && value_minor <= 0
+        }
+        "STOCK_ADJUSTMENT" => match movement_type {
+            "ADJUSTMENT_IN" => quantity > Decimal::ZERO && value_minor >= 0,
+            "ADJUSTMENT_OUT" => quantity < Decimal::ZERO && value_minor <= 0,
+            _ => false,
+        },
+        "STOCK_OPENING" => {
+            movement_type == "OPENING"
+                && quantity > Decimal::ZERO
+                && value_minor >= 0
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err(AppError::Conflict(
+            "stock movement type, quantity, and value do not match its source document; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Reverse an issue, adjustment, or opening balance through its source-aware
 /// stock workflow. The GL reversal and compensating stock movement are atomic.
 pub async fn reverse_stock_movement(
@@ -1149,6 +1181,12 @@ pub async fn reverse_stock_movement(
             "this stock movement must be reversed through its originating document workflow".to_string(),
         ));
     }
+    validate_stock_movement_source_shape(
+        &original.source_type,
+        &original.movement_type,
+        original.quantity,
+        original.value_minor,
+    )?;
     let equipment_linked: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM inventory.equipment_issue WHERE company_id = $1 AND stock_move_id = $2)",
     )
