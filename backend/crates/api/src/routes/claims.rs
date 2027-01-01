@@ -1473,6 +1473,7 @@ pub async fn reverse_claim(
         linked_claim_contractor_id: Option<Uuid>,
         linked_claim_contract_id: Option<Uuid>,
         linked_claim_project_id: Option<Uuid>,
+        linked_claim_status: Option<String>,
     }
     // Lock all active recovery rows only after locking their advances. Scan
     // without a tenant filter so a malformed cross-tenant row cannot disappear
@@ -1483,7 +1484,8 @@ pub async fn reverse_claim(
                c.company_id AS linked_claim_company_id,
                c.contractor_id AS linked_claim_contractor_id,
                c.contract_id AS linked_claim_contract_id,
-               c.project_id AS linked_claim_project_id
+               c.project_id AS linked_claim_project_id,
+               c.status AS linked_claim_status
         FROM contractors.claim_advance_recovery r
         LEFT JOIN contractors.claim c ON c.id = r.claim_id
         WHERE r.advance_id = ANY($1) AND r.reversed_at IS NULL
@@ -1498,6 +1500,7 @@ pub async fn reverse_claim(
     if active_recoveries.iter().any(|recovery| {
         recovery.company_id != user.0.company_id
             || recovery.linked_claim_company_id != Some(user.0.company_id)
+            || recovery.linked_claim_status.as_deref() != Some("POSTED")
             || recovery.amount_minor <= 0
     }) {
         return Err(AppError::Conflict(
