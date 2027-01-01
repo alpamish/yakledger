@@ -684,6 +684,36 @@ describe("Advances", () => {
     expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
   });
 
+  it("refuses advance reversal when the original expense wallet flags drift", async () => {
+    const wallet = await companyWalletService.create({
+      name: `Advance source guard wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 500,
+      createdBy: tokens.admin.id,
+    });
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 60, date: "2026-05-23", walletId: wallet.id },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    await db.expense.update({ where: { id: advance.expenseId }, data: { deductFromWallet: false } });
+    const balanceBefore = (await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance;
+
+    const denied = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { reason: "source expense flags changed" },
+    }), { params: Promise.resolve({ id: advance.id }) });
+
+    expect(denied.status).toBe(409);
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(balanceBefore);
+    expect(await db.walletTransaction.count({ where: { expenseId: advance.expenseId, type: "REVERSAL" } })).toBe(0);
+  });
+
   it("rechecks wallet access before reversing a wallet-backed advance", async () => {
     const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:advances:reverse" } });
     await db.userPermission.upsert({

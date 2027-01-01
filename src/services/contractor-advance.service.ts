@@ -433,7 +433,11 @@ export async function reverseAdvance(input: {
     `;
     if (lockedExpense.length !== 1) throw new AdvanceError("The original advance expense is missing; reversal was blocked", 409);
     const expense = await tx.expense.findUnique({ where: { id: advance.expenseId } });
-    if (!expense || expense.approvalStatus !== "APPROVED" || round2(expense.amount) !== round2(advance.amount) || expense.walletId !== advance.walletId) {
+    if (!expense || expense.approvalStatus !== "APPROVED" ||
+      round2(expense.amount) !== round2(advance.amount) ||
+      expense.walletId !== advance.walletId ||
+      expense.deductFromWallet !== !!advance.walletId ||
+      expense.paymentMethod !== "CASH") {
       throw new AdvanceError("The original advance expense no longer matches the disbursement; reversal was blocked", 409);
     }
     if (await tx.accountingEntry.count({ where: { expenseId: advance.expenseId } }) > 0) {
