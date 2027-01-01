@@ -1111,10 +1111,7 @@ describe("Payments", () => {
       authorize: async () => true,
     })).rejects.toMatchObject({ name: "PaymentError", status: 400 } satisfies Partial<PaymentError>);
 
-    await db.contractorClaim.update({
-      where: { id: claim.id },
-      data: { paidAmount: Number.NaN },
-    });
+    await db.$executeRaw`UPDATE "ContractorClaim" SET "paidAmount" = 'NaN'::double precision WHERE "id" = ${claim.id}`;
     await expect(allocatePayment({
       paymentId: payment.id,
       allocations: [{ claimId: claim.id, amount: 10 }],
@@ -1275,10 +1272,7 @@ describe("Payments", () => {
       authorize: async () => true,
     });
     const allocation = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id } });
-    await db.paymentAllocation.update({
-      where: { id: allocation.id },
-      data: { amount: Number.NaN },
-    });
+    await db.$executeRaw`UPDATE "PaymentAllocation" SET "amount" = 'NaN'::double precision WHERE "id" = ${allocation.id}`;
 
     await expect(reversePayment({
       paymentId: payment.id,
@@ -1493,10 +1487,7 @@ describe("Ledger, outstanding and claim reversal", () => {
     }), { params: Promise.resolve({ id: claim.id }) });
     expect(posted.status).toBe(200);
 
-    await db.contractorClaim.update({
-      where: { id: claim.id },
-      data: { advanceRecoveryTotal: Number.NaN },
-    });
+    await db.$executeRaw`UPDATE "ContractorClaim" SET "advanceRecoveryTotal" = 'NaN'::double precision WHERE "id" = ${claim.id}`;
 
     const reversed = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
       token: tokens.adminToken,
