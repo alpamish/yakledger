@@ -360,10 +360,12 @@ describe("Contractor financial concurrency", () => {
     const [p1, p2] = await Promise.all([makePayment(), makePayment()]);
 
     const results = await Promise.allSettled([
-      allocatePayment({ paymentId: p1.id, allocations: [{ claimId: claim.id, amount: 800 }], userId: users.admin.id 
-        authorize: async () => true,}),
-      allocatePayment({ paymentId: p2.id, allocations: [{ claimId: claim.id, amount: 800 }], userId: users.admin.id 
-        authorize: async () => true,}),
+      allocatePayment({paymentId: p1.id, allocations: [{ claimId: claim.id, amount: 800 }], userId: users.admin.id,
+        authorize: async () => true,
+      })),
+      allocatePayment({paymentId: p2.id, allocations: [{ claimId: claim.id, amount: 800 }], userId: users.admin.id,
+        authorize: async () => true,
+      })),
     ]);
 
     // One allocation fits; the second must be refused (800 > remaining 200).
@@ -669,30 +671,28 @@ describe("Contractor allocation and reversal integrity", () => {
     // Combined request exceeds the claim's 1000 outstanding even though each
     // individual entry fits.
     await expect(
-      allocatePayment({
-        paymentId: payment.id,
+      allocatePayment({paymentId: payment.id,
         allocations: [
           { claimId: claim.id, amount: 600 },
           { claimId: claim.id, amount: 600 },
         ],
         userId: users.admin.id,
-      
-        authorize: async () => true,})
+        authorize: async () => true,
+      }))
     ).rejects.toThrow(/exceeds the outstanding/);
 
     expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(0);
 
     // Combined request that fits collapses into one allocation row.
-    const results = await allocatePayment({
-      paymentId: payment.id,
+    const results = await allocatePayment({paymentId: payment.id,
       allocations: [
         { claimId: claim.id, amount: 600 },
         { claimId: claim.id, amount: 400 },
       ],
       userId: users.admin.id,
-    
-        authorize: async () => true,});
+      authorize: async () => true,
+    }));
     expect(results).toHaveLength(1);
     const allocations = await db.paymentAllocation.findMany({ where: { paymentId: payment.id } });
     expect(allocations).toHaveLength(1);
@@ -725,18 +725,16 @@ describe("Contractor allocation and reversal integrity", () => {
         createdBy: users.admin.id,
       },
     });
-    await allocatePayment({
-      paymentId: payment.id,
+    await allocatePayment({paymentId: payment.id,
       allocations: [{ claimId: claim.id, amount: 300 }],
       userId: users.admin.id,
-    
-        authorize: async () => true,});
-    await allocatePayment({
-      paymentId: payment.id,
+      authorize: async () => true,
+    }));
+    await allocatePayment({paymentId: payment.id,
       allocations: [{ claimId: claim.id, amount: 400 }],
       userId: users.admin.id,
-    
-        authorize: async () => true,});
+      authorize: async () => true,
+    }));
     expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(2);
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(700);
 
@@ -806,12 +804,11 @@ describe("Contractor allocation and reversal integrity", () => {
         createdBy: users.admin.id,
       },
     });
-    await allocatePayment({
-      paymentId: payment.id,
+    await allocatePayment({paymentId: payment.id,
       allocations: [{ claimId: claim.id, amount: 100 }],
       userId: users.admin.id,
-    
-        authorize: async () => true,});
+      authorize: async () => true,
+    }));
     // Simulate a stale/inconsistent counter while an allocation remains active.
     await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: 0 } });
 
