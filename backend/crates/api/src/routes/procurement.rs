@@ -1544,6 +1544,12 @@ pub async fn reverse_goods_receipt(
         let reversal_value = line.value_minor.checked_neg().ok_or_else(|| {
             AppError::Validation("goods receipt reversal value overflow".into())
         })?;
+        let dimensions = resolved_receipt_line_dimensions(
+            line.project_id,
+            line.cost_center_id,
+            default_project,
+            default_cost_center,
+        );
         if let (Some(po_id), Some(po_line_id)) = (grn.po_id, line.po_line_id) {
             let updated = sqlx::query(
                 "UPDATE procurement.purchase_order_line \
@@ -1574,18 +1580,8 @@ pub async fn reverse_goods_receipt(
                 quantity: reversal_quantity,
                 unit_cost: Some(line.unit_cost),
                 value_minor: reversal_value,
-                project_id: resolved_receipt_line_dimensions(
-                    line.project_id,
-                    line.cost_center_id,
-                    default_project,
-                    default_cost_center,
-                ).0,
-                cost_center_id: resolved_receipt_line_dimensions(
-                    line.project_id,
-                    line.cost_center_id,
-                    default_project,
-                    default_cost_center,
-                ).1,
+                project_id: dimensions.0,
+                cost_center_id: dimensions.1,
                 journal_id: reversal_journal_id,
                 source_type: "GOODS_RECEIPT_REVERSAL",
                 source_id: grn.id,
