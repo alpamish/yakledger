@@ -1062,6 +1062,30 @@ pub async fn reverse_payment(
         matches!(allocation.target_type.as_str(), "CLAIM" | "INVOICE")
     }) {
         if allocation.target_type == "CLAIM" {
+            let current_paid = sqlx::query_scalar::<_, i64>(
+                "SELECT paid_minor FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Conflict(format!(
+                "claim {} is missing; manual reconciliation required",
+                allocation.target_id
+            )))?;
+            let posted_allocations = sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint FROM payments.payment_allocation pa JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id WHERE pa.target_type = 'CLAIM' AND pa.target_id = $2 AND p.status = 'POSTED'",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if current_paid != posted_allocations {
+                return Err(AppError::Conflict(format!(
+                    "claim {} paid balance does not reconcile with posted payment allocations; manual reconciliation required",
+                    allocation.target_id
+                )));
+            }
             let updated = sqlx::query_scalar::<_, Uuid>(
                 "UPDATE contractors.claim \
                  SET paid_minor = paid_minor - $1, updated_at = now(), version = version + 1 \
@@ -1080,6 +1104,30 @@ pub async fn reverse_payment(
                 )));
             }
         } else if allocation.target_type == "INVOICE" {
+            let current_paid = sqlx::query_scalar::<_, i64>(
+                "SELECT paid_minor FROM procurement.supplier_invoice WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Conflict(format!(
+                "supplier invoice {} is missing; manual reconciliation required",
+                allocation.target_id
+            )))?;
+            let posted_allocations = sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint FROM payments.payment_allocation pa JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id WHERE pa.target_type = 'INVOICE' AND pa.target_id = $2 AND p.status = 'POSTED'",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if current_paid != posted_allocations {
+                return Err(AppError::Conflict(format!(
+                    "supplier invoice {} paid balance does not reconcile with posted payment allocations; manual reconciliation required",
+                    allocation.target_id
+                )));
+            }
             let updated = sqlx::query_scalar::<_, Uuid>(
                 "UPDATE procurement.supplier_invoice \
                  SET paid_minor = paid_minor - $1, version = version + 1 \
