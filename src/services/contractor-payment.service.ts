@@ -166,7 +166,9 @@ export async function allocatePayment(input: AllocateInput) {
   const { paymentId, allocations, userId } = input;
   if (allocations.length === 0) throw new PaymentError("At least one allocation is required");
   for (const a of allocations) {
-    if (a.amount <= 0) throw new PaymentError("Allocation amounts must be positive");
+    if (!Number.isFinite(a.amount) || a.amount <= 0) {
+      throw new PaymentError("Allocation amounts must be finite and positive");
+    }
   }
 
   return db.$transaction(async (tx) => {
@@ -190,6 +192,9 @@ export async function allocatePayment(input: AllocateInput) {
     if (payment.status !== "COMPLETED") {
       throw new PaymentError(`Cannot allocate a ${payment.status.toLowerCase()} payment`, 409);
     }
+    if (!Number.isFinite(payment.amount) || payment.amount <= 0) {
+      throw new PaymentError("Payment amount is invalid; allocation was blocked", 409);
+    }
 
     const existingAllocations = await tx.paymentAllocation.aggregate({
       _sum: { amount: true },
@@ -198,6 +203,11 @@ export async function allocatePayment(input: AllocateInput) {
     const alreadyAllocated = existingAllocations._sum.amount ?? 0;
     const freeAmount = round2(payment.amount - alreadyAllocated);
     const requestedTotal = round2(allocations.reduce((s, a) => s + a.amount, 0));
+    if (!Number.isFinite(alreadyAllocated) || alreadyAllocated < 0 ||
+      !Number.isFinite(freeAmount) || freeAmount < 0 ||
+      !Number.isFinite(requestedTotal) || requestedTotal <= 0) {
+      throw new PaymentError("Payment allocation totals are invalid; reconcile before allocation", 409);
+    }
     if (requestedTotal > freeAmount) {
       throw new PaymentError(
         `Allocations (${requestedTotal}) exceed the unallocated part of the payment (${freeAmount})`,
@@ -248,10 +258,22 @@ export async function allocatePayment(input: AllocateInput) {
           409
         );
       }
-      if (Math.abs((claimAllocationTotals.get(claimId) ?? 0) - round2(claim.paidAmount)) > 0.009) {
-        throw new PaymentError("Claim paid counter does not match its active payment allocations; allocation was blocked", 409);
+      const activeAllocated = claimAllocationTotals.get(claimId) ?? 0;
+      const netAmount = round2(claim.netAmount);
+      const recoveryAmount = round2(claim.advanceRecoveryTotal);
+      const paidAmount = round2(claim.paidAmount);
+      if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 ||
+        !Number.isFinite(activeAllocated) || activeAllocated < 0 ||
+        !Number.isFinite(netAmount) || netAmount <= 0 ||
+        !Number.isFinite(recoveryAmount) || recoveryAmount < 0 || recoveryAmount > netAmount + 0.009 ||
+        !Number.isFinite(paidAmount) || paidAmount < 0 ||
+        Math.abs(activeAllocated - paidAmount) > 0.009) {
+        throw new PaymentError("Claim payment and recovery totals are invalid or inconsistent; allocation was blocked", 409);
       }
-      const outstanding = round2(claim.netAmount - claim.advanceRecoveryTotal - claim.paidAmount);
+      const outstanding = round2(netAmount - recoveryAmount - paidAmount);
+      if (!Number.isFinite(outstanding) || outstanding < -0.009) {
+        throw new PaymentError("Claim outstanding balance is invalid; allocation was blocked", 409);
+      }
       if (requestedAmount > outstanding) {
         throw new PaymentError(
           `Allocation (${requestedAmount}) exceeds the outstanding balance of ${claim.claimNumber} (${outstanding})`,

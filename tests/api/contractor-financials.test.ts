@@ -1094,6 +1094,38 @@ describe("Payments", () => {
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(25);
   });
 
+  it("rejects non-finite payment allocation inputs and claim counters", async () => {
+    const claim = await createPostedClaim("2026-09-10");
+    const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 100, paymentDate: "2026-09-11", method: "BANK_TRANSFER" },
+    }));
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+
+    await expect(allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: Number.NaN }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 400 } satisfies Partial<PaymentError>);
+
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { paidAmount: Number.NaN },
+    });
+    await expect(allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 10 }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
+    expect(Number.isNaN((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount)).toBe(true);
+  });
+
   it("refuses to remove a payment allocation when the claim paid counter is inconsistent", async () => {
     const claim = await createPostedClaim("2026-09-11");
     const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
