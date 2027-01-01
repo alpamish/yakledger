@@ -241,8 +241,11 @@ export async function writeOffAdvance(input: {
         },
       },
     });
+    if (recoveries.some((recovery) => !Number.isFinite(recovery.amount) || recovery.amount <= 0)) {
+      throw new AdvanceError("Advance recovery rows contain invalid amounts; reconcile before write-off", 409);
+    }
     const recoveryTotal = round2(recoveries.reduce((sum, recovery) => sum + recovery.amount, 0));
-    if (Math.abs(recoveryTotal - recoveredAmount) > 0.009) {
+    if (!Number.isFinite(recoveryTotal) || Math.abs(recoveryTotal - recoveredAmount) > 0.009) {
       throw new AdvanceError("Advance recovery records do not match the recovered balance; reconcile before write-off", 409);
     }
     if ((recoveredAmount <= 0.009 && advance.status !== "OUTSTANDING") ||
@@ -260,9 +263,11 @@ export async function writeOffAdvance(input: {
       : [];
     const claimTotals = new Map(claimRecoveryTotals.map((row) => [row.claimId, round2(row._sum.amount ?? 0)]));
     for (const recovery of recoveries) {
-      if (recovery.amount <= 0 || recovery.claim.contractorId !== advance.contractorId ||
+      const claimRecoveryTotal = claimTotals.get(recovery.claimId) ?? 0;
+      if (recovery.claim.contractorId !== advance.contractorId ||
         recovery.claim.status === "VOID" || recovery.claim.status === "REJECTED" ||
-        Math.abs(round2(recovery.claim.advanceRecoveryTotal) - (claimTotals.get(recovery.claimId) ?? 0)) > 0.009) {
+        !Number.isFinite(recovery.claim.advanceRecoveryTotal) || !Number.isFinite(claimRecoveryTotal) ||
+        Math.abs(round2(recovery.claim.advanceRecoveryTotal) - claimRecoveryTotal) > 0.009) {
         throw new AdvanceError("Advance recovery claim records are inconsistent; reconcile before write-off", 409);
       }
     }
