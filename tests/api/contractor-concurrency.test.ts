@@ -20,6 +20,7 @@ import {
 } from "@/services/contractor-payment.service";
 import { createAdvance, writeOffAdvance } from "@/services/contractor-advance.service";
 import { changeLifecycle } from "@/services/contractor-lifecycle.service";
+import { companyWalletService } from "@/services/company-wallet.service";
 
 let users: Awaited<ReturnType<typeof seedUsers>>;
 let seq = 0;
@@ -303,17 +304,24 @@ describe("Contractor financial concurrency", () => {
 
   it("two concurrent payment reversals credit the wallet and ledger once", async () => {
     const contractorId = await makeContractor();
-    const payment = await db.contractorPayment.create({
-      data: {
-        paymentNumber: `PAY-${uniq()}`,
-        contractorId,
-        amount: 500,
-        paymentDate: new Date("2026-03-01"),
-        method: "CASH",
-        status: "COMPLETED",
-        createdBy: users.admin.id,
-      },
+    const wallet = await companyWalletService.create({
+      name: `Concurrent payment reversal wallet ${uniq()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 1000,
+      createdBy: users.admin.id,
     });
+    const recorded = await recordPayment({
+      contractorId,
+      amount: 500,
+      paymentDate: new Date("2026-03-01"),
+      method: "CASH",
+      walletId: wallet.id,
+      userId: users.admin.id,
+      authorize: async () => true,
+    });
+    const payment = recorded.payment;
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(500);
 
     const results = await Promise.allSettled([
       reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id, authorize: async () => true }),
@@ -327,6 +335,9 @@ describe("Contractor financial concurrency", () => {
       })
     ).toBe(1);
     expect(await ledgerSum(contractorId, "PAYMENT_REVERSAL")).toBe(500);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(1000);
+    const walletRows = await db.walletTransaction.findMany({ where: { expenseId: payment.expenseId } });
+    expect(walletRows.filter((row) => row.type === "REVERSAL")).toHaveLength(1);
 
     const after = await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } });
     expect(after.status).toBe("REVERSED");
@@ -714,17 +725,16 @@ describe("Contractor allocation and reversal integrity", () => {
       status: "POSTED",
       postedAt: new Date("2026-02-28"),
     });
-    const payment = await db.contractorPayment.create({
-      data: {
-        paymentNumber: `PAY-${uniq()}`,
-        contractorId,
-        amount: 1000,
-        paymentDate: new Date("2026-03-01"),
-        method: "CASH",
-        status: "COMPLETED",
-        createdBy: users.admin.id,
-      },
+    const paymentResult = await recordPayment({
+      contractorId,
+      contractId,
+      amount: 1000,
+      paymentDate: new Date("2026-03-01"),
+      method: "BANK_TRANSFER",
+      userId: users.admin.id,
+      authorize: async () => true,
     });
+    const payment = paymentResult.payment;
     await allocatePayment({paymentId: payment.id,
       allocations: [{ claimId: claim.id, amount: 300 }],
       userId: users.admin.id,
