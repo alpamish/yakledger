@@ -11,7 +11,7 @@ import { POST as POST_ADVANCE } from "@/app/api/contractor-advances/route";
 import { companyWalletService } from "@/services/company-wallet.service";
 import { POST as REVERSE_ADVANCE } from "@/app/api/contractor-advances/[id]/reverse/route";
 import { writeOffAdvance, reverseAdvance, AdvanceError } from "@/services/contractor-advance.service";
-import { allocatePayment, removeAllocation, PaymentError } from "@/services/contractor-payment.service";
+import { allocatePayment, removeAllocation, reversePayment, PaymentError } from "@/services/contractor-payment.service";
 import { POST as WRITE_OFF } from "@/app/api/contractor-advances/[id]/write-off/route";
 import { POST as POST_PAYMENT, GET as GET_PAYMENTS } from "@/app/api/contractor-payments/route";
 import { GET as GET_PAYMENT_DETAIL } from "@/app/api/contractor-payments/[id]/route";
@@ -1073,6 +1073,13 @@ describe("Payments", () => {
       userId: tokens.admin.id,
       authorize: async () => true,
     })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    await expect(reversePayment({
+      paymentId: payment.id,
+      reason: "claim allocation drift",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
     expect(await db.paymentAllocation.count({ where: { id: allocation.id } })).toBe(1);
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(50);
   });

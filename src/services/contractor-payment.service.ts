@@ -437,9 +437,21 @@ export async function reversePayment(input: {
     const claimIds = [...ownedByClaim.keys()];
     const claims = claimIds.length ? await tx.contractorClaim.findMany({ where: { id: { in: claimIds } } }) : [];
     if (claims.length !== claimIds.length) throw new PaymentError("A payment allocation references a missing claim; reversal was blocked", 409);
+    const activeClaimAllocationRows = claimIds.length
+      ? await tx.paymentAllocation.groupBy({
+          by: ["claimId"],
+          where: { claimId: { in: claimIds } },
+          _sum: { amount: true },
+        })
+      : [];
+    const activeClaimAllocationTotals = new Map(
+      activeClaimAllocationRows.map((row) => [row.claimId, round2(row._sum.amount ?? 0)])
+    );
     for (const claim of claims) {
       const allocated = ownedByClaim.get(claim.id) ?? 0;
-      if (claim.contractorId !== payment.contractorId || claim.status === "VOID" || claim.status === "REJECTED" || round2(claim.paidAmount) < allocated) {
+      if (claim.contractorId !== payment.contractorId || claim.status === "VOID" || claim.status === "REJECTED" ||
+        round2(claim.paidAmount) < allocated ||
+        Math.abs((activeClaimAllocationTotals.get(claim.id) ?? 0) - round2(claim.paidAmount)) > 0.009) {
         throw new PaymentError("A payment allocation no longer matches its contractor claim; reversal was blocked", 409);
       }
     }
