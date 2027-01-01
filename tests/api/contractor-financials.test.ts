@@ -1176,6 +1176,31 @@ describe("Payments", () => {
     expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
   });
 
+  it("refuses payment reversal when the source expense payment flags drift", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 45, paymentDate: "2026-06-24", method: "BANK_TRANSFER" },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+    await db.expense.update({
+      where: { id: payment.expenseId },
+      data: { paymentMethod: "CASH", deductFromWallet: true },
+    });
+
+    const response = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { reason: "source expense payment flags changed" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+
+    expect(response.status).toBe(409);
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+    expect((await db.expense.findUniqueOrThrow({ where: { id: payment.expenseId } })).approvalStatus).toBe("APPROVED");
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
+
   it("refuses payment reversal when the original wallet deduction is missing", async () => {
     const testWallet = await companyWalletService.create({
       name: `Missing payment deduction wallet ${Date.now()}`,

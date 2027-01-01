@@ -400,8 +400,18 @@ export async function reversePayment(input: {
     `;
     if (expenseRows.length !== 1) throw new PaymentError("The original payment expense is missing; reversal was blocked", 409);
     const expense = await tx.expense.findUnique({ where: { id: payment.expenseId } });
-    if (!expense || expense.approvalStatus !== "APPROVED" || round2(expense.amount) !== round2(payment.amount) ||
-      expense.paidToContractorId !== payment.contractorId || expense.walletId !== payment.walletId) {
+    const expectedExpenseMethod = payment.method === "CASH"
+      ? "CASH"
+      : payment.method === "BANK_TRANSFER"
+        ? "BANK_TRANSFER"
+        : "CHECK";
+    const expectedWalletDeduction = payment.method === "CASH" && !!payment.walletId;
+    if (!expense || expense.approvalStatus !== "APPROVED" ||
+      round2(expense.amount) !== round2(payment.amount) ||
+      expense.paidToContractorId !== payment.contractorId ||
+      expense.walletId !== payment.walletId ||
+      expense.paymentMethod !== expectedExpenseMethod ||
+      expense.deductFromWallet !== expectedWalletDeduction) {
       throw new PaymentError("The original payment expense no longer matches the payment; reversal was blocked", 409);
     }
     if (await tx.accountingEntry.count({ where: { expenseId: payment.expenseId } }) > 0) {
