@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
+import { lockContractor } from "@/services/contractor-ledger.service";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -69,8 +70,24 @@ export async function PUT(request: NextRequest, { params }: Params) {
     const data = parsed.data;
 
     const advance = await db.$transaction(async (tx) => {
+      // Serialize edits with claim posting/recovery and write-off for this
+      // contractor. The preliminary read above is only for friendly 404/409
+      // handling; re-check ownership after acquiring the financial lock.
+      await lockContractor(tx, existing.contractorId);
+      const contractorScope = await buildAccessScope(user, "contractor", tx);
+      const current = await tx.contractorAdvance.findFirst({
+        where: withScope(
+          { id, contractorId: existing.contractorId },
+          { contractor: contractorScope }
+        ),
+        select: { id: true, status: true, advanceNumber: true },
+      });
+      if (!current) throw new Error("Advance not found or access revoked");
+      if (current.status === "WRITTEN_OFF") {
+        throw new Error("A written-off advance cannot be edited");
+      }
       const updated = await tx.contractorAdvance.update({
-        where: { id },
+        where: { id: current.id },
         data: {
           ...(data.recoveryPercent !== undefined
             ? { recoveryPercent: data.recoveryPercent ?? null }
@@ -83,7 +100,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
           action: "UPDATE",
           entity: "ContractorAdvance",
           entityId: id,
-          details: `Updated advance ${existing.advanceNumber}`,
+          details: `Updated advance ${current.advanceNumber}`,
           userId: user.id,
         },
       });
