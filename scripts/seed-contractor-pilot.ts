@@ -216,6 +216,8 @@ async function seed() {
     date: new Date("2026-09-15"),
     recoveryPercent: 25,
     userId: admin.id,
+    // This controlled pilot seeder runs as the configured administrator.
+    authorize: async () => true,
   });
 
   await submitClaim(claimId, admin.id);
