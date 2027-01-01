@@ -213,8 +213,108 @@ export async function writeOffAdvance(input: {
     if (advance.status === "WRITTEN_OFF") {
       throw new AdvanceError("Advance is already written off", 409);
     }
+    if (!["OUTSTANDING", "PARTIALLY_RECOVERED"].includes(advance.status)) {
+      throw new AdvanceError("Advance status is inconsistent; reconcile before write-off", 409);
+    }
 
-    const remaining = round2(advance.amount - advance.recoveredAmount);
+    const amount = round2(advance.amount);
+    const recoveredAmount = round2(advance.recoveredAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(recoveredAmount) ||
+      recoveredAmount < 0 || recoveredAmount > amount + 0.009) {
+      throw new AdvanceError("Advance amount or recovered balance is invalid; reconcile before write-off", 409);
+    }
+
+    const recoveries = await tx.advanceRecovery.findMany({
+      where: { advanceId },
+      include: {
+        claim: {
+          select: {
+            id: true,
+            contractorId: true,
+            contractId: true,
+            advanceRecoveryTotal: true,
+            status: true,
+          },
+        },
+      },
+    });
+    const recoveryTotal = round2(recoveries.reduce((sum, recovery) => sum + recovery.amount, 0));
+    if (Math.abs(recoveryTotal - recoveredAmount) > 0.009) {
+      throw new AdvanceError("Advance recovery records do not match the recovered balance; reconcile before write-off", 409);
+    }
+    if ((recoveredAmount <= 0.009 && advance.status !== "OUTSTANDING") ||
+      (recoveredAmount > 0.009 && (recoveredAmount >= amount - 0.009 || advance.status !== "PARTIALLY_RECOVERED"))) {
+      throw new AdvanceError("Advance status does not match its recovered balance; reconcile before write-off", 409);
+    }
+
+    const claimIds = [...new Set(recoveries.map((recovery) => recovery.claimId))];
+    const claimRecoveryTotals = claimIds.length
+      ? await tx.advanceRecovery.groupBy({
+          by: ["claimId"],
+          where: { claimId: { in: claimIds } },
+          _sum: { amount: true },
+        })
+      : [];
+    const claimTotals = new Map(claimRecoveryTotals.map((row) => [row.claimId, round2(row._sum.amount ?? 0)]));
+    for (const recovery of recoveries) {
+      if (recovery.amount <= 0 || recovery.claim.contractorId !== advance.contractorId ||
+        recovery.claim.status === "VOID" || recovery.claim.status === "REJECTED" ||
+        Math.abs(round2(recovery.claim.advanceRecoveryTotal) - (claimTotals.get(recovery.claimId) ?? 0)) > 0.009) {
+        throw new AdvanceError("Advance recovery claim records are inconsistent; reconcile before write-off", 409);
+      }
+    }
+
+    const ledgerEntries = await tx.contractorLedgerEntry.findMany({ where: { advanceId } });
+    const disbursementEntries = ledgerEntries.filter((entry) => entry.type === "ADVANCE_DISBURSED");
+    const recoveryLedgerEntries = ledgerEntries.filter((entry) => entry.type === "ADVANCE_RECOVERY");
+    if (disbursementEntries.length !== 1 ||
+      disbursementEntries[0].contractorId !== advance.contractorId ||
+      disbursementEntries[0].contractId !== advance.contractId ||
+      round2(disbursementEntries[0].amount) !== -amount ||
+      disbursementEntries[0].claimId !== null ||
+      disbursementEntries[0].paymentId !== null ||
+      disbursementEntries[0].retentionReleaseId !== null ||
+      ledgerEntries.length !== disbursementEntries.length + recoveryLedgerEntries.length) {
+      throw new AdvanceError("Advance disbursement ledger does not match its source; reconcile before write-off", 409);
+    }
+
+    const ledgerClaimIds = [...new Set(recoveryLedgerEntries.map((entry) => entry.claimId).filter((id): id is string => id !== null))];
+    const allLedgerClaimIds = [...new Set([...claimIds, ...ledgerClaimIds])];
+    const ledgerClaims = allLedgerClaimIds.length
+      ? await tx.contractorClaim.findMany({
+          where: { id: { in: allLedgerClaimIds } },
+          select: { id: true, contractorId: true, contractId: true, status: true },
+        })
+      : [];
+    const ledgerClaimMap = new Map(ledgerClaims.map((claim) => [claim.id, claim]));
+    const expectedLedgerCounts = new Map<string, number>();
+    for (const recovery of recoveries) {
+      expectedLedgerCounts.set(recovery.claimId, (expectedLedgerCounts.get(recovery.claimId) ?? 0) + 1);
+    }
+    const actualLedgerCounts = new Map<string, number>();
+    for (const entry of recoveryLedgerEntries) {
+      const claim = entry.claimId ? ledgerClaimMap.get(entry.claimId) : null;
+      if (!claim || claim.contractorId !== advance.contractorId || claim.status === "REJECTED" ||
+        entry.contractorId !== advance.contractorId || entry.amount !== 0 ||
+        entry.contractId !== claim.contractId || entry.paymentId !== null ||
+        entry.retentionReleaseId !== null ||
+        (claim.status !== "VOID" && !expectedLedgerCounts.has(claim.id))) {
+        throw new AdvanceError("Advance recovery ledger does not match its claim history; reconcile before write-off", 409);
+      }
+      if (claim.status !== "VOID") {
+        actualLedgerCounts.set(claim.id, (actualLedgerCounts.get(claim.id) ?? 0) + 1);
+      }
+    }
+    for (const [claimId, expectedCount] of expectedLedgerCounts) {
+      if (actualLedgerCounts.get(claimId) !== expectedCount) {
+        throw new AdvanceError("Advance recovery ledger does not match its recovery records; reconcile before write-off", 409);
+      }
+    }
+
+    const remaining = round2(amount - recoveredAmount);
+    if (remaining <= 0) {
+      throw new AdvanceError("No outstanding balance remains to write off", 409);
+    }
     const now = new Date();
 
     await tx.contractorAdvance.update({

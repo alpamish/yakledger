@@ -708,6 +708,35 @@ describe("Advances", () => {
     expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
   });
 
+  it("blocks advance write-off when recovery counters disagree with recovery rows", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 1000, date: "2026-07-14", recoveryPercent: 25 },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    await createPostedClaim("2026-07-15");
+    const recovered = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } });
+    expect(recovered.status).toBe("PARTIALLY_RECOVERED");
+    expect(recovered.recoveredAmount).toBeGreaterThan(0);
+
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { recoveredAmount: recovered.recoveredAmount - 10 },
+    });
+
+    await expect(writeOffAdvance({
+      advanceId: advance.id,
+      reason: "recovery counter integrity",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 409 } satisfies Partial<AdvanceError>);
+
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("PARTIALLY_RECOVERED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "WRITE_OFF" } })).toBe(0);
+  });
+
   it("does not allow a reversed advance to be written off", async () => {
     const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
       token: tokens.adminToken,
