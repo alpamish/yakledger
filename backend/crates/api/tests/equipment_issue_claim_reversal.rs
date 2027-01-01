@@ -588,6 +588,24 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
         .bind(company_id).bind(first_claim_id).bind(contract_id)
         .execute(&pool).await.expect("restore claim contract");
 
+    // A tenant-valid equipment issue with a tampered recoverable amount
+    // must not be released by claim reversal.
+    sqlx::query(
+        "UPDATE inventory.equipment_issue SET recoverable_minor = recoverable_minor + 1 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id).bind(issue_id).execute(&pool).await.expect("tamper equipment issue recovery amount");
+    let equipment_source_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject equipment source mismatch".to_string()) }),
+    ).await;
+    assert!(matches!(&equipment_source_mismatch, Err(AppError::Conflict(message)) if message.contains("equipment issue deduction")),
+        "claim reversal must reject a mismatched equipment source amount: {equipment_source_mismatch:?}");
+    sqlx::query(
+        "UPDATE inventory.equipment_issue ei SET recoverable_minor = cd.amount_minor FROM contractors.claim_deduction cd WHERE ei.company_id = cd.company_id AND ei.id = cd.equipment_issue_id AND cd.company_id = $1 AND cd.claim_id = $2",
+    )
+    .bind(company_id).bind(first_claim_id).execute(&pool).await.expect("restore equipment issue recovery amount");
+
     // A reversed advance must never be reopened by reversing an old claim.
     sqlx::query("UPDATE contractors.contractor_advance SET status = 'REVERSED' WHERE company_id = $1 AND id = $2")
         .bind(company_id).bind(advance_id).execute(&pool).await.expect("mark advance reversed");
