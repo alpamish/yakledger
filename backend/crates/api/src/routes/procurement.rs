@@ -1105,6 +1105,10 @@ pub async fn create_goods_receipt(
     let description = format!("Goods receipt {grn_no} — PO {}", po.po_no);
     let mut journal_lines = Vec::new();
     for line in &prepared {
+        let dims = match (line.project_id, line.cost_center_id) {
+            (None, None) => (default_project, default_cc),
+            other => other,
+        };
         sqlx::query(
             "INSERT INTO procurement.goods_receipt_line \
                 (company_id, grn_id, po_line_id, item_id, quantity, unit_cost, value_minor, \
@@ -1118,15 +1122,11 @@ pub async fn create_goods_receipt(
         .bind(line.quantity)
         .bind(line.unit_cost)
         .bind(line.value_minor)
-        .bind(line.project_id.or(default_project))
-        .bind(line.cost_center_id.or(default_cc))
+        .bind(dims.0)
+        .bind(dims.1)
         .execute(&mut *tx)
         .await?;
 
-        let dims = match (line.project_id, line.cost_center_id) {
-            (None, None) => (default_project, default_cc),
-            other => other,
-        };
         journal_lines.push(
             JournalLineCommand::debit(
                 inventory_role_for_item(&line.inventory_role),
