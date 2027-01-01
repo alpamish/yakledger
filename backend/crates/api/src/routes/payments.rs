@@ -957,11 +957,13 @@ pub async fn reverse_payment(
     // Lock payable sources before the journal, matching the source→journal
     // ordering used by the corresponding source-document reversal workflows.
     let paid_allocations = sqlx::query_as::<_, PaymentAllocation>(
-        "SELECT pa.id, pa.payment_id, pa.target_type, pa.target_id, pa.amount_minor \\
-         FROM payments.payment_allocation pa \\
-         JOIN payments.payment p ON p.id = pa.payment_id AND p.company_id = $1 \\
-         WHERE pa.payment_id = $2 \\
-         ORDER BY pa.target_type, pa.target_id",
+        r#"
+        SELECT pa.id, pa.payment_id, pa.target_type, pa.target_id, pa.amount_minor
+          FROM payments.payment_allocation pa
+          JOIN payments.payment p ON p.id = pa.payment_id AND p.company_id = $1
+         WHERE pa.payment_id = $2
+         ORDER BY pa.target_type, pa.target_id
+        "#,
     )
     .bind(user.0.company_id)
     .bind(payment.id)
