@@ -1265,9 +1265,6 @@ pub async fn reverse_employee_loan(
         return Err(AppError::Validation("a reversal reason is required".into()));
     }
     let mut tx = state.pool.begin().await?;
-    if repayment.reversal_journal_id.is_some() || repayment.reversed_at.is_some() || repayment.reversal_reason.is_some() {
-        return Err(AppError::Conflict("employee loan repayment already has reversal identity".into()));
-    }
     let loan = sqlx::query_as::<_, EmployeeLoan>(
         "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
@@ -1698,6 +1695,9 @@ pub async fn reverse_employee_loan_repayment(
     .ok_or_else(|| AppError::NotFound(format!("employee loan repayment {repayment_id}")))?;
     if repayment.status != "POSTED" {
         return Err(AppError::Conflict("only posted loan repayments can be reversed".into()));
+    }
+    if repayment.reversal_journal_id.is_some() || repayment.reversed_at.is_some() || repayment.reversal_reason.is_some() {
+        return Err(AppError::Conflict("employee loan repayment already has reversal identity".into()));
     }
     let loan = sqlx::query_as::<_, EmployeeLoan>(
         "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
