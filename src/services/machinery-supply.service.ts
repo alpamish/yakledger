@@ -486,7 +486,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, actor: Actor
       type: "ISSUE",
       direction: -1,
       createdBy: userId,
-      idempotencyKey: input.idempotencyKey ?? undefined ?? null,
+      idempotencyKey: input.idempotencyKey ?? null,
     });
 
     // 2. The supply record freezes the value at the issue-time average; a
