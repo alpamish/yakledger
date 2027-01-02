@@ -3848,13 +3848,24 @@ pub async fn reverse_payroll_run(
     if run.paid_minor != 0 {
         return Err(AppError::Conflict("payroll run has payments; reverse payments first".into()));
     }
-    let unreversed_payments: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.payroll_payment WHERE company_id = $1 AND run_id = $2 AND status <> 'REVERSED'",
+    let (foreign_payments, unreversed_payments): (i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            COUNT(*) FILTER (WHERE company_id <> $1)::bigint,
+            COUNT(*) FILTER (WHERE company_id = $1 AND status <> 'REVERSED')::bigint
+        FROM payroll.payroll_payment
+        WHERE run_id = $2
+        "#,
     )
     .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
+    if foreign_payments > 0 {
+        return Err(AppError::Conflict(
+            "payroll run has cross-company payment records; manual reconciliation required".into(),
+        ));
+    }
     if unreversed_payments != 0 {
         return Err(AppError::Conflict("payroll run still has unreversed payment source documents".into()));
     }
