@@ -799,7 +799,9 @@ describe("/api/fuel-transactions/[id] — linked expense approval concurrency", 
       const rows = await db.$queryRaw<Array<{ n: number }>>`
         SELECT COUNT(*)::int AS n
         FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'
+        WHERE datname = current_database()
+          AND wait_event_type = 'Lock'
+          AND query ILIKE '%"Expense"%'
       `;
       if ((rows[0]?.n ?? 0) >= count) return;
       await new Promise((resolve) => setTimeout(resolve, 20));
