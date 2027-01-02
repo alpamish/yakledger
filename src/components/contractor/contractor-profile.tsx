@@ -263,30 +263,25 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, contractorId, selectedContractor?.id, ensureProfileData]);
 
-  if (isLoading && !selectedContractor) {
-    return (
-      <div className="flex h-[60vh] items-center justify-center">
-        <LoadingSpinner size="lg" text="Loading contractor profile..." />
-      </div>
-    );
-  }
-
-  if (!selectedContractor) {
-    return null;
-  }
-
+  // Keep every hook unconditional; the selected contractor can be null
+  // while the profile is loading or after it has been closed.
   const c = selectedContractor;
-  const initials = c.contractorName.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2);
+  const initials = c?.contractorName
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2) ?? '';
 
   // True only when the lazily-loaded timesheet/fuel data for THIS contractor
   // is actually present in the store (guards the financial tab + PDFs).
-  const profileDataReady = profileDataLoadedFor === c.id;
+  const profileDataReady = c ? profileDataLoadedFor === c.id : false;
 
-  const typeColor = CONTRACTOR_TYPE_COLORS[c.contractorType as ContractorType] ?? '#78716c';
-  const statusColor = CONTRACTOR_STATUS_COLORS[c.status as ContractorStatus] ?? '#78716c';
+  const typeColor = c ? CONTRACTOR_TYPE_COLORS[c.contractorType as ContractorType] ?? '#78716c' : '#78716c';
+  const statusColor = c ? CONTRACTOR_STATUS_COLORS[c.status as ContractorStatus] ?? '#78716c' : '#78716c';
 
   // Filtered data for search
-  const filteredExpenses = (c.expensesPaidTo ?? []).filter((exp) => {
+  const filteredExpenses = (c?.expensesPaidTo ?? []).filter((exp) => {
     if (!expenseSearch) return true;
     const q = expenseSearch.toLowerCase();
     return (
@@ -327,8 +322,8 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
   const totalFuelQuantity = fuelUsages.reduce((sum, fu) => sum + fu.quantity, 0);
 
   // Financial summary computed data
-  const machineryList = c.machinery ?? [];
-  const allMachineryRates = c.machineryRates ?? [];
+  const machineryList = c?.machinery ?? [];
+  const allMachineryRates = c?.machineryRates ?? [];
   const finFilteredTimesheets = timesheets.filter((ts) => {
     if (finDateFrom && ts.date < finDateFrom) return false;
     if (finDateTo && ts.date > finDateTo) return false;
@@ -344,10 +339,10 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
   const finTotalOvertime = finFilteredTimesheets.reduce((sum, ts) => sum + ts.overtimeHours, 0);
   const finTotalFuelCost = finFilteredFuel.reduce((sum, fu) => sum + fu.totalCost, 0);
   const finTotalFuelQty = finFilteredFuel.reduce((sum, fu) => sum + fu.quantity, 0);
-  const finTotalExpenses = c.totalExpensesPaid ?? 0;
+  const finTotalExpenses = c?.totalExpensesPaid ?? 0;
 
   // Filter expenses by financial tab's date range
-  const finExpensesList = (c.expensesPaidTo ?? []).filter((exp) => {
+  const finExpensesList = (c?.expensesPaidTo ?? []).filter((exp) => {
     if (finDateFrom && exp.expenseDate < finDateFrom) return false;
     if (finDateTo && exp.expenseDate > finDateTo) return false;
     return true;
@@ -356,7 +351,7 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
 
   // Override finTotalExpenses for financial tab calculations
   const finTabTotalExpenses = finDateFrom || finDateTo ? finFilteredExpensesTotal : finTotalExpenses;
-  const finTabExpenseList = finDateFrom || finDateTo ? finExpensesList : (c.expensesPaidTo ?? []);
+  const finTabExpenseList = finDateFrom || finDateTo ? finExpensesList : (c?.expensesPaidTo ?? []);
 
   const timesheetRevenue = finFilteredTimesheets.reduce((sum, ts) => {
     if (!ts.machineryId) return sum;
@@ -595,6 +590,16 @@ export function ContractorProfile({ contractorId }: { contractorId?: string }) {
       setIsFarsiPdfGenerating(false);
     }
    }, [selectedContractor, finDateFrom, finDateTo, finTotalHours, finTotalOvertime, timesheetRevenue, finTabTotalExpenses, finTabExpenseList, finTotalFuelCost, finTotalFuelQty, netFinancial, netWithoutFuel, rateTierRows, monthlyRateEntries, ensureProfileData]);
+
+  if (isLoading && !c) {
+    return (
+      <div className="flex h-[60vh] items-center justify-center">
+        <LoadingSpinner size="lg" text="Loading contractor profile..." />
+      </div>
+    );
+  }
+
+  if (!c) return null;
 
   const handleIdImageSelect = (e: React.ChangeEvent<HTMLInputElement>, side: 'front' | 'back') => {
     const file = e.target.files?.[0];
