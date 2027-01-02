@@ -951,9 +951,8 @@ pub async fn reverse_wallet_transaction(
         ));
     }
     let already_reversed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM wallets.wallet_transaction WHERE company_id = $1 AND reversal_of_transaction_id = $2)",
+        "SELECT EXISTS(SELECT 1 FROM wallets.wallet_transaction WHERE reversal_of_transaction_id = $1)",
     )
-    .bind(user.0.company_id)
     .bind(trx.id)
     .fetch_one(&mut *tx)
     .await?;
