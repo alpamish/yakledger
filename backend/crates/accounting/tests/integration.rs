@@ -3953,3 +3953,50 @@ async fn advance_reconciliation_fails_closed_when_a_required_role_account_is_ina
 
     tx.rollback().await.expect("rollback");
 }
+
+#[tokio::test]
+async fn source_journal_amount_verification_rejects_balanced_but_wrong_source_amount() {
+    let Some(mut conn) = maybe_connect().await else { return };
+    let mut tx = conn.begin().await.expect("begin");
+    let fx = seed(&mut *tx).await;
+
+    let source = command(
+        &fx,
+        JournalType::Expense,
+        "expense",
+        "Source amount reconciliation fixture",
+        expense_lines(
+            &fx,
+            150_000,
+            AccountRole::ConstructionCostMaterials,
+            AccountRole::ExpensePayable,
+        ),
+    );
+    let posted = posting::post(&mut *tx, fx.user_id, &source)
+        .await
+        .expect("post source journal");
+
+    posting::verify_source_journal_amount(
+        &mut *tx,
+        fx.company_id,
+        posted.entry.id,
+        150_000,
+    )
+    .await
+    .expect("matching source amount must reconcile");
+
+    let mismatch = posting::verify_source_journal_amount(
+        &mut *tx,
+        fx.company_id,
+        posted.entry.id,
+        149_999,
+    )
+    .await
+    .expect_err("a balanced journal with the wrong source amount must fail closed");
+    assert!(
+        mismatch.to_string().contains("source journal amount does not reconcile"),
+        "unexpected mismatch error: {mismatch}"
+    );
+
+    tx.rollback().await.expect("rollback");
+}
