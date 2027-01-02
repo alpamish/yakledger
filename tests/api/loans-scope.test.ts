@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { db } from "@/lib/db";
 import { toMinor } from "@/lib/money";
 import { loanService, applyRepaymentApproval } from "@/services/loan.service";
-import { LoanAccessError } from "@/lib/loan-access";
+import { LoanAccessError, LoanPermissionError } from "@/lib/loan-access";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
 import { GET as GET_LOANS, POST as POST_LOAN } from "@/app/api/loans/route";
 import { PATCH as PATCH_LOAN } from "@/app/api/loans/[id]/route";
@@ -199,7 +199,7 @@ describe("Loan employee scope authorization", () => {
           principalMinor: toMinor(1000),
           issueDate: "2026-05-01",
         },
-        { id: s.manager.id, role: "MANAGER" }
+        s.manager
       )
     ).rejects.toBeInstanceOf(LoanAccessError);
     expect(
@@ -210,7 +210,7 @@ describe("Loan employee scope authorization", () => {
     await expect(
       loanService.recordRepayment(
         { loanId: foreign.id, amountMinor: toMinor(500) },
-        { id: s.manager.id, role: "MANAGER" }
+        s.manager
       )
     ).rejects.toBeInstanceOf(LoanAccessError);
     expect(
@@ -218,6 +218,21 @@ describe("Loan employee scope authorization", () => {
         where: { loanId: foreign.id, type: "LOAN_REPAYMENT" },
       })
     ).toBe(0);
+  });
+
+  it("rejects direct service calls from an actor whose auth version is stale", async () => {
+    const staleManager = { ...s.manager, authVersion: s.manager.authVersion + 1 };
+    await expect(
+      loanService.create(
+        {
+          employeeId: ownedEmployee.id,
+          principalMinor: toMinor(1000),
+          issueDate: "2026-05-01",
+        },
+        staleManager
+      )
+    ).rejects.toBeInstanceOf(LoanPermissionError);
+    expect(await db.loan.count({ where: { employeeId: ownedEmployee.id } })).toBe(0);
   });
 
   it("rejects a loan approval when the repayment belongs to another employee", async () => {
