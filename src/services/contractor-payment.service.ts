@@ -252,6 +252,12 @@ export async function allocatePayment(input: AllocateInput) {
           400
         );
       }
+      if (payment.contractId && claim.contractId !== payment.contractId) {
+        throw new PaymentError(
+          `Claim ${claim.claimNumber} belongs to a different contract`,
+          400
+        );
+      }
       if (!["POSTED", "PARTIALLY_PAID"].includes(claim.status)) {
         throw new PaymentError(
           `Claim ${claim.claimNumber} is not payable (status ${claim.status})`,
@@ -353,6 +359,7 @@ export async function removeAllocation(input: {
       !Number.isFinite(claim.paidAmount) ||
       claim.paidAmount < 0 ||
       claim.contractorId !== allocation.payment.contractorId ||
+      (allocation.payment.contractId !== null && claim.contractId !== allocation.payment.contractId) ||
       claim.status === "VOID" ||
       claim.status === "REJECTED" ||
       round2(claim.paidAmount) < round2(allocation.amount)
@@ -516,7 +523,9 @@ export async function reversePayment(input: {
     for (const claim of claims) {
       const allocated = ownedByClaim.get(claim.id) ?? 0;
       const activeAllocated = activeClaimAllocationTotals.get(claim.id) ?? 0;
-      if (claim.contractorId !== payment.contractorId || claim.status === "VOID" || claim.status === "REJECTED" ||
+      if (claim.contractorId !== payment.contractorId ||
+        (payment.contractId !== null && claim.contractId !== payment.contractId) ||
+        claim.status === "VOID" || claim.status === "REJECTED" ||
         !Number.isFinite(claim.paidAmount) || claim.paidAmount < 0 ||
         !Number.isFinite(activeAllocated) || activeAllocated < 0 ||
         round2(claim.paidAmount) < allocated ||
