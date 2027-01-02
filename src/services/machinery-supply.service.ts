@@ -408,7 +408,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, actor: Actor
         throw new InventoryError("Machinery has no assigned contractor", 400);
       }
     } else if (input.contractorId) {
-      const contractorScope = await buildAccessScope(user, "contractor");
+      const contractorScope = await buildAccessScope(user, "contractor", tx);
       const c = await tx.contractor.findFirst({
         where: withScope({ id: input.contractorId }, contractorScope),
         select: { id: true, contractorName: true, status: true },
