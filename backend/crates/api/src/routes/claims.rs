@@ -1548,6 +1548,19 @@ pub async fn reverse_claim(
         advance_id: Uuid,
         amount_minor: i64,
     }
+    let invalid_recovery_history: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM contractors.claim_advance_recovery WHERE claim_id = $1 AND (company_id <> $2 OR reversed_at IS NOT NULL)",
+    )
+    .bind(claim.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if invalid_recovery_history > 0 {
+        return Err(AppError::Conflict(
+            "posted claim contains reversed or cross-company advance recovery history; manual reconciliation required".into(),
+        ));
+    }
+
     // Discover by claim_id alone: filtering by company_id here would hide a
     // corrupted recovery row whose tenant key no longer matches its parent.
     // Do not lock recovery rows yet; advances are always locked first.
