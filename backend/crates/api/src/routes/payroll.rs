@@ -1728,9 +1728,8 @@ pub async fn reverse_employee_loan_repayment(
         reversal_date, &reason,
     ).await?;
     let repayment_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(repayment_id)
     .fetch_one(&mut *tx)
     .await?;
