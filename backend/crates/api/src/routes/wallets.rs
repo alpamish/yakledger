@@ -1808,9 +1808,8 @@ pub async fn reverse_wallet_transfer(
     verify_wallet_journal_totals(&mut tx, user.0.company_id, journal_id, out_leg.3).await?;
 
     let existing_reversals: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'WALLET_TRANSFER_REVERSAL' AND source_id = $2 AND transaction_type = 'REVERSAL'",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'WALLET_TRANSFER_REVERSAL' AND source_id = $1 AND transaction_type = 'REVERSAL'",
     )
-    .bind(user.0.company_id)
     .bind(transfer_id)
     .fetch_one(&mut *tx)
     .await?;
