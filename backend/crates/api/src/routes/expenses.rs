@@ -477,6 +477,9 @@ pub async fn reverse_expense(
             expense.expense_no, expense.status
         )));
     }
+    if expense.reversal_journal_id.is_some() || expense.reversed_at.is_some() || expense.reversal_reason.is_some() {
+        return Err(AppError::Conflict("expense already has reversal identity".into()));
+    }
     let (foreign_payment_allocations, active_payment_allocations, invalid_payment_allocations): (i64, i64, i64) = sqlx::query_as(
         r#"
         SELECT
@@ -545,7 +548,7 @@ pub async fn reverse_expense(
          SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
              reversal_reason = $4, version = version + 1 \
          WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
-           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL \
          RETURNING {EXPENSE_COLUMNS}"
     ))
     .bind(user.0.company_id)
