@@ -991,6 +991,9 @@ pub async fn reverse_payment(
             payment.payment_no, payment.status
         )));
     }
+    if payment.reversal_journal_id.is_some() || payment.reversed_at.is_some() || payment.reversal_reason.is_some() {
+        return Err(AppError::Conflict("payment already has reversal identity".into()));
+    }
 
     // Match create_payment's funding-wallet → sorted source → journal lock
     // order. The reversal later writes a wallet transaction whose FK takes a
