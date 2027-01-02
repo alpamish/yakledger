@@ -817,7 +817,7 @@ pub async fn reverse_employee_advance(
     if advance.status != "OPEN" {
         return Err(AppError::Conflict("only an open employee advance can be reversed".into()));
     }
-    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() {
+    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() || advance.reversal_reason.is_some() {
         return Err(AppError::Conflict("employee advance already has reversal identity".into()));
     }
     if advance.recovered_minor != 0 {
@@ -948,6 +948,7 @@ pub async fn reverse_employee_advance(
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
           AND status = 'OPEN' AND recovered_minor = 0
+          AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -1264,6 +1265,9 @@ pub async fn reverse_employee_loan(
         return Err(AppError::Validation("a reversal reason is required".into()));
     }
     let mut tx = state.pool.begin().await?;
+    if repayment.reversal_journal_id.is_some() || repayment.reversed_at.is_some() || repayment.reversal_reason.is_some() {
+        return Err(AppError::Conflict("employee loan repayment already has reversal identity".into()));
+    }
     let loan = sqlx::query_as::<_, EmployeeLoan>(
         "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
@@ -1275,7 +1279,7 @@ pub async fn reverse_employee_loan(
     if loan.status != "ACTIVE" || loan.balance_minor != loan.principal_minor {
         return Err(AppError::Conflict("employee loan with repayments or payroll recoveries cannot be reversed".into()));
     }
-    if loan.reversal_journal_id.is_some() || loan.reversed_at.is_some() {
+    if loan.reversal_journal_id.is_some() || loan.reversed_at.is_some() || loan.reversal_reason.is_some() {
         return Err(AppError::Conflict("employee loan already has reversal identity".into()));
     }
     let (foreign_allocations, active_allocations, invalid_allocations,
@@ -1399,7 +1403,7 @@ pub async fn reverse_employee_loan(
         SET status = 'CANCELLED', balance_minor = 0, reversal_journal_id = $3,
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
-          AND status = 'ACTIVE' AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND status = 'ACTIVE' AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -1812,7 +1816,7 @@ pub async fn reverse_employee_loan_repayment(
         SET status = 'REVERSED', reversal_journal_id = $4, reversed_at = now(),
             reversal_reason = $5, version = version + 1
         WHERE company_id = $1 AND employee_loan_id = $2 AND id = $3
-          AND status = 'POSTED' AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND status = 'POSTED' AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -3863,7 +3867,7 @@ pub async fn reverse_payroll_run(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("payroll run {id}")))?;
 
-    if run.status != "POSTED" || run.reversal_journal_id.is_some() || run.reversed_at.is_some() {
+    if run.status != "POSTED" || run.reversal_journal_id.is_some() || run.reversed_at.is_some() || run.reversal_reason.is_some() {
         return Err(AppError::Conflict("only a posted payroll run without an existing reversal can be reversed".into()));
     }
     if run.paid_minor != 0 {
@@ -3950,7 +3954,7 @@ pub async fn reverse_payroll_run(
         SET status = 'REVERSED', reversal_journal_id = $3,
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2 AND status = 'POSTED'
-          AND paid_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND paid_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -4497,7 +4501,7 @@ pub async fn reverse_payroll_payment(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("payroll payment {id}")))?;
-    if payment.status != "POSTED" || payment.reversal_journal_id.is_some() {
+    if payment.status != "POSTED" || payment.reversal_journal_id.is_some() || payment.reversed_at.is_some() || payment.reversal_reason.is_some() {
         return Err(AppError::Conflict("only a posted payroll payment without an existing reversal can be reversed".into()));
     }
 
@@ -4729,6 +4733,7 @@ pub async fn reverse_payroll_payment(
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
           AND status = 'POSTED' AND reversal_journal_id IS NULL
+          AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
