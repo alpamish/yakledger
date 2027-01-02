@@ -685,6 +685,19 @@ pub async fn create_advance(
                 ));
             }
 
+            let wallet_source_rows: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'CONTRACTOR_ADVANCE' AND source_id = $2",
+            )
+            .bind(user.0.company_id)
+            .bind(existing.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if wallet_source_rows != (if existing.wallet_id.is_some() { 1_i64 } else { 0_i64 }) {
+                return Err(AppError::Conflict(
+                    "contractor advance idempotency wallet ledger cardinality does not match its source document".into(),
+                ));
+            }
+
             if let Some(wallet_id) = existing.wallet_id {
                 let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
                     r#"
@@ -725,18 +738,6 @@ pub async fn create_advance(
                 )
                 .await?;
             } else {
-                let wallet_source_rows: i64 = sqlx::query_scalar(
-                    "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'CONTRACTOR_ADVANCE' AND source_id = $2",
-                )
-                .bind(user.0.company_id)
-                .bind(existing.id)
-                .fetch_one(&mut *tx)
-                .await?;
-                if wallet_source_rows != 0 {
-                    return Err(AppError::Conflict(
-                        "cash-funded contractor advance unexpectedly has wallet ledger rows; manual reconciliation required".into(),
-                    ));
-                }
                 yl_accounting::posting::verify_source_journal_amount(
                     &mut tx,
                     user.0.company_id,
