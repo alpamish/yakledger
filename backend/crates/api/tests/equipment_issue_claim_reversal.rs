@@ -245,7 +245,7 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .execute(&mut *tx).await.expect("record claim advance recovery");
 
     let issue_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, settled_claim_id, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', $4, 'CONTRACTOR_DEDUCTION', 1200, 'NONE', $5, $6) RETURNING id",
+        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, usage_reading, usage_delta, settled_claim_id, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', $4, 'CONTRACTOR_DEDUCTION', 1200, 'HOURS', 100, 0, $5, $6) RETURNING id",
     )
     .bind(company_id).bind(stock_move_id).bind(asset_id).bind(contractor_id).bind(first_claim_id).bind(user_id)
     .fetch_one(&mut *tx).await.expect("insert settled equipment issue");
@@ -792,11 +792,78 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .bind(project_id).bind(cost_center_id).bind(second_stock_journal.entry.id).bind(second_stock_source_id)
     .fetch_one(&mut *extra_tx).await.expect("insert second stock movement");
     let second_issue_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', NULL, 'PROJECT_COST', 0, 'NONE', $4) RETURNING id",
+        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, usage_reading, usage_delta, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', NULL, 'PROJECT_COST', 0, 'HOURS', 150, 50, $4) RETURNING id",
     )
     .bind(company_id).bind(second_stock_move_id).bind(asset_id).bind(user_id)
     .fetch_one(&mut *extra_tx).await.expect("insert second equipment issue");
     extra_tx.commit().await.expect("commit second equipment issue fixture");
+
+    // The first issue's meter reading is now historical input to the second
+    // issue's persisted usage_delta. Temporarily release its claim settlement
+    // so this test isolates the usage-order guard rather than the settlement guard.
+    sqlx::query(
+        "UPDATE inventory.equipment_issue SET settled_claim_id = NULL WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(issue_id)
+    .execute(&pool)
+    .await
+    .expect("temporarily release first issue settlement");
+    sqlx::query(
+        "UPDATE contractors.claim_deduction SET reversed_at = now() WHERE company_id = $1 AND equipment_issue_id = $2 AND claim_id = $3 AND reversed_at IS NULL",
+    )
+    .bind(company_id)
+    .bind(issue_id)
+    .bind(second_claim_id)
+    .execute(&pool)
+    .await
+    .expect("temporarily release first issue deduction");
+
+    let usage_order_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-usage-order-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec![
+            "inventory:adjust".to_string(),
+            "accounting:reverse".to_string(),
+        ]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let older_usage_reversal = inventory::reverse_equipment_issue(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        usage_order_actor,
+        Path(issue_id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 24).unwrap()),
+            reason: "reject reversal before later meter reading".into(),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(&older_usage_reversal, Err(AppError::Conflict(message)) if message.contains("later active equipment usage readings")),
+        "an older meter reading must not be reversed before a later active reading: {older_usage_reversal:?}",
+    );
+
+    sqlx::query(
+        "UPDATE contractors.claim_deduction SET reversed_at = NULL WHERE company_id = $1 AND equipment_issue_id = $2 AND claim_id = $3",
+    )
+    .bind(company_id)
+    .bind(issue_id)
+    .bind(second_claim_id)
+    .execute(&pool)
+    .await
+    .expect("restore first issue deduction");
+    sqlx::query(
+        "UPDATE inventory.equipment_issue SET settled_claim_id = $1 WHERE company_id = $2 AND id = $3",
+    )
+    .bind(second_claim_id)
+    .bind(company_id)
+    .bind(issue_id)
+    .execute(&pool)
+    .await
+    .expect("restore first issue settlement");
 
     // Reconcile the warehouse/item valuation (the signed stock-ledger sum)
     // for both issues against their posted GL journals. The stock ledger must
