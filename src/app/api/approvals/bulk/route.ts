@@ -79,7 +79,7 @@ export async function POST(request: NextRequest) {
 
         // Claims go through their posting flow, not the generic status update.
         if (entity === "contractorClaim") {
-          await approveAndPostClaim(id, user.id);
+          await approveAndPostClaim(id, user);
           approved++;
           continue;
         }
@@ -132,6 +132,14 @@ export async function POST(request: NextRequest) {
 
           let currentRecord = record;
           let actorId = user.id;
+          if (entity !== "attendance") {
+            const actor = await resolveActiveActor(tx, user);
+            if (!actor) throw new Error("Session is no longer active");
+            if (!(await checkUserPermission(actor.id, actor.role, cfg.permission, tx))) {
+              throw new Error("Approval permission is no longer active");
+            }
+            actorId = actor.id;
+          }
           if (entity === "attendance") {
             const employeeId = record.employeeId as string;
             await lockAttendanceEmployee(tx, employeeId);
