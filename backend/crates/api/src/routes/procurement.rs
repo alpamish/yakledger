@@ -1216,6 +1216,18 @@ pub async fn create_goods_receipt(
     refresh_po_status(&mut tx, user.0.company_id, po.id).await?;
 
     let grn = grn_by_id(&mut tx, user.0.company_id, grn.id).await?;
+    let foreign_receipt_lines: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM procurement.goods_receipt_line WHERE grn_id = $1 AND company_id <> $2",
+    )
+    .bind(grn.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_receipt_lines > 0 {
+        return Err(AppError::Conflict(
+            "goods receipt has cross-company source lines; manual reconciliation required".into(),
+        ));
+    }
     let lines = grn_lines(&mut tx, user.0.company_id, grn.id).await?;
     tx.commit().await?;
     Ok((
@@ -2126,6 +2138,18 @@ pub async fn reverse_supplier_invoice(
     if invoice.paid_minor > 0 {
         return Err(AppError::Conflict(
             "reverse supplier payments before reversing a paid invoice".to_string(),
+        ));
+    }
+    let foreign_invoice_lines: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM procurement.supplier_invoice_line WHERE invoice_id = $1 AND company_id <> $2",
+    )
+    .bind(invoice.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_invoice_lines > 0 {
+        return Err(AppError::Conflict(
+            "supplier invoice has cross-company source lines; manual reconciliation required".into(),
         ));
     }
     let source_lines = invoice_lines(&mut tx, user.0.company_id, id).await?;
