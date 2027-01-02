@@ -660,6 +660,92 @@ pub async fn create_advance(
                 ));
             }
             require_project_in_company(&mut tx, &user.0, existing.project_id).await?;
+
+            let journal_id = existing.journal_id.ok_or_else(|| {
+                AppError::Conflict(
+                    "contractor advance idempotency record has no journal; manual reconciliation required".into(),
+                )
+            })?;
+            let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+                "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+            )
+            .bind(user.0.company_id)
+            .bind(journal_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if existing.journal_source_id != Some(existing.id)
+                || !journal_identity.is_some_and(|(source_type, source_id, status)| {
+                    source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
+                        && source_id == existing.journal_source_id
+                        && status == "POSTED"
+                })
+            {
+                return Err(AppError::Conflict(
+                    "contractor advance idempotency journal identity is missing or inconsistent; manual reconciliation required".into(),
+                ));
+            }
+
+            if let Some(wallet_id) = existing.wallet_id {
+                let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
+                    r#"
+                    SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
+                           wt.transaction_type, w.wallet_type
+                    FROM wallets.wallet_transaction wt
+                    JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id
+                    WHERE wt.company_id = $1 AND wt.wallet_id = $2
+                      AND wt.source_type = 'CONTRACTOR_ADVANCE' AND wt.source_id = $3
+                    "#,
+                )
+                .bind(user.0.company_id)
+                .bind(wallet_id)
+                .bind(existing.id)
+                .fetch_all(&mut *tx)
+                .await?;
+                if wallet_rows.len() != 1
+                    || wallet_rows[0].1 != Some(journal_id)
+                    || wallet_rows[0].2 != Some(existing.project_id)
+                    || wallet_rows[0].3 != existing.cost_center_id
+                    || wallet_rows[0].4 != "ADVANCE"
+                    || !crate::routes::wallets::wallet_signed_amount_matches(
+                        &wallet_rows[0].5,
+                        wallet_rows[0].0,
+                        existing.amount_minor,
+                        true,
+                    )
+                {
+                    return Err(AppError::Conflict(
+                        "contractor advance idempotency wallet ledger does not reconcile to its source; manual reconciliation required".into(),
+                    ));
+                }
+                crate::routes::wallets::verify_wallet_journal_totals(
+                    &mut tx,
+                    user.0.company_id,
+                    journal_id,
+                    existing.amount_minor,
+                )
+                .await?;
+            } else {
+                let wallet_source_rows: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'CONTRACTOR_ADVANCE' AND source_id = $2",
+                )
+                .bind(user.0.company_id)
+                .bind(existing.id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if wallet_source_rows != 0 {
+                    return Err(AppError::Conflict(
+                        "cash-funded contractor advance unexpectedly has wallet ledger rows; manual reconciliation required".into(),
+                    ));
+                }
+                yl_accounting::posting::verify_source_journal_amount(
+                    &mut tx,
+                    user.0.company_id,
+                    journal_id,
+                    existing.amount_minor,
+                )
+                .await?;
+            }
+
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(existing)));
         }
