@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/auth-middleware";
+import { requirePermission } from "@/lib/permissions";
 import { hasActivePermission } from "@/lib/permissions";
 
 export async function POST(
@@ -35,7 +35,7 @@ export async function POST(
       return { kind: "user-not-found" as const };
     }
 
-    const permission = await tx.permission.findUnique({
+    const permission = await tx.permission.findFirst({
       where: { code: permissionCode },
     });
     if (!permission) {
