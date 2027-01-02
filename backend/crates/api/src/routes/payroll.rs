@@ -4816,36 +4816,53 @@ pub async fn reverse_payroll_payment(
         return Err(AppError::Conflict("payroll run must remain posted while payments are reversed".into()));
     }
 
-    let (foreign_allocations, invalid_allocations): (i64, i64) = sqlx::query_as(
+    let (foreign_allocations, invalid_allocations, inactive_allocations, invalid_allocation_links): (i64, i64, i64, i64) = sqlx::query_as(
         r#"
         SELECT
-            COUNT(*) FILTER (WHERE company_id <> $2)::bigint,
-            COUNT(*) FILTER (WHERE company_id = $2 AND status = 'ACTIVE' AND amount_minor <= 0)::bigint
-        FROM payroll.payroll_payment_allocation
-        WHERE payroll_payment_id = $1
+            COUNT(*) FILTER (WHERE a.company_id <> $2)::bigint,
+            COUNT(*) FILTER (WHERE a.company_id = $2 AND a.status = 'ACTIVE' AND a.amount_minor <= 0)::bigint,
+            COUNT(*) FILTER (WHERE a.company_id = $2 AND a.status <> 'ACTIVE')::bigint,
+            COUNT(*) FILTER (
+                WHERE a.company_id = $2 AND a.status = 'ACTIVE'
+                  AND (a.payroll_run_id <> $3 OR pl.id IS NULL
+                       OR pl.company_id <> $2 OR pl.run_id <> $3
+                       OR pl.employee_id <> a.employee_id)
+            )::bigint
+        FROM payroll.payroll_payment_allocation a
+        LEFT JOIN payroll.payroll_line pl ON pl.id = a.payroll_line_id
+        WHERE a.payroll_payment_id = $1
         "#,
     )
     .bind(payment.id)
     .bind(user.0.company_id)
+    .bind(run.id)
     .fetch_one(&mut *tx)
     .await?;
-    if foreign_allocations > 0 || invalid_allocations > 0 {
+    if foreign_allocations > 0 || invalid_allocations > 0
+        || inactive_allocations > 0 || invalid_allocation_links > 0
+    {
         return Err(AppError::Conflict(
-            "payroll payment allocations contain cross-company or non-positive rows; manual reconciliation required".into(),
+            "payroll payment allocations contain cross-company, inactive, invalid-amount, or mismatched payroll-line rows; manual reconciliation required".into(),
         ));
     }
 
-    let allocations = sqlx::query_as::<_, (Uuid, Uuid, Uuid, i64)>(
+    let allocations = sqlx::query_as::<_, (Uuid, Uuid, Uuid, i64, Option<Uuid>, Option<Uuid>)>(
         r#"
-        SELECT id, payroll_line_id, employee_id, amount_minor
-        FROM payroll.payroll_payment_allocation
-        WHERE company_id = $1 AND payroll_payment_id = $2 AND status = 'ACTIVE'
-        ORDER BY payroll_line_id, id
-        FOR UPDATE
+        SELECT a.id, a.payroll_line_id, a.employee_id, a.amount_minor,
+               pl.project_id, pl.cost_center_id
+        FROM payroll.payroll_payment_allocation a
+        JOIN payroll.payroll_line pl
+          ON pl.id = a.payroll_line_id AND pl.company_id = a.company_id
+         AND pl.run_id = a.payroll_run_id AND pl.employee_id = a.employee_id
+        WHERE a.company_id = $1 AND a.payroll_payment_id = $2
+          AND a.payroll_run_id = $3 AND a.status = 'ACTIVE'
+        ORDER BY a.payroll_line_id, a.id
+        FOR UPDATE OF a, pl
         "#,
     )
     .bind(user.0.company_id)
     .bind(payment.id)
+    .bind(run.id)
     .fetch_all(&mut *tx)
     .await?;
     if allocations.is_empty() {
@@ -4853,7 +4870,7 @@ pub async fn reverse_payroll_payment(
             "payroll payment has no active line allocations and cannot be safely reversed".into(),
         ));
     }
-    let allocation_amounts: Vec<i64> = allocations.iter().map(|(_, _, _, amount)| *amount).collect();
+    let allocation_amounts: Vec<i64> = allocations.iter().map(|(_, _, _, amount, _, _)| *amount).collect();
     validate_payroll_payment_allocation_total(payment.amount_minor, &allocation_amounts)?;
 
     let journal_id = payment.journal_id
@@ -4906,7 +4923,7 @@ pub async fn reverse_payroll_payment(
     .execute(&mut *tx)
     .await?;
 
-    let affected_lines: Vec<Uuid> = allocations.iter().map(|(_, line_id, _, _)| *line_id).collect();
+    let affected_lines: Vec<Uuid> = allocations.iter().map(|(_, line_id, _, _, _, _)| *line_id).collect();
     let mut unique_lines = affected_lines.clone();
     unique_lines.sort();
     unique_lines.dedup();
@@ -4914,13 +4931,13 @@ pub async fn reverse_payroll_payment(
         // Subtract only this payment's allocation. This preserves any legacy
         // payments made before allocation rows were introduced.
         let reversed_amount: i64 = allocations.iter()
-            .filter(|(_, allocated_line_id, _, _)| *allocated_line_id == line_id)
-            .map(|(_, _, _, amount)| *amount)
+            .filter(|(_, allocated_line_id, _, _, _, _)| *allocated_line_id == line_id)
+            .map(|(_, _, _, amount, _, _)| *amount)
             .try_fold(0i64, |total, amount| total.checked_add(amount))
             .ok_or_else(|| AppError::Validation("payroll payment reversal total overflow".into()))?;
         let employees: std::collections::HashSet<Uuid> = allocations.iter()
             .filter(|(_, allocated_line_id, _, _)| *allocated_line_id == line_id)
-            .map(|(_, _, employee_id, _)| *employee_id)
+            .map(|(_, _, employee_id, _, _, _)| *employee_id)
             .collect();
         if employees.len() != 1 {
             return Err(AppError::Conflict(
@@ -4991,12 +5008,23 @@ pub async fn reverse_payroll_payment(
             }
             total.checked_add(amount)
         });
+        let mut expected_wallet_dimensions: Vec<(i64, Option<Uuid>, Option<Uuid>)> = allocations
+            .iter()
+            .map(|(_, _, _, amount, project_id, cost_center_id)| (*amount, *project_id, *cost_center_id))
+            .collect();
+        let mut actual_wallet_dimensions: Vec<(i64, Option<Uuid>, Option<Uuid>)> = wallet_rows
+            .iter()
+            .filter_map(|row| row.0.checked_abs().map(|amount| (amount, row.2, row.3)))
+            .collect();
+        expected_wallet_dimensions.sort();
+        actual_wallet_dimensions.sort();
         if wallet_rows.len() != allocations.len()
             || wallet_rows.iter().any(|row| row.1 != Some(journal_id))
             || wallet_total != Some(payment.amount_minor)
+            || actual_wallet_dimensions != expected_wallet_dimensions
         {
             return Err(AppError::Conflict(
-                "wallet ledger entries do not reconcile to the payroll payment journal and allocations".into(),
+                "wallet ledger entries do not reconcile to each payroll line allocation, project, cost center, and payment journal".into(),
             ));
         }
         for (amount_minor, _journal_id, project_id, cost_center_id, description, _wallet_type, original_wallet_transaction_id) in wallet_rows {
