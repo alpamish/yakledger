@@ -705,6 +705,9 @@ async fn claim_action(
     let mut tx = state.pool.begin().await?;
 
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
+    if claim.reversal_journal_id.is_some() || claim.reversed_at.is_some() || claim.reversal_reason.is_some() {
+        return Err(AppError::Conflict("claim already has reversal identity".into()));
+    }
     require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let allowed = match claim.status.as_str() {
         "DRAFT" => target_status == "SUBMITTED",
@@ -1956,7 +1959,7 @@ pub async fn reverse_claim(
             reversal_journal_id = $3, reversed_at = now(), reversal_reason = $4,
             updated_at = now(), version = version + 1
         WHERE company_id = $1 AND id = $2 AND status = 'POSTED'
-          AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
