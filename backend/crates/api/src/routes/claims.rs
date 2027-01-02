@@ -1333,6 +1333,22 @@ pub async fn reverse_claim(
     require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
+    let (foreign_claim_lines, foreign_claim_deductions): (i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::bigint FROM contractors.claim_line WHERE claim_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM contractors.claim_deduction WHERE claim_id = $1 AND company_id <> $2)
+        "#,
+    )
+    .bind(claim.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_claim_lines > 0 || foreign_claim_deductions > 0 {
+        return Err(AppError::Conflict(
+            "claim contains cross-company source lines or deductions; manual reconciliation required".into(),
+        ));
+    }
     let claim_lines_total = checked_sum_minor(
         lines.iter().map(|line| line.amount_minor),
         "claim gross",
