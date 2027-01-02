@@ -4513,6 +4513,25 @@ pub async fn reverse_payroll_payment(
         return Err(AppError::Conflict("payroll run must remain posted while payments are reversed".into()));
     }
 
+    let (foreign_allocations, invalid_allocations): (i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            COUNT(*) FILTER (WHERE company_id <> $2)::bigint,
+            COUNT(*) FILTER (WHERE company_id = $2 AND status = 'ACTIVE' AND amount_minor <= 0)::bigint
+        FROM payroll.payroll_payment_allocation
+        WHERE payroll_payment_id = $1
+        "#,
+    )
+    .bind(payment.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_allocations > 0 || invalid_allocations > 0 {
+        return Err(AppError::Conflict(
+            "payroll payment allocations contain cross-company or non-positive rows; manual reconciliation required".into(),
+        ));
+    }
+
     let allocations = sqlx::query_as::<_, (Uuid, Uuid, Uuid, i64)>(
         r#"
         SELECT id, payroll_line_id, employee_id, amount_minor
@@ -4546,7 +4565,12 @@ pub async fn reverse_payroll_payment(
     let journal_source_id = journal_source_id.ok_or_else(|| {
         AppError::Conflict("payroll payment journal source identity is missing; manual reconciliation required".into())
     })?;
-    verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", journal_source_id).await?;
+    if journal_source_id != payment.id {
+        return Err(AppError::Conflict(
+            "payroll payment journal source does not match its payment document; manual reconciliation required".into(),
+        ));
+    }
+    verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", payment.id).await?;
     if payment.wallet_id.is_some() {
         crate::routes::wallets::verify_wallet_journal_totals(
             &mut tx, user.0.company_id, journal_id, payment.amount_minor,
@@ -4626,9 +4650,8 @@ pub async fn reverse_payroll_payment(
     }
 
     let payment_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'PAYROLL_PAYMENT' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'PAYROLL_PAYMENT' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(payment.id)
     .fetch_one(&mut *tx)
     .await?;
