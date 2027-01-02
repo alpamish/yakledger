@@ -1399,12 +1399,13 @@ pub async fn reverse_claim(
     if claim.status != "POSTED" || claim.reversal_journal_id.is_some() || claim.reversed_at.is_some() {
         return Err(AppError::Conflict("only a posted claim without an existing reversal can be reversed".into()));
     }
-    let (foreign_payment_allocations, posted_payment_allocations, draft_payment_allocations): (i64, i64, i64) = sqlx::query_as(
+    let (foreign_payment_allocations, posted_payment_allocations, draft_payment_allocations, invalid_payment_allocations): (i64, i64, i64, i64) = sqlx::query_as(
         r#"
         SELECT
             COUNT(*) FILTER (WHERE p.id IS NULL OR p.company_id <> $1)::bigint,
             COALESCE(SUM(pa.amount_minor) FILTER (WHERE p.company_id = $1 AND p.status = 'POSTED'), 0)::bigint,
-            COUNT(*) FILTER (WHERE p.company_id = $1 AND p.status = 'DRAFT')::bigint
+            COUNT(*) FILTER (WHERE p.company_id = $1 AND p.status = 'DRAFT')::bigint,
+            COUNT(*) FILTER (WHERE pa.amount_minor <= 0)::bigint
         FROM payments.payment_allocation pa
         LEFT JOIN payments.payment p ON p.id = pa.payment_id
         WHERE pa.target_type = 'CLAIM' AND pa.target_id = $2
@@ -1414,6 +1415,11 @@ pub async fn reverse_claim(
     .bind(claim.id)
     .fetch_one(&mut *tx)
     .await?;
+    if invalid_payment_allocations > 0 {
+        return Err(AppError::Conflict(
+            "claim has non-positive payment allocations; manual reconciliation required".into(),
+        ));
+    }
     if foreign_payment_allocations > 0 {
         return Err(AppError::Conflict(
             "claim has payment allocations referencing a missing or cross-company payment; manual reconciliation required".into(),
