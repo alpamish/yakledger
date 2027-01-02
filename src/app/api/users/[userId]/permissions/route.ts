@@ -13,9 +13,21 @@ export async function POST(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await request.json();
-  const permissionCode = body.permissionCode as string;
-  const granted = body.granted === true;
+  const body: unknown = await request.json();
+  if (
+    !body ||
+    typeof body !== "object" ||
+    typeof (body as { permissionCode?: unknown }).permissionCode !== "string" ||
+    !(body as { permissionCode: string }).permissionCode.trim() ||
+    typeof (body as { granted?: unknown }).granted !== "boolean"
+  ) {
+    return NextResponse.json(
+      { error: "permissionCode and granted are required" },
+      { status: 400 }
+    );
+  }
+  const permissionCode = (body as { permissionCode: string }).permissionCode.trim();
+  const granted = (body as { granted: boolean }).granted;
 
   const result = await db.$transaction(async (tx) => {
     if (!(await hasActivePermission(tx, user, "users:permissions:manage"))) {
