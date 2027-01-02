@@ -4026,6 +4026,60 @@ pub async fn reverse_payroll_run(
         inactive_advance_allocations,
         inactive_loan_allocations,
     )?;
+    let (invalid_advance_allocation_links, mismatched_advance_line_totals,
+         invalid_loan_allocation_links, mismatched_loan_line_totals): (i64, i64, i64, i64) =
+        sqlx::query_as(
+            r#"
+            SELECT
+                (SELECT COUNT(*)::bigint
+                 FROM payroll.employee_advance_allocation aa
+                 LEFT JOIN payroll.employee_advance ea ON ea.id = aa.employee_advance_id
+                 LEFT JOIN payroll.payroll_line pl ON pl.id = aa.payroll_line_id
+                 WHERE aa.company_id = $2 AND aa.payroll_run_id = $1 AND aa.status = 'ACTIVE'
+                   AND (ea.id IS NULL OR ea.company_id <> $2
+                        OR pl.id IS NULL OR pl.company_id <> $2 OR pl.run_id <> $1
+                        OR pl.employee_id <> ea.employee_id)),
+                (SELECT COUNT(*)::bigint
+                 FROM payroll.payroll_line pl
+                 LEFT JOIN (
+                    SELECT payroll_line_id, SUM(amount_minor)::bigint AS amount_minor
+                    FROM payroll.employee_advance_allocation
+                    WHERE company_id = $2 AND payroll_run_id = $1 AND status = 'ACTIVE'
+                    GROUP BY payroll_line_id
+                 ) aa ON aa.payroll_line_id = pl.id
+                 WHERE pl.company_id = $2 AND pl.run_id = $1
+                   AND COALESCE(aa.amount_minor, 0) <> pl.advance_offset_minor),
+                (SELECT COUNT(*)::bigint
+                 FROM payroll.employee_loan_allocation la
+                 LEFT JOIN payroll.employee_loan el ON el.id = la.employee_loan_id
+                 LEFT JOIN payroll.payroll_line pl ON pl.id = la.payroll_line_id
+                 WHERE la.company_id = $2 AND la.payroll_run_id = $1 AND la.status = 'ACTIVE'
+                   AND (el.id IS NULL OR el.company_id <> $2
+                        OR pl.id IS NULL OR pl.company_id <> $2 OR pl.run_id <> $1
+                        OR pl.employee_id <> el.employee_id)),
+                (SELECT COUNT(*)::bigint
+                 FROM payroll.payroll_line pl
+                 LEFT JOIN (
+                    SELECT payroll_line_id, SUM(amount_minor)::bigint AS amount_minor
+                    FROM payroll.employee_loan_allocation
+                    WHERE company_id = $2 AND payroll_run_id = $1 AND status = 'ACTIVE'
+                    GROUP BY payroll_line_id
+                 ) la ON la.payroll_line_id = pl.id
+                 WHERE pl.company_id = $2 AND pl.run_id = $1
+                   AND COALESCE(la.amount_minor, 0) <> pl.loan_offset_minor)
+            "#,
+        )
+        .bind(id)
+        .bind(user.0.company_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if invalid_advance_allocation_links > 0 || mismatched_advance_line_totals > 0
+        || invalid_loan_allocation_links > 0 || mismatched_loan_line_totals > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll run recovery allocations do not match their employee and payroll-line sources; manual reconciliation required".into(),
+        ));
+    }
 
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
