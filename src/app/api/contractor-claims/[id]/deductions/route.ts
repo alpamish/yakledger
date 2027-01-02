@@ -46,7 +46,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       type: parsed.data.type,
       description: parsed.data.description,
       amount: parsed.data.amount,
-      userId: user.id,
+      userId: user,
     });
     return NextResponse.json({ success: true, data: updated }, { status: 201 });
   } catch (error) {
@@ -77,7 +77,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       return NextResponse.json({ success: false, error: "deductionId is required" }, { status: 400 });
     }
 
-    const updated = await removeDeduction({ claimId: id, deductionId, userId: user.id });
+    const updated = await removeDeduction({ claimId: id, deductionId, userId: user });
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {
     if (error instanceof ClaimError) {
