@@ -825,13 +825,25 @@ pub async fn reverse_employee_advance(
             "reverse payroll recoveries before reversing this employee advance".into(),
         ));
     }
-    let active_allocations: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation WHERE company_id = $1 AND employee_advance_id = $2 AND status = 'ACTIVE'",
+    let (foreign_allocations, active_allocations, invalid_allocations): (i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            COUNT(*) FILTER (WHERE company_id <> $2)::bigint,
+            COUNT(*) FILTER (WHERE company_id = $2 AND status = 'ACTIVE')::bigint,
+            COUNT(*) FILTER (WHERE company_id = $2 AND status = 'ACTIVE' AND amount_minor <= 0)::bigint
+        FROM payroll.employee_advance_allocation
+        WHERE employee_advance_id = $1
+        "#,
     )
-    .bind(user.0.company_id)
     .bind(id)
+    .bind(user.0.company_id)
     .fetch_one(&mut *tx)
     .await?;
+    if foreign_allocations > 0 || invalid_allocations > 0 {
+        return Err(AppError::Conflict(
+            "employee advance allocation history contains cross-company or non-positive rows; manual reconciliation required".into(),
+        ));
+    }
     if active_allocations > 0 {
         return Err(AppError::Conflict("employee advance still has active payroll allocations".into()));
     }
@@ -860,9 +872,8 @@ pub async fn reverse_employee_advance(
     .await?;
 
     let advance_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'EMPLOYEE_ADVANCE' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
