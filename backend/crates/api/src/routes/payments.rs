@@ -1095,6 +1095,20 @@ pub async fn reverse_payment(
     )
     .await?;
 
+    // Verify the complete source mirror cardinality across tenants before
+    // writing any compensation; a foreign-company row must not be hidden.
+    let wallet_source_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'PAYMENT' AND source_id = $1",
+    )
+    .bind(payment.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if wallet_source_rows != (if payment.wallet_id.is_some() { 1_i64 } else { 0_i64 }) {
+        return Err(AppError::Conflict(
+            "payment wallet ledger cardinality does not match its source document; manual reconciliation required".into(),
+        ));
+    }
+
     // Mirror the reversal in the wallet subledger.
     if let Some(wallet_id) = payment.wallet_id {
         #[derive(sqlx::FromRow)]
