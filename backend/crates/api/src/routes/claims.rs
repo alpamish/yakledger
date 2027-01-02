@@ -1089,6 +1089,19 @@ pub async fn release_retention(
         return Err(AppError::Conflict("claim must be posted before retention release".into()));
     }
 
+    let foreign_release_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM contractors.retention_release WHERE claim_id = $1 AND company_id <> $2",
+    )
+    .bind(claim.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_release_rows > 0 {
+        return Err(AppError::Conflict(
+            "claim retention history contains cross-company release rows; manual reconciliation required".into(),
+        ));
+    }
+
     // Reconcile the retention subledger before extending it. The denormalized
     // claim counter alone is not sufficient: a missing, duplicated, or altered
     // release row/journal must fail closed rather than permit another release.
@@ -1386,6 +1399,19 @@ pub async fn reverse_claim(
     }
     if claim.paid_minor > 0 {
         return Err(AppError::Conflict("claim has payments; reverse payments first".into()));
+    }
+
+    let foreign_release_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM contractors.retention_release WHERE claim_id = $1 AND company_id <> $2",
+    )
+    .bind(claim.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_release_rows > 0 {
+        return Err(AppError::Conflict(
+            "claim retention history contains cross-company release rows; manual reconciliation required".into(),
+        ));
     }
 
     // Reverse each retention release first. Reversing the original claim
