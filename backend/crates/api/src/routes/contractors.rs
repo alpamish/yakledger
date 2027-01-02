@@ -992,20 +992,34 @@ pub async fn reverse_advance(
         return Err(AppError::Conflict("contractor advance already has reversal identity".into()));
     }
 
-    let active_recoveries = sqlx::query_as::<_, (Uuid, i64)>(
+    #[derive(sqlx::FromRow)]
+    struct AdvanceRecoveryRef {
+        company_id: Uuid,
+        amount_minor: i64,
+        reversed_at: Option<chrono::DateTime<Utc>>,
+    }
+    // Discover by advance_id without tenant filtering so a corrupted
+    // cross-company recovery row cannot be hidden from source reversal.
+    let recovery_rows = sqlx::query_as::<_, AdvanceRecoveryRef>(
         r#"
-        SELECT id, amount_minor
+        SELECT company_id, amount_minor, reversed_at
         FROM contractors.claim_advance_recovery
-        WHERE company_id = $1 AND advance_id = $2 AND reversed_at IS NULL
-        ORDER BY claim_id, id
+        WHERE advance_id = $1
+        ORDER BY company_id, claim_id, id
         FOR UPDATE
         "#,
     )
-    .bind(user.0.company_id)
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    if !active_recoveries.is_empty() {
+    if recovery_rows.iter().any(|row| {
+        row.company_id != user.0.company_id || row.amount_minor <= 0
+    }) {
+        return Err(AppError::Conflict(
+            "contractor advance recovery history contains inconsistent tenant or amount data; manual reconciliation required".into(),
+        ));
+    }
+    if recovery_rows.iter().any(|row| row.reversed_at.is_none()) {
         return Err(AppError::Conflict(
             "contractor advance has active claim recovery records; reverse the claims first".into(),
         ));
