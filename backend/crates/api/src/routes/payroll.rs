@@ -1706,14 +1706,53 @@ pub async fn reverse_employee_loan_repayment(
     .bind(loan_id)
     .fetch_one(&mut *tx)
     .await?;
-    if loan.status == "CANCELLED" {
-        return Err(AppError::Conflict("cannot reverse a repayment on a cancelled loan".into()));
+    if !matches!(loan.status.as_str(), "ACTIVE" | "PAID") {
+        return Err(AppError::Conflict("cannot reverse a repayment on a cancelled or invalid loan".into()));
     }
-    let new_balance = loan.balance_minor.checked_add(repayment.amount_minor)
-        .ok_or_else(|| AppError::Validation("employee loan balance overflow".into()))?;
-    if new_balance > loan.principal_minor {
-        return Err(AppError::Conflict("repayment reversal would exceed original loan principal".into()));
+    let (
+        foreign_allocations,
+        invalid_active_allocations,
+        active_payroll_recoveries_minor,
+        foreign_repayments,
+        invalid_posted_repayments,
+        posted_repayments_minor,
+    ): (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id = $2
+               AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id = $2 AND status = 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id = $2
+               AND status = 'POSTED' AND amount_minor <= 0),
+            (SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id = $2 AND status = 'POSTED')
+        "#,
+    )
+    .bind(loan_id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_allocations > 0 || invalid_active_allocations > 0
+        || foreign_repayments > 0 || invalid_posted_repayments > 0
+    {
+        return Err(AppError::Conflict(
+            "employee loan recovery history contains cross-company or non-positive rows; manual reconciliation required".into(),
+        ));
     }
+    let new_balance = employee_loan_balance_after_repayment_reversal(
+        loan.principal_minor,
+        loan.balance_minor,
+        active_payroll_recoveries_minor,
+        posted_repayments_minor,
+        repayment.amount_minor,
+    )?;
     let original_journal_id = repayment.journal_id
         .ok_or_else(|| AppError::Conflict("loan repayment has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, original_journal_id, "EMPLOYEE_LOAN_REPAYMENT", repayment.id).await?;
@@ -4297,6 +4336,42 @@ fn validate_payroll_run_recovery_allocations(
     Ok(())
 }
 
+fn employee_loan_balance_after_repayment_reversal(
+    principal_minor: i64,
+    current_balance_minor: i64,
+    active_payroll_recoveries_minor: i64,
+    posted_repayments_minor: i64,
+    repayment_amount_minor: i64,
+) -> AppResult<i64> {
+    if principal_minor <= 0
+        || current_balance_minor < 0
+        || active_payroll_recoveries_minor < 0
+        || posted_repayments_minor <= 0
+        || repayment_amount_minor <= 0
+    {
+        return Err(AppError::Conflict(
+            "employee loan recovery history contains non-positive or invalid balances; manual reconciliation required".into(),
+        ));
+    }
+    let expected_balance = principal_minor
+        .checked_sub(active_payroll_recoveries_minor)
+        .and_then(|value| value.checked_sub(posted_repayments_minor))
+        .ok_or_else(|| AppError::Conflict("employee loan recovery total overflow; manual reconciliation required".into()))?;
+    if expected_balance < 0 || expected_balance > principal_minor
+        || expected_balance != current_balance_minor
+    {
+        return Err(AppError::Conflict(
+            "employee loan balance does not reconcile with active payroll allocations and posted repayments; manual reconciliation required".into(),
+        ));
+    }
+    let new_balance = current_balance_minor.checked_add(repayment_amount_minor)
+        .ok_or_else(|| AppError::Conflict("employee loan balance overflow during repayment reversal".into()))?;
+    if new_balance > principal_minor {
+        return Err(AppError::Conflict("repayment reversal would exceed original loan principal".into()));
+    }
+    Ok(new_balance)
+}
+
 fn payroll_payment_balance_after_reversal(
     current_paid_minor: i64,
     reversed_amount_minor: i64,
@@ -5010,7 +5085,7 @@ pub async fn reverse_payroll_payment(
 mod attendance_payroll_policy_tests {
     use super::{
         prorated_salary_minor, validate_payroll_payment_allocation_total,
-        validate_payroll_run_recovery_allocations,
+        validate_payroll_run_recovery_allocations, employee_loan_balance_after_repayment_reversal,
     };
     use chrono::NaiveDate;
     use yl_core::errors::AppError;
@@ -5023,6 +5098,18 @@ mod attendance_payroll_policy_tests {
         assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 199, 0, 0).is_err());
         assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 200, 1, 0).is_err());
         assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 200, 0, 1).is_err());
+    }
+
+    #[test]
+    fn employee_loan_repayment_reversal_requires_reconciled_source_balance() {
+        assert_eq!(
+            employee_loan_balance_after_repayment_reversal(10_000, 3_000, 2_000, 5_000, 1_000).unwrap(),
+            4_000
+        );
+        assert!(employee_loan_balance_after_repayment_reversal(10_000, 3_100, 2_000, 5_000, 1_000).is_err());
+        assert!(employee_loan_balance_after_repayment_reversal(10_000, 3_000, 2_000, 4_000, 1_000).is_err());
+        assert!(employee_loan_balance_after_repayment_reversal(10_000, 3_000, 2_000, 5_000, 0).is_err());
+        assert!(employee_loan_balance_after_repayment_reversal(10_000, 9_500, 2_000, 5_000, 1_000).is_err());
     }
 
     #[test]
