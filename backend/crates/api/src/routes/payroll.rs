@@ -1278,20 +1278,32 @@ pub async fn reverse_employee_loan(
     if loan.reversal_journal_id.is_some() || loan.reversed_at.is_some() {
         return Err(AppError::Conflict("employee loan already has reversal identity".into()));
     }
-    let active_allocations: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'ACTIVE'",
+    let (foreign_allocations, active_allocations, invalid_allocations,
+         foreign_repayments, posted_repayments): (i64, i64, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id = $2 AND status = 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id = $2
+               AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id = $2 AND status = 'POSTED')
+        "#,
     )
-    .bind(user.0.company_id)
     .bind(id)
+    .bind(user.0.company_id)
     .fetch_one(&mut *tx)
     .await?;
-    let posted_repayments: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'POSTED'",
-    )
-    .bind(user.0.company_id)
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
+    if foreign_allocations > 0 || foreign_repayments > 0 || invalid_allocations > 0 {
+        return Err(AppError::Conflict(
+            "employee loan history contains cross-company or non-positive allocation rows; manual reconciliation required".into(),
+        ));
+    }
     if active_allocations > 0 || posted_repayments > 0 {
         return Err(AppError::Conflict("employee loan has repayment history and cannot be reversed".into()));
     }
@@ -1313,9 +1325,8 @@ pub async fn reverse_employee_loan(
         reversal_date, &reason,
     ).await?;
     let loan_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_LOAN' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'EMPLOYEE_LOAN' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
