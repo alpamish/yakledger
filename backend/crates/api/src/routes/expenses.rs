@@ -477,13 +477,13 @@ pub async fn reverse_expense(
             expense.expense_no, expense.status
         )));
     }
-    let active_payment_allocations: i64 = sqlx::query_scalar(
+    let (foreign_payment_allocations, active_payment_allocations): (i64, i64) = sqlx::query_as(
         r#"
-        SELECT COUNT(*)::bigint
+        SELECT
+            COUNT(*) FILTER (WHERE p.id IS NULL OR p.company_id <> $1)::bigint,
+            COUNT(*) FILTER (WHERE p.company_id = $1 AND p.status IN ('DRAFT', 'POSTED'))::bigint
         FROM payments.payment_allocation pa
-        JOIN payments.payment p
-          ON p.company_id = $1 AND p.id = pa.payment_id
-         AND p.status IN ('DRAFT', 'POSTED')
+        LEFT JOIN payments.payment p ON p.id = pa.payment_id
         WHERE pa.target_type = 'EXPENSE' AND pa.target_id = $2
         "#,
     )
@@ -491,6 +491,11 @@ pub async fn reverse_expense(
     .bind(expense.id)
     .fetch_one(&mut *tx)
     .await?;
+    if foreign_payment_allocations > 0 {
+        return Err(AppError::Conflict(
+            "expense has payment allocations referencing a missing or cross-company payment; manual reconciliation required".into(),
+        ));
+    }
     if active_payment_allocations > 0 {
         return Err(AppError::Conflict(
             "expense has draft or posted payment allocations; remove or reverse payments before reversing the expense".into(),
