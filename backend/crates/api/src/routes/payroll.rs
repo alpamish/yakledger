@@ -3899,9 +3899,20 @@ pub async fn reverse_payroll_run(
     // reverse the accrual journal unless the line-level balances and payment
     // allocation subledger independently confirm that every payment is fully
     // unwound.
-    let (line_paid_total, inconsistent_payment_lines): (i64, i64) = sqlx::query_as(
+    let (
+        line_gross_total,
+        line_advance_offset_total,
+        line_loan_offset_total,
+        line_net_total,
+        line_paid_total,
+        inconsistent_payment_lines,
+    ): (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
         r#"
         SELECT
+            COALESCE(SUM(gross_minor), 0)::bigint,
+            COALESCE(SUM(advance_offset_minor), 0)::bigint,
+            COALESCE(SUM(loan_offset_minor), 0)::bigint,
+            COALESCE(SUM(net_minor), 0)::bigint,
             COALESCE(SUM(paid_minor), 0)::bigint,
             COUNT(*) FILTER (
                 WHERE paid_minor <> 0
@@ -3916,6 +3927,15 @@ pub async fn reverse_payroll_run(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
+    if line_gross_total != run.gross_minor
+        || line_advance_offset_total != run.advance_offset_minor
+        || line_loan_offset_total != run.loan_offset_minor
+        || line_net_total != run.net_minor
+    {
+        return Err(AppError::Conflict(
+            "payroll run source totals do not reconcile to its payroll lines; manual reconciliation required".into(),
+        ));
+    }
     let (foreign_payment_allocations, active_payment_allocations, invalid_payment_allocations): (i64, i64, i64) =
         sqlx::query_as(
             r#"
