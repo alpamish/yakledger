@@ -1065,37 +1065,6 @@ pub async fn release_retention(
     let claim = claim_by_id(&mut tx, user.0.company_id, id).await?;
     require_project_dimensions(&mut tx, &user.0, Some(claim.project_id), claim.cost_center_id).await?;
 
-    #[derive(sqlx::FromRow)]
-    struct ExistingRelease {
-        amount_minor: i64,
-        release_date: NaiveDate,
-        reason: Option<String>,
-    }
-    if let Some(existing) = sqlx::query_as::<_, ExistingRelease>(
-        r#"
-        SELECT amount_minor, release_date, reason
-        FROM contractors.retention_release
-        WHERE company_id = $1 AND claim_id = $2 AND idempotency_key = $3
-        FOR UPDATE
-        "#,
-    )
-    .bind(user.0.company_id)
-    .bind(claim.id)
-    .bind(idempotency_key)
-    .fetch_optional(&mut *tx)
-    .await?
-    {
-        if existing.amount_minor != amount.0
-            || payload.release_date.is_some_and(|requested| requested != existing.release_date)
-            || payload.reason.as_ref().is_some_and(|reason| Some(reason.as_str()) != existing.reason.as_deref())
-        {
-            return Err(AppError::IdempotencyMismatch);
-        }
-        let current = claim_by_id(&mut tx, user.0.company_id, claim.id).await?;
-        tx.commit().await?;
-        return Ok(Json(current));
-    }
-
     let lines = claim_lines(&mut tx, claim.id).await?;
     let deductions = claim_deductions(&mut tx, claim.id).await?;
     for line in &lines {
@@ -1180,6 +1149,37 @@ pub async fn release_retention(
         return Err(AppError::Conflict(
             "claim retention released balance does not reconcile to its release documents; manual reconciliation required".into(),
         ));
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct ExistingRelease {
+        amount_minor: i64,
+        release_date: NaiveDate,
+        reason: Option<String>,
+    }
+    if let Some(existing) = sqlx::query_as::<_, ExistingRelease>(
+        r#"
+        SELECT amount_minor, release_date, reason
+        FROM contractors.retention_release
+        WHERE company_id = $1 AND claim_id = $2 AND idempotency_key = $3
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .bind(idempotency_key)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        if existing.amount_minor != amount.0
+            || payload.release_date.is_some_and(|requested| requested != existing.release_date)
+            || payload.reason.as_ref().is_some_and(|reason| Some(reason.as_str()) != existing.reason.as_deref())
+        {
+            return Err(AppError::IdempotencyMismatch);
+        }
+        let current = claim_by_id(&mut tx, user.0.company_id, claim.id).await?;
+        tx.commit().await?;
+        return Ok(Json(current));
     }
 
     let held = claim
