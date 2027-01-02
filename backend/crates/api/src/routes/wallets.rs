@@ -902,7 +902,16 @@ pub async fn reverse_wallet_transaction(
 
     let mut tx = state.pool.begin().await?;
 
-    let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
+    // Match wallet-operation lock order: wallet row before its ledger row.
+    // This serializes reversal against funding, reimbursement, and adjustments.
+    let wallet = sqlx::query_as::<_, Wallet>(&format!(
+        "SELECT {WALLET_COLUMNS} FROM wallets.wallet w JOIN accounting.account a ON a.id = w.account_id WHERE w.company_id = $1 AND w.id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(wallet_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("wallet {wallet_id}")))?;
 
     let trx = sqlx::query_as::<_, WalletTransaction>(
         "SELECT * FROM wallets.wallet_transaction WHERE company_id = $1 AND id = $2 AND wallet_id = $3 FOR UPDATE",
