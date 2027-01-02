@@ -272,6 +272,16 @@ async fn claim_deductions(
     Ok(rows)
 }
 
+fn ordered_unique_equipment_issue_ids(mut issue_ids: Vec<Uuid>) -> AppResult<Vec<Uuid>> {
+    issue_ids.sort_unstable();
+    if issue_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(AppError::Validation(
+            "claim contains a duplicate equipment issue".into(),
+        ));
+    }
+    Ok(issue_ids)
+}
+
 pub async fn create_claim(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -439,7 +449,11 @@ pub async fn create_claim(
         source_valid: bool,
     }
 
-    for issue_id in payload.equipment_issue_ids {
+    // Claims can attach issues from different contracts. Sort before acquiring
+    // issue row locks so concurrent claims cannot deadlock by supplying the same
+    // issue set in opposite request order.
+    let equipment_issue_ids = ordered_unique_equipment_issue_ids(payload.equipment_issue_ids)?;
+    for issue_id in equipment_issue_ids {
         let issue = sqlx::query_as::<_, EquipmentIssueForClaim>(
             r#"
             SELECT ei.id, ei.contractor_id, ei.issue_date, ei.recoverable_minor,
@@ -2372,5 +2386,29 @@ mod concurrent_advance_recovery_tests {
             .await
             .expect("delete test company");
         pool.close().await;
+    }
+}
+
+#[cfg(test)]
+mod equipment_issue_lock_order_tests {
+    use super::ordered_unique_equipment_issue_ids;
+    use uuid::Uuid;
+
+    #[test]
+    fn equipment_issue_ids_are_sorted_for_deterministic_row_locking() {
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let third = Uuid::from_u128(3);
+
+        assert_eq!(
+            ordered_unique_equipment_issue_ids(vec![third, first, second]).unwrap(),
+            vec![first, second, third],
+        );
+    }
+
+    #[test]
+    fn duplicate_equipment_issue_ids_are_rejected_before_locking() {
+        let issue_id = Uuid::from_u128(7);
+        assert!(ordered_unique_equipment_issue_ids(vec![issue_id, issue_id]).is_err());
     }
 }
