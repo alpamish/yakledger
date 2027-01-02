@@ -637,6 +637,12 @@ test("project administration UI creates projects and revokes removed member scop
 
   // Remove the membership through the Projects UI, then verify the viewer's
   // next authenticated session no longer contains that project.
+  // The app keeps client auth state outside cookies as well. Clear both
+  // browser storage areas before simulating a fresh administrator session.
+  await page.evaluate(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
   await page.context().clearCookies();
   await signIn(page, users.alphaAdmin);
   await page.getByRole("button", { name: "Projects", exact: true }).click();
