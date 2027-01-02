@@ -1202,9 +1202,8 @@ pub async fn reverse_stock_movement(
         AppError::Conflict("stock movement has no linked journal".to_string())
     })?;
     let already_reversed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'STOCK_MOVE_REVERSAL' AND source_id = $2)",
+        "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE source_type = 'STOCK_MOVE_REVERSAL' AND source_id = $1)",
     )
-    .bind(user.0.company_id)
     .bind(original.id)
     .fetch_one(&mut *tx)
     .await?;
