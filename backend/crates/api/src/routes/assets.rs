@@ -801,6 +801,18 @@ pub async fn reverse_depreciation_run(
             run.run_no, run.status
         )));
     }
+    let foreign_depreciation_lines: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM assets.depreciation_line WHERE run_id = $1 AND company_id <> $2",
+    )
+    .bind(id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_depreciation_lines > 0 {
+        return Err(AppError::Conflict(
+            "depreciation run contains cross-company source lines; manual reconciliation required".into(),
+        ));
+    }
     let disposed: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM assets.depreciation_line l \
          JOIN assets.fixed_asset a ON a.id = l.asset_id \
