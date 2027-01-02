@@ -1702,6 +1702,18 @@ pub async fn create_equipment_issue(
         ));
     }
 
+    let already_linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM inventory.equipment_issue WHERE stock_move_id = $1)",
+    )
+    .bind(movement.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if already_linked {
+        return Err(AppError::Conflict(
+            "stock ISSUE movement is already assigned to an equipment issue".into(),
+        ));
+    }
+
     // A journal reference alone is insufficient: direct or historical writes
     // can leave a movement linked to a draft/reversed journal. Lock the journal
     // while checking its posted state so it cannot be reversed concurrently.
