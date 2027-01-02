@@ -16,7 +16,18 @@ const users = {
 } as const;
 
 async function signIn(page: Page, email: string) {
+  // Every sign-in starts from a clean browser identity. A previous test may
+  // have cleared HttpOnly cookies while leaving client-side auth hints behind;
+  // those stale hints can keep the root route on the dashboard instead of
+  // rendering the sign-in form.
+  await page.context().clearCookies();
   await page.goto("/");
+  await page.evaluate(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  await page.reload();
+  await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
   await page.getByPlaceholder("you@example.com").fill(email);
   await page.getByPlaceholder("Enter your password").fill(password!);
   await page.getByRole("button", { name: "Sign In" }).click();
