@@ -7,13 +7,13 @@ import {
 } from "@/lib/access-control";
 import {
   LoanAccessError,
+  LoanPermissionError,
   buildLoanScopeWhere,
   findScopedLoanEmployee,
 } from "@/lib/loan-access";
 import { walletService } from "@/services/wallet.service";
 import { fromMinor } from "@/lib/money";
 import { hasActivePermission, type AuthUser } from "@/lib/permissions";
-import { LoanPermissionError } from "@/lib/loan-access";
 
 type Actor = AuthUser;
 
@@ -78,6 +78,11 @@ export const loanService = {
       if (!(await hasActivePermission(tx, user, "cashAdvance:create"))) {
         throw new LoanPermissionError();
       }
+
+      // Check scope before taking a lock on the employee, then re-check after
+      // locking so grant/revoke changes cannot race the financial write.
+      const preflightEmployee = await findScopedLoanEmployee(user, params.employeeId, tx);
+      if (!preflightEmployee) throw new LoanAccessError();
 
       // Serialize loan issuance with payroll, repayments, and loan approval.
       const lockedEmployeeCount = await tx.$executeRaw`
@@ -195,8 +200,8 @@ export const loanService = {
 
       // Resolve the employee inside the transaction, then take the same row
       // lock used by payroll approval and cash-transaction approval.
-      const initialLoan = await tx.loan.findUnique({
-        where: { id: loanId },
+      const initialLoan = await tx.loan.findFirst({
+        where: withScope({ id: loanId }, await buildLoanScopeWhere(user, tx)),
         select: { employeeId: true },
       });
       if (!initialLoan) throw new LoanAccessError();
