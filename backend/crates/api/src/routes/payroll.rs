@@ -3894,6 +3894,40 @@ pub async fn reverse_payroll_run(
     if unreversed_payments != 0 {
         return Err(AppError::Conflict("payroll run still has unreversed payment source documents".into()));
     }
+    let inconsistent_reversed_payments: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint
+        FROM payroll.payroll_payment pp
+        LEFT JOIN accounting.journal_entry original
+          ON original.company_id = pp.company_id AND original.id = pp.journal_id
+        LEFT JOIN accounting.journal_entry reversal
+          ON reversal.company_id = pp.company_id AND reversal.id = pp.reversal_journal_id
+        WHERE pp.company_id = $1 AND pp.run_id = $2 AND pp.status = 'REVERSED'
+          AND (
+              pp.journal_id IS NULL
+              OR pp.journal_source_id IS DISTINCT FROM pp.id
+              OR pp.reversal_journal_id IS NULL
+              OR pp.reversed_at IS NULL
+              OR COALESCE(BTRIM(pp.reversal_reason), '') = ''
+              OR original.id IS NULL
+              OR original.source_type IS DISTINCT FROM 'PAYROLL_PAYMENT'
+              OR original.source_id IS DISTINCT FROM pp.id
+              OR original.status <> 'REVERSED'
+              OR reversal.id IS NULL
+              OR reversal.reversal_of_id IS DISTINCT FROM original.id
+              OR reversal.status <> 'POSTED'
+          )
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if inconsistent_reversed_payments > 0 {
+        return Err(AppError::Conflict(
+            "payroll run contains reversed payment records whose journal reversal identity does not reconcile; manual reconciliation required".into(),
+        ));
+    }
 
     // The run-level paid counter is denormalized from payroll lines. Do not
     // reverse the accrual journal unless the line-level balances and payment
