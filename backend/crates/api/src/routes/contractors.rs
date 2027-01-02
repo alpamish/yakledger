@@ -667,7 +667,7 @@ pub async fn create_advance(
                 )
             })?;
             let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
-                "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2",
+                "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
             )
             .bind(user.0.company_id)
             .bind(journal_id)
