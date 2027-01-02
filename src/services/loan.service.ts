@@ -12,8 +12,10 @@ import {
 } from "@/lib/loan-access";
 import { walletService } from "@/services/wallet.service";
 import { fromMinor } from "@/lib/money";
+import { hasActivePermission, type AuthUser } from "@/lib/permissions";
+import { LoanPermissionError } from "@/lib/loan-access";
 
-type Actor = { id: string; role: string };
+type Actor = AuthUser;
 
 /** Mirror of wallet.service's private helper: the balance recompute only
  * writes to an existing account, so make sure one is there first. */
@@ -73,6 +75,10 @@ export const loanService = {
     const approvedNow = approvalStatus === APPROVED;
 
     return db.$transaction(async (tx) => {
+      if (!(await hasActivePermission(tx, user, "cashAdvance:create"))) {
+        throw new LoanPermissionError();
+      }
+
       // Serialize loan issuance with payroll, repayments, and loan approval.
       const lockedEmployeeCount = await tx.$executeRaw`
         UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${params.employeeId}
@@ -181,17 +187,20 @@ export const loanService = {
     const { loanId, amountMinor } = opts;
     if (amountMinor <= 0) throw new Error("Amount must be positive");
 
-    // Resolve the employee once so every immediate repayment can serialize
-    // on the same Employee row lock used by payroll approval and cash-transaction
-    // approval. Re-read the loan only after acquiring that lock.
-    const initialLoan = await db.loan.findUnique({
-      where: { id: loanId },
-      select: { employeeId: true },
-    });
-    if (!initialLoan) throw new LoanAccessError();
-
     const approvalStatus = resolveApprovalStatusOnCreate(user);
     return db.$transaction(async (tx) => {
+      if (!(await hasActivePermission(tx, user, "cashAdvance:create"))) {
+        throw new LoanPermissionError();
+      }
+
+      // Resolve the employee inside the transaction, then take the same row
+      // lock used by payroll approval and cash-transaction approval.
+      const initialLoan = await tx.loan.findUnique({
+        where: { id: loanId },
+        select: { employeeId: true },
+      });
+      if (!initialLoan) throw new LoanAccessError();
+
       const lockedEmployeeCount = await tx.$executeRaw`
         UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${initialLoan.employeeId}
       `;
