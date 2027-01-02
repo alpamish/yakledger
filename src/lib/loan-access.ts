@@ -13,6 +13,13 @@ export class LoanAccessError extends Error {
   }
 }
 
+export class LoanPermissionError extends Error {
+  constructor() {
+    super("Forbidden: loan permission is no longer active");
+    this.name = "LoanPermissionError";
+  }
+}
+
 /** Employee-scope predicate for a loan (loans inherit employee visibility). */
 export async function buildLoanScopeWhere(
   user: LoanScopeActor,
