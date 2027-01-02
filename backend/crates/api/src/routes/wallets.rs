@@ -1714,6 +1714,18 @@ pub async fn reverse_wallet_transfer(
     .bind(transfer_id)
     .fetch_all(&mut *tx)
     .await?;
+    let foreign_transfer_legs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'WALLET_TRANSFER' AND source_id = $1 AND company_id <> $2",
+    )
+    .bind(transfer_id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_transfer_legs > 0 {
+        return Err(AppError::Conflict(
+            "wallet transfer has cross-company ledger legs; manual reconciliation required".into(),
+        ));
+    }
     if initial_legs.len() != 2 {
         return Err(AppError::Conflict(
             "wallet transfer must have exactly two mirrored ledger legs; manual reconciliation required".into(),
