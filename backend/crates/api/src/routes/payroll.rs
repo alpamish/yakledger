@@ -3880,6 +3880,34 @@ pub async fn reverse_payroll_run(
         &mut tx, user.0.company_id, journal_id, expected_payroll_journal_amount,
     ).await?;
 
+    let (foreign_advance_allocations, invalid_advance_allocations,
+         foreign_loan_allocations, invalid_loan_allocations): (i64, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation
+             WHERE payroll_run_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1
+               AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE payroll_run_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1
+               AND status = 'ACTIVE' AND amount_minor <= 0)
+        "#,
+    )
+    .bind(id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_advance_allocations > 0 || foreign_loan_allocations > 0
+        || invalid_advance_allocations > 0 || invalid_loan_allocations > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll run recovery allocations contain cross-company or non-positive rows; manual reconciliation required".into(),
+        ));
+    }
+
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
