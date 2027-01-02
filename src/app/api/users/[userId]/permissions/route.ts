@@ -8,10 +8,9 @@ export async function POST(
   context: { params: Promise<{ userId: string }> }
 ) {
   const { userId } = await context.params;
-  const user = await requirePermission(request, "users:permissions:manage");
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const permissionResult = await requirePermission(request, "users:permissions:manage");
+  if (!("user" in permissionResult)) return permissionResult;
+  const user = permissionResult.user;
 
   const body: unknown = await request.json();
   if (
