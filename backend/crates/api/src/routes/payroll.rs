@@ -5126,6 +5126,7 @@ mod attendance_payroll_policy_tests {
         validate_payroll_run_recovery_allocations, employee_loan_balance_after_repayment_reversal,
     };
     use chrono::NaiveDate;
+    use uuid::Uuid;
     use yl_core::errors::AppError;
 
     #[test]
