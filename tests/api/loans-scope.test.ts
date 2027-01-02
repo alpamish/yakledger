@@ -31,6 +31,21 @@ async function makeEmployee(ownerId: string, label: string) {
   });
 }
 
+async function loadAuthUser(id: string) {
+  return db.user.findUniqueOrThrow({
+    where: { id },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      role: true,
+      avatar: true,
+      status: true,
+      authVersion: true,
+    },
+  });
+}
+
 async function createAdminLoan(token: string, employeeId: string, amount = 3000) {
   const res = await POST_LOAN(
     buildRequest("/api/loans", {
@@ -192,6 +207,7 @@ describe("Loan employee scope authorization", () => {
   });
 
   it("enforces employee scope inside the loan service for direct callers", async () => {
+    const managerActor = await loadAuthUser(s.manager.id);
     await expect(
       loanService.create(
         {
@@ -199,7 +215,7 @@ describe("Loan employee scope authorization", () => {
           principalMinor: toMinor(1000),
           issueDate: "2026-05-01",
         },
-        s.manager
+        managerActor
       )
     ).rejects.toBeInstanceOf(LoanAccessError);
     expect(
@@ -210,7 +226,7 @@ describe("Loan employee scope authorization", () => {
     await expect(
       loanService.recordRepayment(
         { loanId: foreign.id, amountMinor: toMinor(500) },
-        s.manager
+        managerActor
       )
     ).rejects.toBeInstanceOf(LoanAccessError);
     expect(
@@ -221,7 +237,8 @@ describe("Loan employee scope authorization", () => {
   });
 
   it("rejects direct service calls from an actor whose auth version is stale", async () => {
-    const staleManager = { ...s.manager, authVersion: s.manager.authVersion + 1 };
+    const managerActor = await loadAuthUser(s.manager.id);
+    const staleManager = { ...managerActor, authVersion: managerActor.authVersion + 1 };
     await expect(
       loanService.create(
         {
