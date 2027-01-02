@@ -1275,7 +1275,7 @@ async fn create_contractor_advance_fixture(
     .bind(cash_account_id)
     .bind(wallet_id)
     .bind(journal_id)
-    .bind(journal_source_id)
+    .bind(advance_id)
     .bind(f.user)
     .execute(&f.pool)
     .await
