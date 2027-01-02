@@ -1199,7 +1199,14 @@ pub async fn reverse_asset_acquisition(
     )
     .await?;
 
-    if asset.acquisition_reversal_journal_id.is_some() || asset.acquisition_reversed_at.is_some() || asset.acquisition_reversal_reason.is_some() {
+    let acquisition_already_reversed: bool = sqlx::query_scalar(
+        "SELECT acquisition_reversal_journal_id IS NOT NULL OR acquisition_reversed_at IS NOT NULL OR acquisition_reversal_reason IS NOT NULL FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if acquisition_already_reversed {
         return Err(AppError::Conflict("asset acquisition already has reversal identity".into()));
     }
     if asset.status != "ACTIVE" || asset.accumulated_depreciation_minor != 0 {
