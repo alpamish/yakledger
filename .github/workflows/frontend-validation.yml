@@ -35,6 +35,7 @@ on:
   pull_request:
     branches:
       - "main-branch"
+      - "phase-b/postgresql-only-migration"
     paths:
       - "src/**"
       - "scripts/**"
