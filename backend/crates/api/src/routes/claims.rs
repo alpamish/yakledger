@@ -1097,10 +1097,12 @@ pub async fn release_retention(
         id: Uuid,
         amount_minor: i64,
         journal_id: Option<Uuid>,
+        reversed_at: Option<chrono::DateTime<Utc>>,
+        reversal_journal_id: Option<Uuid>,
     }
     let releases = sqlx::query_as::<_, RetentionReleaseIntegrity>(
         r#"
-        SELECT id, amount_minor, journal_id
+        SELECT id, amount_minor, journal_id, reversed_at, reversal_journal_id
         FROM contractors.retention_release
         WHERE company_id = $1 AND claim_id = $2
         ORDER BY id
@@ -1116,6 +1118,11 @@ pub async fn release_retention(
         if release.amount_minor <= 0 {
             return Err(AppError::Conflict(
                 "retention release history contains a non-positive amount; manual reconciliation required".into(),
+            ));
+        }
+        if release.reversed_at.is_some() || release.reversal_journal_id.is_some() {
+            return Err(AppError::Conflict(
+                "posted claim contains a reversed retention release; manual reconciliation required".into(),
             ));
         }
         released_total = released_total.checked_add(release.amount_minor).ok_or_else(|| {
