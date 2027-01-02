@@ -2002,7 +2002,7 @@ pub async fn reverse_equipment_issue(
             "stock movement is linked to multiple equipment issue records; manual reconciliation required".into(),
         ));
     }
-    if issue.reversed_at.is_some() || issue.reversal_journal_id.is_some() {
+    if issue.reversed_at.is_some() || issue.reversal_journal_id.is_some() || issue.reversal_reason.is_some() {
         return Err(AppError::Conflict("equipment issue has already been reversed".into()));
     }
     if issue.settled_claim_id.is_some() {
@@ -2145,7 +2145,7 @@ pub async fn reverse_equipment_issue(
     let _ = reversal_move;
 
     let updated = sqlx::query_as::<_, EquipmentIssue>(&format!(
-        "UPDATE inventory.equipment_issue SET reversal_journal_id = $3, reversal_reason = $4 WHERE company_id = $1 AND id = $2 AND reversed_at IS NOT NULL AND reversal_journal_id IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
+        "UPDATE inventory.equipment_issue SET reversal_journal_id = $3, reversal_reason = $4 WHERE company_id = $1 AND id = $2 AND reversed_at IS NOT NULL AND reversal_journal_id IS NULL AND reversal_reason IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(issue_id)
