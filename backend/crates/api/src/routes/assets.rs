@@ -1214,6 +1214,24 @@ pub async fn reverse_asset_acquisition(
             "reverse active depreciation runs before reversing the asset acquisition".into(),
         ));
     }
+    let foreign_depreciation_history: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint
+        FROM assets.depreciation_line l
+        JOIN assets.depreciation_run r ON r.id = l.run_id
+        WHERE l.asset_id = $1 AND r.status = 'POSTED'
+          AND (l.company_id <> $2 OR r.company_id <> $2)
+        "#,
+    )
+    .bind(id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_depreciation_history > 0 {
+        return Err(AppError::Conflict(
+            "asset has cross-company posted depreciation history; manual reconciliation required".into(),
+        ));
+    }
     let equipment_issue_history: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)::bigint FROM inventory.equipment_issue WHERE fixed_asset_id = $1",
     )
