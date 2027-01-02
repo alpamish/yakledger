@@ -1978,6 +1978,18 @@ pub async fn reverse_equipment_issue(
             "equipment issue asset or stock movement changed while reversal was starting; manual reconciliation required".into(),
         ));
     }
+    let duplicate_issue_links: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.equipment_issue WHERE stock_move_id = $1 AND id <> $2",
+    )
+    .bind(stock_move_id)
+    .bind(issue_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if duplicate_issue_links > 0 {
+        return Err(AppError::Conflict(
+            "stock movement is linked to multiple equipment issue records; manual reconciliation required".into(),
+        ));
+    }
     if issue.reversed_at.is_some() || issue.reversal_journal_id.is_some() {
         return Err(AppError::Conflict("equipment issue has already been reversed".into()));
     }
