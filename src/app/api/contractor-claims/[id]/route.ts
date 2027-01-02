@@ -96,7 +96,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       return NextResponse.json({ success: false, error: errors.join(", ") }, { status: 400 });
     }
 
-    const claim = await updateClaimDraft(id, parsed.data, user.id);
+    const claim = await updateClaimDraft(id, parsed.data, user);
     return NextResponse.json({ success: true, data: claim });
   } catch (error) {
     if (error instanceof ClaimError) {
@@ -120,7 +120,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       return NextResponse.json({ success: false, error: "Claim not found" }, { status: 404 });
     }
 
-    const claim = await voidClaim(id, user.id);
+    const claim = await voidClaim(id, user);
     return NextResponse.json({ success: true, data: claim });
   } catch (error) {
     if (error instanceof ClaimError) {
@@ -162,25 +162,25 @@ export async function POST(request: NextRequest, { params }: Params) {
     let data: unknown;
     switch (action) {
       case "submit":
-        data = await submitClaim(id, user.id);
+        data = await submitClaim(id, user);
         break;
       case "verify":
-        data = await verifyClaim(id, user.id);
+        data = await verifyClaim(id, user);
         break;
       case "financeReview":
-        data = await financeReviewClaim(id, user.id);
+        data = await financeReviewClaim(id, user);
         break;
       case "approve":
-        data = await approveAndPostClaim(id, user.id, note ?? undefined);
+        data = await approveAndPostClaim(id, user, note ?? undefined);
         break;
       case "reject":
-        data = await rejectClaim(id, user.id, note ?? undefined);
+        data = await rejectClaim(id, user, note ?? undefined);
         break;
       case "void":
-        data = await voidClaim(id, user.id);
+        data = await voidClaim(id, user);
         break;
       case "reverse":
-        data = await reverseClaim(id, user.id, reason ?? note ?? "No reason given");
+        data = await reverseClaim(id, user, reason ?? note ?? "No reason given");
         break;
       case "releaseRetention":
         data = await releaseRetention({
@@ -188,7 +188,7 @@ export async function POST(request: NextRequest, { params }: Params) {
           amount: amount ?? 0,
           date: date ? new Date(date) : new Date(),
           reason: reason ?? note ?? "Retention released",
-          userId: user.id,
+          userId: user,
         });
         break;
     }
