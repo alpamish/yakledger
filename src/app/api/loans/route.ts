@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { loanService } from "@/services/loan.service";
-import { LoanAccessError } from "@/lib/loan-access";
+import { LoanAccessError, LoanPermissionError } from "@/lib/loan-access";
 
 const createLoanSchema = z.object({
   employeeId: z.string().min(1, "Employee is required"),
@@ -78,6 +78,12 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof LoanPermissionError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 403 }
+      );
+    }
     if (error instanceof LoanAccessError) {
       return NextResponse.json(
         { success: false, error: error.message },
