@@ -902,7 +902,7 @@ pub async fn reverse_wallet_transaction(
 
     let mut tx = state.pool.begin().await?;
 
-    let _wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
+    let wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
 
     let trx = sqlx::query_as::<_, WalletTransaction>(
         "SELECT * FROM wallets.wallet_transaction WHERE company_id = $1 AND id = $2 AND wallet_id = $3 FOR UPDATE",
@@ -927,6 +927,18 @@ pub async fn reverse_wallet_transaction(
     if !wallet_managed {
         return Err(AppError::Conflict(
             "source-linked and paired wallet transactions must be reversed through their source-document workflow".into(),
+        ));
+    }
+    let source_shape_valid = match trx.source_type.as_str() {
+        "WALLET_FUNDING" => wallet.wallet_type == "CUSTODIAL" && trx.amount_minor > 0,
+        "WALLET_REIMBURSEMENT" => wallet.wallet_type == "PERSONAL" && trx.amount_minor < 0,
+        "WALLET_ADJUSTMENT" => matches!(wallet.wallet_type.as_str(), "CUSTODIAL" | "PERSONAL")
+            && trx.amount_minor != 0,
+        _ => false,
+    };
+    if !source_shape_valid {
+        return Err(AppError::Conflict(
+            "wallet transaction type, source, and wallet funding model do not reconcile; manual reconciliation required".into(),
         ));
     }
     let already_reversed: bool = sqlx::query_scalar(
