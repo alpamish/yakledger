@@ -1188,9 +1188,8 @@ pub async fn reverse_stock_movement(
         original.value_minor,
     )?;
     let equipment_linked: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM inventory.equipment_issue WHERE company_id = $1 AND stock_move_id = $2)",
+        "SELECT EXISTS (SELECT 1 FROM inventory.equipment_issue WHERE stock_move_id = $1)",
     )
-    .bind(user.0.company_id)
     .bind(original.id)
     .fetch_one(&mut *tx)
     .await?;
