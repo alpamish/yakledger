@@ -626,7 +626,7 @@ pub async fn create_advance(
 
         if let Some(existing) = sqlx::query_as::<_, ContractorAdvance>(
             "SELECT * FROM contractors.contractor_advance \
-             WHERE company_id = $1 AND idempotency_key = $2",
+             WHERE company_id = $1 AND idempotency_key = $2 FOR UPDATE",
         )
         .bind(user.0.company_id)
         .bind(key)
