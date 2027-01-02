@@ -3975,8 +3975,16 @@ pub async fn reverse_payroll_run(
         &mut tx, user.0.company_id, journal_id, expected_payroll_journal_amount,
     ).await?;
 
-    let (foreign_advance_allocations, invalid_advance_allocations,
-         foreign_loan_allocations, invalid_loan_allocations): (i64, i64, i64, i64) = sqlx::query_as(
+    let (
+        foreign_advance_allocations,
+        invalid_advance_allocations,
+        active_advance_allocations_minor,
+        inactive_advance_allocations,
+        foreign_loan_allocations,
+        invalid_loan_allocations,
+        active_loan_allocations_minor,
+        inactive_loan_allocations,
+    ): (i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
         r#"
         SELECT
             (SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation
@@ -3984,11 +3992,19 @@ pub async fn reverse_payroll_run(
             (SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation
              WHERE company_id = $2 AND payroll_run_id = $1
                AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_advance_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1 AND status = 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1 AND status <> 'ACTIVE'),
             (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
              WHERE payroll_run_id = $1 AND company_id <> $2),
             (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
              WHERE company_id = $2 AND payroll_run_id = $1
-               AND status = 'ACTIVE' AND amount_minor <= 0)
+               AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1 AND status = 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1 AND status <> 'ACTIVE')
         "#,
     )
     .bind(id)
@@ -4002,6 +4018,14 @@ pub async fn reverse_payroll_run(
             "payroll run recovery allocations contain cross-company or non-positive rows; manual reconciliation required".into(),
         ));
     }
+    validate_payroll_run_recovery_allocations(
+        run.advance_offset_minor,
+        run.loan_offset_minor,
+        active_advance_allocations_minor,
+        active_loan_allocations_minor,
+        inactive_advance_allocations,
+        inactive_loan_allocations,
+    )?;
 
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
@@ -4158,6 +4182,28 @@ fn validate_payroll_run_reversal_subledger(
     {
         return Err(AppError::Conflict(
             "payroll run payment lines or allocation history do not reconcile; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_payroll_run_recovery_allocations(
+    run_advance_offset_minor: i64,
+    run_loan_offset_minor: i64,
+    active_advance_allocations_minor: i64,
+    active_loan_allocations_minor: i64,
+    inactive_advance_allocations: i64,
+    inactive_loan_allocations: i64,
+) -> AppResult<()> {
+    if run_advance_offset_minor < 0
+        || run_loan_offset_minor < 0
+        || active_advance_allocations_minor != run_advance_offset_minor
+        || active_loan_allocations_minor != run_loan_offset_minor
+        || inactive_advance_allocations > 0
+        || inactive_loan_allocations > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll run advance or loan recovery allocations do not reconcile with its posted offsets; manual reconciliation required".into(),
         ));
     }
     Ok(())
@@ -4874,9 +4920,22 @@ pub async fn reverse_payroll_payment(
 
 #[cfg(test)]
 mod attendance_payroll_policy_tests {
-    use super::{prorated_salary_minor, validate_payroll_payment_allocation_total};
+    use super::{
+        prorated_salary_minor, validate_payroll_payment_allocation_total,
+        validate_payroll_run_recovery_allocations,
+    };
     use chrono::NaiveDate;
     use yl_core::errors::AppError;
+
+    #[test]
+    fn payroll_run_recovery_allocations_must_match_posted_offsets_before_reversal() {
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 200, 0, 0).is_ok());
+        assert!(validate_payroll_run_recovery_allocations(0, 0, 0, 0, 0, 0).is_ok());
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 299, 200, 0, 0).is_err());
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 199, 0, 0).is_err());
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 200, 1, 0).is_err());
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 200, 0, 1).is_err());
+    }
 
     #[test]
     fn payroll_payment_allocations_must_reconcile_before_reversal() {
