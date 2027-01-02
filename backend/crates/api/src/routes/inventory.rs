@@ -1986,9 +1986,8 @@ pub async fn reverse_equipment_issue(
         return Err(AppError::Conflict("reverse the settled contractor claim before reversing this equipment issue".into()));
     }
     let active_deductions: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM contractors.claim_deduction WHERE company_id = $1 AND equipment_issue_id = $2 AND reversed_at IS NULL",
+        "SELECT COUNT(*)::bigint FROM contractors.claim_deduction WHERE equipment_issue_id = $1 AND reversed_at IS NULL",
     )
-    .bind(user.0.company_id)
     .bind(issue_id)
     .fetch_one(&mut *tx)
     .await?;
