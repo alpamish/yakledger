@@ -166,6 +166,20 @@ jobs:
           tests/hr/attendance-recalc.test.ts
           tests/lib/attendance-pay.test.ts
 
+      - name: Lint all changed TypeScript files
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          mapfile -t files < <(git diff --name-only "$BASE_SHA"...HEAD -- '*.ts' '*.tsx')
+          if ((${#files[@]})); then
+            printf 'Linting %s changed TypeScript files\n' "${#files[@]}"
+            bunx eslint "${files[@]}"
+          else
+            echo "No changed TypeScript files to lint."
+          fi
       - name: Build production Next.js application
         run: bun run build
         env:
