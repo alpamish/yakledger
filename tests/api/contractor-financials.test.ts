@@ -1918,6 +1918,111 @@ describe("Retention release", () => {
   });
 });
 
+describe("Contract-bound payment allocation integrity", () => {
+  it("rejects cross-contract allocation and fails closed on corrupted cross-contract history", async () => {
+    const secondContractRes = await POST_CONTRACT(
+      buildRequest("/api/contracts", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId,
+          title: "Separate payment allocation contract",
+          contractType: "MACHINERY_HIRE",
+          value: 500000,
+          startDate: "2026-01-01",
+          endDate: "2026-12-31",
+          retentionPercent: 10,
+          workHoursPerDay: 8,
+        },
+      })
+    );
+    expect(secondContractRes.status).toBe(201);
+    const secondContractId = (await secondContractRes.json()).data.id as string;
+
+    const claim = await db.contractorClaim.create({
+      data: {
+        claimNumber: `CLM-CROSS-CONTRACT-${Date.now()}`,
+        contractorId,
+        contractId: secondContractId,
+        title: "Claim on a different contract",
+        periodStart: new Date("2026-10-01T00:00:00.000Z"),
+        periodEnd: new Date("2026-10-31T00:00:00.000Z"),
+        grossAmount: 100,
+        retentionPercent: 0,
+        retentionAmount: 0,
+        deductionsTotal: 0,
+        advanceRecoveryTotal: 0,
+        netAmount: 100,
+        paidAmount: 0,
+        status: "POSTED",
+        approvalStatus: "APPROVED",
+        approvedById: tokens.admin.id,
+        approvedAt: new Date(),
+        postedAt: new Date(),
+        createdBy: tokens.admin.id,
+      },
+    });
+
+    const paymentRes = await POST_PAYMENT(
+      buildRequest("/api/contractor-payments", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId,
+          contractId,
+          amount: 100,
+          paymentDate: "2026-10-15",
+          method: "BANK_TRANSFER",
+        },
+      })
+    );
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+
+    const allocationRes = await ALLOCATE(
+      buildRequest(`/api/contractor-payments/${payment.id}/allocations`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { allocations: [{ claimId: claim.id, amount: 100 }] },
+      }),
+      { params: Promise.resolve({ id: payment.id }) }
+    );
+    expect(allocationRes.status).toBe(400);
+    expect((await allocationRes.json()).error).toContain("different contract");
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
+
+    // Simulate an invalid historical allocation so both correction and reversal
+    // paths prove they fail closed instead of mutating another contract's claim.
+    const corrupted = await db.paymentAllocation.create({
+      data: { paymentId: payment.id, claimId: claim.id, amount: 100 },
+    });
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { paidAmount: 100, status: "PARTIALLY_PAID" },
+    });
+
+    await expect(removeAllocation({
+      paymentId: payment.id,
+      allocationId: corrupted.id,
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ status: 409 });
+
+    await expect(reversePayment({
+      paymentId: payment.id,
+      reason: "cross-contract integrity regression",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ status: 409 });
+
+    const unchangedClaim = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(unchangedClaim.paidAmount).toBe(100);
+    expect(unchangedClaim.status).toBe("PARTIALLY_PAID");
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(1);
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+  });
+});
+
 describe("CASH payments debit the wallet and reversals credit it back", () => {
   let walletId: string;
 
