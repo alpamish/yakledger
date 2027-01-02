@@ -1096,7 +1096,7 @@ pub async fn release_retention(
     struct RetentionReleaseIntegrity {
         id: Uuid,
         amount_minor: i64,
-        journal_id: Uuid,
+        journal_id: Option<Uuid>,
     }
     let releases = sqlx::query_as::<_, RetentionReleaseIntegrity>(
         r#"
@@ -1121,11 +1121,16 @@ pub async fn release_retention(
         released_total = released_total.checked_add(release.amount_minor).ok_or_else(|| {
             AppError::Conflict("retention release history total overflow; manual reconciliation required".into())
         })?;
+        let journal_id = release.journal_id.ok_or_else(|| {
+            AppError::Conflict(
+                "retention release has no journal; manual reconciliation required".into(),
+            )
+        })?;
         let identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
             "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
         )
         .bind(user.0.company_id)
-        .bind(release.journal_id)
+        .bind(journal_id)
         .fetch_optional(&mut *tx)
         .await?;
         if !identity.is_some_and(|(source_type, source_id, status)| {
@@ -1140,7 +1145,7 @@ pub async fn release_retention(
         yl_accounting::posting::verify_source_journal_amount(
             &mut tx,
             user.0.company_id,
-            release.journal_id,
+            journal_id,
             release.amount_minor,
         )
         .await?;
