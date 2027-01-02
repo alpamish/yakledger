@@ -128,6 +128,16 @@ export async function POST(
     const newStatus = action === "approve" ? APPROVED : REJECTED;
 
     const updated = await db.$transaction(async (tx) => {
+      if (entity !== "attendance") {
+        const actor = await resolveActiveActor(tx, user);
+        if (!actor) {
+          throw new AttendanceApprovalError("Session is no longer active", 401);
+        }
+        if (!(await checkUserPermission(actor.id, actor.role, cfg.permission, tx))) {
+          throw new AttendanceApprovalError("Approval permission is no longer active", 403);
+        }
+      }
+
       const txModel = tx[cfg.model as keyof typeof tx] as unknown as {
         updateMany: (args: {
           where: Record<string, unknown>;
