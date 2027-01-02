@@ -163,6 +163,75 @@ describe("Expense wallet deduction", () => {
     expect(refreshed!.balance).toBe(1000);
   });
 
+  it("blocks deleting an expense linked to an accounting entry and preserves the ledger link", async () => {
+    const wallet = await createWallet(1000);
+    const created = await POST(
+      build(tokens.adminToken, "/api/expenses", "POST", expenseBody({
+        walletId: wallet.id,
+        deductFromWallet: false,
+        title: "Ledger-linked expense",
+        amount: 125,
+      }))
+    );
+    expect(created.status).toBe(201);
+    const expense = (await created.json()).data as { id: string };
+    const entry = await db.accountingEntry.create({
+      data: {
+        type: "EXPENSE_DELETE_GUARD_TEST",
+        amountMinor: 12500,
+        description: "Expense deletion ledger-link regression",
+        expenseId: expense.id,
+      },
+    });
+
+    const res = await DELETE(
+      build(tokens.adminToken, `/api/expenses/${expense.id}`, "DELETE"),
+      { params: Promise.resolve({ id: expense.id }) }
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/accounting entries/);
+    expect(await db.expense.findUnique({ where: { id: expense.id } })).not.toBeNull();
+    expect(await db.accountingEntry.findUnique({ where: { id: entry.id } })).toMatchObject({
+      expenseId: expense.id,
+      amountMinor: 12500,
+    });
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(875);
+  });
+
+  it("skips accounting-linked expenses during bulk deletion and preserves the ledger link", async () => {
+    const created = await POST(
+      build(tokens.adminToken, "/api/expenses", "POST", expenseBody({
+        title: "Bulk ledger-linked expense",
+        amount: 75,
+        paidById: tokens.employee.id,
+        deductFromWallet: false,
+      }))
+    );
+    expect(created.status).toBe(201);
+    const expense = (await created.json()).data as { id: string };
+    const entry = await db.accountingEntry.create({
+      data: {
+        type: "EXPENSE_BULK_DELETE_GUARD_TEST",
+        amountMinor: 7500,
+        description: "Bulk expense deletion ledger-link regression",
+        expenseId: expense.id,
+      },
+    });
+
+    const res = await BULK_DELETE(
+      build(tokens.adminToken, "/api/expenses/bulk-delete", "POST", {
+        ids: [expense.id],
+      })
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).data).toEqual({ deletedCount: 0, skipped: 1 });
+    expect(await db.expense.findUnique({ where: { id: expense.id } })).not.toBeNull();
+    expect(await db.accountingEntry.findUnique({ where: { id: entry.id } })).toMatchObject({
+      expenseId: expense.id,
+      amountMinor: 7500,
+    });
+  });
+
   it("deducts from the company wallet when a pending expense is approved", async () => {
     const wallet = await createWallet(1000);
     // A non-admin creates the expense → PENDING.

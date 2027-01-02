@@ -125,6 +125,12 @@ export const contractorFinancialsApi = {
       body: JSON.stringify({ reason }),
     }),
 
+  reverseAdvance: (id: string, reason: string): Promise<ContractorAdvance> =>
+    request<ContractorAdvance>(`/contractor-advances/${id}/reverse`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+
   // ── Payments ─────────────────────────────────────────────────────────────
   listPayments: async (params: Record<string, string> = {}): Promise<ContractorPayment[]> => {
     const qs = new URLSearchParams(params).toString();

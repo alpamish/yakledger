@@ -226,6 +226,66 @@ describe("/api/fuel-transactions — fuel purchase → expense (pay now / unpaid
     );
     expect(res.status).toBe(403);
   });
+  it("blocks editing and deleting a fuel purchase whose linked expense has accounting history", async () => {
+    const container = await createContainer("Ledger-linked fuel tank", "DIESEL");
+    const wallet = await createWallet(20000);
+    const created = await txn({
+      type: "PURCHASE",
+      fuelType: "DIESEL",
+      quantity: 100,
+      unitPrice: 50,
+      totalCost: 5000,
+      supplier: "Ledger-linked fuel supplier",
+      containerId: container.id,
+      createExpense: true,
+      paymentMethod: "CASH",
+      paidBy: "Manager",
+      payNow: true,
+      walletId: wallet.id,
+    });
+    expect(created.status).toBe(201);
+    const transaction = (await created.json()).data as { id: string };
+    const expense = await db.expense.findFirstOrThrow({
+      where: { fuelTransactionId: transaction.id },
+    });
+    const entry = await db.accountingEntry.create({
+      data: {
+        type: "FUEL_PURCHASE_DELETE_GUARD_TEST",
+        amountMinor: 500000,
+        description: "Fuel purchase expense accounting-link regression",
+        expenseId: expense.id,
+      },
+    });
+
+    const edit = await PUT_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "PUT",
+        body: { quantity: 120 },
+      }),
+      { params: Promise.resolve({ id: transaction.id }) }
+    );
+    expect(edit.status).toBe(409);
+
+    const remove = await DELETE_TRANSACTION(
+      buildRequest(`/api/fuel-transactions/${transaction.id}`, {
+        token: tokens.adminToken,
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: transaction.id }) }
+    );
+    expect(remove.status).toBe(409);
+    expect(await db.fuelTransaction.findUnique({ where: { id: transaction.id } })).toMatchObject({
+      id: transaction.id,
+      quantity: 100,
+    });
+    expect(await db.expense.findUnique({ where: { id: expense.id } })).not.toBeNull();
+    expect(await db.accountingEntry.findUnique({ where: { id: entry.id } })).toMatchObject({
+      expenseId: expense.id,
+      amountMinor: 500000,
+    });
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(15000);
+  });
 });
 
 describe("/api/fuel-transactions — ISSUE billable flag", () => {
@@ -739,7 +799,9 @@ describe("/api/fuel-transactions/[id] — linked expense approval concurrency", 
       const rows = await db.$queryRaw<Array<{ n: number }>>`
         SELECT COUNT(*)::int AS n
         FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'
+        WHERE datname = current_database()
+          AND wait_event_type = 'Lock'
+          AND query ILIKE '%"Expense"%'
       `;
       if ((rows[0]?.n ?? 0) >= count) return;
       await new Promise((resolve) => setTimeout(resolve, 20));

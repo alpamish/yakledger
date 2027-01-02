@@ -1119,6 +1119,38 @@ pub struct ReverseStockMovement {
     pub reason: String,
 }
 
+fn validate_stock_movement_source_shape(
+    source_type: &str,
+    movement_type: &str,
+    quantity: Decimal,
+    value_minor: i64,
+) -> AppResult<()> {
+    let valid = match source_type {
+        "STOCK_ISSUE" => {
+            movement_type == "ISSUE"
+                && quantity < Decimal::ZERO
+                && value_minor <= 0
+        }
+        "STOCK_ADJUSTMENT" => match movement_type {
+            "ADJUSTMENT_IN" => quantity > Decimal::ZERO && value_minor >= 0,
+            "ADJUSTMENT_OUT" => quantity < Decimal::ZERO && value_minor <= 0,
+            _ => false,
+        },
+        "STOCK_OPENING" => {
+            movement_type == "OPENING"
+                && quantity > Decimal::ZERO
+                && value_minor >= 0
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err(AppError::Conflict(
+            "stock movement type, quantity, and value do not match its source document; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Reverse an issue, adjustment, or opening balance through its source-aware
 /// stock workflow. The GL reversal and compensating stock movement are atomic.
 pub async fn reverse_stock_movement(
@@ -1149,10 +1181,15 @@ pub async fn reverse_stock_movement(
             "this stock movement must be reversed through its originating document workflow".to_string(),
         ));
     }
+    validate_stock_movement_source_shape(
+        &original.source_type,
+        &original.movement_type,
+        original.quantity,
+        original.value_minor,
+    )?;
     let equipment_linked: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM inventory.equipment_issue WHERE company_id = $1 AND stock_move_id = $2)",
+        "SELECT EXISTS (SELECT 1 FROM inventory.equipment_issue WHERE stock_move_id = $1)",
     )
-    .bind(user.0.company_id)
     .bind(original.id)
     .fetch_one(&mut *tx)
     .await?;
@@ -1165,9 +1202,8 @@ pub async fn reverse_stock_movement(
         AppError::Conflict("stock movement has no linked journal".to_string())
     })?;
     let already_reversed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE company_id = $1 AND source_type = 'STOCK_MOVE_REVERSAL' AND source_id = $2)",
+        "SELECT EXISTS (SELECT 1 FROM inventory.stock_move WHERE source_type = 'STOCK_MOVE_REVERSAL' AND source_id = $1)",
     )
-    .bind(user.0.company_id)
     .bind(original.id)
     .fetch_one(&mut *tx)
     .await?;
@@ -1666,12 +1702,24 @@ pub async fn create_equipment_issue(
         ));
     }
 
+    let already_linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM inventory.equipment_issue WHERE stock_move_id = $1)",
+    )
+    .bind(movement.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if already_linked {
+        return Err(AppError::Conflict(
+            "stock ISSUE movement is already assigned to an equipment issue".into(),
+        ));
+    }
+
     // A journal reference alone is insufficient: direct or historical writes
     // can leave a movement linked to a draft/reversed journal. Lock the journal
     // while checking its posted state so it cannot be reversed concurrently.
     let journal_id = movement.journal_id.expect("validated journal reference");
     let journal = sqlx::query_as::<_, (String, Option<DateTime<Utc>>)>(
-        "SELECT status, posted_at FROM accounting.journal_entry \\
+        "SELECT status, posted_at FROM accounting.journal_entry \
          WHERE company_id = $1 AND id = $2 FOR SHARE",
     )
     .bind(user.0.company_id)
@@ -1694,6 +1742,15 @@ pub async fn create_equipment_issue(
             "equipment issue stock journal source identity is missing or inconsistent".into(),
         ));
     }
+    // Do not attach an equipment-usage record to a stock issue whose GL
+    // journal is balanced but does not represent the movement's actual value.
+    yl_accounting::posting::verify_source_journal_amount(
+        &mut tx,
+        user.0.company_id,
+        journal_id,
+        movement.value_minor,
+    )
+    .await?;
 
     validate_project_dimensions_in_company(&mut tx, user.0.company_id, movement.project_id, movement.cost_center_id).await?;
     validate_equipment_issue_asset_dimensions(
@@ -1724,7 +1781,7 @@ pub async fn create_equipment_issue(
             "SELECT usage_reading FROM inventory.equipment_issue \
              WHERE company_id = $1 AND fixed_asset_id = $2 AND usage_kind = $3 \
                AND reversed_at IS NULL AND usage_reading IS NOT NULL \
-             ORDER BY issue_date DESC, created_at DESC LIMIT 1"
+             ORDER BY issue_date DESC, created_at DESC, id DESC LIMIT 1"
         )
         .bind(user.0.company_id)
         .bind(payload.fixed_asset_id)
@@ -1846,6 +1903,36 @@ mod equipment_issue_dimension_tests {
             Err(AppError::Validation(_))
         ));
     }
+
+    #[test]
+    fn stock_movement_reversal_requires_source_consistent_movement_shape() {
+        use rust_decimal::Decimal;
+        let positive = Decimal::new(10, 0);
+        let negative = Decimal::new(-10, 0);
+
+        assert!(super::validate_stock_movement_source_shape("STOCK_OPENING", "OPENING", positive, 2_500).is_ok());
+        assert!(matches!(
+            super::validate_stock_movement_source_shape("STOCK_OPENING", "ADJUSTMENT_IN", positive, 2_500),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            super::validate_stock_movement_source_shape("STOCK_OPENING", "OPENING", negative, -2_500),
+            Err(AppError::Conflict(_))
+        ));
+
+        assert!(super::validate_stock_movement_source_shape("STOCK_ISSUE", "ISSUE", negative, -2_500).is_ok());
+        assert!(matches!(
+            super::validate_stock_movement_source_shape("STOCK_ISSUE", "ADJUSTMENT_OUT", negative, -2_500),
+            Err(AppError::Conflict(_))
+        ));
+
+        assert!(super::validate_stock_movement_source_shape("STOCK_ADJUSTMENT", "ADJUSTMENT_IN", positive, 2_500).is_ok());
+        assert!(super::validate_stock_movement_source_shape("STOCK_ADJUSTMENT", "ADJUSTMENT_OUT", negative, -2_500).is_ok());
+        assert!(matches!(
+            super::validate_stock_movement_source_shape("STOCK_ADJUSTMENT", "OPENING", positive, 2_500),
+            Err(AppError::Conflict(_))
+        ));
+    }
 }
 
 
@@ -1895,21 +1982,74 @@ pub async fn reverse_equipment_issue(
     .bind(issue_id)
     .fetch_one(&mut *tx)
     .await?;
-    if issue.reversed_at.is_some() || issue.reversal_journal_id.is_some() {
+    // Reconcile the references read before locking the issue row with the
+    // locked row itself. A concurrent or out-of-band reassignment must not
+    // let this reversal act on a stale asset or stock-movement reference.
+    if issue.fixed_asset_id != asset_id || issue.stock_move_id != stock_move_id {
+        return Err(AppError::Conflict(
+            "equipment issue asset or stock movement changed while reversal was starting; manual reconciliation required".into(),
+        ));
+    }
+    let duplicate_issue_links: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.equipment_issue WHERE stock_move_id = $1 AND id <> $2",
+    )
+    .bind(stock_move_id)
+    .bind(issue_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if duplicate_issue_links > 0 {
+        return Err(AppError::Conflict(
+            "stock movement is linked to multiple equipment issue records; manual reconciliation required".into(),
+        ));
+    }
+    if issue.reversed_at.is_some() || issue.reversal_journal_id.is_some() || issue.reversal_reason.is_some() {
         return Err(AppError::Conflict("equipment issue has already been reversed".into()));
     }
     if issue.settled_claim_id.is_some() {
         return Err(AppError::Conflict("reverse the settled contractor claim before reversing this equipment issue".into()));
     }
     let active_deductions: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM contractors.claim_deduction WHERE company_id = $1 AND equipment_issue_id = $2 AND reversed_at IS NULL",
+        "SELECT COUNT(*)::bigint FROM contractors.claim_deduction WHERE equipment_issue_id = $1 AND reversed_at IS NULL",
     )
-    .bind(user.0.company_id)
     .bind(issue_id)
     .fetch_one(&mut *tx)
     .await?;
     if active_deductions > 0 {
         return Err(AppError::Conflict("equipment issue still has active contractor claim deductions".into()));
+    }
+    // Usage deltas are calculated from the previous active meter reading.
+    // Reversing an older reading while a later reading remains active would
+    // leave that later row's persisted delta based on a reading that no longer
+    // belongs to the active history. Require later readings to be reversed first.
+    if issue.usage_reading.is_some() && issue.usage_kind != "NONE" {
+        let later_active_reading: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS (
+                SELECT 1
+                FROM inventory.equipment_issue later
+                WHERE later.company_id = $1
+                  AND later.fixed_asset_id = $2
+                  AND later.usage_kind = $3
+                  AND later.usage_reading IS NOT NULL
+                  AND later.reversed_at IS NULL
+                  AND (later.issue_date, later.created_at, later.id)
+                      > ($4, $5, $6)
+            )
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(issue.fixed_asset_id)
+        .bind(&issue.usage_kind)
+        .bind(issue.issue_date)
+        .bind(issue.created_at)
+        .bind(issue.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if later_active_reading {
+            return Err(AppError::Conflict(
+                "reverse later active equipment usage readings for this asset and meter first".into(),
+            ));
+        }
     }
 
     let original = sqlx::query_as::<_, StockMove>(&format!(
@@ -2005,7 +2145,7 @@ pub async fn reverse_equipment_issue(
     let _ = reversal_move;
 
     let updated = sqlx::query_as::<_, EquipmentIssue>(&format!(
-        "UPDATE inventory.equipment_issue SET reversal_journal_id = $3, reversal_reason = $4 WHERE company_id = $1 AND id = $2 AND reversed_at IS NOT NULL AND reversal_journal_id IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
+        "UPDATE inventory.equipment_issue SET reversal_journal_id = $3, reversal_reason = $4 WHERE company_id = $1 AND id = $2 AND reversed_at IS NOT NULL AND reversal_journal_id IS NULL AND reversal_reason IS NULL RETURNING {EQUIPMENT_ISSUE_COLUMNS}"
     ))
     .bind(user.0.company_id)
     .bind(issue_id)

@@ -1,49 +1,8 @@
-import { getToken, ApiError } from "./api";
+import { request as sharedRequest } from "./api";
 import type { ApiResponse } from "@/types/expense";
 
-const API_BASE = "/api";
-
-async function request<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const token = getToken();
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string>),
-  };
-
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
-
-  if (response.status === 401) {
-    if (token && typeof window !== "undefined") {
-      window.location.href = "/";
-    }
-    throw new ApiError("Unauthorized", 401);
-  }
-
-  if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
-    try {
-      const body = await response.json();
-      if (body.error || body.message) {
-        message = body.error || body.message;
-      }
-    } catch {
-      // ignore
-    }
-    throw new ApiError(message, response.status);
-  }
-
-  return (await response.json()) as T;
+function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  return sharedRequest<T>(endpoint, { cache: "no-store", ...options });
 }
 
 export interface PayrollListParams {

@@ -10,7 +10,7 @@ import type {
   InventoryUseArea,
   WarehouseTypeValue,
 } from "@/lib/inventory-constants";
-import { getToken, ApiError, request as canonicalRequest } from "./api";
+import { request as canonicalRequest } from "./api";
 
 export type InventoryItemNature = InventoryNature;
 export type InventoryItemTrackingMethod = InventoryTrackingMethod;
@@ -155,42 +155,18 @@ interface RequestOptions extends RequestInit {
 }
 
 async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-  let url = `${API_BASE}${endpoint}`;
-  if (options.params) {
+  const { params, ...init } = options;
+  let url = endpoint;
+  if (params) {
     const searchParams = new URLSearchParams();
-    for (const [key, value] of Object.entries(options.params)) {
+    for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== "") searchParams.set(key, String(value));
     }
     const qs = searchParams.toString();
-    if (qs) url += `?${qs}`;
+    if (qs) url += `${url.includes("?") ? "&" : "?"}${qs}`;
   }
-
-  const token = getToken();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string>),
-  };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-
-  const response = await fetch(url, { ...options, headers });
-
-  if (response.status === 401) {
-    if (token && typeof window !== "undefined") window.location.href = "/";
-    throw new ApiError("Unauthorized", 401);
-  }
-  if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
-    try {
-      const body = await response.json();
-      if (body.error || body.message) message = body.error || body.message;
-    } catch {}
-    throw new ApiError(message, response.status);
-  }
-  if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  return canonicalRequest<T>(url, { cache: "no-store", ...init });
 }
-
-const API_BASE = "/api";
 
 export const inventoryItemsApi = {
   getAll: (params?: InventoryItemFilters) =>

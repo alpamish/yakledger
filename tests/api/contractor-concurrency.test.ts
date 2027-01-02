@@ -20,6 +20,7 @@ import {
 } from "@/services/contractor-payment.service";
 import { createAdvance, writeOffAdvance } from "@/services/contractor-advance.service";
 import { changeLifecycle } from "@/services/contractor-lifecycle.service";
+import { companyWalletService } from "@/services/company-wallet.service";
 
 let users: Awaited<ReturnType<typeof seedUsers>>;
 let seq = 0;
@@ -303,21 +304,28 @@ describe("Contractor financial concurrency", () => {
 
   it("two concurrent payment reversals credit the wallet and ledger once", async () => {
     const contractorId = await makeContractor();
-    const payment = await db.contractorPayment.create({
-      data: {
-        paymentNumber: `PAY-${uniq()}`,
-        contractorId,
-        amount: 500,
-        paymentDate: new Date("2026-03-01"),
-        method: "CASH",
-        status: "COMPLETED",
-        createdBy: users.admin.id,
-      },
+    const wallet = await companyWalletService.create({
+      name: `Concurrent payment reversal wallet ${uniq()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 1000,
+      createdBy: users.admin.id,
     });
+    const recorded = await recordPayment({
+      contractorId,
+      amount: 500,
+      paymentDate: new Date("2026-03-01"),
+      method: "CASH",
+      walletId: wallet.id,
+      userId: users.admin.id,
+      authorize: async () => true,
+    });
+    const payment = recorded.payment;
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(500);
 
     const results = await Promise.allSettled([
-      reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id }),
-      reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id }),
+      reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id, authorize: async () => true }),
+      reversePayment({ paymentId: payment.id, reason: "dup", userId: users.admin.id, authorize: async () => true }),
     ]);
 
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -327,6 +335,9 @@ describe("Contractor financial concurrency", () => {
       })
     ).toBe(1);
     expect(await ledgerSum(contractorId, "PAYMENT_REVERSAL")).toBe(500);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(1000);
+    const walletRows = await db.walletTransaction.findMany({ where: { expenseId: payment.expenseId } });
+    expect(walletRows.filter((row) => row.type === "REVERSAL")).toHaveLength(1);
 
     const after = await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } });
     expect(after.status).toBe("REVERSED");
@@ -360,8 +371,12 @@ describe("Contractor financial concurrency", () => {
     const [p1, p2] = await Promise.all([makePayment(), makePayment()]);
 
     const results = await Promise.allSettled([
-      allocatePayment({ paymentId: p1.id, allocations: [{ claimId: claim.id, amount: 800 }], userId: users.admin.id }),
-      allocatePayment({ paymentId: p2.id, allocations: [{ claimId: claim.id, amount: 800 }], userId: users.admin.id }),
+      allocatePayment({paymentId: p1.id, allocations: [{ claimId: claim.id, amount: 800 }], userId: users.admin.id,
+        authorize: async () => true,
+      }),
+      allocatePayment({paymentId: p2.id, allocations: [{ claimId: claim.id, amount: 800 }], userId: users.admin.id,
+        authorize: async () => true,
+      }),
     ]);
 
     // One allocation fits; the second must be refused (800 > remaining 200).
@@ -426,6 +441,7 @@ describe("Contractor payment idempotency", () => {
       walletId,
       idempotencyKey,
       userId: users.admin.id,
+      authorize: async () => true,
     };
 
     const results = await Promise.all([recordPayment(args), recordPayment(args)]);
@@ -459,6 +475,7 @@ describe("Contractor payment idempotency", () => {
       method: "BANK_TRANSFER" as const,
       idempotencyKey,
       userId: users.admin.id,
+      authorize: async () => true,
     };
 
     const first = await recordPayment(args);
@@ -478,6 +495,7 @@ describe("Contractor payment idempotency", () => {
       method: "CASH" as const,
       idempotencyKey,
       userId: users.admin.id,
+      authorize: async () => true,
     };
 
     const results = await Promise.allSettled([
@@ -512,6 +530,7 @@ describe("Contractor advance concurrency", () => {
         walletId,
         recoveryPercent: 10,
         userId: users.admin.id,
+        authorize: async () => true,
       });
 
     const results = await Promise.allSettled([disburse(), disburse()]);
@@ -535,6 +554,7 @@ describe("Contractor advance concurrency", () => {
         walletId,
         recoveryPercent: 10,
         userId: users.admin.id,
+        authorize: async () => true,
       });
 
     const results = await Promise.allSettled([disburse(), disburse()]);
@@ -554,10 +574,11 @@ describe("Contractor advance concurrency", () => {
       date: new Date("2026-03-03"),
       recoveryPercent: 10,
       userId: users.admin.id,
+      authorize: async () => true,
     });
 
     const writeOff = () =>
-      writeOffAdvance({ advanceId: advance.id, reason: "concurrent write-off", userId: users.admin.id });
+      writeOffAdvance({ advanceId: advance.id, reason: "concurrent write-off", userId: users.admin.id, authorize: async () => true });
 
     const results = await Promise.allSettled([writeOff(), writeOff()]);
 
@@ -661,13 +682,13 @@ describe("Contractor allocation and reversal integrity", () => {
     // Combined request exceeds the claim's 1000 outstanding even though each
     // individual entry fits.
     await expect(
-      allocatePayment({
-        paymentId: payment.id,
+      allocatePayment({paymentId: payment.id,
         allocations: [
           { claimId: claim.id, amount: 600 },
           { claimId: claim.id, amount: 600 },
         ],
         userId: users.admin.id,
+        authorize: async () => true,
       })
     ).rejects.toThrow(/exceeds the outstanding/);
 
@@ -675,13 +696,13 @@ describe("Contractor allocation and reversal integrity", () => {
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(0);
 
     // Combined request that fits collapses into one allocation row.
-    const results = await allocatePayment({
-      paymentId: payment.id,
+    const results = await allocatePayment({paymentId: payment.id,
       allocations: [
         { claimId: claim.id, amount: 600 },
         { claimId: claim.id, amount: 400 },
       ],
       userId: users.admin.id,
+      authorize: async () => true,
     });
     expect(results).toHaveLength(1);
     const allocations = await db.paymentAllocation.findMany({ where: { paymentId: payment.id } });
@@ -704,26 +725,25 @@ describe("Contractor allocation and reversal integrity", () => {
       status: "POSTED",
       postedAt: new Date("2026-02-28"),
     });
-    const payment = await db.contractorPayment.create({
-      data: {
-        paymentNumber: `PAY-${uniq()}`,
-        contractorId,
-        amount: 1000,
-        paymentDate: new Date("2026-03-01"),
-        method: "CASH",
-        status: "COMPLETED",
-        createdBy: users.admin.id,
-      },
+    const paymentResult = await recordPayment({
+      contractorId,
+      contractId,
+      amount: 1000,
+      paymentDate: new Date("2026-03-01"),
+      method: "BANK_TRANSFER",
+      userId: users.admin.id,
+      authorize: async () => true,
     });
-    await allocatePayment({
-      paymentId: payment.id,
+    const payment = paymentResult.payment;
+    await allocatePayment({paymentId: payment.id,
       allocations: [{ claimId: claim.id, amount: 300 }],
       userId: users.admin.id,
+      authorize: async () => true,
     });
-    await allocatePayment({
-      paymentId: payment.id,
+    await allocatePayment({paymentId: payment.id,
       allocations: [{ claimId: claim.id, amount: 400 }],
       userId: users.admin.id,
+      authorize: async () => true,
     });
     expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(2);
     expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(700);
@@ -732,6 +752,7 @@ describe("Contractor allocation and reversal integrity", () => {
       paymentId: payment.id,
       reason: "multi-allocation reversal",
       userId: users.admin.id,
+      authorize: async () => true,
     });
 
     const after = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
@@ -753,6 +774,7 @@ describe("Contractor allocation and reversal integrity", () => {
       paymentDate: new Date("2026-03-05"),
       method: "BANK_TRANSFER",
       userId: users.admin.id,
+      authorize: async () => true,
     });
     const expenseId = recorded.payment.expenseId!;
     expect((await db.expense.findUniqueOrThrow({ where: { id: expenseId } })).approvalStatus).toBe("APPROVED");
@@ -761,6 +783,7 @@ describe("Contractor allocation and reversal integrity", () => {
       paymentId: recorded.payment.id,
       reason: "bounced transfer",
       userId: users.admin.id,
+      authorize: async () => true,
     });
 
     const expense = await db.expense.findUniqueOrThrow({ where: { id: expenseId } });
@@ -791,10 +814,10 @@ describe("Contractor allocation and reversal integrity", () => {
         createdBy: users.admin.id,
       },
     });
-    await allocatePayment({
-      paymentId: payment.id,
+    await allocatePayment({paymentId: payment.id,
       allocations: [{ claimId: claim.id, amount: 100 }],
       userId: users.admin.id,
+      authorize: async () => true,
     });
     // Simulate a stale/inconsistent counter while an allocation remains active.
     await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: 0 } });

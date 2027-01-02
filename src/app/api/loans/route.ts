@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { buildListScope, withScope } from "@/lib/access-control";
+import { buildAccessScope, withScope } from "@/lib/access-control";
 import { loanService } from "@/services/loan.service";
+import { LoanAccessError, LoanPermissionError } from "@/lib/loan-access";
 
 const createLoanSchema = z.object({
   employeeId: z.string().min(1, "Employee is required"),
@@ -30,8 +31,10 @@ export async function GET(request: NextRequest) {
     if (employeeId) where.employeeId = employeeId;
     if (status) where.status = status;
 
-    const scope = await buildListScope(user, "loan");
-    const scopedWhere = withScope(where, scope);
+    // Loans are scoped through their employee; an empty employee scope for a
+    // non-admin denies every row. Admin scope is empty and sees all loans.
+    const employeeScope = await buildAccessScope(user, "employee");
+    const scopedWhere = withScope(where, { employee: { is: employeeScope } });
 
     const loans = await db.loan.findMany({
       where: scopedWhere,
@@ -75,6 +78,24 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof LoanPermissionError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 403 }
+      );
+    }
+    if (error instanceof LoanAccessError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 404 }
+      );
+    }
+    if (error instanceof Error && error.message === "Loan amount must be positive") {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 400 }
+      );
+    }
     console.error("Create loan error:", error);
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : "Failed to create loan" },

@@ -32,57 +32,10 @@ import type {
   MachineryRate,
   MachineryRateFormData,
 } from "@/types/contractor";
-import { getToken, ApiError } from "./api";
+import { requestBlob, request as sharedRequest, upload } from "./api";
 
-const API_BASE = "/api";
-
-// Base request helper (reuse pattern from main api.ts)
-async function request<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const token = getToken();
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string>),
-  };
-
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
-
-  if (response.status === 401) {
-    if (token && typeof window !== "undefined") {
-      window.location.href = "/";
-    }
-    throw new ApiError("Unauthorized", 401);
-  }
-
-  if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
-    try {
-      const body = await response.json();
-      if (body.error || body.message) {
-        message = body.error || body.message;
-      }
-    } catch {
-      // ignore
-    }
-    throw new ApiError(message, response.status);
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const data = await response.json();
-  return data as T;
+function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  return sharedRequest<T>(endpoint, { cache: "no-store", ...options });
 }
 
 // ─── Contractors API ────────────────────────────────────────────────────────
@@ -390,12 +343,7 @@ export const fuelUsageApi = {
     if (params?.dateFrom) searchParams.set("dateFrom", params.dateFrom);
     if (params?.dateTo) searchParams.set("dateTo", params.dateTo);
     const qs = searchParams.toString();
-    const token = getToken();
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const response = await fetch(`${API_BASE}/fuel-usage/monthly-analysis/pdf${qs ? `?${qs}` : ""}`, { headers });
-    if (!response.ok) throw new ApiError("Failed to generate PDF", response.status);
-    return response.blob();
+    return requestBlob(`/fuel-usage/monthly-analysis/pdf${qs ? `?${qs}` : ""}`);
   },
 };
 
@@ -571,30 +519,9 @@ export const machineryApi = {
     machineryId: string,
     formData: FormData
   ): Promise<ApiResponse<{ front?: string; back?: string }>> => {
-    const token = getToken();
-    const response = await fetch(`${API_BASE}/machinery/upload`, {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: formData,
-    });
-
-    if (response.status === 401) {
-      throw new ApiError("Unauthorized", 401);
-    }
-
-    if (!response.ok) {
-      let message = `Request failed with status ${response.status}`;
-      try {
-        const body = await response.json();
-        if (body.error || body.message) {
-          message = body.error || body.message;
-        }
-      } catch {
-        // ignore
-      }
-      throw new ApiError(message, response.status);
-    }
-
-    return (await response.json()) as ApiResponse<{ front?: string; back?: string }>;
+    return upload<ApiResponse<{ front?: string; back?: string }>>(
+      "/machinery/upload",
+      formData,
+    );
   },
 };

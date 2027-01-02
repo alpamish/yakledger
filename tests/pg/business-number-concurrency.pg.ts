@@ -44,6 +44,7 @@ describe("PostgreSQL business number allocation", () => {
           amount: 25,
           date: new Date("2026-04-02"),
           userId: adminId,
+          authorize: async () => true,
         })
       )
     );

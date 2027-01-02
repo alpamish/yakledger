@@ -196,6 +196,7 @@ enum AdvanceStatus {
   PARTIALLY_RECOVERED
   RECOVERED
   WRITTEN_OFF
+  REVERSED
 }
 
 enum PaymentMethodType {
@@ -221,6 +222,7 @@ enum ContractorLedgerEntryType {
   PAYMENT
   PAYMENT_REVERSAL
   WRITE_OFF
+  ADVANCE_REVERSAL
 }
 
 enum AttendanceStatus {
@@ -1422,6 +1424,7 @@ model ContractorAdvance {
   walletId        String?
   expenseId       String?
   writtenOffAt    DateTime?
+  reversedAt      DateTime?
   notes           String?
   createdBy       String
   createdAt       DateTime          @default(now())

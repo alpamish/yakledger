@@ -341,3 +341,55 @@ async fn asset_disposal_reversal_restores_active_asset_and_reverses_journal() {
     assert_eq!(original_status, "REVERSED");
     f.pool.close().await;
 }
+
+
+#[tokio::test]
+async fn asset_disposal_reversal_rejects_orphaned_reversal_timestamp_without_side_effects() {
+    let Some(f) = fixture(true, 100).await else { return };
+    let disposal_journal = f.disposal_journal.unwrap();
+    sqlx::query(
+        "UPDATE assets.fixed_asset SET disposal_reversed_at = now() WHERE company_id = $1 AND id = $2",
+    )
+    .bind(f.company)
+    .bind(f.asset)
+    .execute(&f.pool)
+    .await
+    .expect("simulate inconsistent historical reversal provenance");
+
+    let result = assets::reverse_asset_disposal(
+        state(f.pool.clone()),
+        actor(f.user, f.company),
+        Path(f.asset),
+        payload(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "an orphaned reversal timestamp must fail closed: {result:?}",
+    );
+
+    let (asset_status, reversal_journal, reversed_at): (String, Option<Uuid>, Option<chrono::DateTime<chrono::Utc>>) =
+        sqlx::query_as(
+            "SELECT status, disposal_reversal_journal_id, disposal_reversed_at FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
+        )
+        .bind(f.company)
+        .bind(f.asset)
+        .fetch_one(&f.pool)
+        .await
+        .expect("read unchanged asset");
+    assert_eq!(asset_status, "DISPOSED");
+    assert!(reversal_journal.is_none());
+    assert!(reversed_at.is_some());
+
+    let (journal_status, reversal_count): (String, i64) = sqlx::query_as(
+        "SELECT status, (SELECT COUNT(*)::bigint FROM accounting.journal_entry r WHERE r.company_id = je.company_id AND r.reversal_of_id = je.id) FROM accounting.journal_entry je WHERE je.company_id = $1 AND je.id = $2",
+    )
+    .bind(f.company)
+    .bind(disposal_journal)
+    .fetch_one(&f.pool)
+    .await
+    .expect("read unchanged disposal journal");
+    assert_eq!(journal_status, "POSTED");
+    assert_eq!(reversal_count, 0);
+    f.pool.close().await;
+}

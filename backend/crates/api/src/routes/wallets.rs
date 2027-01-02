@@ -902,7 +902,16 @@ pub async fn reverse_wallet_transaction(
 
     let mut tx = state.pool.begin().await?;
 
-    let _wallet = fetch_wallet(&mut tx, user.0.company_id, wallet_id).await?;
+    // Match wallet-operation lock order: wallet row before its ledger row.
+    // This serializes reversal against funding, reimbursement, and adjustments.
+    let wallet = sqlx::query_as::<_, Wallet>(&format!(
+        "SELECT {WALLET_COLUMNS} FROM wallets.wallet w JOIN accounting.account a ON a.id = w.account_id WHERE w.company_id = $1 AND w.id = $2 FOR UPDATE"
+    ))
+    .bind(user.0.company_id)
+    .bind(wallet_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("wallet {wallet_id}")))?;
 
     let trx = sqlx::query_as::<_, WalletTransaction>(
         "SELECT * FROM wallets.wallet_transaction WHERE company_id = $1 AND id = $2 AND wallet_id = $3 FOR UPDATE",
@@ -929,10 +938,21 @@ pub async fn reverse_wallet_transaction(
             "source-linked and paired wallet transactions must be reversed through their source-document workflow".into(),
         ));
     }
+    let source_shape_valid = match trx.source_type.as_str() {
+        "WALLET_FUNDING" => wallet.wallet_type == "CUSTODIAL" && trx.amount_minor > 0,
+        "WALLET_REIMBURSEMENT" => wallet.wallet_type == "PERSONAL" && trx.amount_minor < 0,
+        "WALLET_ADJUSTMENT" => matches!(wallet.wallet_type.as_str(), "CUSTODIAL" | "PERSONAL")
+            && trx.amount_minor != 0,
+        _ => false,
+    };
+    if !source_shape_valid {
+        return Err(AppError::Conflict(
+            "wallet transaction type, source, and wallet funding model do not reconcile; manual reconciliation required".into(),
+        ));
+    }
     let already_reversed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM wallets.wallet_transaction WHERE company_id = $1 AND reversal_of_transaction_id = $2)",
+        "SELECT EXISTS(SELECT 1 FROM wallets.wallet_transaction WHERE reversal_of_transaction_id = $1)",
     )
-    .bind(user.0.company_id)
     .bind(trx.id)
     .fetch_one(&mut *tx)
     .await?;
@@ -1388,6 +1408,13 @@ pub async fn transfer_wallet(
                         "wallet transfer journal identity is missing or inconsistent; manual reconciliation required".into()
                     ));
                 }
+                verify_wallet_journal_totals(
+                    &mut tx,
+                    user.0.company_id,
+                    journal_id,
+                    payload.amount_minor,
+                )
+                .await?;
                 let from = fetch_wallet(&mut tx, user.0.company_id, payload.from_wallet_id).await?;
                 let to = fetch_wallet(&mut tx, user.0.company_id, payload.to_wallet_id).await?;
                 tx.commit().await?;
@@ -1687,6 +1714,18 @@ pub async fn reverse_wallet_transfer(
     .bind(transfer_id)
     .fetch_all(&mut *tx)
     .await?;
+    let foreign_transfer_legs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'WALLET_TRANSFER' AND source_id = $1 AND company_id <> $2",
+    )
+    .bind(transfer_id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_transfer_legs > 0 {
+        return Err(AppError::Conflict(
+            "wallet transfer has cross-company ledger legs; manual reconciliation required".into(),
+        ));
+    }
     if initial_legs.len() != 2 {
         return Err(AppError::Conflict(
             "wallet transfer must have exactly two mirrored ledger legs; manual reconciliation required".into(),
@@ -1741,6 +1780,25 @@ pub async fn reverse_wallet_transfer(
     if out_leg.3.checked_neg() != Some(in_leg.3) || out_leg.4.is_none() || out_leg.4 != in_leg.4 {
         return Err(AppError::Conflict("wallet transfer legs do not reconcile to one journal and amount".into()));
     }
+    if out_leg.1 == in_leg.1
+        || out_leg.5 != in_leg.5
+        || out_leg.6 != in_leg.6
+    {
+        return Err(AppError::Conflict(
+            "wallet transfer legs do not reconcile to distinct wallets and shared project dimensions".into(),
+        ));
+    }
+    let from_wallet = locked_wallets.iter().find(|wallet| wallet.id == out_leg.1)
+        .ok_or_else(|| AppError::Conflict("wallet transfer source wallet is missing".into()))?;
+    let to_wallet = locked_wallets.iter().find(|wallet| wallet.id == in_leg.1)
+        .ok_or_else(|| AppError::Conflict("wallet transfer destination wallet is missing".into()))?;
+    if from_wallet.currency != to_wallet.currency
+        || from_wallet.wallet_type != to_wallet.wallet_type
+    {
+        return Err(AppError::Conflict(
+            "wallet transfer legs reference wallets with incompatible currency or funding models".into(),
+        ));
+    }
     let journal_id = out_leg.4.expect("validated transfer journal id");
     let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
         "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
@@ -1762,9 +1820,8 @@ pub async fn reverse_wallet_transfer(
     verify_wallet_journal_totals(&mut tx, user.0.company_id, journal_id, out_leg.3).await?;
 
     let existing_reversals: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'WALLET_TRANSFER_REVERSAL' AND source_id = $2 AND transaction_type = 'REVERSAL'",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'WALLET_TRANSFER_REVERSAL' AND source_id = $1 AND transaction_type = 'REVERSAL'",
     )
-    .bind(user.0.company_id)
     .bind(transfer_id)
     .fetch_one(&mut *tx)
     .await?;

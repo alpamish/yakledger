@@ -1,7 +1,14 @@
 import { NextRequest } from "next/server";
-import { hashPassword, generateToken } from "@/lib/auth";
+import { generateToken } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { Role, Department } from "@prisma/client";
+
+// bcrypt cost-12 hashes for the fixed fixture passwords `${id}-pw`.
+const TEST_PASSWORD_HASHES: Record<string, string> = {
+  u_admin_api: "$2b$12$nEegQ0r7bD2cpcFCZ2c6ROU.F0Bxl7.fVgulgoo40BASnSB9Yya.W",
+  u_user_api: "$2b$12$M3kjdYniRZJvECVQJ4Ifte11ATstREZPWz9n6BGBSRRJBdEGOoXhK",
+  u_mgr_api: "$2b$12$X.ch3YtUY8nKLakwfSBZOeTULMdvv9TkWsnyXv.0pL3nK2Dm1Tiuu",
+};
 
 export const TEST_ADMIN = { id: "u_admin_api", email: "admin@api.test", role: Role.ADMIN };
 export const TEST_USER = { id: "u_user_api", email: "user@api.test", role: Role.USER };
@@ -24,12 +31,13 @@ export async function seedUsers(): Promise<SeedResult> {
     { ...TEST_USER, name: "User API" },
     { ...TEST_MANAGER, name: "Manager API" },
   ] as { id: string; email: string; role: Role; name: string }[]) {
-    const existing = await db.user.findUnique({ where: { id: u.id } });
-    if (!existing) {
-      await db.user.create({
-        data: { id: u.id, email: u.email, name: u.name, password: await hashPassword(`${u.id}-pw`), role: u.role },
-      });
-    }
+    const password = TEST_PASSWORD_HASHES[u.id];
+    if (!password) throw new Error(`Missing fixture password hash for ${u.id}`);
+    await db.user.upsert({
+      where: { id: u.id },
+      update: {},
+      create: { id: u.id, email: u.email, name: u.name, password, role: u.role },
+    });
   }
 
   const employee = await db.employee.create({

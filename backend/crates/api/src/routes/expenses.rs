@@ -477,13 +477,17 @@ pub async fn reverse_expense(
             expense.expense_no, expense.status
         )));
     }
-    let active_payment_allocations: i64 = sqlx::query_scalar(
+    if expense.reversal_journal_id.is_some() || expense.reversed_at.is_some() || expense.reversal_reason.is_some() {
+        return Err(AppError::Conflict("expense already has reversal identity".into()));
+    }
+    let (foreign_payment_allocations, active_payment_allocations, invalid_payment_allocations): (i64, i64, i64) = sqlx::query_as(
         r#"
-        SELECT COUNT(*)::bigint
+        SELECT
+            COUNT(*) FILTER (WHERE p.id IS NULL OR p.company_id <> $1)::bigint,
+            COUNT(*) FILTER (WHERE p.company_id = $1 AND p.status IN ('DRAFT', 'POSTED'))::bigint,
+            COUNT(*) FILTER (WHERE pa.amount_minor <= 0)::bigint
         FROM payments.payment_allocation pa
-        JOIN payments.payment p
-          ON p.company_id = $1 AND p.id = pa.payment_id
-         AND p.status IN ('DRAFT', 'POSTED')
+        LEFT JOIN payments.payment p ON p.id = pa.payment_id
         WHERE pa.target_type = 'EXPENSE' AND pa.target_id = $2
         "#,
     )
@@ -491,6 +495,16 @@ pub async fn reverse_expense(
     .bind(expense.id)
     .fetch_one(&mut *tx)
     .await?;
+    if invalid_payment_allocations > 0 {
+        return Err(AppError::Conflict(
+            "expense has non-positive payment allocations; manual reconciliation required".into(),
+        ));
+    }
+    if foreign_payment_allocations > 0 {
+        return Err(AppError::Conflict(
+            "expense has payment allocations referencing a missing or cross-company payment; manual reconciliation required".into(),
+        ));
+    }
     if active_payment_allocations > 0 {
         return Err(AppError::Conflict(
             "expense has draft or posted payment allocations; remove or reverse payments before reversing the expense".into(),
@@ -534,7 +548,7 @@ pub async fn reverse_expense(
          SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
              reversal_reason = $4, version = version + 1 \
          WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
-           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL \
          RETURNING {EXPENSE_COLUMNS}"
     ))
     .bind(user.0.company_id)

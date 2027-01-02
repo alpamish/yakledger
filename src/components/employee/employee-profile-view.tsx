@@ -122,7 +122,9 @@ export function EmployeeProfileView({
   const canManagePayroll = hasPermission('employees:payroll:manage');
   const canViewExpenses = hasPermission('expenses:view');
   const canViewCash = hasPermission('cashAdvance:view');
-  const canViewAttendance = hasPermission('employees:attendance:view');
+  const canViewAttendance =
+    hasPermission('employees:attendance:view') ||
+    hasPermission('employees:attendance:view_all');
   const canViewContracts = hasPermission('employees:contract:view');
   const canViewDocuments = hasPermission('employees:documents:view');
   const canViewLeave = hasPermission('employees:leave:view');

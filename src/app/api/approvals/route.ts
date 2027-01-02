@@ -3,6 +3,11 @@ import { db } from "@/lib/db";
 import { requireAnyPermission, checkUserPermission } from "@/lib/permissions";
 import { buildAttendanceEmployeeScope } from "@/lib/attendance-access";
 import { withScope } from "@/lib/access-control";
+import { buildLoanScopeWhere } from "@/lib/loan-access";
+import {
+  buildCashTransactionApprovalWhere,
+  buildTransferApprovalWhere,
+} from "@/lib/approval-scope";
 
 interface ApprovalItem {
   entity: string;
@@ -74,6 +79,15 @@ export async function GET(request: NextRequest) {
     const take = Math.min(page * pageSize, MAX_SKIP);
 
     const where = { approvalStatus: status } as const;
+
+    const [cashTransactionScope, transferScope, loanScope] = await Promise.all([
+      buildCashTransactionApprovalWhere(user, db),
+      buildTransferApprovalWhere(user, db),
+      buildLoanScopeWhere(user, db),
+    ]);
+    const cashTransactionWhere = withScope(where, cashTransactionScope);
+    const transferWhere = withScope(where, transferScope);
+    const loanWhere = withScope(where, loanScope);
 
     const fetchExpenses = !canApproveExpense || (entityFilter && entityFilter !== "expense")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
@@ -160,9 +174,9 @@ export async function GET(request: NextRequest) {
     const fetchCashTransactions = !canApproveCashAdvance || (entityFilter && entityFilter !== "cashTransaction")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
-          db.cashTransaction.count({ where }),
+          db.cashTransaction.count({ where: cashTransactionWhere }),
           db.cashTransaction.findMany({
-            where,
+            where: cashTransactionWhere,
             include: {
               creator: { select: { id: true, name: true } },
               employee: { select: { fullName: true } },
@@ -188,9 +202,9 @@ export async function GET(request: NextRequest) {
     const fetchTransfers = !canApproveCashAdvance || (entityFilter && entityFilter !== "transfer")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
-          db.transfer.count({ where }),
+          db.transfer.count({ where: transferWhere }),
           db.transfer.findMany({
-            where,
+            where: transferWhere,
             include: {
               creator: { select: { id: true, name: true } },
               fromEmployee: { select: { fullName: true } },
@@ -274,9 +288,9 @@ export async function GET(request: NextRequest) {
     const fetchLoans = !canApproveCashAdvance || (entityFilter && entityFilter !== "loan")
       ? Promise.resolve<{ rows: ApprovalItem[]; count: number }>({ rows: [], count: 0 })
       : Promise.all([
-          db.loan.count({ where }),
+          db.loan.count({ where: loanWhere }),
           db.loan.findMany({
-            where,
+            where: loanWhere,
             include: {
               createdBy: { select: { id: true, name: true } },
               employee: { select: { fullName: true } },

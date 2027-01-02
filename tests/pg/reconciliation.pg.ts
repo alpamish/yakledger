@@ -135,6 +135,7 @@ describe("PostgreSQL financial reconciliation", () => {
       walletId: wallet.id,
       recoveryPercent: 10,
       userId: adminId,
+      authorize: async () => true,
     });
 
     // Claim 1: recover 90 from the advance, pay 400, allocate 300, release 80 retention.
@@ -165,11 +166,13 @@ describe("PostgreSQL financial reconciliation", () => {
       method: "CASH",
       walletId: wallet.id,
       userId: adminId,
+      authorize: async () => true,
     });
     await allocatePayment({
       paymentId: payment1.payment.id,
       allocations: [{ claimId: claim1.id, amount: 300 }],
       userId: adminId,
+      authorize: async () => true,
     });
     await releaseRetention({
       claimId: claim1.id,
@@ -208,7 +211,7 @@ describe("PostgreSQL financial reconciliation", () => {
     // Reversing claim 2 restores its 45 recovery; claim 1's 90 remains.
     expect(r2(advanceAfterClaim2Reverse.recoveredAmount)).toBe(90);
 
-    await writeOffAdvance({ advanceId: advance.id, reason: "reconciliation write-off", userId: adminId });
+    await writeOffAdvance({ advanceId: advance.id, reason: "reconciliation write-off", userId: adminId, authorize: async () => true });
 
     // A payment that is reversed must leave no net cash effect.
     const payment2 = await recordPayment({
@@ -217,8 +220,9 @@ describe("PostgreSQL financial reconciliation", () => {
       paymentDate: new Date("2026-06-01"),
       method: "BANK_TRANSFER",
       userId: adminId,
+      authorize: async () => true,
     });
-    await reversePayment({ paymentId: payment2.payment.id, reason: "reconciliation reversal", userId: adminId });
+    await reversePayment({ paymentId: payment2.payment.id, reason: "reconciliation reversal", userId: adminId, authorize: async () => true });
 
     // --- Claim paid amount vs. allocations -------------------------------
     const claim1After = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim1.id } });
@@ -550,6 +554,18 @@ describe("PostgreSQL financial reconciliation", () => {
       },
     });
 
+    const loanActor = await db.user.findUniqueOrThrow({
+      where: { id: adminId },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        avatar: true,
+        status: true,
+        authVersion: true,
+      },
+    });
     const loan = await loanService.create(
       {
         employeeId: employee.id,
@@ -557,7 +573,7 @@ describe("PostgreSQL financial reconciliation", () => {
         monthlyInstallmentMinor: toMinor(1000),
         issueDate: new Date("2026-05-01"),
       },
-      { id: adminId, role: "ADMIN" }
+      loanActor
     );
 
     const { payroll } = await generatePayroll({
@@ -639,6 +655,7 @@ describe("PostgreSQL financial reconciliation", () => {
       date: new Date("2026-08-01"),
       recoveryPercent: 10,
       userId: adminId,
+      authorize: async () => true,
     });
     const claim = await makeClaim({
       contractorId,
@@ -654,7 +671,7 @@ describe("PostgreSQL financial reconciliation", () => {
     expect(afterRecovery.recoveredAmount).toBe(100);
     expect(afterRecovery.status).toBe("PARTIALLY_RECOVERED");
 
-    await writeOffAdvance({ advanceId: advance.id, reason: "finalize remaining balance", userId: adminId });
+    await writeOffAdvance({ advanceId: advance.id, reason: "finalize remaining balance", userId: adminId, authorize: async () => true });
     await expect(
       reverseClaim(claim.id, adminId, "must not undo a written-off recovery")
     ).rejects.toThrow("A claim linked to a written-off advance cannot be reversed");

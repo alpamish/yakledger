@@ -20,6 +20,7 @@ import {
 class ExpenseReferenceScopeError extends Error {}
 class ExpenseConflictError extends Error {}
 class ExpenseLinkError extends Error {}
+class ExpenseAccountingLinkError extends Error {}
 
 // Schema for updating an expense (all fields optional)
 const updateExpenseSchema = z.object({
@@ -491,10 +492,13 @@ export async function DELETE(
     // the refund based on stale amount/status, and a duplicate delete cannot
     // refund the same deduction twice.
     const deletedExpense = await db.$transaction(async (tx) => {
-      const locked = await tx.$executeRaw`
-        UPDATE "Expense" SET "updatedAt" = "updatedAt" WHERE "id" = ${id}
+      // FOR UPDATE conflicts with the KEY SHARE lock acquired by a new
+      // AccountingEntry foreign-key reference. This closes the race where a
+      // ledger row could be attached after the link check but before deletion.
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Expense" WHERE "id" = ${id} FOR UPDATE
       `;
-      if (locked !== 1) {
+      if (locked.length !== 1) {
         throw new ExpenseConflictError("Expense changed or was removed during deletion");
       }
       const current = await tx.expense.findFirst({
@@ -506,6 +510,17 @@ export async function DELETE(
       const currentLink = await classifyProtectedExpense(current, tx);
       if (currentLink) {
         throw new ExpenseLinkError(protectedExpenseDeleteMessage(currentLink));
+      }
+
+      // Accounting entries are immutable ledger history. Deleting an expense
+      // would otherwise SetNull their expenseId and erase source traceability.
+      const accountingEntryCount = await tx.accountingEntry.count({
+        where: { expenseId: id },
+      });
+      if (accountingEntryCount > 0) {
+        throw new ExpenseAccountingLinkError(
+          "Expenses linked to accounting entries cannot be deleted; reverse or correct the accounting entry through its source workflow."
+        );
       }
 
       if (current.approvalStatus === APPROVED && current.walletId) {
@@ -553,7 +568,7 @@ export async function DELETE(
     if (error instanceof ExpenseLinkError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     }
-    if (error instanceof ExpenseConflictError) {
+    if (error instanceof ExpenseConflictError || error instanceof ExpenseAccountingLinkError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     }
     console.error("Delete expense error:", error);

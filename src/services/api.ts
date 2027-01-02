@@ -104,11 +104,45 @@ function clearToken(): void {
   localStorage.removeItem("auth_token");
 }
 
-type RefreshResult = { ok: boolean; token: string | null; user_id?: string; company_id?: string };
+type RefreshFailureReason = "expired" | "unavailable";
+type RefreshResult =
+  | { ok: true; token: string | null; user_id?: string; company_id?: string }
+  | { ok: false; token: null; reason: RefreshFailureReason };
+
 let refreshPromise: Promise<RefreshResult> | null = null;
 // Monotonic in-tab generation prevents late 401 responses from rotating a
 // refresh cookie that a newer login or refresh has already replaced.
 let sessionGeneration = 0;
+let sessionExpiredNotified = false;
+let sessionExpiredListener: (() => void) | null = null;
+
+/**
+ * Register the one place that turns an expired session into logged-out UI
+ * state. Services never navigate the document; they only report expiry here.
+ */
+export function setSessionExpiredListener(listener: () => void): () => void {
+  sessionExpiredListener = listener;
+  return () => {
+    if (sessionExpiredListener === listener) sessionExpiredListener = null;
+  };
+}
+
+function notifySessionExpired(): void {
+  if (sessionExpiredNotified) return;
+  sessionExpiredNotified = true;
+  sessionExpiredListener?.();
+}
+
+function isAuthLifecycleEndpoint(endpoint: string): boolean {
+  const path = endpoint.split("?", 1)[0];
+  return [
+    "/auth/login",
+    "/auth/register",
+    "/auth/logout",
+    "/bff/auth/refresh",
+    "/bff/auth/logout",
+  ].includes(path);
+}
 
 /** Rotate the HttpOnly Rust session; the compatibility JWT remains in an HttpOnly cookie. */
 function refreshSession(): Promise<RefreshResult> {
@@ -120,11 +154,17 @@ function refreshSession(): Promise<RefreshResult> {
       const response = await fetch(`${API_BASE}/bff/auth/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         cache: "no-store",
       });
       if (!response.ok) {
-        clearToken();
-        return { ok: false, token: null };
+        // Only a rejected refresh credential proves expiry. An upstream error
+        // or configuration failure must not sign an otherwise valid user out.
+        if (response.status === 401) {
+          clearToken();
+          return { ok: false, token: null, reason: "expired" };
+        }
+        return { ok: false, token: null, reason: "unavailable" };
       }
 
       const body = await response.json().catch(() => ({}));
@@ -135,6 +175,7 @@ function refreshSession(): Promise<RefreshResult> {
       else clearToken();
 
       sessionGeneration += 1;
+      sessionExpiredNotified = false;
       return {
         ok: true,
         token,
@@ -142,8 +183,7 @@ function refreshSession(): Promise<RefreshResult> {
         ...(typeof body.company_id === "string" ? { company_id: body.company_id } : {}),
       };
     } catch {
-      clearToken();
-      return { ok: false, token: null };
+      return { ok: false, token: null, reason: "unavailable" };
     }
   };
 
@@ -184,6 +224,62 @@ export class ApiError extends Error {
   }
 }
 
+async function sessionIsDefinitivelyExpired(
+  endpoint: string,
+  refresh: RefreshResult,
+): Promise<boolean> {
+  if (refresh.ok || refresh.reason !== "expired") return false;
+  // A rejected refresh on the session check itself proves expiry. For any
+  // other endpoint, confirm the access cookie is also rejected so a business
+  // 401 (or a missing refresh cookie) cannot log out a live session.
+  if (endpoint.split("?", 1)[0] === "/auth/me") return true;
+  try {
+    const response = await fetch(`${API_BASE}/auth/me`, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    return response.status === 401;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Retry a 401 response once after one shared refresh. Returns the final
+ * response and the refresh outcome (null when refresh was intentionally
+ * skipped) so callers can distinguish expired sessions from endpoint errors.
+ */
+async function recoverUnauthorizedOnce(
+  response: Response,
+  requestGeneration: number,
+  allowRefresh: boolean,
+  retry: (token: string | null) => Promise<Response>,
+): Promise<{ response: Response; refresh: RefreshResult | null }> {
+  if (response.status !== 401 || !allowRefresh) {
+    return { response, refresh: null };
+  }
+  const refresh: RefreshResult = sessionGeneration !== requestGeneration
+    ? { ok: true, token: getToken() }
+    : await refreshSession();
+  if (!refresh.ok) return { response, refresh };
+  return { response: await retry(refresh.token), refresh };
+}
+
+async function handleFinalUnauthorized(
+  endpoint: string,
+  refresh: RefreshResult | null,
+  requestGeneration: number,
+): Promise<void> {
+  if (!refresh || refresh.ok) return;
+  if (!(await sessionIsDefinitivelyExpired(endpoint, refresh))) return;
+  // A login or another tab's successful refresh may have replaced the
+  // session while this probe was in flight. Never expire the newer session.
+  if (sessionGeneration !== requestGeneration) return;
+  clearToken();
+  notifySessionExpired();
+}
+
 // Base request helper
 export async function request<T>(
   endpoint: string,
@@ -200,7 +296,8 @@ export async function request<T>(
   const isAuthorizationSensitiveGet =
     method === "GET" &&
     /^\/?(?:api\/)?(?:attendance|approvals|payroll|employees|project-cost)(?:\/|\?|$)/.test(endpoint);
-  const skipCache = options.cache === "no-store" || !token || isAuthorizationSensitiveGet;
+  const isSessionEndpoint = endpoint.split("?", 1)[0] === "/auth/me";
+  const skipCache = options.cache === "no-store" || !token || isAuthorizationSensitiveGet || isSessionEndpoint;
   const cached = skipCache ? null : getCached<T>(endpoint, method, token);
   if (cached !== null) return cached;
 
@@ -215,60 +312,28 @@ export async function request<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  let response = await fetch(`${API_BASE}${endpoint}`, {
+  const send = (authorization: string | null) => fetch(`${API_BASE}${endpoint}`, {
     ...options,
-    headers,
+    headers: (() => {
+      const retryHeaders = { ...headers };
+      if (authorization) retryHeaders.Authorization = `Bearer ${authorization}`;
+      else delete retryHeaders.Authorization;
+      return retryHeaders;
+    })(),
+    credentials: options.credentials ?? "same-origin",
   });
 
-  const skipRefresh = [
-    "/auth/login",
-    "/auth/register",
-    "/bff/auth/refresh",
-    "/bff/auth/logout",
-  ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
-  // All authenticated same-origin API routes receive the HttpOnly cookies.
-  // Refresh cookie sessions even when no legacy localStorage bearer exists.
-  const usesCanonicalCookieSession = !skipRefresh;
-  const hasLegacyBearerSession = token !== null;
-
-  let canonicalSessionRefreshed = false;
-  if (
-    response.status === 401 &&
-    !skipRefresh &&
-    !authOptions.skipRefresh &&
-    (hasLegacyBearerSession || usesCanonicalCookieSession)
-  ) {
-    const refreshed = sessionGeneration !== requestSessionGeneration
-      ? { ok: true, token: getToken() }
-      : await refreshSession();
-    canonicalSessionRefreshed = refreshed.ok;
-    if (refreshed.ok) {
-      const retryHeaders = { ...headers };
-      if (refreshed.token) {
-        retryHeaders.Authorization = `Bearer ${refreshed.token}`;
-      } else {
-        delete retryHeaders.Authorization;
-      }
-      response = await fetch(`${API_BASE}${endpoint}`, {
-        ...options,
-        headers: retryHeaders,
-      });
-    }
-  }
+  let response = await send(token);
+  const recovered = await recoverUnauthorizedOnce(
+    response,
+    requestSessionGeneration,
+    !isAuthLifecycleEndpoint(endpoint) && !authOptions.skipRefresh,
+    send,
+  );
+  response = recovered.response;
 
   if (response.status === 401) {
-    clearToken();
-    if (
-      typeof window !== "undefined" &&
-      !canonicalSessionRefreshed &&
-      (hasLegacyBearerSession || usesCanonicalCookieSession) &&
-      endpoint !== "/auth/login" &&
-      endpoint !== "/auth/me" &&
-      endpoint !== "/bff/auth/refresh" &&
-      endpoint !== "/bff/auth/logout"
-    ) {
-      window.location.href = "/";
-    }
+    await handleFinalUnauthorized(endpoint, recovered.refresh, requestSessionGeneration);
     throw new ApiError("Unauthorized", 401);
   }
 
@@ -297,6 +362,69 @@ export async function request<T>(
   }
 
   return data;
+}
+
+/** Upload a multipart body through the same refresh and expiry handling. */
+export async function upload<T>(endpoint: string, formData: FormData): Promise<T> {
+  const requestSessionGeneration = sessionGeneration;
+  const send = (authorization: string | null) => fetch(`${API_BASE}${endpoint}`, {
+    method: "POST",
+    headers: authorization ? { Authorization: `Bearer ${authorization}` } : {},
+    body: formData,
+    credentials: "same-origin",
+  });
+
+  let response = await send(getToken());
+  const recovered = await recoverUnauthorizedOnce(
+    response,
+    requestSessionGeneration,
+    !isAuthLifecycleEndpoint(endpoint),
+    send,
+  );
+  response = recovered.response;
+
+  if (response.status === 401) {
+    await handleFinalUnauthorized(endpoint, recovered.refresh, requestSessionGeneration);
+    throw new ApiError("Unauthorized", 401);
+  }
+  if (!response.ok) {
+    let message = `Request failed with status ${response.status}`;
+    try {
+      const body = await response.json();
+      if (body.error || body.message) message = body.error || body.message;
+    } catch {
+      // response body is not JSON, use default message
+    }
+    throw new ApiError(message, response.status);
+  }
+  return (await response.json()) as T;
+}
+
+/** Fetch a binary response through the same refresh and expiry handling. */
+export async function requestBlob(endpoint: string): Promise<Blob> {
+  const requestSessionGeneration = sessionGeneration;
+  const send = (authorization: string | null) => fetch(`${API_BASE}${endpoint}`, {
+    headers: authorization ? { Authorization: `Bearer ${authorization}` } : {},
+    credentials: "same-origin",
+  });
+
+  let response = await send(getToken());
+  const recovered = await recoverUnauthorizedOnce(
+    response,
+    requestSessionGeneration,
+    !isAuthLifecycleEndpoint(endpoint),
+    send,
+  );
+  response = recovered.response;
+
+  if (response.status === 401) {
+    await handleFinalUnauthorized(endpoint, recovered.refresh, requestSessionGeneration);
+    throw new ApiError("Unauthorized", 401);
+  }
+  if (!response.ok) {
+    throw new ApiError("Failed to generate PDF", response.status);
+  }
+  return response.blob();
 }
 
 async function mutate<T>(
@@ -655,6 +783,7 @@ export const authApi = {
       setToken(result.data.token);
     }
     sessionGeneration += 1;
+    sessionExpiredNotified = false;
     return result;
   },
 
@@ -669,6 +798,7 @@ export const authApi = {
       clearToken();
     }
     sessionGeneration += 1;
+    sessionExpiredNotified = false;
     return result;
   },
 
@@ -688,7 +818,13 @@ export const authApi = {
     // single-flight rotation. A direct route request can race an automatic
     // 401 refresh and invalidate the newly rotated refresh cookie.
     const result = await refreshSession();
-    if (!result.ok) throw new ApiError("Unauthorized", 401);
+    if (!result.ok) {
+      if (result.reason === "expired") {
+        clearToken();
+        notifySessionExpired();
+      }
+      throw new ApiError("Unauthorized", 401);
+    }
     return {
       user_id: result.user_id ?? "",
       company_id: result.company_id ?? "",
@@ -789,57 +925,11 @@ export const expensesApi = {
   },
 
   uploadAttachment: async (file: File): Promise<ApiResponse<{ url: string }>> => {
-    const token = getToken();
     const formData = new FormData();
     formData.append("file", file);
-
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    let response = await fetch(`${API_BASE}/expenses/upload`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
-
-    if (response.status === 401) {
-      const refreshed = await refreshSession();
-      if (refreshed.ok) {
-        if (refreshed.token) headers.Authorization = `Bearer ${refreshed.token}`;
-        else delete headers.Authorization;
-        response = await fetch(`${API_BASE}/expenses/upload`, {
-          method: "POST",
-          headers,
-          body: formData,
-        });
-      }
-    }
-
-    if (response.status === 401) {
-      clearToken();
-      if (typeof window !== "undefined") {
-        window.location.href = "/";
-      }
-      throw new ApiError("Unauthorized", 401);
-    }
-
-    if (!response.ok) {
-      let message = `Upload failed with status ${response.status}`;
-      try {
-        const body = await response.json();
-        if (body.error || body.message) {
-          message = body.error || body.message;
-        }
-      } catch {
-        // ignore
-      }
-      throw new ApiError(message, response.status);
-    }
-
+    const result = await upload<ApiResponse<{ url: string }>>("/expenses/upload", formData);
     invalidateCache("/expenses");
-    return response.json();
+    return result;
   },
 };
 

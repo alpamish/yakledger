@@ -817,7 +817,7 @@ pub async fn reverse_employee_advance(
     if advance.status != "OPEN" {
         return Err(AppError::Conflict("only an open employee advance can be reversed".into()));
     }
-    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() {
+    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() || advance.reversal_reason.is_some() {
         return Err(AppError::Conflict("employee advance already has reversal identity".into()));
     }
     if advance.recovered_minor != 0 {
@@ -825,13 +825,25 @@ pub async fn reverse_employee_advance(
             "reverse payroll recoveries before reversing this employee advance".into(),
         ));
     }
-    let active_allocations: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation WHERE company_id = $1 AND employee_advance_id = $2 AND status = 'ACTIVE'",
+    let (foreign_allocations, active_allocations, invalid_allocations): (i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            COUNT(*) FILTER (WHERE company_id <> $2)::bigint,
+            COUNT(*) FILTER (WHERE company_id = $2 AND status = 'ACTIVE')::bigint,
+            COUNT(*) FILTER (WHERE company_id = $2 AND status = 'ACTIVE' AND amount_minor <= 0)::bigint
+        FROM payroll.employee_advance_allocation
+        WHERE employee_advance_id = $1
+        "#,
     )
-    .bind(user.0.company_id)
     .bind(id)
+    .bind(user.0.company_id)
     .fetch_one(&mut *tx)
     .await?;
+    if foreign_allocations > 0 || invalid_allocations > 0 {
+        return Err(AppError::Conflict(
+            "employee advance allocation history contains cross-company or non-positive rows; manual reconciliation required".into(),
+        ));
+    }
     if active_allocations > 0 {
         return Err(AppError::Conflict("employee advance still has active payroll allocations".into()));
     }
@@ -860,9 +872,8 @@ pub async fn reverse_employee_advance(
     .await?;
 
     let advance_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_ADVANCE' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'EMPLOYEE_ADVANCE' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
@@ -937,6 +948,7 @@ pub async fn reverse_employee_advance(
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
           AND status = 'OPEN' AND recovered_minor = 0
+          AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -1264,23 +1276,35 @@ pub async fn reverse_employee_loan(
     if loan.status != "ACTIVE" || loan.balance_minor != loan.principal_minor {
         return Err(AppError::Conflict("employee loan with repayments or payroll recoveries cannot be reversed".into()));
     }
-    if loan.reversal_journal_id.is_some() || loan.reversed_at.is_some() {
+    if loan.reversal_journal_id.is_some() || loan.reversed_at.is_some() || loan.reversal_reason.is_some() {
         return Err(AppError::Conflict("employee loan already has reversal identity".into()));
     }
-    let active_allocations: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'ACTIVE'",
+    let (foreign_allocations, active_allocations, invalid_allocations,
+         foreign_repayments, posted_repayments): (i64, i64, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id = $2 AND status = 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id = $2
+               AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id = $2 AND status = 'POSTED')
+        "#,
     )
-    .bind(user.0.company_id)
     .bind(id)
+    .bind(user.0.company_id)
     .fetch_one(&mut *tx)
     .await?;
-    let posted_repayments: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment WHERE company_id = $1 AND employee_loan_id = $2 AND status = 'POSTED'",
-    )
-    .bind(user.0.company_id)
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
+    if foreign_allocations > 0 || foreign_repayments > 0 || invalid_allocations > 0 {
+        return Err(AppError::Conflict(
+            "employee loan history contains cross-company or non-positive allocation rows; manual reconciliation required".into(),
+        ));
+    }
     if active_allocations > 0 || posted_repayments > 0 {
         return Err(AppError::Conflict("employee loan has repayment history and cannot be reversed".into()));
     }
@@ -1302,9 +1326,8 @@ pub async fn reverse_employee_loan(
         reversal_date, &reason,
     ).await?;
     let loan_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_LOAN' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'EMPLOYEE_LOAN' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
@@ -1377,7 +1400,7 @@ pub async fn reverse_employee_loan(
         SET status = 'CANCELLED', balance_minor = 0, reversal_journal_id = $3,
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
-          AND status = 'ACTIVE' AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND status = 'ACTIVE' AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -1673,6 +1696,9 @@ pub async fn reverse_employee_loan_repayment(
     if repayment.status != "POSTED" {
         return Err(AppError::Conflict("only posted loan repayments can be reversed".into()));
     }
+    if repayment.reversal_journal_id.is_some() || repayment.reversed_at.is_some() || repayment.reversal_reason.is_some() {
+        return Err(AppError::Conflict("employee loan repayment already has reversal identity".into()));
+    }
     let loan = sqlx::query_as::<_, EmployeeLoan>(
         "SELECT * FROM payroll.employee_loan WHERE company_id = $1 AND id = $2 FOR UPDATE",
     )
@@ -1680,14 +1706,53 @@ pub async fn reverse_employee_loan_repayment(
     .bind(loan_id)
     .fetch_one(&mut *tx)
     .await?;
-    if loan.status == "CANCELLED" {
-        return Err(AppError::Conflict("cannot reverse a repayment on a cancelled loan".into()));
+    if !matches!(loan.status.as_str(), "ACTIVE" | "PAID") {
+        return Err(AppError::Conflict("cannot reverse a repayment on a cancelled or invalid loan".into()));
     }
-    let new_balance = loan.balance_minor.checked_add(repayment.amount_minor)
-        .ok_or_else(|| AppError::Validation("employee loan balance overflow".into()))?;
-    if new_balance > loan.principal_minor {
-        return Err(AppError::Conflict("repayment reversal would exceed original loan principal".into()));
+    let (
+        foreign_allocations,
+        invalid_active_allocations,
+        active_payroll_recoveries_minor,
+        foreign_repayments,
+        invalid_posted_repayments,
+        posted_repayments_minor,
+    ): (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id = $2
+               AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_allocation
+             WHERE employee_loan_id = $1 AND company_id = $2 AND status = 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id = $2
+               AND status = 'POSTED' AND amount_minor <= 0),
+            (SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_repayment
+             WHERE employee_loan_id = $1 AND company_id = $2 AND status = 'POSTED')
+        "#,
+    )
+    .bind(loan_id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_allocations > 0 || invalid_active_allocations > 0
+        || foreign_repayments > 0 || invalid_posted_repayments > 0
+    {
+        return Err(AppError::Conflict(
+            "employee loan recovery history contains cross-company or non-positive rows; manual reconciliation required".into(),
+        ));
     }
+    let new_balance = employee_loan_balance_after_repayment_reversal(
+        loan.principal_minor,
+        loan.balance_minor,
+        active_payroll_recoveries_minor,
+        posted_repayments_minor,
+        repayment.amount_minor,
+    )?;
     let original_journal_id = repayment.journal_id
         .ok_or_else(|| AppError::Conflict("loan repayment has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, original_journal_id, "EMPLOYEE_LOAN_REPAYMENT", repayment.id).await?;
@@ -1706,9 +1771,8 @@ pub async fn reverse_employee_loan_repayment(
         reversal_date, &reason,
     ).await?;
     let repayment_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'EMPLOYEE_LOAN_REPAYMENT' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(repayment_id)
     .fetch_one(&mut *tx)
     .await?;
@@ -1791,7 +1855,7 @@ pub async fn reverse_employee_loan_repayment(
         SET status = 'REVERSED', reversal_journal_id = $4, reversed_at = now(),
             reversal_reason = $5, version = version + 1
         WHERE company_id = $1 AND employee_loan_id = $2 AND id = $3
-          AND status = 'POSTED' AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND status = 'POSTED' AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -3842,22 +3906,137 @@ pub async fn reverse_payroll_run(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("payroll run {id}")))?;
 
-    if run.status != "POSTED" || run.reversal_journal_id.is_some() || run.reversed_at.is_some() {
+    if run.status != "POSTED" || run.reversal_journal_id.is_some() || run.reversed_at.is_some() || run.reversal_reason.is_some() {
         return Err(AppError::Conflict("only a posted payroll run without an existing reversal can be reversed".into()));
     }
     if run.paid_minor != 0 {
         return Err(AppError::Conflict("payroll run has payments; reverse payments first".into()));
     }
-    let unreversed_payments: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM payroll.payroll_payment WHERE company_id = $1 AND run_id = $2 AND status <> 'REVERSED'",
+    let (foreign_payments, unreversed_payments): (i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            COUNT(*) FILTER (WHERE company_id <> $1)::bigint,
+            COUNT(*) FILTER (WHERE company_id = $1 AND status <> 'REVERSED')::bigint
+        FROM payroll.payroll_payment
+        WHERE run_id = $2
+        "#,
     )
     .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
+    if foreign_payments > 0 {
+        return Err(AppError::Conflict(
+            "payroll run has cross-company payment records; manual reconciliation required".into(),
+        ));
+    }
     if unreversed_payments != 0 {
         return Err(AppError::Conflict("payroll run still has unreversed payment source documents".into()));
     }
+    let inconsistent_reversed_payments: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint
+        FROM payroll.payroll_payment pp
+        LEFT JOIN accounting.journal_entry original
+          ON original.company_id = pp.company_id AND original.id = pp.journal_id
+        LEFT JOIN accounting.journal_entry reversal
+          ON reversal.company_id = pp.company_id AND reversal.id = pp.reversal_journal_id
+        WHERE pp.company_id = $1 AND pp.run_id = $2 AND pp.status = 'REVERSED'
+          AND (
+              pp.journal_id IS NULL
+              OR pp.journal_source_id IS DISTINCT FROM pp.id
+              OR pp.reversal_journal_id IS NULL
+              OR pp.reversed_at IS NULL
+              OR COALESCE(BTRIM(pp.reversal_reason), '') = ''
+              OR original.id IS NULL
+              OR original.source_type IS DISTINCT FROM 'PAYROLL_PAYMENT'
+              OR original.source_id IS DISTINCT FROM pp.id
+              OR original.status <> 'REVERSED'
+              OR reversal.id IS NULL
+              OR reversal.reversal_of_id IS DISTINCT FROM original.id
+              OR reversal.status <> 'POSTED'
+          )
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if inconsistent_reversed_payments > 0 {
+        return Err(AppError::Conflict(
+            "payroll run contains reversed payment records whose journal reversal identity does not reconcile; manual reconciliation required".into(),
+        ));
+    }
+
+    // The run-level paid counter is denormalized from payroll lines. Do not
+    // reverse the accrual journal unless the line-level balances and payment
+    // allocation subledger independently confirm that every payment is fully
+    // unwound.
+    let (
+        line_gross_total,
+        line_advance_offset_total,
+        line_loan_offset_total,
+        line_net_total,
+        line_paid_total,
+        inconsistent_payment_lines,
+    ): (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            COALESCE(SUM(gross_minor), 0)::bigint,
+            COALESCE(SUM(advance_offset_minor), 0)::bigint,
+            COALESCE(SUM(loan_offset_minor), 0)::bigint,
+            COALESCE(SUM(net_minor), 0)::bigint,
+            COALESCE(SUM(paid_minor), 0)::bigint,
+            COUNT(*) FILTER (
+                WHERE paid_minor <> 0
+                   OR payment_status <> 'UNPAID'
+                   OR paid_minor < 0
+                   OR paid_minor > net_payable_minor
+            )::bigint
+        FROM payroll.payroll_line
+        WHERE run_id = $1
+        "#,
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if line_gross_total != run.gross_minor
+        || line_advance_offset_total != run.advance_offset_minor
+        || line_loan_offset_total != run.loan_offset_minor
+        || line_net_total != run.net_minor
+    {
+        return Err(AppError::Conflict(
+            "payroll run source totals do not reconcile to its payroll lines; manual reconciliation required".into(),
+        ));
+    }
+    let (foreign_payment_allocations, active_payment_allocations, invalid_payment_allocations): (i64, i64, i64) =
+        sqlx::query_as(
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE pp.company_id <> $1 OR ppa.company_id <> $1)::bigint,
+                COUNT(*) FILTER (
+                    WHERE pp.company_id = $1 AND ppa.company_id = $1 AND ppa.status = 'ACTIVE'
+                )::bigint,
+                COUNT(*) FILTER (
+                    WHERE pp.company_id = $1 AND ppa.company_id = $1 AND ppa.amount_minor <= 0
+                )::bigint
+            FROM payroll.payroll_payment_allocation ppa
+            JOIN payroll.payroll_payment pp ON pp.id = ppa.payroll_payment_id
+            WHERE pp.run_id = $2
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    validate_payroll_run_reversal_subledger(
+        run.paid_minor,
+        line_paid_total,
+        inconsistent_payment_lines,
+        foreign_payment_allocations,
+        active_payment_allocations,
+        invalid_payment_allocations,
+    )?;
 
     let journal_id = run.journal_id.ok_or_else(|| AppError::Conflict("run has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_RUN", run.id).await?;
@@ -3868,6 +4047,112 @@ pub async fn reverse_payroll_run(
     yl_accounting::posting::verify_source_journal_amount(
         &mut tx, user.0.company_id, journal_id, expected_payroll_journal_amount,
     ).await?;
+
+    let (
+        foreign_advance_allocations,
+        invalid_advance_allocations,
+        active_advance_allocations_minor,
+        inactive_advance_allocations,
+        foreign_loan_allocations,
+        invalid_loan_allocations,
+        active_loan_allocations_minor,
+        inactive_loan_allocations,
+    ): (i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation
+             WHERE payroll_run_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1
+               AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_advance_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1 AND status = 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_advance_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1 AND status <> 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE payroll_run_id = $1 AND company_id <> $2),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1
+               AND status = 'ACTIVE' AND amount_minor <= 0),
+            (SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM payroll.employee_loan_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1 AND status = 'ACTIVE'),
+            (SELECT COUNT(*)::bigint FROM payroll.employee_loan_allocation
+             WHERE company_id = $2 AND payroll_run_id = $1 AND status <> 'ACTIVE')
+        "#,
+    )
+    .bind(id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_advance_allocations > 0 || foreign_loan_allocations > 0
+        || invalid_advance_allocations > 0 || invalid_loan_allocations > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll run recovery allocations contain cross-company or non-positive rows; manual reconciliation required".into(),
+        ));
+    }
+    validate_payroll_run_recovery_allocations(
+        run.advance_offset_minor,
+        run.loan_offset_minor,
+        active_advance_allocations_minor,
+        active_loan_allocations_minor,
+        inactive_advance_allocations,
+        inactive_loan_allocations,
+    )?;
+    let (invalid_advance_allocation_links, mismatched_advance_line_totals,
+         invalid_loan_allocation_links, mismatched_loan_line_totals): (i64, i64, i64, i64) =
+        sqlx::query_as(
+            r#"
+            SELECT
+                (SELECT COUNT(*)::bigint
+                 FROM payroll.employee_advance_allocation aa
+                 LEFT JOIN payroll.employee_advance ea ON ea.id = aa.employee_advance_id
+                 LEFT JOIN payroll.payroll_line pl ON pl.id = aa.payroll_line_id
+                 WHERE aa.company_id = $2 AND aa.payroll_run_id = $1 AND aa.status = 'ACTIVE'
+                   AND (ea.id IS NULL OR ea.company_id <> $2
+                        OR pl.id IS NULL OR pl.company_id <> $2 OR pl.run_id <> $1
+                        OR pl.employee_id <> ea.employee_id)),
+                (SELECT COUNT(*)::bigint
+                 FROM payroll.payroll_line pl
+                 LEFT JOIN (
+                    SELECT payroll_line_id, SUM(amount_minor)::bigint AS amount_minor
+                    FROM payroll.employee_advance_allocation
+                    WHERE company_id = $2 AND payroll_run_id = $1 AND status = 'ACTIVE'
+                    GROUP BY payroll_line_id
+                 ) aa ON aa.payroll_line_id = pl.id
+                 WHERE pl.company_id = $2 AND pl.run_id = $1
+                   AND COALESCE(aa.amount_minor, 0) <> pl.advance_offset_minor),
+                (SELECT COUNT(*)::bigint
+                 FROM payroll.employee_loan_allocation la
+                 LEFT JOIN payroll.employee_loan el ON el.id = la.employee_loan_id
+                 LEFT JOIN payroll.payroll_line pl ON pl.id = la.payroll_line_id
+                 WHERE la.company_id = $2 AND la.payroll_run_id = $1 AND la.status = 'ACTIVE'
+                   AND (el.id IS NULL OR el.company_id <> $2
+                        OR pl.id IS NULL OR pl.company_id <> $2 OR pl.run_id <> $1
+                        OR pl.employee_id <> el.employee_id)),
+                (SELECT COUNT(*)::bigint
+                 FROM payroll.payroll_line pl
+                 LEFT JOIN (
+                    SELECT payroll_line_id, SUM(amount_minor)::bigint AS amount_minor
+                    FROM payroll.employee_loan_allocation
+                    WHERE company_id = $2 AND payroll_run_id = $1 AND status = 'ACTIVE'
+                    GROUP BY payroll_line_id
+                 ) la ON la.payroll_line_id = pl.id
+                 WHERE pl.company_id = $2 AND pl.run_id = $1
+                   AND COALESCE(la.amount_minor, 0) <> pl.loan_offset_minor)
+            "#,
+        )
+        .bind(id)
+        .bind(user.0.company_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if invalid_advance_allocation_links > 0 || mismatched_advance_line_totals > 0
+        || invalid_loan_allocation_links > 0 || mismatched_loan_line_totals > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll run recovery allocations do not match their employee and payroll-line sources; manual reconciliation required".into(),
+        ));
+    }
 
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
@@ -3890,7 +4175,7 @@ pub async fn reverse_payroll_run(
         SET status = 'REVERSED', reversal_journal_id = $3,
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2 AND status = 'POSTED'
-          AND paid_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND paid_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -4006,6 +4291,96 @@ fn validate_payroll_payment_allocation_total(
         ));
     }
     Ok(())
+}
+
+fn payroll_payment_wallet_dimensions_match(
+    allocations: &[(i64, Option<Uuid>, Option<Uuid>)],
+    wallet_rows: &[(i64, Option<Uuid>, Option<Uuid>)],
+) -> bool {
+    let mut expected = allocations.to_vec();
+    let mut actual = wallet_rows.to_vec();
+    expected.sort();
+    actual.sort();
+    expected == actual
+}
+
+fn validate_payroll_run_reversal_subledger(
+    run_paid_minor: i64,
+    line_paid_total_minor: i64,
+    inconsistent_payment_lines: i64,
+    foreign_payment_allocations: i64,
+    active_payment_allocations: i64,
+    invalid_payment_allocations: i64,
+) -> AppResult<()> {
+    if line_paid_total_minor != run_paid_minor
+        || inconsistent_payment_lines > 0
+        || foreign_payment_allocations > 0
+        || active_payment_allocations > 0
+        || invalid_payment_allocations > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll run payment lines or allocation history do not reconcile; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_payroll_run_recovery_allocations(
+    run_advance_offset_minor: i64,
+    run_loan_offset_minor: i64,
+    active_advance_allocations_minor: i64,
+    active_loan_allocations_minor: i64,
+    inactive_advance_allocations: i64,
+    inactive_loan_allocations: i64,
+) -> AppResult<()> {
+    if run_advance_offset_minor < 0
+        || run_loan_offset_minor < 0
+        || active_advance_allocations_minor != run_advance_offset_minor
+        || active_loan_allocations_minor != run_loan_offset_minor
+        || inactive_advance_allocations > 0
+        || inactive_loan_allocations > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll run advance or loan recovery allocations do not reconcile with its posted offsets; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn employee_loan_balance_after_repayment_reversal(
+    principal_minor: i64,
+    current_balance_minor: i64,
+    active_payroll_recoveries_minor: i64,
+    posted_repayments_minor: i64,
+    repayment_amount_minor: i64,
+) -> AppResult<i64> {
+    if principal_minor <= 0
+        || current_balance_minor < 0
+        || active_payroll_recoveries_minor < 0
+        || posted_repayments_minor <= 0
+        || repayment_amount_minor <= 0
+    {
+        return Err(AppError::Conflict(
+            "employee loan recovery history contains non-positive or invalid balances; manual reconciliation required".into(),
+        ));
+    }
+    let expected_balance = principal_minor
+        .checked_sub(active_payroll_recoveries_minor)
+        .and_then(|value| value.checked_sub(posted_repayments_minor))
+        .ok_or_else(|| AppError::Conflict("employee loan recovery total overflow; manual reconciliation required".into()))?;
+    if expected_balance < 0 || expected_balance > principal_minor
+        || expected_balance != current_balance_minor
+    {
+        return Err(AppError::Conflict(
+            "employee loan balance does not reconcile with active payroll allocations and posted repayments; manual reconciliation required".into(),
+        ));
+    }
+    let new_balance = current_balance_minor.checked_add(repayment_amount_minor)
+        .ok_or_else(|| AppError::Conflict("employee loan balance overflow during repayment reversal".into()))?;
+    if new_balance > principal_minor {
+        return Err(AppError::Conflict("repayment reversal would exceed original loan principal".into()));
+    }
+    Ok(new_balance)
 }
 
 fn payroll_payment_balance_after_reversal(
@@ -4437,7 +4812,7 @@ pub async fn reverse_payroll_payment(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("payroll payment {id}")))?;
-    if payment.status != "POSTED" || payment.reversal_journal_id.is_some() {
+    if payment.status != "POSTED" || payment.reversal_journal_id.is_some() || payment.reversed_at.is_some() || payment.reversal_reason.is_some() {
         return Err(AppError::Conflict("only a posted payroll payment without an existing reversal can be reversed".into()));
     }
 
@@ -4452,17 +4827,53 @@ pub async fn reverse_payroll_payment(
         return Err(AppError::Conflict("payroll run must remain posted while payments are reversed".into()));
     }
 
-    let allocations = sqlx::query_as::<_, (Uuid, Uuid, Uuid, i64)>(
+    let (foreign_allocations, invalid_allocations, inactive_allocations, invalid_allocation_links): (i64, i64, i64, i64) = sqlx::query_as(
         r#"
-        SELECT id, payroll_line_id, employee_id, amount_minor
-        FROM payroll.payroll_payment_allocation
-        WHERE company_id = $1 AND payroll_payment_id = $2 AND status = 'ACTIVE'
-        ORDER BY payroll_line_id, id
-        FOR UPDATE
+        SELECT
+            COUNT(*) FILTER (WHERE a.company_id <> $2)::bigint,
+            COUNT(*) FILTER (WHERE a.company_id = $2 AND a.status = 'ACTIVE' AND a.amount_minor <= 0)::bigint,
+            COUNT(*) FILTER (WHERE a.company_id = $2 AND a.status <> 'ACTIVE')::bigint,
+            COUNT(*) FILTER (
+                WHERE a.company_id = $2 AND a.status = 'ACTIVE'
+                  AND (a.payroll_run_id <> $3 OR pl.id IS NULL
+                       OR pl.company_id <> $2 OR pl.run_id <> $3
+                       OR pl.employee_id <> a.employee_id)
+            )::bigint
+        FROM payroll.payroll_payment_allocation a
+        LEFT JOIN payroll.payroll_line pl ON pl.id = a.payroll_line_id
+        WHERE a.payroll_payment_id = $1
+        "#,
+    )
+    .bind(payment.id)
+    .bind(user.0.company_id)
+    .bind(run.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_allocations > 0 || invalid_allocations > 0
+        || inactive_allocations > 0 || invalid_allocation_links > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll payment allocations contain cross-company, inactive, invalid-amount, or mismatched payroll-line rows; manual reconciliation required".into(),
+        ));
+    }
+
+    let allocations = sqlx::query_as::<_, (Uuid, Uuid, Uuid, i64, Option<Uuid>, Option<Uuid>)>(
+        r#"
+        SELECT a.id, a.payroll_line_id, a.employee_id, a.amount_minor,
+               pl.project_id, pl.cost_center_id
+        FROM payroll.payroll_payment_allocation a
+        JOIN payroll.payroll_line pl
+          ON pl.id = a.payroll_line_id AND pl.company_id = a.company_id
+         AND pl.run_id = a.payroll_run_id AND pl.employee_id = a.employee_id
+        WHERE a.company_id = $1 AND a.payroll_payment_id = $2
+          AND a.payroll_run_id = $3 AND a.status = 'ACTIVE'
+        ORDER BY a.payroll_line_id, a.id
+        FOR UPDATE OF a, pl
         "#,
     )
     .bind(user.0.company_id)
     .bind(payment.id)
+    .bind(run.id)
     .fetch_all(&mut *tx)
     .await?;
     if allocations.is_empty() {
@@ -4470,7 +4881,7 @@ pub async fn reverse_payroll_payment(
             "payroll payment has no active line allocations and cannot be safely reversed".into(),
         ));
     }
-    let allocation_amounts: Vec<i64> = allocations.iter().map(|(_, _, _, amount)| *amount).collect();
+    let allocation_amounts: Vec<i64> = allocations.iter().map(|(_, _, _, amount, _, _)| *amount).collect();
     validate_payroll_payment_allocation_total(payment.amount_minor, &allocation_amounts)?;
 
     let journal_id = payment.journal_id
@@ -4485,7 +4896,12 @@ pub async fn reverse_payroll_payment(
     let journal_source_id = journal_source_id.ok_or_else(|| {
         AppError::Conflict("payroll payment journal source identity is missing; manual reconciliation required".into())
     })?;
-    verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", journal_source_id).await?;
+    if journal_source_id != payment.id {
+        return Err(AppError::Conflict(
+            "payroll payment journal source does not match its payment document; manual reconciliation required".into(),
+        ));
+    }
+    verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_PAYMENT", payment.id).await?;
     if payment.wallet_id.is_some() {
         crate::routes::wallets::verify_wallet_journal_totals(
             &mut tx, user.0.company_id, journal_id, payment.amount_minor,
@@ -4494,6 +4910,57 @@ pub async fn reverse_payroll_payment(
         yl_accounting::posting::verify_source_journal_amount(
             &mut tx, user.0.company_id, journal_id, payment.amount_minor,
         ).await?;
+    }
+
+    let salary_payable_account = yl_accounting::accounts::resolve_role(
+        &mut tx, user.0.company_id, AccountRole::SalaryPayable,
+    ).await?;
+    let journal_line_mismatches: i64 = sqlx::query_scalar(
+        r#"
+        WITH expected AS (
+            SELECT $3::uuid AS account_id, a.amount_minor AS debit_minor, 0::bigint AS credit_minor,
+                   pl.project_id, pl.cost_center_id, 'EMPLOYEE'::text AS party_type,
+                   a.employee_id AS party_id
+            FROM payroll.payroll_payment_allocation a
+            JOIN payroll.payroll_line pl
+              ON pl.id = a.payroll_line_id AND pl.company_id = a.company_id
+             AND pl.run_id = a.payroll_run_id AND pl.employee_id = a.employee_id
+            WHERE a.company_id = $1 AND a.payroll_payment_id = $5
+              AND a.payroll_run_id = $6 AND a.status = 'ACTIVE'
+            UNION ALL
+            SELECT $4::uuid AS account_id, 0::bigint AS debit_minor, a.amount_minor AS credit_minor,
+                   pl.project_id, pl.cost_center_id, 'EMPLOYEE'::text AS party_type,
+                   a.employee_id AS party_id
+            FROM payroll.payroll_payment_allocation a
+            JOIN payroll.payroll_line pl
+              ON pl.id = a.payroll_line_id AND pl.company_id = a.company_id
+             AND pl.run_id = a.payroll_run_id AND pl.employee_id = a.employee_id
+            WHERE a.company_id = $1 AND a.payroll_payment_id = $5
+              AND a.payroll_run_id = $6 AND a.status = 'ACTIVE'
+        ),
+        actual AS (
+            SELECT account_id, debit_minor, credit_minor, project_id, cost_center_id,
+                   party_type, party_id
+            FROM accounting.journal_line
+            WHERE company_id = $1 AND journal_id = $2
+        ),
+        missing AS (SELECT * FROM expected EXCEPT ALL SELECT * FROM actual),
+        unexpected AS (SELECT * FROM actual EXCEPT ALL SELECT * FROM expected)
+        SELECT ((SELECT COUNT(*) FROM missing) + (SELECT COUNT(*) FROM unexpected))::bigint
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .bind(salary_payable_account.id)
+    .bind(payment.cash_account_id)
+    .bind(payment.id)
+    .bind(run.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if journal_line_mismatches > 0 {
+        return Err(AppError::Conflict(
+            "payroll payment journal lines do not reconcile to each employee allocation, funding account, project, cost center, and party; manual reconciliation required".into(),
+        ));
     }
 
     let reversal = yl_accounting::posting::reverse(
@@ -4518,7 +4985,7 @@ pub async fn reverse_payroll_payment(
     .execute(&mut *tx)
     .await?;
 
-    let affected_lines: Vec<Uuid> = allocations.iter().map(|(_, line_id, _, _)| *line_id).collect();
+    let affected_lines: Vec<Uuid> = allocations.iter().map(|(_, line_id, _, _, _, _)| *line_id).collect();
     let mut unique_lines = affected_lines.clone();
     unique_lines.sort();
     unique_lines.dedup();
@@ -4526,13 +4993,13 @@ pub async fn reverse_payroll_payment(
         // Subtract only this payment's allocation. This preserves any legacy
         // payments made before allocation rows were introduced.
         let reversed_amount: i64 = allocations.iter()
-            .filter(|(_, allocated_line_id, _, _)| *allocated_line_id == line_id)
-            .map(|(_, _, _, amount)| *amount)
+            .filter(|(_, allocated_line_id, _, _, _, _)| *allocated_line_id == line_id)
+            .map(|(_, _, _, amount, _, _)| *amount)
             .try_fold(0i64, |total, amount| total.checked_add(amount))
             .ok_or_else(|| AppError::Validation("payroll payment reversal total overflow".into()))?;
         let employees: std::collections::HashSet<Uuid> = allocations.iter()
-            .filter(|(_, allocated_line_id, _, _)| *allocated_line_id == line_id)
-            .map(|(_, _, employee_id, _)| *employee_id)
+            .filter(|(_, allocated_line_id, _, _, _, _)| *allocated_line_id == line_id)
+            .map(|(_, _, employee_id, _, _, _)| *employee_id)
             .collect();
         if employees.len() != 1 {
             return Err(AppError::Conflict(
@@ -4565,9 +5032,8 @@ pub async fn reverse_payroll_payment(
     }
 
     let payment_wallet_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'PAYROLL_PAYMENT' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'PAYROLL_PAYMENT' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(payment.id)
     .fetch_one(&mut *tx)
     .await?;
@@ -4604,12 +5070,21 @@ pub async fn reverse_payroll_payment(
             }
             total.checked_add(amount)
         });
+        let expected_wallet_dimensions: Vec<(i64, Option<Uuid>, Option<Uuid>)> = allocations
+            .iter()
+            .map(|(_, _, _, amount, project_id, cost_center_id)| (*amount, *project_id, *cost_center_id))
+            .collect();
+        let actual_wallet_dimensions: Option<Vec<(i64, Option<Uuid>, Option<Uuid>)>> = wallet_rows
+            .iter()
+            .map(|row| row.0.checked_abs().map(|amount| (amount, row.2, row.3)))
+            .collect();
         if wallet_rows.len() != allocations.len()
             || wallet_rows.iter().any(|row| row.1 != Some(journal_id))
             || wallet_total != Some(payment.amount_minor)
+            || actual_wallet_dimensions.as_ref().is_none_or(|actual| !payroll_payment_wallet_dimensions_match(&expected_wallet_dimensions, actual))
         {
             return Err(AppError::Conflict(
-                "wallet ledger entries do not reconcile to the payroll payment journal and allocations".into(),
+                "wallet ledger entries do not reconcile to each payroll line allocation, project, cost center, and payment journal".into(),
             ));
         }
         for (amount_minor, _journal_id, project_id, cost_center_id, description, _wallet_type, original_wallet_transaction_id) in wallet_rows {
@@ -4646,6 +5121,7 @@ pub async fn reverse_payroll_payment(
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2
           AND status = 'POSTED' AND reversal_journal_id IS NULL
+          AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
@@ -4695,9 +5171,56 @@ pub async fn reverse_payroll_payment(
 
 #[cfg(test)]
 mod attendance_payroll_policy_tests {
-    use super::{prorated_salary_minor, validate_payroll_payment_allocation_total};
+    use super::{
+        prorated_salary_minor, validate_payroll_payment_allocation_total,
+        payroll_payment_wallet_dimensions_match,
+        validate_payroll_run_recovery_allocations, employee_loan_balance_after_repayment_reversal,
+    };
     use chrono::NaiveDate;
+    use uuid::Uuid;
     use yl_core::errors::AppError;
+
+    #[test]
+    fn payroll_run_recovery_allocations_must_match_posted_offsets_before_reversal() {
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 200, 0, 0).is_ok());
+        assert!(validate_payroll_run_recovery_allocations(0, 0, 0, 0, 0, 0).is_ok());
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 299, 200, 0, 0).is_err());
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 199, 0, 0).is_err());
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 200, 1, 0).is_err());
+        assert!(validate_payroll_run_recovery_allocations(300, 200, 300, 200, 0, 1).is_err());
+    }
+
+    #[test]
+    fn employee_loan_repayment_reversal_requires_reconciled_source_balance() {
+        assert_eq!(
+            employee_loan_balance_after_repayment_reversal(10_000, 3_000, 2_000, 5_000, 1_000).unwrap(),
+            4_000
+        );
+        assert!(employee_loan_balance_after_repayment_reversal(10_000, 3_100, 2_000, 5_000, 1_000).is_err());
+        assert!(employee_loan_balance_after_repayment_reversal(10_000, 3_000, 2_000, 4_000, 1_000).is_err());
+        assert!(employee_loan_balance_after_repayment_reversal(10_000, 3_000, 2_000, 5_000, 0).is_err());
+        assert!(employee_loan_balance_after_repayment_reversal(10_000, 9_500, 2_000, 5_000, 1_000).is_err());
+    }
+
+    #[test]
+    fn payroll_payment_wallet_rows_must_match_each_allocation_dimension() {
+        let project_a = Uuid::now_v7();
+        let project_b = Uuid::now_v7();
+        let cost_center = Uuid::now_v7();
+        let expected = vec![(400, Some(project_a), None), (600, Some(project_b), Some(cost_center))];
+        assert!(payroll_payment_wallet_dimensions_match(
+            &expected,
+            &[(600, Some(project_b), Some(cost_center)), (400, Some(project_a), None)]
+        ));
+        assert!(!payroll_payment_wallet_dimensions_match(
+            &expected,
+            &[(400, Some(project_b), None), (600, Some(project_a), Some(cost_center))]
+        ));
+        assert!(!payroll_payment_wallet_dimensions_match(
+            &expected,
+            &[(400, Some(project_a), None), (599, Some(project_b), Some(cost_center))]
+        ));
+    }
 
     #[test]
     fn payroll_payment_allocations_must_reconcile_before_reversal() {
@@ -5851,4 +6374,32 @@ mod attendance_payroll_policy_tests {
         assert_eq!((loan_count, repayment_count, posted_repayments, reversed_repayments), (1, 1, 0, 1));
     }
 
+}
+
+
+#[cfg(test)]
+mod payroll_run_reversal_integrity_tests {
+    use super::validate_payroll_run_reversal_subledger;
+    use yl_core::errors::AppError;
+
+    #[test]
+    fn payroll_run_reversal_accepts_only_fully_unwound_payment_subledgers() {
+        assert!(validate_payroll_run_reversal_subledger(0, 0, 0, 0, 0, 0).is_ok());
+        assert!(matches!(
+            validate_payroll_run_reversal_subledger(0, 250, 1, 0, 0, 0),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            validate_payroll_run_reversal_subledger(0, 0, 0, 1, 0, 0),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            validate_payroll_run_reversal_subledger(0, 0, 0, 0, 1, 0),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            validate_payroll_run_reversal_subledger(0, 0, 0, 0, 0, 1),
+            Err(AppError::Conflict(_))
+        ));
+    }
 }

@@ -1,8 +1,11 @@
 name: Frontend validation
 
+# Keep the PostgreSQL-only frontend verification independently triggerable on audit branches.
+
 on:
   push:
     branches:
+      - "assistant/**"
       - "phase1a/**"
       - "phase1b/**"
       - "phase1c/**"
@@ -32,6 +35,7 @@ on:
   pull_request:
     branches:
       - "main-branch"
+      - "phase-b/postgresql-only-migration"
     paths:
       - "src/**"
       - "scripts/**"
@@ -83,6 +87,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -162,6 +168,19 @@ jobs:
           tests/hr/attendance-recalc.test.ts
           tests/lib/attendance-pay.test.ts
 
+      - name: Lint all changed TypeScript files
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref || 'phase-b/postgresql-only-migration' }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF"
+          mapfile -t files < <(git diff --name-only "origin/$BASE_REF"...HEAD -- '*.ts' '*.tsx')
+          if ((${#files[@]})); then
+            printf 'Linting %s changed TypeScript files\n' "${#files[@]}"
+            bunx eslint "${files[@]}"
+          else
+            echo "No changed TypeScript files to lint."
+          fi
       - name: Build production Next.js application
         run: bun run build
         env:

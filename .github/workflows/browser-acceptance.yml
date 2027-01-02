@@ -3,6 +3,7 @@ name: Browser acceptance environment
 on:
   push:
     branches:
+      - "assistant/**"
       - "phase1a/**"
       - "phase1b/**"
       - "phase1c/**"
@@ -21,6 +22,7 @@ on:
   pull_request:
     branches:
       - "main-branch"
+      - "phase-b/postgresql-only-migration"
     paths:
       - "backend/**"
       - "prisma/**"

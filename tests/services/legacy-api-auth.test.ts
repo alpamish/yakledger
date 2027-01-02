@@ -41,4 +41,24 @@ describe("legacy API authentication for Rust-only sessions", () => {
 
     expect(window.location.href).toBe(currentLocation);
   });
+
+  it("uses the shared refresh path instead of navigating when a legacy bearer is present", async () => {
+    localStorage.setItem("auth_token", "legacy-token");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(payrollApi.summary()).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
+      "/api/payroll/summary",
+      "/api/bff/auth/refresh",
+      "/api/auth/me",
+    ]);
+    expect(window.location.href).toBe("/");
+  });
 });

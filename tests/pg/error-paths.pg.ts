@@ -91,6 +91,7 @@ describe("PostgreSQL recovery paths (P2002 / P2025)", () => {
       method: "CASH" as const,
       idempotencyKey,
       userId: adminId,
+      authorize: async () => true,
     };
 
     const results = await Promise.allSettled([

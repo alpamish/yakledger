@@ -10,57 +10,10 @@ import type {
   EmployeeFinancialSummaryResponse,
 } from "@/types/employee";
 import type { EmployeeStatement } from "@/types/statement";
-import { getToken, ApiError } from "./api";
+import { request as sharedRequest } from "./api";
 
-const API_BASE = "/api";
-
-// Base request helper (reuse pattern from main api.ts)
-async function request<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const token = getToken();
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string>),
-  };
-
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
-
-  if (response.status === 401) {
-    if (token && typeof window !== "undefined") {
-      window.location.href = "/";
-    }
-    throw new ApiError("Unauthorized", 401);
-  }
-
-  if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
-    try {
-      const body = await response.json();
-      if (body.error || body.message) {
-        message = body.error || body.message;
-      }
-    } catch {
-      // ignore
-    }
-    throw new ApiError(message, response.status);
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const data = await response.json();
-  return data as T;
+function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  return sharedRequest<T>(endpoint, { cache: "no-store", ...options });
 }
 
 // ─── Employees API ────────────────────────────────────────────────────────

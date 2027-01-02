@@ -135,7 +135,7 @@ export async function POST(request: NextRequest) {
           periodStart: data.periodStart ? new Date(data.periodStart) : undefined,
           periodEnd: data.periodEnd ? new Date(data.periodEnd) : undefined,
           notes: data.notes ?? null,
-          userId: user.id,
+          userId: user,
         })
       : await createClaimFromTimesheets({
           contractId: data.contractId,
@@ -144,7 +144,7 @@ export async function POST(request: NextRequest) {
           periodStart: data.periodStart ? new Date(data.periodStart) : undefined,
           periodEnd: data.periodEnd ? new Date(data.periodEnd) : undefined,
           notes: data.notes ?? null,
-          userId: user.id,
+          userId: user,
         });
 
     return NextResponse.json({ success: true, data: claim }, { status: 201 });

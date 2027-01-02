@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { db } from "@/lib/db";
 import { seedUsers, buildRequest, type SeedResult } from "../helpers";
 import { POST as createAttendance } from "@/app/api/attendance/route";
+import { POST as markAttendanceDay } from "@/app/api/attendance/day/route";
 import {
   PUT as updateAttendance,
   DELETE as deleteAttendance,
@@ -147,6 +148,29 @@ describe("Attendance routes recalculate affected payrolls (Plan-payroll.pdf §1)
     line = await lineOf(lineId);
     expect(line!.attendanceDays).toBe(1);
     expect(line!.overtimeHours).toBe(4);
+  });
+
+  it("refreshes the draft when a calendar day is marked approved via the day route", async () => {
+    const { lineId } = await juneDraft();
+
+    const res = await markAttendanceDay(
+      buildRequest("/api/attendance/day", {
+        token: s.adminToken,
+        method: "POST",
+        body: {
+          employeeId: emp.id,
+          date: "2026-06-10",
+          status: "PRESENT",
+        },
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.approvalStatus).toBe("APPROVED");
+
+    const line = await lineOf(lineId);
+    expect(line!.attendanceDays).toBe(1);
+    expect(line!.grossPayMinor).toBe(Math.round(toMinor(25000) / 31));
   });
 
   it("refreshes the draft when pending attendance is approved via PUT", async () => {

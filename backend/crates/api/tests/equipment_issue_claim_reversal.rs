@@ -127,6 +127,15 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     )
     .bind(company_id).bind(contractor_id).bind(project_id).bind(format!("EQ-API-CON-{suffix}"))
     .fetch_one(&mut *tx).await.expect("insert contract");
+    let foreign_partner_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.business_partner (company_id, party_type, display_name) VALUES ($1, 'UNCLASSIFIED', 'Foreign Recovery Contractor') RETURNING id",
+    )
+    .bind(company_id).fetch_one(&mut *tx).await.expect("insert foreign recovery partner");
+    let foreign_contractor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contractor (company_id, code, name, business_partner_id) VALUES ($1, $2, 'Foreign Recovery Contractor', $3) RETURNING id",
+    )
+    .bind(company_id).bind(format!("EQ-API-FOREIGN-{suffix}")).bind(foreign_partner_id)
+    .fetch_one(&mut *tx).await.expect("insert foreign recovery contractor");
 
     let fiscal_year_id: Uuid = sqlx::query_scalar(
         "INSERT INTO accounting.fiscal_year (company_id, code, start_date, end_date) VALUES ($1, $2, DATE '2026-01-01', DATE '2026-12-31') RETURNING id",
@@ -179,10 +188,18 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .bind(project_id).bind(cost_center_id).bind(stock_journal.entry.id).bind(stock_source_id)
     .fetch_one(&mut *tx).await.expect("insert stock movement");
 
+    let advance_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO contractors.contractor_advance (id, company_id, contractor_id, project_id, advance_no, advance_date, amount_minor, recovered_minor, status, cash_account_id, created_by, posted_at) VALUES ($1, $2, $3, $4, $5, DATE '2026-01-15', 1000, 300, 'PARTIALLY_RECOVERED', $6, $7, now())",
+    )
+    .bind(advance_id).bind(company_id).bind(contractor_id).bind(project_id)
+    .bind(format!("EQ-API-ADV-{suffix}")).bind(cash.id).bind(user_id)
+    .execute(&mut *tx).await.expect("insert partially recovered advance");
+
     let first_claim_id = Uuid::now_v7();
     let fuel_expense = accounts::resolve_role(&mut tx, company_id, AccountRole::ConstructionCostFuel).await.expect("resolve fuel expense");
     let inserted_claim_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO contractors.claim (id, company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, deductions_minor, net_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, DATE '2026-02-01', DATE '2026-02-28', 'DRAFT', 5000, 1200, 3800) RETURNING id",
+        "INSERT INTO contractors.claim (id, company_id, claim_no, contract_id, contractor_id, project_id, cost_center_id, period_start, period_end, status, gross_minor, advance_recovery_minor, deductions_minor, net_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, DATE '2026-02-01', DATE '2026-02-28', 'DRAFT', 5000, 300, 1200, 3500) RETURNING id",
     )
     .bind(first_claim_id).bind(company_id).bind(format!("EQ-API-CLM1-{suffix}")).bind(contract_id)
     .bind(contractor_id).bind(project_id).bind(cost_center_id)
@@ -209,6 +226,10 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
             .with_dimensions(Some(project_id), Some(cost_center_id)),
         JournalLineCommand::credit(AccountRole::ConstructionCostFuel, MoneyMinor::new(1_200))
             .with_dimensions(Some(project_id), Some(cost_center_id)),
+        JournalLineCommand::debit(AccountRole::AccountsPayableContractor, MoneyMinor::new(300))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
+        JournalLineCommand::credit(AccountRole::ContractorAdvance, MoneyMinor::new(300))
+            .with_dimensions(Some(project_id), Some(cost_center_id)),
     ];
     let first_claim_journal = posting::post(&mut tx, user_id, &first_claim_command)
         .await.expect("post first claim journal");
@@ -217,9 +238,14 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     )
     .bind(company_id).bind(first_claim_id).bind(first_claim_journal.entry.id)
     .execute(&mut *tx).await.expect("post first claim document");
+    sqlx::query(
+        "INSERT INTO contractors.claim_advance_recovery (company_id, claim_id, advance_id, amount_minor) VALUES ($1, $2, $3, 300)",
+    )
+    .bind(company_id).bind(first_claim_id).bind(advance_id)
+    .execute(&mut *tx).await.expect("record claim advance recovery");
 
     let issue_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, settled_claim_id, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', $4, 'CONTRACTOR_DEDUCTION', 1200, 'NONE', $5, $6) RETURNING id",
+        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, usage_reading, usage_delta, settled_claim_id, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', $4, 'CONTRACTOR_DEDUCTION', 1200, 'HOURS', 100, 0, $5, $6) RETURNING id",
     )
     .bind(company_id).bind(stock_move_id).bind(asset_id).bind(contractor_id).bind(first_claim_id).bind(user_id)
     .fetch_one(&mut *tx).await.expect("insert settled equipment issue");
@@ -490,6 +516,127 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     assert_eq!(mismatch_journal_status, "POSTED");
     assert_eq!(mismatch_reversal_count, 0);
 
+    // Denormalized advance balances must reconcile with all active recovery rows.
+    sqlx::query("UPDATE contractors.contractor_advance SET recovered_minor = 500 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id).execute(&pool).await.expect("corrupt recovered aggregate");
+    let aggregate_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject advance aggregate mismatch".to_string()) }),
+    ).await;
+    assert!(matches!(&aggregate_mismatch, Err(AppError::Conflict(_))),
+        "claim reversal must reject a mismatched advance recovery aggregate: {aggregate_mismatch:?}");
+    sqlx::query("UPDATE contractors.contractor_advance SET recovered_minor = 300 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id).execute(&pool).await.expect("restore recovered aggregate");
+
+    // A recovery cannot restore another contractor's advance, even within the same company/project.
+    sqlx::query("UPDATE contractors.contractor_advance SET contractor_id = $3 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id).bind(foreign_contractor_id)
+        .execute(&pool).await.expect("corrupt advance contractor link");
+    let contractor_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject foreign contractor advance".to_string()) }),
+    ).await;
+    assert!(matches!(&contractor_mismatch, Err(AppError::Conflict(_))),
+        "claim reversal must reject a foreign contractor advance: {contractor_mismatch:?}");
+    sqlx::query("UPDATE contractors.contractor_advance SET contractor_id = $3 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id).bind(contractor_id)
+        .execute(&pool).await.expect("restore advance contractor link");
+
+    // An advance explicitly assigned to a different same-company contract
+    // must not be restored against this claim, even when contractor/project match.
+    let other_contract_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date) VALUES ($1, $2, $3, $4, 'Other advance contract', DATE '2026-01-01') RETURNING id",
+    )
+    .bind(company_id).bind(contractor_id).bind(project_id)
+    .bind(format!("EQ-API-OTHER-CON-{}-{}", suffix, Uuid::now_v7().simple()))
+    .fetch_one(&pool).await.expect("insert alternate same-contractor contract");
+    sqlx::query("UPDATE contractors.contractor_advance SET contract_id = $3 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id).bind(other_contract_id)
+        .execute(&pool).await.expect("assign advance to a different contract");
+    let advance_contract_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject advance contract mismatch".to_string()) }),
+    ).await;
+    assert!(matches!(&advance_contract_mismatch, Err(AppError::Conflict(message)) if message.contains("contract")),
+        "claim reversal must reject an advance assigned to another contract: {advance_contract_mismatch:?}");
+    sqlx::query("UPDATE contractors.contractor_advance SET contract_id = NULL WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id)
+        .execute(&pool).await.expect("restore uncontracted advance");
+
+    // The claim's own contract must also agree with its denormalized
+    // contractor/project dimensions; tenant-valid foreign keys alone are not enough.
+    let foreign_contract_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO contractors.contract (company_id, contractor_id, project_id, contract_no, title, start_date) VALUES ($1, $2, $3, $4, 'Foreign contractor contract', DATE '2026-01-01') RETURNING id",
+    )
+    .bind(company_id).bind(foreign_contractor_id).bind(project_id)
+    .bind(format!("EQ-API-FOREIGN-CON-{suffix}"))
+    .fetch_one(&pool).await.expect("insert foreign contractor contract");
+    sqlx::query("UPDATE contractors.claim SET contract_id = $3 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(first_claim_id).bind(foreign_contract_id)
+        .execute(&pool).await.expect("corrupt claim contract relationship");
+    let claim_contract_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject claim contract mismatch".to_string()) }),
+    ).await;
+    assert!(matches!(&claim_contract_mismatch, Err(AppError::Conflict(message)) if message.contains("claim contract")),
+        "claim reversal must reject a contract belonging to another contractor: {claim_contract_mismatch:?}");
+    sqlx::query("UPDATE contractors.claim SET contract_id = $3 WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(first_claim_id).bind(contract_id)
+        .execute(&pool).await.expect("restore claim contract");
+
+    // A tenant-valid equipment issue with a tampered recoverable amount
+    // must not be released by claim reversal.
+    sqlx::query(
+        "UPDATE inventory.equipment_issue SET recoverable_minor = recoverable_minor + 1 WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id).bind(issue_id).execute(&pool).await.expect("tamper equipment issue recovery amount");
+    let equipment_source_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject equipment source mismatch".to_string()) }),
+    ).await;
+    assert!(matches!(&equipment_source_mismatch, Err(AppError::Conflict(message)) if message.contains("equipment issue deduction")),
+        "claim reversal must reject a mismatched equipment source amount: {equipment_source_mismatch:?}");
+    sqlx::query(
+        "UPDATE inventory.equipment_issue ei SET recoverable_minor = cd.amount_minor FROM contractors.claim_deduction cd WHERE ei.company_id = cd.company_id AND ei.id = cd.equipment_issue_id AND cd.company_id = $1 AND cd.claim_id = $2",
+    )
+    .bind(company_id).bind(first_claim_id).execute(&pool).await.expect("restore equipment issue recovery amount");
+
+    // An active recovery row linked to a draft claim is corrupt history and
+    // must block reversal of another claim sharing the same advance.
+    sqlx::query(
+        "INSERT INTO contractors.claim_advance_recovery (company_id, claim_id, advance_id, amount_minor) VALUES ($1, $2, $3, 1)",
+    )
+    .bind(company_id).bind(second_claim_id).bind(advance_id)
+    .execute(&pool).await.expect("insert recovery linked to draft claim");
+    let draft_recovery_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject active recovery linked to draft claim".to_string()) }),
+    ).await;
+    assert!(matches!(&draft_recovery_mismatch, Err(AppError::Conflict(message)) if message.contains("inconsistent tenant or foreign-key data")),
+        "claim reversal must reject active recovery linked to a draft claim: {draft_recovery_mismatch:?}");
+    sqlx::query("DELETE FROM contractors.claim_advance_recovery WHERE company_id = $1 AND claim_id = $2 AND advance_id = $3 AND amount_minor = 1 AND reversed_at IS NULL")
+        .bind(company_id).bind(second_claim_id).bind(advance_id)
+        .execute(&pool).await.expect("remove corrupt draft recovery fixture");
+
+    // A reversed advance must never be reopened by reversing an old claim.
+    sqlx::query("UPDATE contractors.contractor_advance SET status = 'REVERSED' WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id).execute(&pool).await.expect("mark advance reversed");
+    let reversed_advance_mismatch = claims::reverse_claim(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        CurrentUser(actor.0.clone()), Path(first_claim_id),
+        Json(ReverseJournal { reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()), reason: Some("reject reversed advance recovery".to_string()) }),
+    ).await;
+    assert!(matches!(&reversed_advance_mismatch, Err(AppError::Conflict(_))),
+        "claim reversal must not reopen a reversed advance: {reversed_advance_mismatch:?}");
+    sqlx::query("UPDATE contractors.contractor_advance SET status = 'PARTIALLY_RECOVERED' WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(advance_id).execute(&pool).await.expect("restore advance status");
+
     let response = claims::reverse_claim(
         State(state),
         actor,
@@ -501,6 +648,19 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     ).await.expect("reverse posted claim through actual route handler");
     assert_eq!(response.0.status, "REVERSED");
     assert_eq!(response.0.retention_released_minor, 0);
+
+    let (advance_recovered, advance_status): (i64, String) = sqlx::query_as(
+        "SELECT recovered_minor, status FROM contractors.contractor_advance WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id).bind(advance_id).fetch_one(&pool).await.expect("read restored contractor advance");
+    assert_eq!(advance_recovered, 0);
+    assert_eq!(advance_status, "OPEN");
+    let (recovery_count, reversed_recovery_count): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*)::bigint, COUNT(*) FILTER (WHERE reversed_at IS NOT NULL)::bigint FROM contractors.claim_advance_recovery WHERE company_id = $1 AND claim_id = $2",
+    )
+    .bind(company_id).bind(first_claim_id).fetch_one(&pool).await.expect("read advance recovery audit");
+    assert_eq!(recovery_count, 1);
+    assert_eq!(reversed_recovery_count, 1);
 
     let (settled_claim, issue_version): (Option<Uuid>, i32) = sqlx::query_as(
         "SELECT settled_claim_id, version FROM inventory.equipment_issue WHERE company_id = $1 AND id = $2",
@@ -632,11 +792,78 @@ async fn reverse_claim_handler_releases_equipment_issue_and_preserves_history_fo
     .bind(project_id).bind(cost_center_id).bind(second_stock_journal.entry.id).bind(second_stock_source_id)
     .fetch_one(&mut *extra_tx).await.expect("insert second stock movement");
     let second_issue_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', NULL, 'PROJECT_COST', 0, 'NONE', $4) RETURNING id",
+        "INSERT INTO inventory.equipment_issue (company_id, stock_move_id, fixed_asset_id, issue_date, contractor_id, settlement_mode, recoverable_minor, usage_kind, usage_reading, usage_delta, created_by) VALUES ($1, $2, $3, DATE '2026-02-05', NULL, 'PROJECT_COST', 0, 'HOURS', 150, 50, $4) RETURNING id",
     )
     .bind(company_id).bind(second_stock_move_id).bind(asset_id).bind(user_id)
     .fetch_one(&mut *extra_tx).await.expect("insert second equipment issue");
     extra_tx.commit().await.expect("commit second equipment issue fixture");
+
+    // The first issue's meter reading is now historical input to the second
+    // issue's persisted usage_delta. Temporarily release its claim settlement
+    // so this test isolates the usage-order guard rather than the settlement guard.
+    sqlx::query(
+        "UPDATE inventory.equipment_issue SET settled_claim_id = NULL WHERE company_id = $1 AND id = $2",
+    )
+    .bind(company_id)
+    .bind(issue_id)
+    .execute(&pool)
+    .await
+    .expect("temporarily release first issue settlement");
+    sqlx::query(
+        "UPDATE contractors.claim_deduction SET reversed_at = now() WHERE company_id = $1 AND equipment_issue_id = $2 AND claim_id = $3 AND reversed_at IS NULL",
+    )
+    .bind(company_id)
+    .bind(issue_id)
+    .bind(second_claim_id)
+    .execute(&pool)
+    .await
+    .expect("temporarily release first issue deduction");
+
+    let usage_order_actor = CurrentUser(AuthUser {
+        user_id,
+        company_id,
+        email: format!("equipment-usage-order-{suffix}@test.invalid"),
+        session_id: Uuid::now_v7(),
+        is_super_admin: false,
+        permissions: PermissionSet(vec![
+            "inventory:adjust".to_string(),
+            "accounting:reverse".to_string(),
+        ]),
+        project_scope: ProjectScope { all: true, ids: Vec::new() },
+    });
+    let older_usage_reversal = inventory::reverse_equipment_issue(
+        State(AppState { pool: pool.clone(), config: Config::default() }),
+        usage_order_actor,
+        Path(issue_id),
+        Json(inventory::ReverseStockMovement {
+            reversal_date: Some(NaiveDate::from_ymd_opt(2026, 2, 24).unwrap()),
+            reason: "reject reversal before later meter reading".into(),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(&older_usage_reversal, Err(AppError::Conflict(message)) if message.contains("later active equipment usage readings")),
+        "an older meter reading must not be reversed before a later active reading: {older_usage_reversal:?}",
+    );
+
+    sqlx::query(
+        "UPDATE contractors.claim_deduction SET reversed_at = NULL WHERE company_id = $1 AND equipment_issue_id = $2 AND claim_id = $3",
+    )
+    .bind(company_id)
+    .bind(issue_id)
+    .bind(second_claim_id)
+    .execute(&pool)
+    .await
+    .expect("restore first issue deduction");
+    sqlx::query(
+        "UPDATE inventory.equipment_issue SET settled_claim_id = $1 WHERE company_id = $2 AND id = $3",
+    )
+    .bind(second_claim_id)
+    .bind(company_id)
+    .bind(issue_id)
+    .execute(&pool)
+    .await
+    .expect("restore first issue settlement");
 
     // Reconcile the warehouse/item valuation (the signed stock-ledger sum)
     // for both issues against their posted GL journals. The stock ledger must

@@ -76,12 +76,14 @@ describe("business number allocation concurrency", () => {
         amount: 100,
         date: new Date("2026-04-01"),
         userId: adminId,
+        authorize: async () => true,
       }),
       createAdvance({
         contractorId: secondContractor,
         amount: 100,
         date: new Date("2026-04-01"),
         userId: adminId,
+        authorize: async () => true,
       }),
     ]);
 
@@ -132,6 +134,7 @@ describe("business number allocation concurrency", () => {
         amount: 5,
         date: new Date("2026-04-04"),
         userId: adminId,
+        authorize: async () => true,
       });
       numbers.push(advance.advanceNumber);
     }

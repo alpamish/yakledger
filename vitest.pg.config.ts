@@ -33,8 +33,12 @@ export default defineConfig(({ mode }) => {
         PG_DIRECT_URL: url,
         JWT_SECRET: "vitest-test-secret-with-at-least-32-characters-long",
       },
-      include: ["tests/**/*.test.ts", "tests/pg/**/*.pg.ts"],
+      include: ["tests/**/*.test.ts", "tests/**/*.test.tsx", "tests/pg/**/*.pg.ts"],
+      // Shared disposable database: run files sequentially and keep afterAll
+      // hooks stacked so per-file teardown finishes before the harness lock
+      // is released for the next file/process.
       fileParallelism: false,
+      sequence: { hooks: "stack" },
       pool: "forks",
       poolOptions: {
         forks: { singleFork: true },

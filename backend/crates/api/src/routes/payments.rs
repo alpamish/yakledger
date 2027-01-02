@@ -224,6 +224,26 @@ fn validate_expense_outstanding(
     Ok(())
 }
 
+fn validate_expense_reversal_source(
+    status: &str,
+    expense_total_minor: i64,
+    active_allocations_minor: i64,
+    reversing_allocation_minor: i64,
+) -> AppResult<()> {
+    if status != "POSTED"
+        || expense_total_minor <= 0
+        || active_allocations_minor <= 0
+        || reversing_allocation_minor <= 0
+        || active_allocations_minor < reversing_allocation_minor
+        || active_allocations_minor > expense_total_minor
+    {
+        return Err(AppError::Conflict(
+            "expense status or active payment allocations do not reconcile with the expense total; manual reconciliation required".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn ensure_unique_allocation_targets(allocations: &[AllocationRequest]) -> AppResult<()> {
     let mut seen = std::collections::HashSet::with_capacity(allocations.len());
     for allocation in allocations {
@@ -495,6 +515,44 @@ pub async fn create_payment(
                 amount.0
             )));
         }
+    }
+
+    // Lock allocation targets in a deterministic order before validating them.
+    // The funding wallet is already locked above, so both creation and
+    // reversal acquire locks in the same wallet → sorted source → journal order.
+    // This prevents cross-payment deadlocks when payload allocation order
+    // differs from reversal order.
+    let mut lock_targets: Vec<(String, Uuid)> = payload
+        .allocations
+        .iter()
+        .map(|allocation| {
+            (
+                allocation.target_type.trim().to_ascii_uppercase(),
+                allocation.target_id,
+            )
+        })
+        .collect();
+    lock_targets.sort_unstable();
+    for (target_type, target_id) in lock_targets {
+        let lock_sql = match target_type.as_str() {
+            "EXPENSE" => {
+                "SELECT id FROM expenses.expense WHERE company_id = $1 AND id = $2 FOR UPDATE"
+            }
+            "CLAIM" => {
+                "SELECT id FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE"
+            }
+            "INVOICE" => {
+                "SELECT id FROM procurement.supplier_invoice WHERE company_id = $1 AND id = $2 FOR UPDATE"
+            }
+            _ => continue,
+        };
+        // Missing rows are reported by the validation loop below with its
+        // type-specific error message.
+        let _ = sqlx::query_scalar::<_, Uuid>(lock_sql)
+            .bind(user.0.company_id)
+            .bind(target_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     }
 
     // Validate allocation targets and infer dimensions when not supplied.
@@ -933,6 +991,73 @@ pub async fn reverse_payment(
             payment.payment_no, payment.status
         )));
     }
+    if payment.reversal_journal_id.is_some() || payment.reversed_at.is_some() || payment.reversal_reason.is_some() {
+        return Err(AppError::Conflict("payment already has reversal identity".into()));
+    }
+
+    // Match create_payment's funding-wallet → sorted source → journal lock
+    // order. The reversal later writes a wallet transaction whose FK takes a
+    // key-share lock on the wallet row; acquiring the wallet lock first avoids
+    // a deadlock against a concurrent payment that already holds the wallet
+    // and is waiting for one of these source rows.
+    if let Some(wallet_id) = payment.wallet_id {
+        let locked_wallet = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM wallets.wallet WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if locked_wallet.is_none() {
+            return Err(AppError::Conflict(format!(
+                "payment {} funding wallet is missing; manual reconciliation required",
+                payment.payment_no
+            )));
+        }
+    }
+
+    // Lock payable sources before the journal, matching the source→journal
+    // ordering used by the corresponding source-document reversal workflows.
+    let paid_allocations = sqlx::query_as::<_, PaymentAllocation>(
+        r#"
+        SELECT pa.id, pa.payment_id, pa.target_type, pa.target_id, pa.amount_minor
+          FROM payments.payment_allocation pa
+          JOIN payments.payment p ON p.id = pa.payment_id AND p.company_id = $1
+         WHERE pa.payment_id = $2
+         ORDER BY pa.target_type, pa.target_id
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(payment.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if payment.direction != "PAY" {
+        return Err(AppError::Conflict(
+            "only PAY payments can be reversed through this workflow".into(),
+        ));
+    }
+    validate_persisted_payment_allocations(payment.total_minor, payment.unallocated_minor, &paid_allocations)?;
+    for allocation in &paid_allocations {
+        let locked_id = match allocation.target_type.as_str() {
+            "EXPENSE" => sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM expenses.expense WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            ).bind(user.0.company_id).bind(allocation.target_id).fetch_optional(&mut *tx).await?,
+            "CLAIM" => sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            ).bind(user.0.company_id).bind(allocation.target_id).fetch_optional(&mut *tx).await?,
+            "INVOICE" => sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM procurement.supplier_invoice WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            ).bind(user.0.company_id).bind(allocation.target_id).fetch_optional(&mut *tx).await?,
+            _ => None,
+        };
+        if locked_id.is_none() {
+            return Err(AppError::Conflict(format!(
+                "payment allocation target {} is missing; manual reconciliation required",
+                allocation.target_id
+            )));
+        }
+    }
+
     let journal_id = payment
         .journal_id
         .ok_or_else(|| AppError::Conflict("payment has no journal".to_string()))?;
@@ -972,6 +1097,20 @@ pub async fn reverse_payment(
         &reason,
     )
     .await?;
+
+    // Verify the complete source mirror cardinality across tenants before
+    // writing any compensation; a foreign-company row must not be hidden.
+    let wallet_source_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'PAYMENT' AND source_id = $1",
+    )
+    .bind(payment.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if wallet_source_rows != (if payment.wallet_id.is_some() { 1_i64 } else { 0_i64 }) {
+        return Err(AppError::Conflict(
+            "payment wallet ledger cardinality does not match its source document; manual reconciliation required".into(),
+        ));
+    }
 
     // Mirror the reversal in the wallet subledger.
     if let Some(wallet_id) = payment.wallet_id {
@@ -1041,27 +1180,69 @@ pub async fn reverse_payment(
         .await?;
     }
 
-    // Undo claim and supplier-invoice paid amounts.
-    let paid_allocations = sqlx::query_as::<_, PaymentAllocation>(
-        "SELECT pa.id, pa.payment_id, pa.target_type, pa.target_id, pa.amount_minor \
-         FROM payments.payment_allocation pa \
-         JOIN payments.payment p ON p.id = pa.payment_id AND p.company_id = $1 \
-         WHERE pa.payment_id = $2",
-    )
-    .bind(user.0.company_id)
-    .bind(payment.id)
-    .fetch_all(&mut *tx)
-    .await?;
-    if payment.direction != "PAY" {
-        return Err(AppError::Conflict(
-            "only PAY payments can be reversed through this workflow".into(),
-        ));
-    }
-    validate_persisted_payment_allocations(payment.total_minor, payment.unallocated_minor, &paid_allocations)?;
-    for allocation in paid_allocations.into_iter().filter(|allocation| {
-        matches!(allocation.target_type.as_str(), "CLAIM" | "INVOICE")
-    }) {
-        if allocation.target_type == "CLAIM" {
+    // Update the already-locked payable sources. All mutations remain atomic
+    // with the journal, wallet mirror, payment status, and audit event.
+    for allocation in paid_allocations {
+        if allocation.target_type == "EXPENSE" {
+            let (expense_status, expense_total_minor) =
+                sqlx::query_as::<_, (String, i64)>(
+                    "SELECT status, amount_minor FROM expenses.expense WHERE company_id = $1 AND id = $2 FOR UPDATE",
+                )
+                .bind(user.0.company_id)
+                .bind(allocation.target_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| AppError::Conflict(format!(
+                    "expense {} is missing; manual reconciliation required",
+                    allocation.target_id
+                )))?;
+            let active_allocations_minor = sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint FROM payments.payment_allocation pa JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id WHERE pa.target_type = 'EXPENSE' AND pa.target_id = $2 AND p.status IN ('DRAFT', 'POSTED')",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            validate_expense_reversal_source(
+                &expense_status,
+                expense_total_minor,
+                active_allocations_minor,
+                allocation.amount_minor,
+            )?;
+        } else if allocation.target_type == "CLAIM" {
+            let (claim_status, contractor_id, current_paid) = sqlx::query_as::<_, (String, Uuid, i64)>(
+                "SELECT status, contractor_id, paid_minor FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Conflict(format!(
+                "claim {} is missing; manual reconciliation required",
+                allocation.target_id
+            )))?;
+            if claim_status != "POSTED"
+                || payment.party_type.as_deref() != Some("CONTRACTOR")
+                || payment.party_id != Some(contractor_id)
+            {
+                return Err(AppError::Conflict(format!(
+                    "claim {} status or contractor does not match the posted payment; manual reconciliation required",
+                    allocation.target_id
+                )));
+            }
+            let posted_allocations = sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint FROM payments.payment_allocation pa JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id WHERE pa.target_type = 'CLAIM' AND pa.target_id = $2 AND p.status = 'POSTED'",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if current_paid != posted_allocations {
+                return Err(AppError::Conflict(format!(
+                    "claim {} paid balance does not reconcile with posted payment allocations; manual reconciliation required",
+                    allocation.target_id
+                )));
+            }
             let updated = sqlx::query_scalar::<_, Uuid>(
                 "UPDATE contractors.claim \
                  SET paid_minor = paid_minor - $1, updated_at = now(), version = version + 1 \
@@ -1080,6 +1261,39 @@ pub async fn reverse_payment(
                 )));
             }
         } else if allocation.target_type == "INVOICE" {
+            let (invoice_status, supplier_id, current_paid) = sqlx::query_as::<_, (String, Uuid, i64)>(
+                "SELECT status, supplier_id, paid_minor FROM procurement.supplier_invoice WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Conflict(format!(
+                "supplier invoice {} is missing; manual reconciliation required",
+                allocation.target_id
+            )))?;
+            if invoice_status != "POSTED"
+                || payment.party_type.as_deref() != Some("SUPPLIER")
+                || payment.party_id != Some(supplier_id)
+            {
+                return Err(AppError::Conflict(format!(
+                    "supplier invoice {} status or supplier does not match the posted payment; manual reconciliation required",
+                    allocation.target_id
+                )));
+            }
+            let posted_allocations = sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(SUM(pa.amount_minor), 0)::bigint FROM payments.payment_allocation pa JOIN payments.payment p ON p.company_id = $1 AND p.id = pa.payment_id WHERE pa.target_type = 'INVOICE' AND pa.target_id = $2 AND p.status = 'POSTED'",
+            )
+            .bind(user.0.company_id)
+            .bind(allocation.target_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if current_paid != posted_allocations {
+                return Err(AppError::Conflict(format!(
+                    "supplier invoice {} paid balance does not reconcile with posted payment allocations; manual reconciliation required",
+                    allocation.target_id
+                )));
+            }
             let updated = sqlx::query_scalar::<_, Uuid>(
                 "UPDATE procurement.supplier_invoice \
                  SET paid_minor = paid_minor - $1, version = version + 1 \
@@ -1105,7 +1319,7 @@ pub async fn reverse_payment(
          SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
              reversal_reason = $4, version = version + 1 \
          WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
-           AND reversal_journal_id IS NULL AND reversed_at IS NULL",
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL",
     )
     .bind(user.0.company_id)
     .bind(payment_id)
@@ -1144,7 +1358,7 @@ pub async fn reverse_payment(
 
 #[cfg(test)]
 mod allocation_validation_tests {
-    use super::{ensure_unique_allocation_targets, parse_party, payment_request_fingerprint, validate_persisted_payment_allocations, validate_supported_payment_shape, AllocationRequest, CreatePayment, PaymentAllocation};
+    use super::{ensure_unique_allocation_targets, parse_party, payment_request_fingerprint, validate_expense_reversal_source, validate_persisted_payment_allocations, validate_supported_payment_shape, AllocationRequest, CreatePayment, PaymentAllocation};
     use chrono::NaiveDate;
     use uuid::Uuid;
 
@@ -1233,6 +1447,16 @@ mod allocation_validation_tests {
         let error = validate_supported_payment_shape("PAY", &allocations)
             .expect_err("one payment cannot post different payable account families");
         assert!(error.to_string().contains("cannot mix allocation target types"));
+    }
+
+    #[test]
+    fn expense_reversal_requires_posted_source_and_reconciled_active_allocations() {
+        assert!(validate_expense_reversal_source("POSTED", 500, 300, 100).is_ok());
+        assert!(validate_expense_reversal_source("DRAFT", 500, 300, 100).is_err());
+        assert!(validate_expense_reversal_source("POSTED", 500, 50, 100).is_err());
+        assert!(validate_expense_reversal_source("POSTED", 500, 501, 100).is_err());
+        assert!(validate_expense_reversal_source("POSTED", 0, 100, 100).is_err());
+        assert!(validate_expense_reversal_source("POSTED", 500, 100, 0).is_err());
     }
 
     #[test]

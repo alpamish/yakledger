@@ -161,6 +161,13 @@ export async function DELETE(
       `;
       if (lockedEmployeeCount !== 1) throw new Error("Transaction not found");
 
+      // Lock the source row as well: an AccountingEntry or payroll
+      // allocation inserted concurrently must not attach after the checks.
+      const lockedTransaction = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "CashTransaction" WHERE "id" = ${id} FOR UPDATE
+      `;
+      if (lockedTransaction.length !== 1) throw new Error("Transaction not found");
+
       const current = await tx.cashTransaction.findFirst({
         where: withScope({ id }, scope),
       });
@@ -169,6 +176,24 @@ export async function DELETE(
       }
       if (current.type === "ADVANCE" && current.approvalStatus === APPROVED) {
         throw new Error("Paid advances cannot be deleted. Edit the advance instead.");
+      }
+
+      // Keep source links and payroll deduction history intact. These checks
+      // run after the employee lock so a concurrent payroll posting cannot
+      // create an allocation between validation and deletion.
+      const [accountingEntryCount, payrollAllocationCount] = await Promise.all([
+        tx.accountingEntry.count({ where: { cashTransactionId: id } }),
+        tx.payrollAdvanceAllocation.count({ where: { cashTransactionId: id } }),
+      ]);
+      if (accountingEntryCount > 0) {
+        throw new Error(
+          "Cash transactions linked to accounting entries cannot be deleted; preserve the accounting audit trail."
+        );
+      }
+      if (payrollAllocationCount > 0) {
+        throw new Error(
+          "Cash advances allocated to payroll cannot be deleted; preserve the payroll deduction history."
+        );
       }
 
       const deleted = await tx.cashTransaction.deleteMany({
@@ -199,7 +224,7 @@ export async function DELETE(
     const message = error instanceof Error ? error.message : "Failed to delete transaction";
     const status = /transaction not found/i.test(message)
       ? 404
-      : /paid advances cannot be deleted/i.test(message)
+      : /paid advances cannot be deleted|accounting entries cannot be deleted|allocated to payroll cannot be deleted/i.test(message)
         ? 409
         : 500;
     return NextResponse.json({ success: false, error: message }, { status });

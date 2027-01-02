@@ -47,6 +47,30 @@ fn cumulative_receipt_quantity(
     Ok(cumulative)
 }
 
+fn resolved_receipt_line_dimensions(
+    line_project: Option<Uuid>,
+    line_cost_center: Option<Uuid>,
+    default_project: Option<Uuid>,
+    default_cost_center: Option<Uuid>,
+) -> (Option<Uuid>, Option<Uuid>) {
+    match (line_project, line_cost_center) {
+        (None, None) => (default_project, default_cost_center),
+        dimensions => dimensions,
+    }
+}
+
+fn receipt_source_movement_is_valid(
+    journal_matches: bool,
+    movement_type: &str,
+    quantity: Decimal,
+    value_minor: i64,
+) -> bool {
+    journal_matches
+        && movement_type == "RECEIPT"
+        && quantity > Decimal::ZERO
+        && value_minor >= 0
+}
+
 fn ensure_receipt_quantity_available(on_hand: Decimal, receipt_quantity: Decimal) -> AppResult<()> {
     if on_hand < receipt_quantity {
         return Err(AppError::Conflict(format!(
@@ -1093,6 +1117,10 @@ pub async fn create_goods_receipt(
     let description = format!("Goods receipt {grn_no} — PO {}", po.po_no);
     let mut journal_lines = Vec::new();
     for line in &prepared {
+        let dims = match (line.project_id, line.cost_center_id) {
+            (None, None) => (default_project, default_cc),
+            other => other,
+        };
         sqlx::query(
             "INSERT INTO procurement.goods_receipt_line \
                 (company_id, grn_id, po_line_id, item_id, quantity, unit_cost, value_minor, \
@@ -1106,15 +1134,11 @@ pub async fn create_goods_receipt(
         .bind(line.quantity)
         .bind(line.unit_cost)
         .bind(line.value_minor)
-        .bind(line.project_id)
-        .bind(line.cost_center_id)
+        .bind(dims.0)
+        .bind(dims.1)
         .execute(&mut *tx)
         .await?;
 
-        let dims = match (line.project_id, line.cost_center_id) {
-            (None, None) => (default_project, default_cc),
-            other => other,
-        };
         journal_lines.push(
             JournalLineCommand::debit(
                 inventory_role_for_item(&line.inventory_role),
@@ -1192,6 +1216,18 @@ pub async fn create_goods_receipt(
     refresh_po_status(&mut tx, user.0.company_id, po.id).await?;
 
     let grn = grn_by_id(&mut tx, user.0.company_id, grn.id).await?;
+    let foreign_receipt_lines: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM procurement.goods_receipt_line WHERE grn_id = $1 AND company_id <> $2",
+    )
+    .bind(grn.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_receipt_lines > 0 {
+        return Err(AppError::Conflict(
+            "goods receipt has cross-company source lines; manual reconciliation required".into(),
+        ));
+    }
     let lines = grn_lines(&mut tx, user.0.company_id, grn.id).await?;
     tx.commit().await?;
     Ok((
@@ -1266,7 +1302,7 @@ pub async fn reverse_goods_receipt(
             "goods receipt purchase order changed while reversal was starting".to_string(),
         ));
     }
-    if grn.status != "POSTED" {
+    if grn.status != "POSTED" || grn.reversal_journal_id.is_some() || grn.reversed_at.is_some() || grn.reversal_reason.is_some() {
         return Err(AppError::Conflict(format!(
             "goods receipt {} is {} and cannot be reversed",
             grn.grn_no, grn.status
@@ -1296,6 +1332,18 @@ pub async fn reverse_goods_receipt(
     ).await?;
 
     if let Some(po_id) = grn.po_id {
+        let foreign_invoice_reservations: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::bigint FROM procurement.supplier_invoice WHERE po_id = $1 AND company_id <> $2",
+        )
+        .bind(po_id)
+        .bind(user.0.company_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if foreign_invoice_reservations > 0 {
+            return Err(AppError::Conflict(
+                "purchase order has cross-company supplier invoice reservations; manual reconciliation required".into(),
+            ));
+        }
         ensure_po_invoice_coverage_after_receipt_reversal(
             &mut tx,
             user.0.company_id,
@@ -1318,13 +1366,39 @@ pub async fn reverse_goods_receipt(
         ));
     }
 
+    // Receipt creation inherits missing line dimensions from its purchase
+    // order when it writes stock movements. Reconstruct those same defaults
+    // here rather than comparing movements against the nullable source-line
+    // fields alone.
+    let (default_project, default_cost_center) = if let Some(po_id) = grn.po_id {
+        sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
+            "SELECT project_id, cost_center_id FROM procurement.purchase_order WHERE company_id = $1 AND id = $2",
+        )
+        .bind(user.0.company_id)
+        .bind(po_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Conflict(
+            "goods receipt purchase order is missing during source reconciliation".into(),
+        ))?
+    } else {
+        (None, None)
+    };
+
     // The stock ledger is an independent source of truth. Require its original
     // receipt movements to reconcile line-by-line (aggregated by item/warehouse)
     // and to point to the same posted journal before creating compensation.
-    let mut expected_stock_moves = BTreeMap::<(Uuid, Uuid), (Decimal, i64, i64)>::new();
+    let mut expected_stock_moves =
+        BTreeMap::<(Uuid, Uuid, Option<Uuid>, Option<Uuid>), (Decimal, i64, i64)>::new();
     for line in &lines {
+        let dimensions = resolved_receipt_line_dimensions(
+            line.project_id,
+            line.cost_center_id,
+            default_project,
+            default_cost_center,
+        );
         let entry = expected_stock_moves
-            .entry((line.item_id, grn.warehouse_id))
+            .entry((line.item_id, grn.warehouse_id, dimensions.0, dimensions.1))
             .or_insert((Decimal::ZERO, 0, 0));
         entry.0 = entry.0.checked_add(line.quantity).ok_or_else(|| {
             AppError::Validation("goods receipt source movement quantity overflow".into())
@@ -1336,33 +1410,68 @@ pub async fn reverse_goods_receipt(
             AppError::Validation("goods receipt source movement count overflow".into())
         })?;
     }
-    let source_stock_moves = sqlx::query_as::<_, (Uuid, Uuid, Decimal, i64, i64, bool)>(
+    let foreign_source_stock_moves: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.stock_move WHERE source_type = 'GOODS_RECEIPT' AND source_id = $1 AND company_id <> $2",
+    )
+    .bind(grn.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_source_stock_moves > 0 {
+        return Err(AppError::Conflict(
+            "goods receipt has cross-company stock movement references; manual reconciliation required".into(),
+        ));
+    }
+
+    let source_stock_moves = sqlx::query_as::<
+        _,
+        (Uuid, Uuid, Option<Uuid>, Option<Uuid>, String, Decimal, i64, Option<Uuid>),
+    >(
         r#"
-        SELECT item_id, warehouse_id, COALESCE(SUM(quantity), 0)::numeric,
-               COALESCE(SUM(value_minor), 0)::bigint, COUNT(*)::bigint,
-               BOOL_AND(journal_id IS NOT DISTINCT FROM $3)
+        SELECT item_id, warehouse_id, project_id, cost_center_id,
+               movement_type, quantity, value_minor, journal_id
           FROM inventory.stock_move
          WHERE company_id = $1
            AND source_type = 'GOODS_RECEIPT'
            AND source_id = $2
-         GROUP BY item_id, warehouse_id
+         ORDER BY item_id, warehouse_id, project_id NULLS FIRST,
+                  cost_center_id NULLS FIRST, id
         "#,
     )
     .bind(user.0.company_id)
     .bind(grn.id)
-    .bind(journal_id)
     .fetch_all(&mut *tx)
     .await?;
-    if source_stock_moves.len() != expected_stock_moves.len() {
+    let mut actual_stock_moves =
+        BTreeMap::<(Uuid, Uuid, Option<Uuid>, Option<Uuid>), (Decimal, i64, i64, bool)>::new();
+    for (item_id, warehouse_id, project_id, cost_center_id, movement_type, quantity, value_minor, movement_journal_id) in source_stock_moves {
+        let valid_shape = receipt_source_movement_is_valid(
+            movement_journal_id == Some(journal_id),
+            &movement_type,
+            quantity,
+            value_minor,
+        );
+        let entry = actual_stock_moves
+            .entry((item_id, warehouse_id, project_id, cost_center_id))
+            .or_insert((Decimal::ZERO, 0, 0, true));
+        entry.0 = entry.0.checked_add(quantity).ok_or_else(|| {
+            AppError::Conflict("goods receipt stock movement quantity overflow; manual reconciliation required".into())
+        })?;
+        entry.1 = entry.1.checked_add(value_minor).ok_or_else(|| {
+            AppError::Conflict("goods receipt stock movement value overflow; manual reconciliation required".into())
+        })?;
+        entry.2 = entry.2.checked_add(1).ok_or_else(|| {
+            AppError::Conflict("goods receipt stock movement count overflow; manual reconciliation required".into())
+        })?;
+        entry.3 &= valid_shape;
+    }
+    if actual_stock_moves.len() != expected_stock_moves.len() {
         return Err(AppError::Conflict(
             "goods receipt stock movements do not reconcile with its source lines".into(),
         ));
     }
-    for (item_id, warehouse_id, quantity, value_minor, move_count, journal_matches) in source_stock_moves {
-        if !journal_matches
-            || expected_stock_moves.remove(&(item_id, warehouse_id))
-                != Some((quantity, value_minor, move_count))
-        {
+    for (key, (quantity, value_minor, move_count, source_matches)) in actual_stock_moves {
+        if !source_matches || expected_stock_moves.remove(&key) != Some((quantity, value_minor, move_count)) {
             return Err(AppError::Conflict(
                 "goods receipt stock movement identity or value is inconsistent; manual reconciliation required".into(),
             ));
@@ -1418,18 +1527,23 @@ pub async fn reverse_goods_receipt(
     // Aggregate duplicate item lines before checking stock, then acquire
     // item locks in stable order. This prevents both concurrent issues and
     // duplicate GRN lines from making the compensating movement overdraw stock.
-    let mut required_by_item = BTreeMap::<Uuid, Decimal>::new();
+    let mut required_by_item = BTreeMap::<Uuid, (Decimal, i64)>::new();
     for line in &lines {
-        let current = required_by_item.entry(line.item_id).or_insert(Decimal::ZERO);
-        *current = current.checked_add(line.quantity).ok_or_else(|| {
+        let current = required_by_item
+            .entry(line.item_id)
+            .or_insert((Decimal::ZERO, 0));
+        current.0 = current.0.checked_add(line.quantity).ok_or_else(|| {
             AppError::Validation("goods receipt stock quantity aggregation overflow".into())
+        })?;
+        current.1 = current.1.checked_add(line.value_minor).ok_or_else(|| {
+            AppError::Validation("goods receipt stock value aggregation overflow".into())
         })?;
     }
     for item_id in required_by_item.keys() {
         lock_item(&mut tx, user.0.company_id, *item_id).await?;
     }
-    for (item_id, required_quantity) in &required_by_item {
-        let (on_hand, _) = stock_balance(
+    for (item_id, (required_quantity, required_value)) in &required_by_item {
+        let (on_hand, on_value) = stock_balance(
             &mut tx,
             user.0.company_id,
             *item_id,
@@ -1437,6 +1551,16 @@ pub async fn reverse_goods_receipt(
         )
         .await?;
         ensure_receipt_quantity_available(on_hand, *required_quantity)?;
+        // Reversing a receipt removes both its units and its historical value.
+        // Quantity alone is insufficient after cheaper stock replaces consumed
+        // high-value stock; otherwise this compensation can make inventory GL
+        // valuation negative while the quantity balance remains non-negative.
+        if on_value < *required_value {
+            return Err(AppError::Conflict(format!(
+                "cannot reverse goods receipt {}: item {} has {} minor value available but {} is required",
+                grn.grn_no, item_id, on_value, required_value
+            )));
+        }
     }
 
     let reversal = yl_accounting::posting::reverse(
@@ -1457,6 +1581,12 @@ pub async fn reverse_goods_receipt(
         let reversal_value = line.value_minor.checked_neg().ok_or_else(|| {
             AppError::Validation("goods receipt reversal value overflow".into())
         })?;
+        let dimensions = resolved_receipt_line_dimensions(
+            line.project_id,
+            line.cost_center_id,
+            default_project,
+            default_cost_center,
+        );
         if let (Some(po_id), Some(po_line_id)) = (grn.po_id, line.po_line_id) {
             let updated = sqlx::query(
                 "UPDATE procurement.purchase_order_line \
@@ -1487,8 +1617,8 @@ pub async fn reverse_goods_receipt(
                 quantity: reversal_quantity,
                 unit_cost: Some(line.unit_cost),
                 value_minor: reversal_value,
-                project_id: line.project_id,
-                cost_center_id: line.cost_center_id,
+                project_id: dimensions.0,
+                cost_center_id: dimensions.1,
                 journal_id: reversal_journal_id,
                 source_type: "GOODS_RECEIPT_REVERSAL",
                 source_id: grn.id,
@@ -1506,7 +1636,7 @@ pub async fn reverse_goods_receipt(
          SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
              reversal_reason = $4, version = version + 1 \
          WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
-           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL \
          RETURNING {GRN_COLUMNS}"
     ))
     .bind(user.0.company_id)
@@ -1631,7 +1761,7 @@ pub async fn create_supplier_invoice(
         // below must observe any earlier MATCHED invoice before accepting
         // another invoice against the same receipts.
         let po = sqlx::query_as::<_, PurchaseOrder>(&format!(
-            "SELECT {PO_COLUMNS} FROM procurement.purchase_order \\
+            "SELECT {PO_COLUMNS} FROM procurement.purchase_order \
              WHERE company_id = $1 AND id = $2 FOR UPDATE"
         ))
         .bind(user.0.company_id)
@@ -1969,20 +2099,21 @@ pub async fn reverse_supplier_invoice(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("supplier invoice {id}")))?;
-    if invoice.status != "POSTED" {
+    if invoice.status != "POSTED" || invoice.reversal_journal_id.is_some() || invoice.reversed_at.is_some() || invoice.reversal_reason.is_some() {
         return Err(AppError::Conflict(format!(
             "supplier invoice {} is {} and cannot be reversed",
             invoice.invoice_no, invoice.status
         )));
     }
-    let (posted_payment_allocations, draft_payment_allocations): (i64, i64) = sqlx::query_as(
+    let (foreign_payment_allocations, posted_payment_allocations, draft_payment_allocations, invalid_payment_allocations): (i64, i64, i64, i64) = sqlx::query_as(
         r#"
         SELECT
-            COALESCE(SUM(pa.amount_minor) FILTER (WHERE p.status = 'POSTED'), 0)::bigint,
-            COUNT(*) FILTER (WHERE p.status = 'DRAFT')::bigint
+            COUNT(*) FILTER (WHERE p.id IS NULL OR p.company_id <> $1)::bigint,
+            COALESCE(SUM(pa.amount_minor) FILTER (WHERE p.company_id = $1 AND p.status = 'POSTED'), 0)::bigint,
+            COUNT(*) FILTER (WHERE p.company_id = $1 AND p.status = 'DRAFT')::bigint,
+            COUNT(*) FILTER (WHERE pa.amount_minor <= 0)::bigint
         FROM payments.payment_allocation pa
-        JOIN payments.payment p
-          ON p.company_id = $1 AND p.id = pa.payment_id
+        LEFT JOIN payments.payment p ON p.id = pa.payment_id
         WHERE pa.target_type = 'INVOICE' AND pa.target_id = $2
         "#,
     )
@@ -1990,6 +2121,16 @@ pub async fn reverse_supplier_invoice(
     .bind(invoice.id)
     .fetch_one(&mut *tx)
     .await?;
+    if invalid_payment_allocations > 0 {
+        return Err(AppError::Conflict(
+            "supplier invoice has non-positive payment allocations; manual reconciliation required".into(),
+        ));
+    }
+    if foreign_payment_allocations > 0 {
+        return Err(AppError::Conflict(
+            "supplier invoice has payment allocations referencing a missing or cross-company payment; manual reconciliation required".into(),
+        ));
+    }
     if draft_payment_allocations > 0 {
         return Err(AppError::Conflict(
             "supplier invoice has draft payment allocations; remove or reallocate them before reversing the invoice".into(),
@@ -2003,6 +2144,18 @@ pub async fn reverse_supplier_invoice(
     if invoice.paid_minor > 0 {
         return Err(AppError::Conflict(
             "reverse supplier payments before reversing a paid invoice".to_string(),
+        ));
+    }
+    let foreign_invoice_lines: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM procurement.supplier_invoice_line WHERE invoice_id = $1 AND company_id <> $2",
+    )
+    .bind(invoice.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_invoice_lines > 0 {
+        return Err(AppError::Conflict(
+            "supplier invoice has cross-company source lines; manual reconciliation required".into(),
         ));
     }
     let source_lines = invoice_lines(&mut tx, user.0.company_id, id).await?;
@@ -2055,7 +2208,7 @@ pub async fn reverse_supplier_invoice(
          SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
              reversal_reason = $4, version = version + 1 \
          WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
-           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL \
          RETURNING {INVOICE_COLUMNS}"
     ))
     .bind(user.0.company_id)
@@ -2096,9 +2249,12 @@ pub async fn reverse_supplier_invoice(
 mod goods_receipt_reversal_tests {
     use super::{
         cumulative_receipt_quantity, ensure_po_line_receipt_available,
-        ensure_receipt_quantity_available, validate_po_invoice_tax,
+        ensure_receipt_quantity_available, receipt_source_movement_is_valid,
+        resolved_receipt_line_dimensions,
+        validate_po_invoice_tax,
     };
     use rust_decimal::Decimal;
+    use uuid::Uuid;
 
     #[test]
     fn purchase_order_invoice_tax_requires_configured_input_tax_account() {
@@ -2160,6 +2316,48 @@ mod goods_receipt_reversal_tests {
         assert!(ensure_po_line_receipt_available(
             Decimal::new(0, 0), Decimal::new(0, 0),
         ).is_err());
+    }
+
+    #[test]
+    fn receipt_line_dimensions_preserve_pair_fallback_semantics() {
+        let default_project = Some(Uuid::now_v7());
+        let default_cost_center = Some(Uuid::now_v7());
+        assert_eq!(
+            resolved_receipt_line_dimensions(None, None, default_project, default_cost_center),
+            (default_project, default_cost_center),
+        );
+        let explicit_project = Some(Uuid::now_v7());
+        assert_eq!(
+            resolved_receipt_line_dimensions(explicit_project, None, default_project, default_cost_center),
+            (explicit_project, None),
+        );
+        let explicit_cost_center = Some(Uuid::now_v7());
+        assert_eq!(
+            resolved_receipt_line_dimensions(None, explicit_cost_center, default_project, default_cost_center),
+            (None, explicit_cost_center),
+        );
+    }
+
+    #[test]
+    fn goods_receipt_reversal_rejects_malformed_immutable_source_movements() {
+        assert!(receipt_source_movement_is_valid(
+            true, "RECEIPT", Decimal::new(2, 0), 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            false, "RECEIPT", Decimal::new(2, 0), 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            true, "ADJUSTMENT_IN", Decimal::new(2, 0), 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            true, "RECEIPT", Decimal::ZERO, 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            true, "RECEIPT", Decimal::new(-1, 0), 500,
+        ));
+        assert!(!receipt_source_movement_is_valid(
+            true, "RECEIPT", Decimal::new(2, 0), -1,
+        ));
     }
 
     #[test]

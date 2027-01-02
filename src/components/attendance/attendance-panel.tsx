@@ -50,12 +50,12 @@ export function AttendancePanel() {
   const { hasPermission } = usePermissions();
   const selectedEmployee = useEmployeeStore((state) => state.selectedEmployee);
 
+  // Attendance management is independent from employee CRUD permissions:
+  // employee create/edit/delete never grant attendance write access.
   const canManage =
     hasPermission('employees:attendance:manage') ||
-    hasPermission('employees:create');
-  const canDelete =
-    hasPermission('employees:attendance:manage') ||
-    hasPermission('employees:delete');
+    hasPermission('employees:attendance:manage_all');
+  const canDelete = canManage;
 
   const [activeTab, setActiveTab] = React.useState<AttendanceTab>('roster');
   const [rosterDate, setRosterDate] = React.useState(todayDateOnly());

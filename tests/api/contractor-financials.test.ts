@@ -8,6 +8,10 @@ import { POST as ADD_DEDUCTION, DELETE as DELETE_DEDUCTION } from "@/app/api/con
 import { POST as POST_APPROVAL_ACTION } from "@/app/api/approvals/[entity]/[id]/route";
 import { GET as GET_APPROVALS } from "@/app/api/approvals/route";
 import { POST as POST_ADVANCE } from "@/app/api/contractor-advances/route";
+import { companyWalletService } from "@/services/company-wallet.service";
+import { POST as REVERSE_ADVANCE } from "@/app/api/contractor-advances/[id]/reverse/route";
+import { createAdvance, writeOffAdvance, reverseAdvance, AdvanceError } from "@/services/contractor-advance.service";
+import { allocatePayment, removeAllocation, reversePayment, PaymentError } from "@/services/contractor-payment.service";
 import { POST as WRITE_OFF } from "@/app/api/contractor-advances/[id]/write-off/route";
 import { POST as POST_PAYMENT, GET as GET_PAYMENTS } from "@/app/api/contractor-payments/route";
 import { GET as GET_PAYMENT_DETAIL } from "@/app/api/contractor-payments/[id]/route";
@@ -437,6 +441,64 @@ describe("Claim workflow + approvals integration (D3)", () => {
 });
 
 describe("Advances", () => {
+  it("rejects non-finite advance creation inputs at the service boundary", async () => {
+    const common = {
+      contractorId,
+      date: new Date("2026-05-01T00:00:00.000Z"),
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    };
+    await expect(createAdvance({
+      ...common,
+      amount: Number.POSITIVE_INFINITY,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 400 } satisfies Partial<AdvanceError>);
+    await expect(createAdvance({
+      ...common,
+      amount: 100,
+      recoveryPercent: Number.NaN,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 400 } satisfies Partial<AdvanceError>);
+    expect(await db.contractorAdvance.count({ where: { contractorId } })).toBe(0);
+  });
+
+  it("rejects claim posting when an outstanding advance has an invalid recovered counter", async () => {
+    const advanceRes = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 700, date: "2026-05-02", recoveryPercent: 37 },
+    }));
+    expect(advanceRes.status).toBe(201);
+    const advance = (await advanceRes.json()).data;
+    const claim = await createDraftClaim([await makeTimesheet("2026-05-03")]);
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "submit" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+
+    try {
+      await db.contractorAdvance.update({
+        where: { id: advance.id },
+        data: { recoveredAmount: -1 },
+      });
+      const posted = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken, method: "POST", body: { action: "approve" },
+      }), { params: Promise.resolve({ id: claim.id }) });
+
+      expect(posted.status).toBe(409);
+      expect((await posted.json()).error).toContain("invalid recovered balance or status");
+      expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("SUBMITTED");
+      expect(await db.advanceRecovery.count({ where: { advanceId: advance.id } })).toBe(0);
+    } finally {
+      await db.advanceRecovery.deleteMany({ where: { advanceId: advance.id } });
+      await db.contractorLedgerEntry.deleteMany({ where: { advanceId: advance.id } });
+      await db.contractorLedgerEntry.deleteMany({ where: { claimId: claim.id } });
+      await db.contractorClaim.update({
+        where: { id: claim.id },
+        data: { status: "SUBMITTED", postedAt: null, advanceRecoveryTotal: 0 },
+      });
+      await db.contractorAdvance.delete({ where: { id: advance.id } });
+      await db.expense.delete({ where: { id: advance.expenseId } });
+    }
+  });
+
   it("disburses an advance and posts ADVANCE_DISBURSED", async () => {
     const res = await POST_ADVANCE(
       buildRequest("/api/contractor-advances", {
@@ -499,6 +561,111 @@ describe("Advances", () => {
     expect(closedClaim?.paidAmount).toBe(810);
   });
 
+  it("reversing an unpaid claim restores every advance recovery without deleting its ledger audit", async () => {
+    const advanceRes = await POST_ADVANCE(
+      buildRequest("/api/contractor-advances", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { contractorId, amount: 700, date: "2026-05-11", recoveryPercent: 37 },
+      })
+    );
+    expect(advanceRes.status).toBe(201);
+    const advance = (await advanceRes.json()).data;
+
+    const claim = await createDraftClaim([await makeTimesheet("2026-05-12")]);
+    await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "submit" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    const approved = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "approve" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(approved.status).toBe(200);
+
+    const recoveredAdvance = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
+    expect(recoveredAdvance?.recoveredAmount).toBe(399.6); // 37% of claim net (1080), below the advance balance.
+    expect(recoveredAdvance?.status).toBe("PARTIALLY_RECOVERED");
+    const recovery = await db.advanceRecovery.findFirst({
+      where: { advanceId: advance.id, claimId: claim.id },
+    });
+    expect(recovery?.amount).toBe(399.6);
+
+    const recoveryAudit = await db.contractorLedgerEntry.findFirst({
+      where: { advanceId: advance.id, claimId: claim.id, type: "ADVANCE_RECOVERY" },
+    });
+    expect(recoveryAudit).toBeTruthy();
+    expect(recoveryAudit?.amount).toBe(0);
+
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { status: "REVERSED" },
+    });
+    const reversedAdvanceGuard = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "reverse", reason: "must not reopen a reversed advance" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(reversedAdvanceGuard.status).toBe(409);
+    expect((await reversedAdvanceGuard.json()).error).toContain("reversed advance");
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("POSTED");
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).recoveredAmount).toBe(399.6);
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { status: "PARTIALLY_RECOVERED" },
+    });
+
+    const reversed = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "reverse", reason: "source document correction" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(reversed.status).toBe(200);
+
+    const restoredAdvance = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
+    expect(restoredAdvance?.recoveredAmount).toBe(0);
+    expect(restoredAdvance?.status).toBe("OUTSTANDING");
+    expect(await db.advanceRecovery.count({ where: { claimId: claim.id } })).toBe(0);
+
+    // Keep the original zero-value recovery event as an immutable audit row.
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { advanceId: advance.id, claimId: claim.id, type: "ADVANCE_RECOVERY" },
+      })
+    ).toBe(1);
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { claimId: claim.id, type: "CLAIM_REVERSAL", amount: -1080 },
+      })
+    ).toBe(1);
+
+    const advanceReversed = await REVERSE_ADVANCE(
+      buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { reason: "claim recovery was already reversed" },
+      }),
+      { params: Promise.resolve({ id: advance.id }) }
+    );
+    expect(advanceReversed.status).toBe(200);
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("REVERSED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(1);
+  });
+
   it("write-off forgives the remainder", async () => {
     const advance = await db.contractorAdvance.findFirst({
       where: { contractorId, status: "PARTIALLY_RECOVERED" },
@@ -521,6 +688,384 @@ describe("Advances", () => {
     expect(entry?.amount).toBe(230); // 500 − 270 recovered
   });
 
+  it("rejects an advance contract belonging to a different contractor", async () => {
+    const otherContractorRes = await POST_CONTRACTOR(buildRequest("/api/contractors", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorName: "Foreign Advance Contractor", fatherName: "Father", phoneNumber: "0788888888", contractorType: "MACHINERY_CONTRACTOR" },
+    }));
+    expect(otherContractorRes.status).toBe(201);
+    const otherContractor = (await otherContractorRes.json()).data;
+    const otherContractRes = await POST_CONTRACT(buildRequest("/api/contracts", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId: otherContractor.id, title: "Foreign contract", startDate: "2026-01-01", contractType: "MACHINERY_HIRE" },
+    }));
+    expect(otherContractRes.status).toBe(201);
+    const otherContract = (await otherContractRes.json()).data;
+
+    const response = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, contractId: otherContract.id, amount: 100, date: "2026-05-28" },
+    }));
+    expect(response.status).toBe(400);
+    expect(await db.contractorAdvance.count({ where: { contractorId, contractId: otherContract.id } })).toBe(0);
+  });
+
+  it("requires access to the selected contract and company wallet before advance disbursement", async () => {
+    const contractRes = await POST_CONTRACT(buildRequest("/api/contracts", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, title: "Private advance contract", startDate: "2026-01-01", contractType: "MACHINERY_HIRE" },
+    }));
+    expect(contractRes.status).toBe(201);
+    const privateContract = (await contractRes.json()).data;
+    const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:advances:create" } });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } },
+      update: { granted: true },
+      create: { userId: tokens.user.id, permissionId: permission.id, granted: true },
+    });
+
+    const privateWallet = await companyWalletService.create({
+      name: `Restricted advance wallet ${Date.now()}`, type: "CASH", currency: "AFN", initialBalance: 500, createdBy: tokens.admin.id,
+    });
+    await db.walletUser.create({ data: { walletId: privateWallet.id, userId: tokens.admin.id } });
+
+    const contractDenied = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.userToken, method: "POST",
+      body: { contractorId, contractId: privateContract.id, amount: 50, date: "2026-05-29" },
+    }));
+    expect(contractDenied.status).toBe(404);
+
+    const walletDenied = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.userToken, method: "POST",
+      body: { contractorId, amount: 50, date: "2026-05-30", walletId: privateWallet.id },
+    }));
+    expect(walletDenied.status).toBe(404);
+    expect(await db.contractorAdvance.count({ where: { createdBy: tokens.user.id } })).toBe(0);
+  });
+  it("requires transaction-scoped authorization for service-level advance reversal", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 90, date: "2026-05-22" },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+
+    await expect(reverseAdvance({
+      advanceId: advance.id,
+      reason: "scope revoked before reversal",
+      userId: tokens.manager.id,
+      authorize: async () => false,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 404 } satisfies Partial<AdvanceError>);
+
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+    expect((await db.expense.findUniqueOrThrow({ where: { id: advance.expenseId } })).approvalStatus).toBe("APPROVED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses advance reversal when the original expense wallet flags drift", async () => {
+    const wallet = await companyWalletService.create({
+      name: `Advance source guard wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 500,
+      createdBy: tokens.admin.id,
+    });
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 60, date: "2026-05-23", walletId: wallet.id },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    await db.expense.update({ where: { id: advance.expenseId }, data: { deductFromWallet: false } });
+    const balanceBefore = (await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance;
+
+    const denied = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { reason: "source expense flags changed" },
+    }), { params: Promise.resolve({ id: advance.id }) });
+
+    expect(denied.status).toBe(409);
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(balanceBefore);
+    expect(await db.walletTransaction.count({ where: { expenseId: advance.expenseId, type: "REVERSAL" } })).toBe(0);
+  });
+
+  it("rechecks wallet access before reversing a wallet-backed advance", async () => {
+    const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:advances:reverse" } });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } },
+      update: { granted: true },
+      create: { userId: tokens.user.id, permissionId: permission.id, granted: true },
+    });
+    const wallet = await companyWalletService.create({
+      name: `Private advance reversal wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 500,
+      createdBy: tokens.admin.id,
+    });
+    await db.walletUser.create({ data: { walletId: wallet.id, userId: tokens.admin.id } });
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 55, date: "2026-05-22", walletId: wallet.id },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    const balanceBefore = (await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance;
+
+    const denied = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+      token: tokens.userToken,
+      method: "POST",
+      body: { reason: "wallet scope must be enforced" },
+    }), { params: Promise.resolve({ id: advance.id }) });
+
+    expect(denied.status).toBe(404);
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(balanceBefore);
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+  });
+
+  it("blocks advance write-off when recovery counters disagree with recovery rows", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 1000, date: "2026-07-14", recoveryPercent: 25 },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    await createPostedClaim("2026-07-15");
+    const recovered = await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } });
+    expect(recovered.status).toBe("PARTIALLY_RECOVERED");
+    expect(recovered.recoveredAmount).toBeGreaterThan(0);
+
+    await db.contractorAdvance.update({
+      where: { id: advance.id },
+      data: { recoveredAmount: recovered.recoveredAmount - 10 },
+    });
+
+    await expect(writeOffAdvance({
+      advanceId: advance.id,
+      reason: "recovery counter integrity",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 409 } satisfies Partial<AdvanceError>);
+
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("PARTIALLY_RECOVERED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "WRITE_OFF" } })).toBe(0);
+  });
+
+  it("does not allow a reversed advance to be written off", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 75, date: "2026-05-22" },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    const reversed = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { reason: "terminal state guard" },
+    }), { params: Promise.resolve({ id: advance.id }) });
+    expect(reversed.status).toBe(200);
+
+    await expect(writeOffAdvance({
+      advanceId: advance.id,
+      reason: "must not write off a reversed advance",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "AdvanceError", status: 409 } satisfies Partial<AdvanceError>);
+
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("REVERSED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "WRITE_OFF" } })).toBe(0);
+  });
+
+  it("reverses an unrecovered advance and preserves its source and ledger history", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 145, date: "2026-05-23" } }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    expect((await db.expense.findUnique({ where: { id: advance.expenseId } }))?.approvalStatus).toBe("APPROVED");
+    await db.expense.update({
+      where: { id: advance.expenseId },
+      data: {
+        reimbursedAt: new Date(),
+        reimbursedById: tokens.admin.id,
+        reimbursementMethod: "CASH",
+      },
+    });
+    const reimbursedSource = await REVERSE_ADVANCE(
+      buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { reason: "must not reverse a reimbursed source expense" },
+      }),
+      { params: Promise.resolve({ id: advance.id }) }
+    );
+    expect(reimbursedSource.status).toBe(409);
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+    await db.expense.update({
+      where: { id: advance.expenseId },
+      data: { reimbursedAt: null, reimbursedById: null, reimbursementMethod: null },
+    });
+    const fuelUsage = await db.fuelUsage.create({
+      data: {
+        contractorId,
+        fuelType: "DIESEL",
+        quantity: 1,
+        unitPrice: 100,
+        totalCost: 100,
+        date: new Date("2026-05-23T00:00:00.000Z"),
+        linkedExpenseId: advance.expenseId,
+        createdBy: tokens.admin.id,
+      },
+    });
+    try {
+      const fuelLinkedSource = await REVERSE_ADVANCE(
+        buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+          token: tokens.adminToken,
+          method: "POST",
+          body: { reason: "must not reverse a fuel-linked source expense" },
+        }),
+        { params: Promise.resolve({ id: advance.id }) }
+      );
+      expect(fuelLinkedSource.status).toBe(409);
+      expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).status).toBe("OUTSTANDING");
+      expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+    } finally {
+      await db.fuelUsage.delete({ where: { id: fuelUsage.id } });
+    }
+
+    const reversed = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "duplicate disbursement" } }), { params: Promise.resolve({ id: advance.id }) });
+    expect(reversed.status).toBe(200);
+    const body = (await reversed.json()).data;
+    expect(body.status).toBe("REVERSED");
+    expect(body.reversedAt).toBeTruthy();
+    const expense = await db.expense.findUnique({ where: { id: advance.expenseId } });
+    expect(expense?.approvalStatus).toBe("REJECTED");
+    expect(expense?.approvalNote).toContain("duplicate disbursement");
+    const entries = await db.contractorLedgerEntry.findMany({ where: { advanceId: advance.id } });
+    expect(entries).toHaveLength(2);
+    expect(entries.find((entry) => entry.type === "ADVANCE_DISBURSED")?.amount).toBe(-145);
+    expect(entries.find((entry) => entry.type === "ADVANCE_REVERSAL")?.amount).toBe(145);
+    const duplicate = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "duplicate retry" } }), { params: Promise.resolve({ id: advance.id }) });
+    expect(duplicate.status).toBe(409);
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(1);
+  });
+
+  it("credits the original company wallet exactly once when reversing a wallet-backed advance", async () => {
+    const wallet = await companyWalletService.create({
+      name: `Advance reversal wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 1000,
+      createdBy: tokens.admin.id,
+    });
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 125, date: "2026-05-27", walletId: wallet.id },
+    }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(875);
+
+    const response = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, {
+      token: tokens.adminToken, method: "POST", body: { reason: "wallet refund regression" },
+    }), { params: Promise.resolve({ id: advance.id }) });
+    expect(response.status).toBe(200);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance).toBe(1000);
+    const walletRows = await db.walletTransaction.findMany({ where: { expenseId: advance.expenseId }, orderBy: { createdAt: "asc" } });
+    expect(walletRows).toHaveLength(2);
+    expect(walletRows[0]).toMatchObject({ type: "EXPENSE", amount: -125, walletId: wallet.id });
+    expect(walletRows[1]).toMatchObject({ type: "REVERSAL", amount: 125, walletId: wallet.id });
+  });
+  it("refuses to reverse an advance after any claim recovery", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 300, date: "2026-05-24", recoveryPercent: 25 } }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    const claim = await createDraftClaim([await makeTimesheet("2026-05-25")]);
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, { token: tokens.adminToken, method: "POST", body: { action: "submit" } }), { params: Promise.resolve({ id: claim.id }) });
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, { token: tokens.adminToken, method: "POST", body: { action: "approve" } }), { params: Promise.resolve({ id: claim.id }) });
+    const response = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "must not reverse recovered advance" } }), { params: Promise.resolve({ id: advance.id }) });
+    expect(response.status).toBe(409);
+    expect((await db.contractorAdvance.findUnique({ where: { id: advance.id } }))?.status).toBe("PARTIALLY_RECOVERED");
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses advance reversal when its expense has accounting entries", async () => {
+    const created = await POST_ADVANCE(buildRequest("/api/contractor-advances", { token: tokens.adminToken, method: "POST", body: { contractorId, amount: 80, date: "2026-05-26" } }));
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+    await db.accountingEntry.create({ data: { type: "MANUAL_EXPENSE_POSTING", amountMinor: 8000, expenseId: advance.expenseId } });
+    const response = await REVERSE_ADVANCE(buildRequest(`/api/contractor-advances/${advance.id}/reverse`, { token: tokens.adminToken, method: "POST", body: { reason: "accounting guard" } }), { params: Promise.resolve({ id: advance.id }) });
+    expect(response.status).toBe(409);
+    expect(await db.contractorLedgerEntry.count({ where: { advanceId: advance.id, type: "ADVANCE_REVERSAL" } })).toBe(0);
+    expect((await db.contractorAdvance.findUnique({ where: { id: advance.id } }))?.status).toBe("OUTSTANDING");
+  });
+  it("does not write off an advance outside the caller's current contractor scope", async () => {
+    const created = await POST_ADVANCE(
+      buildRequest("/api/contractor-advances", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { contractorId, amount: 125, date: "2026-05-21" },
+      })
+    );
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+
+    const response = await WRITE_OFF(
+      buildRequest(`/api/contractor-advances/${advance.id}/write-off`, {
+        token: tokens.managerToken,
+        method: "POST",
+        body: { reason: "out-of-scope attempt" },
+      }),
+      { params: Promise.resolve({ id: advance.id }) }
+    );
+
+    expect(response.status).toBe(404);
+    const unchanged = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
+    expect(unchanged?.status).toBe("OUTSTANDING");
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { advanceId: advance.id, type: "WRITE_OFF" },
+      })
+    ).toBe(0);
+  });
+  it("rechecks contractor authorization inside the locked write-off transaction", async () => {
+    const created = await POST_ADVANCE(
+      buildRequest("/api/contractor-advances", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { contractorId, amount: 95, date: "2026-05-22" },
+      })
+    );
+    expect(created.status).toBe(201);
+    const advance = (await created.json()).data;
+
+    await expect(
+      writeOffAdvance({
+        advanceId: advance.id,
+        reason: "authorization revoked before write",
+        userId: tokens.manager.id,
+        authorize: async () => false,
+      })
+    ).rejects.toMatchObject({
+      name: "AdvanceError",
+      status: 404,
+    } satisfies Partial<AdvanceError>);
+
+    const unchanged = await db.contractorAdvance.findUnique({ where: { id: advance.id } });
+    expect(unchanged?.status).toBe("OUTSTANDING");
+    expect(
+      await db.contractorLedgerEntry.count({
+        where: { advanceId: advance.id, type: "WRITE_OFF" },
+      })
+    ).toBe(0);
+  });
   it("requires advances:writeOff (USER gets 403)", async () => {
     const advance = await POST_ADVANCE(
       buildRequest("/api/contractor-advances", {
@@ -604,8 +1149,146 @@ describe("Payments", () => {
     // Only one payment row exists for that key.
     const count = await db.contractorPayment.count({ where: { idempotencyKey: key } });
     expect(count).toBe(1);
+    const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:payments:create" } });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } },
+      update: { granted: true },
+      create: { userId: tokens.user.id, permissionId: permission.id, granted: true },
+    });
+    const otherActor = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.userToken, method: "POST", headers: { "Idempotency-Key": key },
+      body: { contractorId, amount: 50, paymentDate: "2026-06-11", method: "BANK_TRANSFER" },
+    }));
+    expect(otherActor.status).toBe(409);
+    expect((await otherActor.json()).error).toContain("different payload");
   });
 
+  it("rejects foreign contracts and contracts or wallets outside the caller's access scope for payments", async () => {
+    const foreignContractor = await POST_CONTRACTOR(buildRequest("/api/contractors", { token: tokens.adminToken, method: "POST", body: { contractorName: "Foreign Payment Contractor", fatherName: "Father", phoneNumber: "0788888889", contractorType: "MACHINERY_CONTRACTOR" } }));
+    expect(foreignContractor.status).toBe(201);
+    const foreign = (await foreignContractor.json()).data;
+    const foreignContractRes = await POST_CONTRACT(buildRequest("/api/contracts", { token: tokens.adminToken, method: "POST", body: { contractorId: foreign.id, title: "Foreign payment contract", startDate: "2026-01-01", contractType: "MACHINERY_HIRE" } }));
+    expect(foreignContractRes.status).toBe(201);
+    const foreignContract = (await foreignContractRes.json()).data;
+    const invalidContract = await POST_PAYMENT(buildRequest("/api/contractor-payments", { token: tokens.adminToken, method: "POST", body: { contractorId, contractId: foreignContract.id, amount: 25, paymentDate: "2026-06-12", method: "BANK_TRANSFER" } }));
+    expect(invalidContract.status).toBe(400);
+
+    const permission = await db.permission.findUniqueOrThrow({ where: { name: "contractors:payments:create" } });
+    await db.userPermission.upsert({ where: { userId_permissionId: { userId: tokens.user.id, permissionId: permission.id } }, update: { granted: true }, create: { userId: tokens.user.id, permissionId: permission.id, granted: true } });
+    const privateContractRes = await POST_CONTRACT(buildRequest("/api/contracts", { token: tokens.adminToken, method: "POST", body: { contractorId, title: "Private payment contract", startDate: "2026-01-01", contractType: "MACHINERY_HIRE" } }));
+    expect(privateContractRes.status).toBe(201);
+    const privateContract = (await privateContractRes.json()).data;
+    const privateWallet = await companyWalletService.create({ name: `Restricted payment wallet ${Date.now()}`, type: "CASH", currency: "AFN", initialBalance: 500, createdBy: tokens.admin.id });
+    await db.walletUser.create({ data: { walletId: privateWallet.id, userId: tokens.admin.id } });
+    const deniedContract = await POST_PAYMENT(buildRequest("/api/contractor-payments", { token: tokens.userToken, method: "POST", body: { contractorId, contractId: privateContract.id, amount: 25, paymentDate: "2026-06-13", method: "BANK_TRANSFER" } }));
+    expect(deniedContract.status).toBe(404);
+    const deniedWallet = await POST_PAYMENT(buildRequest("/api/contractor-payments", { token: tokens.userToken, method: "POST", body: { contractorId, amount: 25, paymentDate: "2026-06-14", method: "CASH", walletId: privateWallet.id } }));
+    expect(deniedWallet.status).toBe(404);
+    expect(await db.contractorPayment.count({ where: { createdBy: tokens.user.id } })).toBe(0);
+  });
+  it("rechecks payment and allocation access under the contractor lock", async () => {
+    const claim = await createPostedClaim("2026-06-15");
+    const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 100, paymentDate: "2026-06-15", method: "BANK_TRANSFER" },
+    }));
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+
+    const deniedAuthorize = async () => false;
+    await expect(allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 25 }],
+      userId: tokens.user.id,
+      authorize: deniedAuthorize,
+    })).rejects.toMatchObject({ status: 404 });
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(0);
+
+    const allocated = await allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 25 }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    });
+    expect(allocated).toHaveLength(1);
+    const allocation = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id } });
+    await expect(removeAllocation({
+      paymentId: payment.id,
+      allocationId: allocation.id,
+      userId: tokens.user.id,
+      authorize: deniedAuthorize,
+    })).rejects.toMatchObject({ status: 404 });
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(1);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(25);
+  });
+
+  it("rejects non-finite payment allocation inputs and claim counters", async () => {
+    const claim = await createPostedClaim("2026-09-10");
+    const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 100, paymentDate: "2026-09-11", method: "BANK_TRANSFER" },
+    }));
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+
+    await expect(allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: Number.NaN }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 400 } satisfies Partial<PaymentError>);
+
+    const originalClaim = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: -1 } });
+    try {
+      await expect(allocatePayment({
+        paymentId: payment.id,
+        allocations: [{ claimId: claim.id, amount: 10 }],
+        userId: tokens.admin.id,
+        authorize: async () => true,
+      })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    } finally {
+      await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: originalClaim.paidAmount } });
+    }
+
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(originalClaim.paidAmount);
+  });
+
+  it("refuses to remove a payment allocation when the claim paid counter is inconsistent", async () => {
+    const claim = await createPostedClaim("2026-09-11");
+    const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 100, paymentDate: "2026-09-12", method: "BANK_TRANSFER" },
+    }));
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+    await allocatePayment({ paymentId: payment.id, allocations: [{ claimId: claim.id, amount: 25 }], userId: tokens.admin.id, authorize: async () => true });
+    const allocation = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id, claimId: claim.id } });
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { paidAmount: 50 } });
+
+    await expect(removeAllocation({
+      paymentId: payment.id, allocationId: allocation.id, userId: tokens.admin.id, authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    await expect(allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 5 }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    await expect(reversePayment({
+      paymentId: payment.id,
+      reason: "claim allocation drift",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+    expect(await db.paymentAllocation.count({ where: { id: allocation.id } })).toBe(1);
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(50);
+  });
   it("allocates across claims and guards the outstanding balance", async () => {
     const payments = await GET_PAYMENTS(
       buildRequest(`/api/contractor-payments?contractorId=${contractorId}`, { token: tokens.adminToken })
@@ -640,6 +1323,178 @@ describe("Payments", () => {
     expect(claimOutstanding - 300).toBe(780);
   });
 
+  it("refuses payment reversal when the source expense has accounting entries", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 45, paymentDate: "2026-06-21", method: "BANK_TRANSFER" },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+    await db.accountingEntry.create({ data: { type: "MANUAL_PAYMENT_POSTING", amountMinor: 4500, expenseId: payment.expenseId } });
+    const response = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken, method: "POST", body: { reason: "accounting guard" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+    expect(response.status).toBe(409);
+    expect((await db.contractorPayment.findUnique({ where: { id: payment.id } }))?.status).toBe("COMPLETED");
+    expect((await db.expense.findUnique({ where: { id: payment.expenseId } }))?.approvalStatus).toBe("APPROVED");
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses payment reversal when the source expense payment flags drift", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 45, paymentDate: "2026-06-24", method: "BANK_TRANSFER" },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+    await db.expense.update({
+      where: { id: payment.expenseId },
+      data: { paymentMethod: "CASH", deductFromWallet: true },
+    });
+
+    const response = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { reason: "source expense payment flags changed" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+
+    expect(response.status).toBe(409);
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+    expect((await db.expense.findUniqueOrThrow({ where: { id: payment.expenseId } })).approvalStatus).toBe("APPROVED");
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses payment reversal when the source expense is reimbursed or linked to fuel usage", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 45, paymentDate: "2026-06-25", method: "BANK_TRANSFER" },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+
+    await db.expense.update({
+      where: { id: payment.expenseId },
+      data: {
+        reimbursedAt: new Date(),
+        reimbursedById: tokens.admin.id,
+        reimbursementMethod: "CASH",
+      },
+    });
+    const reimbursed = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { reason: "reimbursed source expense guard" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+    expect(reimbursed.status).toBe(409);
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+
+    await db.expense.update({
+      where: { id: payment.expenseId },
+      data: { reimbursedAt: null, reimbursedById: null, reimbursementMethod: null },
+    });
+    const fuelUsage = await db.fuelUsage.create({
+      data: {
+        contractorId,
+        fuelType: "DIESEL",
+        quantity: 1,
+        unitPrice: 100,
+        totalCost: 100,
+        date: new Date("2026-06-25T00:00:00.000Z"),
+        linkedExpenseId: payment.expenseId,
+        createdBy: tokens.admin.id,
+      },
+    });
+    try {
+      const fuelLinked = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { reason: "fuel-linked source expense guard" },
+      }), { params: Promise.resolve({ id: payment.id }) });
+      expect(fuelLinked.status).toBe(409);
+      expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+      expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+    } finally {
+      await db.fuelUsage.delete({ where: { id: fuelUsage.id } });
+    }
+  });
+
+  it("refuses payment reversal when the original wallet deduction is missing", async () => {
+    const testWallet = await companyWalletService.create({
+      name: `Missing payment deduction wallet ${Date.now()}`,
+      type: "CASH",
+      currency: "AFN",
+      initialBalance: 500,
+      createdBy: tokens.admin.id,
+    });
+    const walletId = testWallet.id;
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 60, paymentDate: "2026-06-22", method: "CASH", walletId },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+    const balanceBefore = (await db.wallet.findUniqueOrThrow({ where: { id: walletId } })).balance;
+    await db.walletTransaction.deleteMany({ where: { expenseId: payment.expenseId, type: "EXPENSE" } });
+    const response = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken, method: "POST", body: { reason: "missing source deduction guard" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+    expect(response.status).toBe(409);
+    expect((await db.wallet.findUniqueOrThrow({ where: { id: walletId } })).balance).toBe(balanceBefore);
+    expect((await db.contractorPayment.findUnique({ where: { id: payment.id } }))?.status).toBe("COMPLETED");
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses payment reversal when an allocation amount is non-finite", async () => {
+    const claim = await createPostedClaim("2026-06-21");
+    const paymentRes = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 100, paymentDate: "2026-06-22", method: "BANK_TRANSFER" },
+    }));
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+    await allocatePayment({
+      paymentId: payment.id,
+      allocations: [{ claimId: claim.id, amount: 25 }],
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    });
+    const allocation = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: payment.id } });
+    await db.paymentAllocation.update({ where: { id: allocation.id }, data: { amount: -1 } });
+    try {
+      await expect(reversePayment({
+        paymentId: payment.id,
+        reason: "invalid allocation amount guard",
+        userId: tokens.admin.id,
+        authorize: async () => true,
+      })).rejects.toMatchObject({ name: "PaymentError", status: 409 } satisfies Partial<PaymentError>);
+    } finally {
+      await db.paymentAllocation.update({ where: { id: allocation.id }, data: { amount: allocation.amount } });
+    }
+
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).paidAmount).toBe(25);
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(1);
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses payment reversal when the original contractor ledger entry is inconsistent", async () => {
+    const created = await POST_PAYMENT(buildRequest("/api/contractor-payments", {
+      token: tokens.adminToken, method: "POST",
+      body: { contractorId, amount: 75, paymentDate: "2026-06-23", method: "BANK_TRANSFER" },
+    }));
+    expect(created.status).toBe(201);
+    const payment = (await created.json()).data;
+    await db.contractorLedgerEntry.updateMany({ where: { paymentId: payment.id, type: "PAYMENT" }, data: { amount: -74 } });
+    const response = await REVERSE_PAYMENT(buildRequest(`/api/contractor-payments/${payment.id}/reverse`, {
+      token: tokens.adminToken, method: "POST", body: { reason: "ledger mismatch guard" },
+    }), { params: Promise.resolve({ id: payment.id }) });
+    expect(response.status).toBe(409);
+    expect((await db.contractorPayment.findUnique({ where: { id: payment.id } }))?.status).toBe("COMPLETED");
+    expect(await db.contractorLedgerEntry.count({ where: { paymentId: payment.id, type: "PAYMENT_REVERSAL" } })).toBe(0);
+  });
   it("reversing a payment unwinds allocations and the ledger", async () => {
     const payments = await GET_PAYMENTS(
       buildRequest(`/api/contractor-payments?contractorId=${contractorId}`, { token: tokens.adminToken })
@@ -692,6 +1547,50 @@ describe("Payments", () => {
 });
 
 describe("Ledger, outstanding and claim reversal", () => {
+  it("requires the dedicated claims:reverse permission rather than claims:approve", async () => {
+    const permissions = await db.permission.findMany({
+      where: { name: { in: ["contractors:claims:approve", "contractors:claims:reverse"] } },
+    });
+    expect(permissions).toHaveLength(2);
+    const originalOverrides = await db.userPermission.findMany({
+      where: { userId: tokens.user.id, permissionId: { in: permissions.map((permission) => permission.id) } },
+    });
+    const approve = permissions.find((permission) => permission.name === "contractors:claims:approve")!;
+    const reverse = permissions.find((permission) => permission.name === "contractors:claims:reverse")!;
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: approve.id } },
+      create: { userId: tokens.user.id, permissionId: approve.id, granted: true },
+      update: { granted: true },
+    });
+    await db.userPermission.upsert({
+      where: { userId_permissionId: { userId: tokens.user.id, permissionId: reverse.id } },
+      create: { userId: tokens.user.id, permissionId: reverse.id, granted: false },
+      update: { granted: false },
+    });
+    try {
+      const denied = await CLAIM_ACTION(
+        buildRequest("/api/contractor-claims/permission-check", {
+          token: tokens.userToken, method: "POST",
+          body: { action: "reverse", reason: "permission regression" },
+        }),
+        { params: Promise.resolve({ id: "permission-check" }) }
+      );
+      expect(denied.status).toBe(403);
+    } finally {
+      await db.userPermission.deleteMany({
+        where: { userId: tokens.user.id, permissionId: { in: permissions.map((permission) => permission.id) } },
+      });
+      if (originalOverrides.length > 0) {
+        await db.userPermission.createMany({
+          data: originalOverrides.map((override) => ({
+            userId: override.userId, permissionId: override.permissionId, granted: override.granted,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    }
+  });
+
   it("the statement balance equals the sum of all entries", async () => {
     const res = await GET_LEDGER(
       buildRequest(`/api/contractors/${contractorId}/ledger?pageSize=200`, { token: tokens.adminToken }),
@@ -762,6 +1661,122 @@ describe("Ledger, outstanding and claim reversal", () => {
     });
     // Reversal removes net + retention from the balance.
     expect(Math.round(((balanceAfter._sum.amount ?? 0) - (balanceBefore._sum.amount ?? 0)) * 100) / 100).toBe(-1200);
+  });
+
+  it("refuses claim reversal when the recovery summary is non-finite", async () => {
+    const advanceRes = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 700, date: "2026-07-03", recoveryPercent: 37 },
+    }));
+    expect(advanceRes.status).toBe(201);
+    const advance = (await advanceRes.json()).data;
+    const claim = await createDraftClaim([await makeTimesheet("2026-07-04")]);
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "submit" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+    const posted = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "approve" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+    expect(posted.status).toBe(200);
+
+    const originalClaim = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    await db.contractorClaim.update({ where: { id: claim.id }, data: { advanceRecoveryTotal: -1 } });
+    try {
+      const reversed = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "reverse", reason: "reject negative recovery summary" },
+      }), { params: Promise.resolve({ id: claim.id }) });
+
+      expect(reversed.status).toBe(409);
+      expect((await reversed.json()).error).toContain("values are invalid");
+    } finally {
+      await db.contractorClaim.update({
+        where: { id: claim.id },
+        data: { advanceRecoveryTotal: originalClaim.advanceRecoveryTotal },
+      });
+    }
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("POSTED");
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).recoveredAmount).toBe(399.6);
+    expect(await db.advanceRecovery.count({ where: { advanceId: advance.id, claimId: claim.id } })).toBe(1);
+  });
+
+  it("refuses claim reversal when an advance-recovery ledger row has mismatched source links", async () => {
+    const advanceRes = await POST_ADVANCE(buildRequest("/api/contractor-advances", {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { contractorId, amount: 700, date: "2026-07-04", recoveryPercent: 37 },
+    }));
+    expect(advanceRes.status).toBe(201);
+    const advance = (await advanceRes.json()).data;
+
+    const claim = await createDraftClaim([await makeTimesheet("2026-07-05")]);
+    await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "submit" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+    const posted = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken, method: "POST", body: { action: "approve" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+    expect(posted.status).toBe(200);
+
+    const recoveryAudit = await db.contractorLedgerEntry.findFirstOrThrow({
+      where: { advanceId: advance.id, claimId: claim.id, type: "ADVANCE_RECOVERY" },
+    });
+    await db.contractorLedgerEntry.update({
+      where: { id: recoveryAudit.id },
+      data: { contractId: "mismatched-contract-reference" },
+    });
+
+    const reversed = await CLAIM_ACTION(buildRequest(`/api/contractor-claims/${claim.id}`, {
+      token: tokens.adminToken,
+      method: "POST",
+      body: { action: "reverse", reason: "reject mismatched recovery ledger source" },
+    }), { params: Promise.resolve({ id: claim.id }) });
+
+    expect(reversed.status).toBe(409);
+    expect((await reversed.json()).error).toContain("ledger history is inconsistent");
+    expect((await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe("POSTED");
+    expect((await db.contractorAdvance.findUniqueOrThrow({ where: { id: advance.id } })).recoveredAmount).toBe(399.6);
+    expect(await db.advanceRecovery.count({ where: { advanceId: advance.id, claimId: claim.id } })).toBe(1);
+    expect(await db.contractorLedgerEntry.count({ where: { claimId: claim.id, type: "CLAIM_REVERSAL" } })).toBe(0);
+  });
+
+  it("refuses claim reversal when the recovery summary disagrees with recovery rows", async () => {
+    const claim = await createDraftClaim([await makeTimesheet("2026-07-05")]);
+    await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken, method: "POST", body: { action: "submit" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    const posted = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken, method: "POST", body: { action: "approve" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(posted.status).toBe(200);
+
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { advanceRecoveryTotal: 1 },
+    });
+
+    const res = await CLAIM_ACTION(
+      buildRequest(`/api/contractor-claims/${claim.id}`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { action: "reverse", reason: "recovery integrity regression" },
+      }),
+      { params: Promise.resolve({ id: claim.id }) }
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("does not match its recovery records");
+
+    const unchanged = await db.contractorClaim.findUnique({ where: { id: claim.id } });
+    expect(unchanged?.status).toBe("POSTED");
+    expect(unchanged?.advanceRecoveryTotal).toBe(1);
   });
 
   it("a claim with payments cannot be reversed", async () => {
@@ -900,6 +1915,111 @@ describe("Retention release", () => {
       where: { claimId: claim.id },
     });
     expect(totalReleased._sum.amount).toBe(120);
+  });
+});
+
+describe("Contract-bound payment allocation integrity", () => {
+  it("rejects cross-contract allocation and fails closed on corrupted cross-contract history", async () => {
+    const secondContractRes = await POST_CONTRACT(
+      buildRequest("/api/contracts", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId,
+          title: "Separate payment allocation contract",
+          contractType: "MACHINERY_HIRE",
+          value: 500000,
+          startDate: "2026-01-01",
+          endDate: "2026-12-31",
+          retentionPercent: 10,
+          workHoursPerDay: 8,
+        },
+      })
+    );
+    expect(secondContractRes.status).toBe(201);
+    const secondContractId = (await secondContractRes.json()).data.id as string;
+
+    const claim = await db.contractorClaim.create({
+      data: {
+        claimNumber: `CLM-CROSS-CONTRACT-${Date.now()}`,
+        contractorId,
+        contractId: secondContractId,
+        title: "Claim on a different contract",
+        periodStart: new Date("2026-10-01T00:00:00.000Z"),
+        periodEnd: new Date("2026-10-31T00:00:00.000Z"),
+        grossAmount: 100,
+        retentionPercent: 0,
+        retentionAmount: 0,
+        deductionsTotal: 0,
+        advanceRecoveryTotal: 0,
+        netAmount: 100,
+        paidAmount: 0,
+        status: "POSTED",
+        approvalStatus: "APPROVED",
+        approvedById: tokens.admin.id,
+        approvedAt: new Date(),
+        postedAt: new Date(),
+        createdBy: tokens.admin.id,
+      },
+    });
+
+    const paymentRes = await POST_PAYMENT(
+      buildRequest("/api/contractor-payments", {
+        token: tokens.adminToken,
+        method: "POST",
+        body: {
+          contractorId,
+          contractId,
+          amount: 100,
+          paymentDate: "2026-10-15",
+          method: "BANK_TRANSFER",
+        },
+      })
+    );
+    expect(paymentRes.status).toBe(201);
+    const payment = (await paymentRes.json()).data;
+
+    const allocationRes = await ALLOCATE(
+      buildRequest(`/api/contractor-payments/${payment.id}/allocations`, {
+        token: tokens.adminToken,
+        method: "POST",
+        body: { allocations: [{ claimId: claim.id, amount: 100 }] },
+      }),
+      { params: Promise.resolve({ id: payment.id }) }
+    );
+    expect(allocationRes.status).toBe(400);
+    expect((await allocationRes.json()).error).toContain("different contract");
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(0);
+
+    // Simulate an invalid historical allocation so both correction and reversal
+    // paths prove they fail closed instead of mutating another contract's claim.
+    const corrupted = await db.paymentAllocation.create({
+      data: { paymentId: payment.id, claimId: claim.id, amount: 100 },
+    });
+    await db.contractorClaim.update({
+      where: { id: claim.id },
+      data: { paidAmount: 100, status: "PARTIALLY_PAID" },
+    });
+
+    await expect(removeAllocation({
+      paymentId: payment.id,
+      allocationId: corrupted.id,
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ status: 409 });
+
+    await expect(reversePayment({
+      paymentId: payment.id,
+      reason: "cross-contract integrity regression",
+      userId: tokens.admin.id,
+      authorize: async () => true,
+    })).rejects.toMatchObject({ status: 409 });
+
+    const unchangedClaim = await db.contractorClaim.findUniqueOrThrow({ where: { id: claim.id } });
+    expect(unchangedClaim.paidAmount).toBe(100);
+    expect(unchangedClaim.status).toBe("PARTIALLY_PAID");
+    expect(await db.paymentAllocation.count({ where: { paymentId: payment.id } })).toBe(1);
+    expect((await db.contractorPayment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe("COMPLETED");
   });
 });
 

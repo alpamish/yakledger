@@ -16,37 +16,10 @@ import type {
   MaintenanceRecord,
   MaintenanceRecordFormData,
 } from "@/types/asset";
-import { getToken, ApiError } from "./api";
+import { request as sharedRequest, upload } from "./api";
 
-const API_BASE = "/api";
-
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string>),
-  };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-
-  const response = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
-
-  if (response.status === 401) {
-    if (token && typeof window !== "undefined") window.location.href = "/";
-    throw new ApiError("Unauthorized", 401);
-  }
-
-  if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
-    try {
-      const body = await response.json();
-      if (body.error || body.message) message = body.error || body.message;
-    } catch {}
-    throw new ApiError(message, response.status);
-  }
-
-  if (response.status === 204) return undefined as T;
-
-  return response.json() as Promise<T>;
+function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  return sharedRequest<T>(endpoint, { cache: "no-store", ...options });
 }
 
 export const assetsApi = {
@@ -75,34 +48,12 @@ export const assetsApi = {
   },
 
   uploadDocument: async (file: File): Promise<ApiResponse<{ path: string; originalName: string; size: number }>> => {
-    const token = getToken();
     const formData = new FormData();
     formData.append("file", file);
-
-    const headers: Record<string, string> = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-
-    const response = await fetch(`${API_BASE}/assets/upload`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
-
-    if (response.status === 401) {
-      if (token && typeof window !== "undefined") window.location.href = "/";
-      throw new ApiError("Unauthorized", 401);
-    }
-
-    if (!response.ok) {
-      let message = `Request failed with status ${response.status}`;
-      try {
-        const body = await response.json();
-        if (body.error || body.message) message = body.error || body.message;
-      } catch {}
-      throw new ApiError(message, response.status);
-    }
-
-    return response.json() as Promise<ApiResponse<{ path: string; originalName: string; size: number }>>;
+    return upload<ApiResponse<{ path: string; originalName: string; size: number }>>(
+      "/assets/upload",
+      formData,
+    );
   },
 
   create: async (data: AssetFormData): Promise<ApiResponse<Asset>> => {

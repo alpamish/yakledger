@@ -16,7 +16,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
 import { APPROVED as FRAMEWORK_APPROVED, buildAccessScope, withScope } from "@/lib/access-control";
-import type { AuthUser } from "@/lib/permissions";
+import { checkUserPermission, type AuthUser } from "@/lib/permissions";
 import { resolveActiveActor, type ActorInput } from "@/lib/access-actor";
 import { generateBusinessNumber, CLAIM_NUMBER } from "@/lib/business-number";
 import { allowsManualClaimLines } from "@/lib/contract-types";
@@ -75,19 +75,27 @@ export class ClaimError extends Error {
 
 async function resolveClaimActor(
   tx: Prisma.TransactionClient,
-  actor: ActorInput
+  actor: ActorInput,
+  requiredPermission?: string
 ): Promise<AuthUser> {
   const user = await resolveActiveActor(tx, actor);
   if (!user) throw new ClaimError("Actor is not authorized", 403);
+  if (
+    requiredPermission &&
+    !(await checkUserPermission(user.id, user.role, requiredPermission, tx))
+  ) {
+    throw new ClaimError("Required claim permission is no longer active", 403);
+  }
   return user;
 }
 
 async function lockScopedClaim(
   tx: Prisma.TransactionClient,
   claimId: string,
-  actorInput: ActorInput
+  actorInput: ActorInput,
+  requiredPermission?: string
 ) {
-  const user = await resolveClaimActor(tx, actorInput);
+  const user = await resolveClaimActor(tx, actorInput, requiredPermission);
   const contractorScope = await buildAccessScope(user, "contractor", tx);
   const scope = { contractor: contractorScope };
   const ref = await tx.contractorClaim.findFirst({
@@ -140,7 +148,7 @@ export async function createClaimFromTimesheets(input: {
   if (timesheetIds.length === 0) throw new ClaimError("At least one timesheet is required");
 
   return db.$transaction(async (tx) => {
-    const user = await resolveClaimActor(tx, input.userId);
+    const user = await resolveClaimActor(tx, input.userId, "contractors:claims:create");
     const contractorScope = await buildAccessScope(user, "contractor", tx);
     const scope = { contractor: contractorScope };
 
@@ -272,7 +280,7 @@ export async function createManualClaim(input: {
   });
 
   return db.$transaction(async (tx) => {
-    const user = await resolveClaimActor(tx, input.userId);
+    const user = await resolveClaimActor(tx, input.userId, "contractors:claims:create");
     const contractorScope = await buildAccessScope(user, "contractor", tx);
     const scope = { contractor: contractorScope };
 
@@ -391,7 +399,7 @@ export async function updateClaimDraft(
   actor: ActorInput
 ) {
   return db.$transaction(async (tx) => {
-    const { claim, user } = await lockScopedClaim(tx, claimId, actor);
+    const { claim, user } = await lockScopedClaim(tx, claimId, actor, "contractors:claims:edit");
     if (claim.status !== "DRAFT") {
       throw new ClaimError(`A ${claim.status.toLowerCase()} claim cannot be edited`, 409);
     }
@@ -438,7 +446,7 @@ export async function addDeduction(input: {
   if (amount <= 0) throw new ClaimError("Deduction amount must be positive");
 
   return db.$transaction(async (tx) => {
-    const { claim, user } = await lockScopedClaim(tx, claimId, input.userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, input.userId, "contractors:claims:edit");
     if (claim.status !== "DRAFT") {
       throw new ClaimError("Deductions can only be added while the claim is a draft", 409);
     }
@@ -470,7 +478,7 @@ export async function removeDeduction(input: {
 }) {
   const { claimId, deductionId, userId } = input;
   return db.$transaction(async (tx) => {
-    const { claim } = await lockScopedClaim(tx, claimId, userId);
+    const { claim } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:edit");
     if (claim.status !== "DRAFT") {
       throw new ClaimError("Deductions can only be changed while the claim is a draft", 409);
     }
@@ -496,10 +504,11 @@ async function transition(
   from: ClaimStatus[],
   to: ClaimStatus,
   userId: ActorInput,
-  extra?: (tx: Prisma.TransactionClient, claim: { id: string; claimNumber: string }) => Promise<void>
+  extra?: (tx: Prisma.TransactionClient, claim: { id: string; claimNumber: string }) => Promise<void>,
+  requiredPermission = "contractors:claims:edit"
 ) {
   return db.$transaction(async (tx) => {
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, requiredPermission);
     if (!from.includes(claim.status as ClaimStatus)) {
       throw new ClaimError(
         `Cannot move claim from ${claim.status} to ${to}`,
@@ -546,7 +555,7 @@ export const financeReviewClaim = (claimId: string, userId: ActorInput) =>
 
 export const rejectClaim = (claimId: string, userId: ActorInput, note?: string) =>
   db.$transaction(async (tx) => {
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:approve");
     if (!["SUBMITTED", "VERIFIED", "FINANCE_REVIEW"].includes(claim.status)) {
       throw new ClaimError(`Cannot reject a claim in status ${claim.status}`, 409);
     }
@@ -582,7 +591,7 @@ export const voidClaim = (claimId: string, userId: ActorInput) =>
   db.$transaction(async (tx) => {
     // Serialize with approval/payment: a void must not race a post, and two
     // voids must not both release the same schedule periods.
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:edit");
     if (claim.postedAt) {
       throw new ClaimError(
         "A posted claim cannot be voided; reverse it instead",
@@ -619,7 +628,7 @@ export async function approveAndPostClaim(claimId: string, userId: ActorInput, n
   return db.$transaction(async (tx) => {
     // Serialize with every other financial mutation for this contractor: two
     // concurrent approvals must not both pass the postedAt guard below.
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:approve");
     if (!["SUBMITTED", "VERIFIED", "FINANCE_REVIEW", "APPROVED"].includes(claim.status)) {
       throw new ClaimError(`Cannot approve a claim in status ${claim.status}`, 409);
     }
@@ -636,26 +645,57 @@ export async function approveAndPostClaim(claimId: string, userId: ActorInput, n
       orderBy: { date: "asc" },
     });
 
-    let remainingNet = round2(claim.netAmount);
+    const claimNet = round2(claim.netAmount);
+    if (!Number.isFinite(claimNet) || claimNet < 0) {
+      throw new ClaimError("Claim net amount is invalid; reconcile before posting", 409);
+    }
+    let remainingNet = claimNet;
     let recoveryTotal = 0;
     const now = new Date();
 
     for (const advance of advances) {
       if (remainingNet <= 0) break;
+      // Refuse to build on top of an invalid source counter or status. The
+      // write-off and reversal paths apply the same outstanding-balance rules.
+      const advanceAmount = round2(advance.amount);
+      const recoveredAmount = round2(advance.recoveredAmount);
+      const percent = advance.recoveryPercent ?? 0;
+      if (
+        !Number.isFinite(advanceAmount) || advanceAmount <= 0 ||
+        !Number.isFinite(recoveredAmount) || recoveredAmount < 0 ||
+        recoveredAmount > advanceAmount + 0.009 ||
+        !Number.isFinite(percent) || percent < 0 || percent > 100 ||
+        (advance.status === "OUTSTANDING" && recoveredAmount > 0.009) ||
+        (advance.status === "PARTIALLY_RECOVERED" &&
+          (recoveredAmount <= 0.009 || recoveredAmount >= advanceAmount - 0.009))
+      ) {
+        throw new ClaimError(
+          `Advance ${advance.advanceNumber} has an invalid recovered balance or status; reconcile before posting`,
+          409
+        );
+      }
+      if (percent <= 0) continue;
       // Recover per the advance's configured percent of the claim's net
       // payable, capped at the advance's outstanding balance.
-      const percent = advance.recoveryPercent ?? 0;
-      if (percent <= 0) continue;
-      const byPercent = round2((claim.netAmount * percent) / 100);
-      const advanceOutstanding = round2(advance.amount - advance.recoveredAmount);
+      const byPercent = round2((claimNet * percent) / 100);
+      const advanceOutstanding = round2(advanceAmount - recoveredAmount);
+      if (!Number.isFinite(byPercent) || !Number.isFinite(advanceOutstanding) || advanceOutstanding <= 0) {
+        throw new ClaimError(`Advance ${advance.advanceNumber} has an invalid outstanding balance; reconcile before posting`, 409);
+      }
       const amount = round2(Math.min(byPercent, advanceOutstanding, remainingNet));
+      if (!Number.isFinite(amount)) {
+        throw new ClaimError("Advance recovery calculation is invalid; reconcile before posting", 409);
+      }
       if (amount <= 0) continue;
 
       await tx.advanceRecovery.create({
         data: { advanceId: advance.id, claimId, amount, date: now },
       });
 
-      const newRecovered = round2(advance.recoveredAmount + amount);
+      const newRecovered = round2(recoveredAmount + amount);
+      if (!Number.isFinite(newRecovered) || newRecovered > advanceAmount + 0.009) {
+        throw new ClaimError("Advance recovered balance would become invalid; reconcile before posting", 409);
+      }
       await tx.contractorAdvance.update({
         where: { id: advance.id },
         data: {
@@ -682,6 +722,9 @@ export async function approveAndPostClaim(claimId: string, userId: ActorInput, n
 
       remainingNet = round2(remainingNet - amount);
       recoveryTotal = round2(recoveryTotal + amount);
+      if (!Number.isFinite(remainingNet) || !Number.isFinite(recoveryTotal)) {
+        throw new ClaimError("Advance recovery totals are invalid; reconcile before posting", 409);
+      }
     }
 
     // 2. Recovery is tracked separately: claim.netAmount stays the claim's
@@ -784,7 +827,7 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
     // Same contractor lock as approval/payment: revalidate postedAt and
     // paidAmount after acquiring it so a concurrent reversal cannot double-post
     // the compensating ledger entries.
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:reverse");
     if (!claim.postedAt) {
       throw new ClaimError("Only a posted claim can be reversed", 409);
     }
@@ -825,6 +868,122 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
         409
       );
     }
+    if (recoveries.some((recovery) => recovery.advance.status === "REVERSED")) {
+      throw new ClaimError(
+        "A claim linked to a reversed advance cannot be reversed; the advance must not be reopened",
+        409
+      );
+    }
+
+    // The claim summary, recovery rows, advance counters, and zero-value
+    // contractor-ledger audit rows are four representations of the same
+    // recovery event. Refuse to mutate any of them when they disagree.
+    if (
+      !Number.isFinite(claim.advanceRecoveryTotal) ||
+      claim.advanceRecoveryTotal < 0 ||
+      recoveries.some((recovery) => {
+        const advanceAmount = round2(recovery.advance.amount);
+        const recoveredAmount = round2(recovery.advance.recoveredAmount);
+        const status = recovery.advance.status;
+        return (
+          !Number.isFinite(recovery.amount) ||
+          recovery.amount <= 0 ||
+          !Number.isFinite(advanceAmount) ||
+          advanceAmount <= 0 ||
+          !Number.isFinite(recoveredAmount) ||
+          recoveredAmount < 0 ||
+          recoveredAmount > advanceAmount + 0.009 ||
+          !["OUTSTANDING", "PARTIALLY_RECOVERED", "RECOVERED"].includes(status) ||
+          (status === "OUTSTANDING" && recoveredAmount > 0.009) ||
+          (status === "PARTIALLY_RECOVERED" &&
+            (recoveredAmount <= 0.009 || recoveredAmount >= advanceAmount - 0.009)) ||
+          (status === "RECOVERED" && recoveredAmount < advanceAmount - 0.009)
+        );
+      })
+    ) {
+      throw new ClaimError(
+        "Claim advance-recovery values are invalid; reconcile the claim before reversal",
+        409
+      );
+    }
+    const recordedRecoveryTotal = round2(recoveries.reduce((sum, recovery) => sum + recovery.amount, 0));
+    if (!Number.isFinite(recordedRecoveryTotal) || Math.abs(recordedRecoveryTotal - claim.advanceRecoveryTotal) > 0.009) {
+      throw new ClaimError(
+        "Claim advance-recovery total does not match its recovery records; reconcile the claim before reversal",
+        409
+      );
+    }
+
+    const recoveryLedgerEntries = await tx.contractorLedgerEntry.findMany({
+      where: { claimId, type: "ADVANCE_RECOVERY" },
+      select: {
+        advanceId: true,
+        amount: true,
+        contractorId: true,
+        contractId: true,
+        paymentId: true,
+        retentionReleaseId: true,
+      },
+    });
+    const recoveryAmountsByAdvance = new Map<string, number>();
+    for (const recovery of recoveries) {
+      if (recovery.advance.contractorId !== claim.contractorId) {
+        throw new ClaimError("Claim recovery references an advance belonging to another contractor", 409);
+      }
+      recoveryAmountsByAdvance.set(
+        recovery.advanceId,
+        round2((recoveryAmountsByAdvance.get(recovery.advanceId) ?? 0) + recovery.amount)
+      );
+    }
+    const ledgerCountsByAdvance = new Map<string, number>();
+    for (const entry of recoveryLedgerEntries) {
+      if (
+        entry.amount !== 0 ||
+        !entry.advanceId ||
+        !recoveryAmountsByAdvance.has(entry.advanceId) ||
+        entry.contractorId !== claim.contractorId ||
+        entry.contractId !== claim.contractId ||
+        entry.paymentId !== null ||
+        entry.retentionReleaseId !== null
+      ) {
+        throw new ClaimError("Claim advance-recovery ledger history is inconsistent; reconcile it before reversal", 409);
+      }
+      ledgerCountsByAdvance.set(entry.advanceId, (ledgerCountsByAdvance.get(entry.advanceId) ?? 0) + 1);
+    }
+    if (
+      recoveryLedgerEntries.length !== recoveries.length ||
+      [...recoveryAmountsByAdvance.keys()].some((advanceId) =>
+        ledgerCountsByAdvance.get(advanceId) !== recoveries.filter((recovery) => recovery.advanceId === advanceId).length
+      )
+    ) {
+      throw new ClaimError(
+        "Claim advance-recovery ledger history does not match its recovery records; reconcile before reversal",
+        409
+      );
+    }
+    const allAdvanceRecoveries = recoveries.length > 0
+      ? await tx.advanceRecovery.groupBy({
+          by: ["advanceId"],
+          where: { advanceId: { in: [...recoveryAmountsByAdvance.keys()] } },
+          _sum: { amount: true },
+        })
+      : [];
+    const allRecoveredByAdvance = new Map(
+      allAdvanceRecoveries.map((row) => [row.advanceId, round2(row._sum.amount ?? 0)])
+    );
+    for (const recovery of recoveries) {
+      const allRecordedForAdvance = allRecoveredByAdvance.get(recovery.advanceId) ?? 0;
+      if (
+        !Number.isFinite(allRecordedForAdvance) ||
+        Math.abs(allRecordedForAdvance - recovery.advance.recoveredAmount) > 0.009 ||
+        recovery.advance.recoveredAmount > recovery.advance.amount + 0.009
+      ) {
+        throw new ClaimError(
+          `Advance ${recovery.advance.advanceNumber} has an inconsistent recovered balance; reconcile it before reversing this claim`,
+          409
+        );
+      }
+    }
 
     const now = new Date();
 
@@ -852,10 +1011,19 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
       });
     }
 
-    // Restore advance recovery bookkeeping.
-    for (const rec of recoveries) {
-      const advance = rec.advance;
-      const newRecovered = round2(Math.max(0, advance.recoveredAmount - rec.amount));
+    // Restore each advance exactly once using the aggregate amount recovered
+    // by this claim. This remains correct even if legacy/corrupt data contains
+    // more than one recovery row for the same advance and claim.
+    const advancesToRestore = new Map<string, { advance: (typeof recoveries)[number]["advance"]; amount: number }>();
+    for (const recovery of recoveries) {
+      const existing = advancesToRestore.get(recovery.advanceId);
+      advancesToRestore.set(recovery.advanceId, {
+        advance: recovery.advance,
+        amount: round2((existing?.amount ?? 0) + recovery.amount),
+      });
+    }
+    for (const { advance, amount } of advancesToRestore.values()) {
+      const newRecovered = round2(advance.recoveredAmount - amount);
       await tx.contractorAdvance.update({
         where: { id: advance.id },
         data: {
@@ -940,7 +1108,7 @@ export async function releaseRetention(input: {
   return db.$transaction(async (tx) => {
     // Serialize retention releases per contractor so two concurrent releases
     // cannot both pass the "amount <= remaining" check and over-release.
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:approve");
     if (!claim.postedAt) {
       throw new ClaimError("Retention can only be released on a posted claim", 409);
     }

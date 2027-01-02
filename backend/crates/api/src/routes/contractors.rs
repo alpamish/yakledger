@@ -626,7 +626,7 @@ pub async fn create_advance(
 
         if let Some(existing) = sqlx::query_as::<_, ContractorAdvance>(
             "SELECT * FROM contractors.contractor_advance \
-             WHERE company_id = $1 AND idempotency_key = $2",
+             WHERE company_id = $1 AND idempotency_key = $2 FOR UPDATE",
         )
         .bind(user.0.company_id)
         .bind(key)
@@ -660,6 +660,91 @@ pub async fn create_advance(
                 ));
             }
             require_project_in_company(&mut tx, &user.0, existing.project_id).await?;
+
+            let journal_id = existing.journal_id.ok_or_else(|| {
+                AppError::Conflict(
+                    "contractor advance idempotency record has no journal; manual reconciliation required".into(),
+                )
+            })?;
+            let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+                "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(user.0.company_id)
+            .bind(journal_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+                source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
+                    && source_id == Some(existing.id)
+                    && status == "POSTED"
+            })
+            {
+                return Err(AppError::Conflict(
+                    "contractor advance idempotency journal identity is missing or inconsistent; manual reconciliation required".into(),
+                ));
+            }
+
+            let wallet_source_rows: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'CONTRACTOR_ADVANCE' AND source_id = $1",
+            )
+            .bind(existing.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if wallet_source_rows != (if existing.wallet_id.is_some() { 1_i64 } else { 0_i64 }) {
+                return Err(AppError::Conflict(
+                    "contractor advance idempotency wallet ledger cardinality does not match its source document".into(),
+                ));
+            }
+
+            if let Some(wallet_id) = existing.wallet_id {
+                let wallet_rows = sqlx::query_as::<_, (i64, Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String)>(
+                    r#"
+                    SELECT wt.amount_minor, wt.journal_id, wt.project_id, wt.cost_center_id,
+                           wt.transaction_type, w.wallet_type
+                    FROM wallets.wallet_transaction wt
+                    JOIN wallets.wallet w ON w.company_id = wt.company_id AND w.id = wt.wallet_id
+                    WHERE wt.company_id = $1 AND wt.wallet_id = $2
+                      AND wt.source_type = 'CONTRACTOR_ADVANCE' AND wt.source_id = $3
+                    "#,
+                )
+                .bind(user.0.company_id)
+                .bind(wallet_id)
+                .bind(existing.id)
+                .fetch_all(&mut *tx)
+                .await?;
+                if wallet_rows.len() != 1
+                    || wallet_rows[0].1 != Some(journal_id)
+                    || wallet_rows[0].2 != Some(existing.project_id)
+                    || wallet_rows[0].3 != existing.cost_center_id
+                    || wallet_rows[0].4 != "ADVANCE"
+                    || !crate::routes::wallets::wallet_signed_amount_matches(
+                        &wallet_rows[0].5,
+                        wallet_rows[0].0,
+                        existing.amount_minor,
+                        true,
+                    )
+                {
+                    return Err(AppError::Conflict(
+                        "contractor advance idempotency wallet ledger does not reconcile to its source; manual reconciliation required".into(),
+                    ));
+                }
+                crate::routes::wallets::verify_wallet_journal_totals(
+                    &mut tx,
+                    user.0.company_id,
+                    journal_id,
+                    existing.amount_minor,
+                )
+                .await?;
+            } else {
+                yl_accounting::posting::verify_source_journal_amount(
+                    &mut tx,
+                    user.0.company_id,
+                    journal_id,
+                    existing.amount_minor,
+                )
+                .await?;
+            }
+
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(existing)));
         }
@@ -901,24 +986,38 @@ pub async fn reverse_advance(
             "only an open contractor advance with no recovered amount can be reversed; reverse its claims first".into(),
         ));
     }
-    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() {
+    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() || advance.reversal_reason.is_some() {
         return Err(AppError::Conflict("contractor advance already has reversal identity".into()));
     }
 
-    let active_recoveries = sqlx::query_as::<_, (Uuid, i64)>(
+    #[derive(sqlx::FromRow)]
+    struct AdvanceRecoveryRef {
+        company_id: Uuid,
+        amount_minor: i64,
+        reversed_at: Option<chrono::DateTime<Utc>>,
+    }
+    // Discover by advance_id without tenant filtering so a corrupted
+    // cross-company recovery row cannot be hidden from source reversal.
+    let recovery_rows = sqlx::query_as::<_, AdvanceRecoveryRef>(
         r#"
-        SELECT id, amount_minor
+        SELECT company_id, amount_minor, reversed_at
         FROM contractors.claim_advance_recovery
-        WHERE company_id = $1 AND advance_id = $2 AND reversed_at IS NULL
-        ORDER BY claim_id, id
+        WHERE advance_id = $1
+        ORDER BY company_id, claim_id, id
         FOR UPDATE
         "#,
     )
-    .bind(user.0.company_id)
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    if !active_recoveries.is_empty() {
+    if recovery_rows.iter().any(|row| {
+        row.company_id != user.0.company_id || row.amount_minor <= 0
+    }) {
+        return Err(AppError::Conflict(
+            "contractor advance recovery history contains inconsistent tenant or amount data; manual reconciliation required".into(),
+        ));
+    }
+    if recovery_rows.iter().any(|row| row.reversed_at.is_none()) {
         return Err(AppError::Conflict(
             "contractor advance has active claim recovery records; reverse the claims first".into(),
         ));
@@ -940,10 +1039,10 @@ pub async fn reverse_advance(
     .bind(journal_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if expected_journal_source_id.is_none()
+    if expected_journal_source_id != Some(advance.id)
         || !journal_identity.is_some_and(|(source_type, source_id, status)| {
             source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
-                && source_id == expected_journal_source_id
+                && source_id == Some(advance.id)
                 && status == "POSTED"
         })
     {
@@ -953,9 +1052,8 @@ pub async fn reverse_advance(
     }
 
     let wallet_source_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE company_id = $1 AND source_type = 'CONTRACTOR_ADVANCE' AND source_id = $2",
+        "SELECT COUNT(*)::bigint FROM wallets.wallet_transaction WHERE source_type = 'CONTRACTOR_ADVANCE' AND source_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
@@ -1053,7 +1151,7 @@ pub async fn reverse_advance(
         SET status = 'REVERSED', reversal_journal_id = $3,
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2 AND status = 'OPEN'
-          AND recovered_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND recovered_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )

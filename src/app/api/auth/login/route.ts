@@ -4,6 +4,7 @@ import {
   rustApiUrl,
   setLegacyTokenCookie,
   clearLegacyTokenCookie,
+  clearStaleRefreshCookie,
   getSetCookieHeaders,
 } from "@/lib/bff-auth";
 import { generateToken } from "@/lib/auth";
@@ -122,6 +123,7 @@ export async function POST(request: NextRequest) {
       message: "Login successful",
     });
 
+    response.headers.append("set-cookie", clearStaleRefreshCookie());
     for (const cookie of rustSetCookies) {
       response.headers.append("set-cookie", cookie);
     }

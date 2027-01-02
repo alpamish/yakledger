@@ -16,11 +16,14 @@ import { Prisma, SupplyType as PrismaSupplyType, SupplyPurpose as PrismaSupplyPu
 import { isPrismaErrorCode } from "@/lib/prisma-errors";
 import { db } from "@/lib/db";
 import { buildAccessScope, withScope } from "@/lib/access-control";
-import type { AuthUser } from "@/lib/permissions";
+import { checkUserPermission, type AuthUser } from "@/lib/permissions";
 import { resolveActiveActor, type ActorInput } from "@/lib/access-actor";
 import { generateBusinessNumber } from "@/lib/business-number";
 import { SUPPLY_NUMBER, STOCK_NUMBER } from "@/lib/inventory-number";
-import { applyMovement } from "@/services/stock-transaction.service";
+import {
+  applyMovement,
+  reverseMachinerySupplyStockTransaction,
+} from "@/services/stock-transaction.service";
 import { InventoryError } from "@/services/inventory.service";
 import { fromMinor, round2 } from "@/lib/money";
 import { SETTLEMENT_METHODS } from "@/lib/inventory-constants";
@@ -97,10 +100,16 @@ export type InstallationInput = z.infer<typeof installationSchema>;
 // have no machinery relation and are scoped through their contractor.
 async function resolveSupplyActor(
   tx: Tx,
-  actor: ActorInput
+  actor: ActorInput,
+  requiredPermissions: string[] = []
 ): Promise<AuthUser> {
   const user = await resolveActiveActor(tx, actor);
   if (!user) throw new InventoryError("Actor is not authorized", 403);
+  for (const permission of requiredPermissions) {
+    if (!(await checkUserPermission(user.id, user.role, permission, tx))) {
+      throw new InventoryError("Required machinery-supply permission is no longer active", 403);
+    }
+  }
   return user;
 }
 
@@ -314,27 +323,33 @@ export interface SupplyIssueRow extends Record<string, unknown> {
  * Issue stock to a machine. Stock leaves the warehouse at the moving-average
  * cost; a deductible supply gets a PENDING settlement at that snapshot cost.
  */
-export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUser) {
-  const userId = user.id;
-  // Idempotent replay: the ISSUE transaction carries the key, so a retried
-  // submission returns the supply already created instead of issuing twice.
+export async function issueMachinerySupply(input: SupplyIssueInput, actor: ActorInput) {
+  // Idempotent replay is read-only, but it still requires an active actor and
+  // the same permissions as a new issue. Hold the actor lock while resolving it.
   if (input.idempotencyKey) {
-    const replayed = await db.stockTransaction.findUnique({
-      where: { idempotencyKey: input.idempotencyKey },
-      select: { id: true },
-    });
-    if (replayed) {
-      const originalTxn = await db.stockTransaction.findUnique({
+    const replayedSupply = await db.$transaction(async (tx) => {
+      const user = await resolveSupplyActor(tx, actor, [
+        "machinerySupplies:create",
+        "inventory:view",
+        "inventory:issue",
+      ]);
+      const userId = user.id;
+      const replayed = await tx.stockTransaction.findUnique({
+        where: { idempotencyKey: input.idempotencyKey ?? undefined },
+        select: { id: true },
+      });
+      if (!replayed) return null;
+      const originalTxn = await tx.stockTransaction.findUnique({
         where: { id: replayed.id },
         select: { createdBy: true },
       });
       if (originalTxn?.createdBy !== userId) {
         throw new InventoryError("Idempotency key is already used", 409);
       }
-      const supply = await db.machinerySupply.findFirst({
+      const supply = await tx.machinerySupply.findFirst({
         where: withScope(
           { stockTransactionId: replayed.id, createdBy: userId },
-          await machinerySupplyAccessWhere(user)
+          await machinerySupplyAccessWhere(user, tx)
         ),
       });
       if (supply) return supply;
@@ -342,17 +357,24 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
         "A stock transaction with this idempotency key already exists",
         409
       );
-    }
+    });
+    if (replayedSupply) return replayedSupply;
   }
 
   return db.$transaction(async (tx) => {
+    const user = await resolveSupplyActor(tx, actor, [
+      "machinerySupplies:create",
+      "inventory:view",
+      "inventory:issue",
+    ]);
+    const userId = user.id;
     // Recipient resolution: a machinery issue OR a direct-to-contractor sale.
     let machine: { id: string; machineryName: string } | null = null;
     let contractorId: string | null = null;
     let isDirectSale = false;
 
     if (input.machineryId) {
-      const machineryScope = await buildAccessScope(user, "machinery");
+      const machineryScope = await buildAccessScope(user, "machinery", tx);
       const m = await tx.machinery.findFirst({
         where: withScope({ id: input.machineryId }, machineryScope),
         select: { id: true, machineryName: true, ownershipType: true, assignedContractorId: true, status: true },
@@ -365,7 +387,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
       // creating a contractor-linked settlement or exposing its identity.
       const isCompanyMachine = m.ownershipType === "COMPANY";
       if (!isCompanyMachine && m.assignedContractorId) {
-        const contractorScope = await buildAccessScope(user, "contractor");
+        const contractorScope = await buildAccessScope(user, "contractor", tx);
         const assignedContractor = await tx.contractor.findFirst({
           where: withScope({ id: m.assignedContractorId }, contractorScope),
           select: { id: true },
@@ -386,7 +408,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
         throw new InventoryError("Machinery has no assigned contractor", 400);
       }
     } else if (input.contractorId) {
-      const contractorScope = await buildAccessScope(user, "contractor");
+      const contractorScope = await buildAccessScope(user, "contractor", tx);
       const c = await tx.contractor.findFirst({
         where: withScope({ id: input.contractorId }, contractorScope),
         select: { id: true, contractorName: true, status: true },
@@ -547,15 +569,16 @@ export async function issueMachinerySupply(input: SupplyIssueInput, user: AuthUs
  * Deduction-integrity rule (plan §7.10-11): applied deductions on claims past
  * DRAFT block the reversal; the claim must be corrected first.
  */
-export async function reverseMachinerySupply(supplyId: string, reason: string, user: AuthUser) {
-  const userId = user.id;
+export async function reverseMachinerySupply(supplyId: string, reason: string, actor: ActorInput) {
   if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
 
   // Stock, supply, settlement, claim deduction and audit changes share one
   // transaction. A failure in any stage rolls the entire reversal back.
   return db.$transaction(async (tx) => {
-    const supply = await tx.machinerySupply.findFirst({
-      where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user)),
+    const user = await resolveSupplyActor(tx, actor, ["machinerySupplies:approve"]);
+    const userId = user.id;
+    let supply = await tx.machinerySupply.findFirst({
+      where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user, tx)),
       include: { settlements: true },
     });
     if (!supply) throw new InventoryError("Supply not found", 404);
@@ -564,19 +587,28 @@ export async function reverseMachinerySupply(supplyId: string, reason: string, u
     }
 
     // Serialize with the contractor's financial mutations, then re-read the
-    // status so two concurrent reversals cannot both pass the ACTIVE check.
+    // supply, status and settlement state under the lock so two concurrent
+    // reversals (or a concurrent claim application/posting) cannot both pass
+    // stale pre-lock checks.
     if (supply.contractorId) {
       await lockContractor(tx, supply.contractorId);
-      const fresh = await tx.machinerySupply.findUnique({
-        where: { id: supplyId },
-        select: { status: true },
+      const fresh = await tx.machinerySupply.findFirst({
+        where: withScope({ id: supplyId }, await machinerySupplyAccessWhere(user, tx)),
+        include: { settlements: true },
       });
       if (!fresh || fresh.status !== "ACTIVE") {
         throw new InventoryError(`${supply.supplyNumber} was reversed concurrently`, 409);
       }
+      supply = fresh;
     }
 
     const settlement = supply.settlements[0];
+    if (settlement?.status === "POSTED") {
+      throw new InventoryError(
+        `Cannot reverse: the settlement for ${supply.supplyNumber} is already posted on a contractor claim`,
+        409
+      );
+    }
     if (settlement?.claimId && settlement.status === "APPLIED") {
       const claim = await tx.contractorClaim.findUnique({
         where: { id: settlement.claimId },
@@ -590,13 +622,14 @@ export async function reverseMachinerySupply(supplyId: string, reason: string, u
       }
     }
 
-    const { reverseStockTransaction } = await import("@/services/stock-transaction.service");
-    const { original: reversedTxn, reversal: stockReversal } = await reverseStockTransaction(
-      supply.stockTransactionId,
-      `Machinery supply reversal: ${reason}`,
-      userId,
-      tx
-    );
+    const { original: reversedTxn, reversal: stockReversal } =
+      await reverseMachinerySupplyStockTransaction(
+        tx,
+        supply.id,
+        supply.stockTransactionId,
+        `Machinery supply reversal: ${reason}`,
+        userId
+      );
     const finalized = await finalizeMachinerySupplyReversal(
       tx,
       supplyId,
@@ -742,7 +775,10 @@ export async function applySettlementToClaim(
   actor: ActorInput
 ) {
   return db.$transaction(async (tx) => {
-    const user = await resolveSupplyActor(tx, actor);
+    const user = await resolveSupplyActor(tx, actor, [
+      "machinerySupplies:settlement",
+      "contractors:claims:edit",
+    ]);
     const userId = user.id;
 
     let settlement = await loadSettlementWithSource(tx, settlementId);
@@ -862,7 +898,10 @@ export async function removeSettlementFromClaim(
   actor: ActorInput
 ) {
   return db.$transaction(async (tx) => {
-    const user = await resolveSupplyActor(tx, actor);
+    const user = await resolveSupplyActor(tx, actor, [
+      "machinerySupplies:settlement",
+      "contractors:claims:edit",
+    ]);
     const userId = user.id;
 
     let settlement = await loadSettlementWithSource(tx, settlementId);
@@ -951,11 +990,12 @@ export async function removeSettlementFromClaim(
 const MILLISECONDS_PER_DAY = 86_400_000;
 
 /** Record the installation of an issued supply (1:1) with interval tracking. */
-export async function recordInstallation(input: InstallationInput, user: AuthUser) {
-  const userId = user.id;
+export async function recordInstallation(input: InstallationInput, actor: ActorInput) {
   return db.$transaction(async (tx) => {
+    const user = await resolveSupplyActor(tx, actor, ["machinerySupplies:create"]);
+    const userId = user.id;
     const supply = await tx.machinerySupply.findFirst({
-      where: withScope({ id: input.machinerySupplyId }, await machinerySupplyAccessWhere(user)),
+      where: withScope({ id: input.machinerySupplyId }, await machinerySupplyAccessWhere(user, tx)),
     });
     if (!supply) throw new InventoryError("Supply not found", 404);
     if (supply.status !== "ACTIVE") {

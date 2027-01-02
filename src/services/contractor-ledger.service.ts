@@ -23,6 +23,7 @@ export const LEDGER_ENTRY_TYPES = [
   "PAYMENT",
   "PAYMENT_REVERSAL",
   "WRITE_OFF",
+  "ADVANCE_REVERSAL",
 ] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 

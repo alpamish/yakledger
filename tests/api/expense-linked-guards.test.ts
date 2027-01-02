@@ -64,6 +64,7 @@ describe("Linked expense protection", () => {
       paymentDate: new Date("2026-06-01"),
       method: "BANK_TRANSFER",
       userId: TEST_ADMIN.id,
+      authorize: async () => true,
     });
     const expenseId = recorded.payment.expenseId!;
 
@@ -95,6 +96,7 @@ describe("Linked expense protection", () => {
       paymentId: recorded.payment.id,
       reason: "guard test reversal",
       userId: TEST_ADMIN.id,
+      authorize: async () => true,
     });
     const postReverseEdit = await editExpense(expenseId, { title: "Resurrected" });
     expect(postReverseEdit.status).toBe(400);
@@ -108,6 +110,7 @@ describe("Linked expense protection", () => {
       amount: 450,
       date: new Date("2026-06-02"),
       userId: TEST_ADMIN.id,
+      authorize: async () => true,
     });
     const expenseId = advance.expenseId!;
 

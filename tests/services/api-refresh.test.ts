@@ -268,6 +268,171 @@ describe("API session refresh", () => {
     expect(window.location.href).toBe("");
   });
 
+  it("notifies expiry once without navigating when refresh is definitively rejected", async () => {
+    installBrowserStorage(null);
+    const onExpired = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/bff/accounts") return jsonResponse({ error: "expired" }, 401);
+      if (url === "/api/bff/auth/refresh") return jsonResponse({ error: "refresh rejected" }, 401);
+      if (url === "/api/auth/me") return jsonResponse({ error: "not authenticated" }, 401);
+      return jsonResponse({ error: "unexpected request" }, 500);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { projectExpensesApi, setSessionExpiredListener } = await import("@/services/api");
+    setSessionExpiredListener(onExpired);
+
+    await expect(projectExpensesApi.listAccounts()).rejects.toMatchObject({ status: 401 });
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    expect(window.location.href).toBe("");
+  });
+
+  it("shares one refresh and one expiry notification across concurrent 401 responses", async () => {
+    installBrowserStorage(null);
+    const onExpired = vi.fn();
+    let refreshCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/bff/auth/refresh") {
+        refreshCalls += 1;
+        await Promise.resolve();
+        return jsonResponse({ error: "refresh rejected" }, 401);
+      }
+      if (url === "/api/auth/me") return jsonResponse({ error: "not authenticated" }, 401);
+      return jsonResponse({ error: "expired" }, 401);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { projectExpensesApi, setSessionExpiredListener } = await import("@/services/api");
+    setSessionExpiredListener(onExpired);
+
+    await Promise.allSettled([
+      projectExpensesApi.listAccounts(),
+      projectExpensesApi.listAccounts(),
+    ]);
+    expect(refreshCalls).toBe(1);
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    expect(window.location.href).toBe("");
+  });
+
+  it("does not expire a newer login when an older expiry probe finishes late", async () => {
+    installBrowserStorage(null);
+    const onExpired = vi.fn();
+    let resolveProbe!: (response: Response) => void;
+    let probeStarted!: () => void;
+    const probeReady = new Promise<void>((resolve) => { probeStarted = resolve; });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/bff/accounts") return jsonResponse({ error: "expired" }, 401);
+      if (url === "/api/bff/auth/refresh") return jsonResponse({ error: "refresh rejected" }, 401);
+      if (url === "/api/auth/me") {
+        probeStarted();
+        return new Promise<Response>((resolve) => { resolveProbe = resolve; });
+      }
+      if (url === "/api/auth/login") {
+        return jsonResponse({ success: true, data: { user: { id: "new-user" } } });
+      }
+      return jsonResponse({ error: "unexpected request" }, 500);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { authApi, projectExpensesApi, setSessionExpiredListener } = await import("@/services/api");
+    setSessionExpiredListener(onExpired);
+
+    const request = projectExpensesApi.listAccounts();
+    await probeReady;
+    await authApi.login({ email: "new@example.invalid", password: "test-password" });
+    resolveProbe(jsonResponse({ error: "not authenticated" }, 401));
+    await expect(request).rejects.toMatchObject({ status: 401 });
+
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(window.location.href).toBe("");
+  });
+
+  it("keeps the session when refresh succeeds but a business endpoint still returns 401", async () => {
+    installBrowserStorage(null);
+    const onExpired = vi.fn();
+    let refreshCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/bff/accounts") return jsonResponse({ error: "forbidden by policy" }, 401);
+      if (url === "/api/bff/auth/refresh") {
+        refreshCalls += 1;
+        return jsonResponse({ success: true });
+      }
+      if (url === "/api/auth/me") return jsonResponse({ success: true, data: { user: {}, permissions: {} } });
+      return jsonResponse({ error: "unexpected request" }, 500);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { projectExpensesApi, setSessionExpiredListener } = await import("@/services/api");
+    setSessionExpiredListener(onExpired);
+
+    await expect(projectExpensesApi.listAccounts()).rejects.toMatchObject({ status: 401 });
+    expect(refreshCalls).toBe(1);
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(window.location.href).toBe("");
+  });
+
+  it("does not refresh or expire the session for a 403 permission error", async () => {
+    installBrowserStorage("valid-token");
+    const onExpired = vi.fn();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "Forbidden" }, 403));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { projectExpensesApi, setSessionExpiredListener } = await import("@/services/api");
+    setSessionExpiredListener(onExpired);
+
+    await expect(projectExpensesApi.listAccounts()).rejects.toMatchObject({ status: 403 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(localStorage.getItem("auth_token")).toBe("valid-token");
+    expect(window.location.href).toBe("");
+  });
+
+  it("does not expire the session or navigate when refresh is unavailable", async () => {
+    installBrowserStorage("valid-token");
+    const onExpired = vi.fn();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: "expired" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: "upstream unavailable" }, 503));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { projectExpensesApi, setSessionExpiredListener } = await import("@/services/api");
+    setSessionExpiredListener(onExpired);
+
+    await expect(projectExpensesApi.listAccounts()).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(localStorage.getItem("auth_token")).toBe("valid-token");
+    expect(window.location.href).toBe("");
+  });
+
+  it("does not attempt refresh recursion for login or logout", async () => {
+    installBrowserStorage(null);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/auth/login") {
+        return jsonResponse({ success: true, data: { user: { id: "u" } } });
+      }
+      if (url === "/api/bff/auth/logout") return new Response(null, { status: 204 });
+      return jsonResponse({ error: "unexpected request" }, 500);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { authApi } = await import("@/services/api");
+    await authApi.login({ email: "user@example.invalid", password: "test-password" });
+    await authApi.logout();
+
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
+      "/api/auth/login",
+      "/api/bff/auth/logout",
+    ]);
+    expect(window.location.href).toBe("");
+  });
+
   it("shares one refresh request across concurrent calls in the same tab", async () => {
     installBrowserStorage("expired-legacy-token");
     const originalCalls = new Map<string, number>();

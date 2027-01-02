@@ -1,10 +1,21 @@
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { resolveApprovalStatusOnCreate, APPROVED } from "@/lib/access-control";
+import {
+  resolveApprovalStatusOnCreate,
+  APPROVED,
+  withScope,
+} from "@/lib/access-control";
+import {
+  LoanAccessError,
+  LoanPermissionError,
+  buildLoanScopeWhere,
+  findScopedLoanEmployee,
+} from "@/lib/loan-access";
 import { walletService } from "@/services/wallet.service";
 import { fromMinor } from "@/lib/money";
+import { hasActivePermission, type AuthUser } from "@/lib/permissions";
 
-type Actor = { id: string; role: string };
+type Actor = AuthUser;
 
 /** Mirror of wallet.service's private helper: the balance recompute only
  * writes to an existing account, so make sure one is there first. */
@@ -52,12 +63,6 @@ export const loanService = {
   async create(params: CreateLoanParams, user: Actor) {
     if (params.principalMinor <= 0) throw new Error("Loan amount must be positive");
 
-    const employee = await db.employee.findUnique({
-      where: { id: params.employeeId },
-      select: { id: true },
-    });
-    if (!employee) throw new Error("Employee not found");
-
     const issueDate =
       typeof params.issueDate === "string" ? new Date(params.issueDate) : params.issueDate;
     const dueDate =
@@ -69,12 +74,27 @@ export const loanService = {
     const approvalStatus = resolveApprovalStatusOnCreate(user);
     const approvedNow = approvalStatus === APPROVED;
 
-    const loan = await db.$transaction(async (tx) => {
+    return db.$transaction(async (tx) => {
+      if (!(await hasActivePermission(tx, user, "cashAdvance:create"))) {
+        throw new LoanPermissionError();
+      }
+
+      // Check scope before taking a lock on the employee, then re-check after
+      // locking so grant/revoke changes cannot race the financial write.
+      const preflightEmployee = await findScopedLoanEmployee(user, params.employeeId, tx);
+      if (!preflightEmployee) throw new LoanAccessError();
+
       // Serialize loan issuance with payroll, repayments, and loan approval.
       const lockedEmployeeCount = await tx.$executeRaw`
         UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${params.employeeId}
       `;
-      if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
+      if (lockedEmployeeCount !== 1) throw new LoanAccessError();
+
+      // Re-resolve employee scope under the lock so an out-of-scope employee
+      // cannot receive a loan and a concurrent grant/revoke cannot race the
+      // write. This is defense-in-depth for every service caller.
+      const employee = await findScopedLoanEmployee(user, params.employeeId, tx);
+      if (!employee) throw new LoanAccessError();
 
       const created = await tx.loan.create({
         data: {
@@ -101,22 +121,20 @@ export const loanService = {
         await walletService.recomputeBalance(params.employeeId, tx);
       }
 
-      return created;
-    });
-
-    if (approvedNow) {
-      await db.auditLog.create({
+      await tx.auditLog.create({
         data: {
           action: "CREATE",
           entity: "Loan",
-          entityId: loan.id,
-          details: `Loan of ${fromMinor(params.principalMinor)} AFN issued to ${params.employeeId}`,
+          entityId: created.id,
+          details: approvedNow
+            ? `Loan of ${fromMinor(params.principalMinor)} AFN issued to ${params.employeeId}`
+            : `Loan of ${fromMinor(params.principalMinor)} AFN requested for ${params.employeeId}`,
           userId: user.id,
         },
       });
-    }
 
-    return loan;
+      return created;
+    });
   },
 
   /**
@@ -174,24 +192,31 @@ export const loanService = {
     const { loanId, amountMinor } = opts;
     if (amountMinor <= 0) throw new Error("Amount must be positive");
 
-    // Resolve the employee once so every immediate repayment can serialize
-    // on the same Employee row lock used by payroll approval and cash-transaction
-    // approval. Re-read the loan only after acquiring that lock.
-    const initialLoan = await db.loan.findUnique({
-      where: { id: loanId },
-      select: { employeeId: true },
-    });
-    if (!initialLoan) throw new Error("Loan not found");
-
     const approvalStatus = resolveApprovalStatusOnCreate(user);
     return db.$transaction(async (tx) => {
+      if (!(await hasActivePermission(tx, user, "cashAdvance:create"))) {
+        throw new LoanPermissionError();
+      }
+
+      // Resolve the employee inside the transaction, then take the same row
+      // lock used by payroll approval and cash-transaction approval.
+      const initialLoan = await tx.loan.findFirst({
+        where: withScope({ id: loanId }, await buildLoanScopeWhere(user, tx)),
+        select: { employeeId: true },
+      });
+      if (!initialLoan) throw new LoanAccessError();
+
       const lockedEmployeeCount = await tx.$executeRaw`
         UPDATE "Employee" SET "updatedAt" = "updatedAt" WHERE "id" = ${initialLoan.employeeId}
       `;
-      if (lockedEmployeeCount !== 1) throw new Error("Employee not found");
+      if (lockedEmployeeCount !== 1) throw new LoanAccessError();
 
-      const loan = await tx.loan.findUnique({ where: { id: loanId } });
-      if (!loan) throw new Error("Loan not found");
+      // Re-resolve employee scope under the lock before reading or mutating
+      // the loan so direct service callers cannot bypass route scoping.
+      const loan = await tx.loan.findFirst({
+        where: withScope({ id: loanId }, await buildLoanScopeWhere(user, tx)),
+      });
+      if (!loan) throw new LoanAccessError();
       if (loan.employeeId !== initialLoan.employeeId) {
         throw new Error("Loan employee changed during repayment; retry the action");
       }
@@ -223,6 +248,16 @@ export const loanService = {
         await applyRepaymentToLoan(tx, loan, amountMinor);
         await walletService.recomputeBalance(loan.employeeId, tx);
       }
+
+      await tx.auditLog.create({
+        data: {
+          action: "REPAYMENT",
+          entity: "Loan",
+          entityId: loan.id,
+          details: `${approvalStatus === APPROVED ? "Recorded" : "Requested"} manual loan repayment of ${fromMinor(amountMinor)} AFN`,
+          userId: user.id,
+        },
+      });
 
       return txn;
     });
@@ -481,7 +516,7 @@ async function applyRepaymentToLoan(
  * the transaction is approved through the generic approval pipeline.
  */
 export async function applyRepaymentApproval(
-  record: { loanId?: unknown; amount?: unknown },
+  record: { loanId?: unknown; amount?: unknown; employeeId?: unknown },
   tx: Prisma.TransactionClient
 ) {
   const loanId = typeof record.loanId === "string" ? record.loanId : null;
@@ -494,6 +529,9 @@ export async function applyRepaymentApproval(
   const loan = await tx.loan.findUnique({ where: { id: loanId } });
   if (!loan || loan.status !== "ACTIVE" || loan.approvalStatus !== APPROVED) {
     throw new Error("The loan is no longer active; reject or reconcile this pending repayment");
+  }
+  if (typeof record.employeeId !== "string" || record.employeeId !== loan.employeeId) {
+    throw new Error("Repayment employee does not match the loan");
   }
 
   // A pending repayment is a cash transaction for its full amount. Silently

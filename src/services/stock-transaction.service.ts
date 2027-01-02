@@ -563,108 +563,130 @@ export async function rejectAdjustment(txnId: string, reason: string, userId: st
 }
 // ── reversals ────────────────────────────────────────────────────────────────
 
-/**
- * Reverses a POSTED movement (requires inventory:approve at the route).
- * The reversal is the mirrored movement; the original flips to REVERSED and
- * can never be reversed again (unique reversalOfId).
- */
-export async function reverseStockTransaction(
+type ReversalAuthorization =
+  | { kind: "generic" }
+  | { kind: "machinery-supply"; supplyId: string };
+
+async function reversePostedMovementInTransaction(
+  tx: Prisma.TransactionClient,
   txnId: string,
   reason: string,
   userId: string,
-  client?: Prisma.TransactionClient
+  authorization: ReversalAuthorization
 ) {
-  if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
+  // Resolve item, acquire the stock-posting lock, then re-read under lock.
+  const initial = await tx.stockTransaction.findUnique({ where: { id: txnId } });
+  if (!initial) throw new InventoryError("Transaction not found", 404);
+  const locked = await tx.$executeRaw(
+    Prisma.sql`UPDATE "InventoryItem" SET "id" = "id" WHERE "id" = ${initial.itemId}`
+  );
+  if (locked === 0) throw new InventoryError("Item not found", 404);
 
-  const execute = async (tx: Prisma.TransactionClient) => {
-    // Resolve item, acquire the stock-posting lock, then re-read under lock.
-    const initial = await tx.stockTransaction.findUnique({ where: { id: txnId } });
-    if (!initial) throw new InventoryError("Transaction not found", 404);
-    const locked = await tx.$executeRaw(
-      Prisma.sql`UPDATE "InventoryItem" SET "id" = "id" WHERE "id" = ${initial.itemId}`
-    );
-    if (locked === 0) throw new InventoryError("Item not found", 404);
+  const original = await tx.stockTransaction.findUnique({ where: { id: txnId } });
+  if (!original) throw new InventoryError("Transaction not found", 404);
 
-    const original = await tx.stockTransaction.findUnique({ where: { id: txnId } });
-    if (!original) throw new InventoryError("Transaction not found", 404);
-    if (original.status !== "POSTED") {
-      throw new InventoryError(`Only POSTED movements can be reversed (${original.txnNumber} is ${original.status})`, 409);
-    }
-    if (original.type === "REVERSAL") {
-      throw new InventoryError("Reversals cannot be reversed — post a corrective movement instead", 400);
-    }
-
-    // A transfer is one business event represented by two ledger rows.
-    const originals = original.transferGroupId
-      ? await tx.stockTransaction.findMany({
-          where: { transferGroupId: original.transferGroupId },
-          orderBy: [{ warehouseId: "asc" }, { txnNumber: "asc" }],
-        })
-      : [original];
-    if (
-      original.transferGroupId &&
-      (originals.length !== 2 ||
-        originals.some((row) => row.status !== "POSTED") ||
-        originals.filter((row) => row.type === "TRANSFER_OUT").length !== 1 ||
-        originals.filter((row) => row.type === "TRANSFER_IN").length !== 1 ||
-        originals.some((row) => row.itemId !== original.itemId) ||
-        originals.some((row) => row.type === "TRANSFER_OUT" && row.direction !== -1) ||
-        originals.some((row) => row.type === "TRANSFER_IN" && row.direction !== 1) ||
-        originals[0]?.warehouseId === originals[1]?.warehouseId)
-    ) {
-      throw new InventoryError("The original transfer pair is incomplete or no longer reversible", 409);
-    }
-
-    const reversed: Array<{ original: typeof original; reversal: Awaited<ReturnType<typeof applyMovement>> }> = [];
-    for (const source of originals) {
-      if (source.status !== "POSTED") {
-        throw new InventoryError(`${source.txnNumber} is no longer POSTED`, 409);
-      }
-      const reversal = await applyMovement(tx, {
-        itemId: source.itemId,
-        warehouseId: source.warehouseId,
-        quantity: source.quantity,
-        remarks: `Reversal of ${source.txnNumber}: ${reason}`,
-        referenceDoc: source.txnNumber,
-        machineryId: source.machineryId,
-        projectId: source.projectId,
-        idempotencyKey: null,
-        type: "REVERSAL",
-        direction: source.direction === 1 ? -1 : 1,
-        // Restore outbound movements at their originally recorded issue cost.
-        unitCostMinor: source.unitCostMinor,
-        createdBy: userId,
-      });
-
-      const updated = await tx.stockTransaction.update({
-        where: { id: source.id },
-        data: { status: "REVERSED" },
-      });
-      await tx.stockTransaction.update({
-        where: { id: reversal.id },
-        data: { reversalOfId: source.id },
-      });
-      await audit(
-        tx,
-        userId,
-        "REVERSE",
-        "StockTransaction",
-        source.id,
-        `Reversed ${source.txnNumber} with ${reversal.txnNumber}: ${reason}`
+  // Source documents must own their reversal lifecycle. A generic inventory
+  // reversal would restore stock but leave machinery-supply settlement,
+  // contractor-claim deductions, and the supply status untouched.
+  const machinerySupply = await tx.machinerySupply.findUnique({
+    where: { stockTransactionId: original.id },
+    select: { id: true, supplyNumber: true },
+  });
+  if (authorization.kind === "generic") {
+    if (machinerySupply) {
+      throw new InventoryError(
+        `This movement belongs to machinery supply ${machinerySupply.supplyNumber}; reverse the supply through its dedicated action so settlement and claim accounting are updated together`,
+        409
       );
-      reversed.push({ original: updated, reversal: { ...reversal, reversalOfId: source.id } });
     }
+  } else if (!machinerySupply || machinerySupply.id !== authorization.supplyId) {
+    // Only the orchestrator for the owning supply may reverse this row, and it
+    // must pass the exact supply ID so a mismatched link cannot be bypassed.
+    throw new InventoryError(
+      `This movement is not the source of machinery supply ${authorization.supplyId}; reverse it through the supply workflow`,
+      409
+    );
+  }
 
-    const primary = reversed[0];
-    if (!primary) throw new InventoryError("No stock movement was reversed", 409);
-    return {
-      ...primary,
-      ...(reversed.length > 1 ? { paired: reversed.slice(1) } : {}),
-    };
+  if (original.status !== "POSTED") {
+    throw new InventoryError(`Only POSTED movements can be reversed (${original.txnNumber} is ${original.status})`, 409);
+  }
+  if (original.type === "REVERSAL") {
+    throw new InventoryError("Reversals cannot be reversed — post a corrective movement instead", 400);
+  }
+
+  // A transfer is one business event represented by two ledger rows.
+  const originals = original.transferGroupId
+    ? await tx.stockTransaction.findMany({
+        where: { transferGroupId: original.transferGroupId },
+        orderBy: [{ warehouseId: "asc" }, { txnNumber: "asc" }],
+      })
+    : [original];
+  if (
+    original.transferGroupId &&
+    (originals.length !== 2 ||
+      originals.some((row) => row.status !== "POSTED") ||
+      originals.filter((row) => row.type === "TRANSFER_OUT").length !== 1 ||
+      originals.filter((row) => row.type === "TRANSFER_IN").length !== 1 ||
+      originals.some((row) => row.itemId !== original.itemId) ||
+      originals.some((row) => row.type === "TRANSFER_OUT" && row.direction !== -1) ||
+      originals.some((row) => row.type === "TRANSFER_IN" && row.direction !== 1) ||
+      originals[0]?.warehouseId === originals[1]?.warehouseId)
+  ) {
+    throw new InventoryError("The original transfer pair is incomplete or no longer reversible", 409);
+  }
+
+  const reversed: Array<{ original: typeof original; reversal: Awaited<ReturnType<typeof applyMovement>> }> = [];
+  for (const source of originals) {
+    if (source.status !== "POSTED") {
+      throw new InventoryError(`${source.txnNumber} is no longer POSTED`, 409);
+    }
+    const reversal = await applyMovement(tx, {
+      itemId: source.itemId,
+      warehouseId: source.warehouseId,
+      quantity: source.quantity,
+      remarks: `Reversal of ${source.txnNumber}: ${reason}`,
+      referenceDoc: source.txnNumber,
+      machineryId: source.machineryId,
+      projectId: source.projectId,
+      idempotencyKey: null,
+      type: "REVERSAL",
+      direction: source.direction === 1 ? -1 : 1,
+      // Restore outbound movements at their originally recorded issue cost.
+      unitCostMinor: source.unitCostMinor,
+      createdBy: userId,
+    });
+
+    const updated = await tx.stockTransaction.update({
+      where: { id: source.id },
+      data: { status: "REVERSED" },
+    });
+    await tx.stockTransaction.update({
+      where: { id: reversal.id },
+      data: { reversalOfId: source.id },
+    });
+    await audit(
+      tx,
+      userId,
+      "REVERSE",
+      "StockTransaction",
+      source.id,
+      `Reversed ${source.txnNumber} with ${reversal.txnNumber}: ${reason}`
+    );
+    reversed.push({ original: updated, reversal: { ...reversal, reversalOfId: source.id } });
+  }
+
+  const primary = reversed[0];
+  if (!primary) throw new InventoryError("No stock movement was reversed", 409);
+  return {
+    ...primary,
+    ...(reversed.length > 1 ? { paired: reversed.slice(1) } : {}),
   };
+}
 
+async function mapReversalErrors<T>(work: () => Promise<T>): Promise<T> {
   try {
-    return client ? await execute(client) : await db.$transaction(execute);
+    return await work();
   } catch (e) {
     if (isPrismaErrorCode(e, "P2002")) {
       throw new InventoryError("This transaction or transfer has already been reversed", 409);
@@ -677,6 +699,55 @@ export async function reverseStockTransaction(
     }
     throw e;
   }
+}
+
+/**
+ * Reverses a POSTED movement (requires inventory:approve at the route).
+ * The reversal is the mirrored movement; the original flips to REVERSED and
+ * can never be reversed again (unique reversalOfId).
+ *
+ * Generic reversals unconditionally reject movements owned by a source
+ * document (machinery supply) — even when a transaction client is supplied.
+ * Dedicated orchestrators must use their explicit source-document entry point.
+ */
+export async function reverseStockTransaction(
+  txnId: string,
+  reason: string,
+  userId: string,
+  client?: Prisma.TransactionClient
+) {
+  if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
+
+  return mapReversalErrors(() =>
+    client
+      ? reversePostedMovementInTransaction(client, txnId, reason, userId, { kind: "generic" })
+      : db.$transaction((tx) =>
+          reversePostedMovementInTransaction(tx, txnId, reason, userId, { kind: "generic" })
+        )
+  );
+}
+
+/**
+ * Orchestrated entry point used only by the machinery-supply reversal flow.
+ * It performs the stock movement reversal inside the caller's transaction
+ * after verifying that the target row belongs to `supplyId`. The caller must
+ * finalize the supply and settlement records in the same transaction.
+ */
+export async function reverseMachinerySupplyStockTransaction(
+  tx: Prisma.TransactionClient,
+  supplyId: string,
+  txnId: string,
+  reason: string,
+  userId: string
+) {
+  if (!reason.trim()) throw new InventoryError("A reversal reason is required", 400);
+
+  return mapReversalErrors(() =>
+    reversePostedMovementInTransaction(tx, txnId, reason, userId, {
+      kind: "machinery-supply",
+      supplyId,
+    })
+  );
 }
 
 // ── reading balances / stock card ────────────────────────────────────────────

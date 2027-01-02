@@ -87,6 +87,20 @@ export async function resolveActiveActor(
   return user;
 }
 
+/**
+ * Revalidate both the authenticated actor and a sensitive permission inside
+ * the mutation transaction. This closes the gap between route preflight and
+ * the financial write when a user is disabled or a permission is revoked.
+ */
+export async function hasActivePermission(
+  tx: Prisma.TransactionClient,
+  user: AuthUser,
+  permission: string
+): Promise<boolean> {
+  if (!(await resolveActiveActor(tx, user))) return false;
+  return checkUserPermission(user.id, user.role, permission, tx);
+}
+
 export async function getEffectivePermissions(userId: string, role: string): Promise<Record<string, boolean>> {
   if (ADMIN_ROLES.includes(role)) {
     return { "*": true };

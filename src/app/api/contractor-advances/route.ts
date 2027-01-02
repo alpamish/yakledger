@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requirePermission, type AuthUser } from "@/lib/permissions";
+import { requirePermission, hasActivePermission, type AuthUser } from "@/lib/permissions";
 import { buildAccessScope, withScope } from "@/lib/access-control";
 import { createAdvance, AdvanceError } from "@/services/contractor-advance.service";
 
@@ -106,6 +106,35 @@ export async function POST(request: NextRequest) {
       walletId: data.walletId ?? null,
       notes: data.notes ?? null,
       userId: user.id,
+      authorize: async (tx, contractorId, contractId, walletId) => {
+        if (!(await hasActivePermission(tx, user, "contractors:advances:create"))) return false;
+        const currentContractorScope = await buildAccessScope(user, "contractor", tx);
+        const visibleContractor = await tx.contractor.findFirst({
+          where: withScope({ id: contractorId }, currentContractorScope),
+          select: { id: true },
+        });
+        if (!visibleContractor) return false;
+
+        if (contractId) {
+          const contractScope = await buildAccessScope(user, "contract", tx);
+          const visibleContract = await tx.contractorContract.findFirst({
+            where: withScope({ id: contractId, contractorId }, contractScope),
+            select: { id: true },
+          });
+          if (!visibleContract) return false;
+        }
+
+        if (walletId) {
+          const wallet = await tx.wallet.findFirst({
+            where: { id: walletId, isActive: true },
+            include: { users: { select: { userId: true } } },
+          });
+          const privilegedWalletUser = user.role === "ADMIN" || user.role === "MANAGER";
+          if (!wallet || (!privilegedWalletUser && wallet.users.length > 0 &&
+            !wallet.users.some((walletUser) => walletUser.userId === user.id))) return false;
+        }
+        return true;
+      },
     });
 
     return NextResponse.json({ success: true, data: advance }, { status: 201 });
