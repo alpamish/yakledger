@@ -1,5 +1,7 @@
 name: Frontend validation
 
+# Keep the PostgreSQL-only frontend verification independently triggerable on audit branches.
+
 on:
   push:
     branches:
