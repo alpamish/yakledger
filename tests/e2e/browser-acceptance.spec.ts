@@ -30,13 +30,19 @@ async function signIn(page: Page, email: string) {
 }
 
 async function projectCodes(page: Page): Promise<string[]> {
+  // Keep the successful response from the poll. Issuing a second request
+  // after auth restoration can race another refresh-cookie rotation and
+  // intermittently turn an already-authorized check back into a 401.
+  let codes: string[] = [];
   await expect.poll(async () => {
-    return (await page.request.get("/api/bff/projects")).status();
+    const response = await page.request.get("/api/bff/projects");
+    if (response.status() === 200) {
+      const rows = await response.json() as Array<{ code: string }>;
+      codes = rows.map((row) => row.code).sort();
+    }
+    return response.status();
   }, { message: "project list request should become authorized after session restoration" }).toBe(200);
-  const response = await page.request.get("/api/bff/projects");
-  expect(response.status(), await response.text()).toBe(200);
-  const rows = await response.json() as Array<{ code: string }>;
-  return rows.map((row) => row.code).sort();
+  return codes;
 }
 
 test("an unauthenticated visitor reaches sign-in without a refresh cookie", async ({ page }) => {
