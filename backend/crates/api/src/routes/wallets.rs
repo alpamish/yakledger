@@ -1769,6 +1769,25 @@ pub async fn reverse_wallet_transfer(
     if out_leg.3.checked_neg() != Some(in_leg.3) || out_leg.4.is_none() || out_leg.4 != in_leg.4 {
         return Err(AppError::Conflict("wallet transfer legs do not reconcile to one journal and amount".into()));
     }
+    if out_leg.1 == in_leg.1
+        || out_leg.5 != in_leg.5
+        || out_leg.6 != in_leg.6
+    {
+        return Err(AppError::Conflict(
+            "wallet transfer legs do not reconcile to distinct wallets and shared project dimensions".into(),
+        ));
+    }
+    let from_wallet = locked_wallets.iter().find(|wallet| wallet.id == out_leg.1)
+        .ok_or_else(|| AppError::Conflict("wallet transfer source wallet is missing".into()))?;
+    let to_wallet = locked_wallets.iter().find(|wallet| wallet.id == in_leg.1)
+        .ok_or_else(|| AppError::Conflict("wallet transfer destination wallet is missing".into()))?;
+    if from_wallet.currency != to_wallet.currency
+        || from_wallet.wallet_type != to_wallet.wallet_type
+    {
+        return Err(AppError::Conflict(
+            "wallet transfer legs reference wallets with incompatible currency or funding models".into(),
+        ));
+    }
     let journal_id = out_leg.4.expect("validated transfer journal id");
     let journal_identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
         "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
