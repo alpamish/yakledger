@@ -4293,6 +4293,17 @@ fn validate_payroll_payment_allocation_total(
     Ok(())
 }
 
+fn payroll_payment_wallet_dimensions_match(
+    allocations: &[(i64, Option<Uuid>, Option<Uuid>)],
+    wallet_rows: &[(i64, Option<Uuid>, Option<Uuid>)],
+) -> bool {
+    let mut expected = allocations.to_vec();
+    let mut actual = wallet_rows.to_vec();
+    expected.sort();
+    actual.sort();
+    expected == actual
+}
+
 fn validate_payroll_run_reversal_subledger(
     run_paid_minor: i64,
     line_paid_total_minor: i64,
@@ -4936,7 +4947,7 @@ pub async fn reverse_payroll_payment(
             .try_fold(0i64, |total, amount| total.checked_add(amount))
             .ok_or_else(|| AppError::Validation("payroll payment reversal total overflow".into()))?;
         let employees: std::collections::HashSet<Uuid> = allocations.iter()
-            .filter(|(_, allocated_line_id, _, _)| *allocated_line_id == line_id)
+            .filter(|(_, allocated_line_id, _, _, _, _)| *allocated_line_id == line_id)
             .map(|(_, _, employee_id, _, _, _)| *employee_id)
             .collect();
         if employees.len() != 1 {
@@ -5008,20 +5019,18 @@ pub async fn reverse_payroll_payment(
             }
             total.checked_add(amount)
         });
-        let mut expected_wallet_dimensions: Vec<(i64, Option<Uuid>, Option<Uuid>)> = allocations
+        let expected_wallet_dimensions: Vec<(i64, Option<Uuid>, Option<Uuid>)> = allocations
             .iter()
             .map(|(_, _, _, amount, project_id, cost_center_id)| (*amount, *project_id, *cost_center_id))
             .collect();
-        let mut actual_wallet_dimensions: Vec<(i64, Option<Uuid>, Option<Uuid>)> = wallet_rows
+        let actual_wallet_dimensions: Option<Vec<(i64, Option<Uuid>, Option<Uuid>)>> = wallet_rows
             .iter()
-            .filter_map(|row| row.0.checked_abs().map(|amount| (amount, row.2, row.3)))
+            .map(|row| row.0.checked_abs().map(|amount| (amount, row.2, row.3)))
             .collect();
-        expected_wallet_dimensions.sort();
-        actual_wallet_dimensions.sort();
         if wallet_rows.len() != allocations.len()
             || wallet_rows.iter().any(|row| row.1 != Some(journal_id))
             || wallet_total != Some(payment.amount_minor)
-            || actual_wallet_dimensions != expected_wallet_dimensions
+            || actual_wallet_dimensions.as_ref().is_none_or(|actual| !payroll_payment_wallet_dimensions_match(&expected_wallet_dimensions, actual))
         {
             return Err(AppError::Conflict(
                 "wallet ledger entries do not reconcile to each payroll line allocation, project, cost center, and payment journal".into(),
@@ -5113,6 +5122,7 @@ pub async fn reverse_payroll_payment(
 mod attendance_payroll_policy_tests {
     use super::{
         prorated_salary_minor, validate_payroll_payment_allocation_total,
+        payroll_payment_wallet_dimensions_match,
         validate_payroll_run_recovery_allocations, employee_loan_balance_after_repayment_reversal,
     };
     use chrono::NaiveDate;
@@ -5138,6 +5148,26 @@ mod attendance_payroll_policy_tests {
         assert!(employee_loan_balance_after_repayment_reversal(10_000, 3_000, 2_000, 4_000, 1_000).is_err());
         assert!(employee_loan_balance_after_repayment_reversal(10_000, 3_000, 2_000, 5_000, 0).is_err());
         assert!(employee_loan_balance_after_repayment_reversal(10_000, 9_500, 2_000, 5_000, 1_000).is_err());
+    }
+
+    #[test]
+    fn payroll_payment_wallet_rows_must_match_each_allocation_dimension() {
+        let project_a = Uuid::now_v7();
+        let project_b = Uuid::now_v7();
+        let cost_center = Uuid::now_v7();
+        let expected = vec![(400, Some(project_a), None), (600, Some(project_b), Some(cost_center))];
+        assert!(payroll_payment_wallet_dimensions_match(
+            &expected,
+            &[(600, Some(project_b), Some(cost_center)), (400, Some(project_a), None)]
+        ));
+        assert!(!payroll_payment_wallet_dimensions_match(
+            &expected,
+            &[(400, Some(project_b), None), (600, Some(project_a), Some(cost_center))]
+        ));
+        assert!(!payroll_payment_wallet_dimensions_match(
+            &expected,
+            &[(400, Some(project_a), None), (599, Some(project_b), Some(cost_center))]
+        ));
     }
 
     #[test]
