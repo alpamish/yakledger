@@ -48,7 +48,7 @@ export async function POST(
     }
 
     const permission = await tx.permission.findFirst({
-      where: { code: permissionCode },
+      where: { name: permissionCode },
     });
     if (!permission) {
       return { kind: "permission-not-found" as const };
