@@ -1388,6 +1388,13 @@ pub async fn transfer_wallet(
                         "wallet transfer journal identity is missing or inconsistent; manual reconciliation required".into()
                     ));
                 }
+                verify_wallet_journal_totals(
+                    &mut tx,
+                    user.0.company_id,
+                    journal_id,
+                    payload.amount_minor,
+                )
+                .await?;
                 let from = fetch_wallet(&mut tx, user.0.company_id, payload.from_wallet_id).await?;
                 let to = fetch_wallet(&mut tx, user.0.company_id, payload.to_wallet_id).await?;
                 tx.commit().await?;
