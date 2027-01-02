@@ -335,7 +335,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, actor: Actor
       ]);
       const userId = user.id;
       const replayed = await tx.stockTransaction.findUnique({
-        where: { idempotencyKey: input.idempotencyKey },
+        where: { idempotencyKey: input.idempotencyKey ?? undefined },
         select: { id: true },
       });
       if (!replayed) return null;
@@ -486,7 +486,7 @@ export async function issueMachinerySupply(input: SupplyIssueInput, actor: Actor
       type: "ISSUE",
       direction: -1,
       createdBy: userId,
-      idempotencyKey: input.idempotencyKey ?? null,
+      idempotencyKey: input.idempotencyKey ?? undefined ?? null,
     });
 
     // 2. The supply record freezes the value at the issue-time average; a
