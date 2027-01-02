@@ -3895,6 +3895,56 @@ pub async fn reverse_payroll_run(
         return Err(AppError::Conflict("payroll run still has unreversed payment source documents".into()));
     }
 
+    // The run-level paid counter is denormalized from payroll lines. Do not
+    // reverse the accrual journal unless the line-level balances and payment
+    // allocation subledger independently confirm that every payment is fully
+    // unwound.
+    let (line_paid_total, inconsistent_payment_lines): (i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            COALESCE(SUM(paid_minor), 0)::bigint,
+            COUNT(*) FILTER (
+                WHERE paid_minor <> 0
+                   OR payment_status <> 'UNPAID'
+                   OR paid_minor < 0
+                   OR paid_minor > net_payable_minor
+            )::bigint
+        FROM payroll.payroll_line
+        WHERE run_id = $1
+        "#,
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let (foreign_payment_allocations, active_payment_allocations, invalid_payment_allocations): (i64, i64, i64) =
+        sqlx::query_as(
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE pp.company_id <> $1 OR ppa.company_id <> $1)::bigint,
+                COUNT(*) FILTER (
+                    WHERE pp.company_id = $1 AND ppa.company_id = $1 AND ppa.status = 'ACTIVE'
+                )::bigint,
+                COUNT(*) FILTER (
+                    WHERE pp.company_id = $1 AND ppa.company_id = $1 AND ppa.amount_minor <= 0
+                )::bigint
+            FROM payroll.payroll_payment_allocation ppa
+            JOIN payroll.payroll_payment pp ON pp.id = ppa.payroll_payment_id
+            WHERE pp.run_id = $2
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    validate_payroll_run_reversal_subledger(
+        run.paid_minor,
+        line_paid_total,
+        inconsistent_payment_lines,
+        foreign_payment_allocations,
+        active_payment_allocations,
+        invalid_payment_allocations,
+    )?;
+
     let journal_id = run.journal_id.ok_or_else(|| AppError::Conflict("run has no journal".into()))?;
     verify_source_journal(&mut tx, user.0.company_id, journal_id, "PAYROLL_RUN", run.id).await?;
     let expected_payroll_journal_amount = run.gross_minor
@@ -4067,6 +4117,27 @@ fn validate_payroll_payment_allocation_total(
     if total != payment_amount_minor {
         return Err(AppError::Conflict(
             "payroll payment line allocations do not reconcile to the payment amount".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_payroll_run_reversal_subledger(
+    run_paid_minor: i64,
+    line_paid_total_minor: i64,
+    inconsistent_payment_lines: i64,
+    foreign_payment_allocations: i64,
+    active_payment_allocations: i64,
+    invalid_payment_allocations: i64,
+) -> AppResult<()> {
+    if line_paid_total_minor != run_paid_minor
+        || inconsistent_payment_lines > 0
+        || foreign_payment_allocations > 0
+        || active_payment_allocations > 0
+        || invalid_payment_allocations > 0
+    {
+        return Err(AppError::Conflict(
+            "payroll run payment lines or allocation history do not reconcile; manual reconciliation required".into(),
         ));
     }
     Ok(())
@@ -5939,4 +6010,32 @@ mod attendance_payroll_policy_tests {
         assert_eq!((loan_count, repayment_count, posted_repayments, reversed_repayments), (1, 1, 0, 1));
     }
 
+}
+
+
+#[cfg(test)]
+mod payroll_run_reversal_integrity_tests {
+    use super::validate_payroll_run_reversal_subledger;
+    use yl_core::errors::AppError;
+
+    #[test]
+    fn payroll_run_reversal_accepts_only_fully_unwound_payment_subledgers() {
+        assert!(validate_payroll_run_reversal_subledger(0, 0, 0, 0, 0, 0).is_ok());
+        assert!(matches!(
+            validate_payroll_run_reversal_subledger(0, 250, 1, 0, 0, 0),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            validate_payroll_run_reversal_subledger(0, 0, 0, 1, 0, 0),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            validate_payroll_run_reversal_subledger(0, 0, 0, 0, 1, 0),
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            validate_payroll_run_reversal_subledger(0, 0, 0, 0, 0, 1),
+            Err(AppError::Conflict(_))
+        ));
+    }
 }
