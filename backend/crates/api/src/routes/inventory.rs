@@ -1781,7 +1781,7 @@ pub async fn create_equipment_issue(
             "SELECT usage_reading FROM inventory.equipment_issue \
              WHERE company_id = $1 AND fixed_asset_id = $2 AND usage_kind = $3 \
                AND reversed_at IS NULL AND usage_reading IS NOT NULL \
-             ORDER BY issue_date DESC, created_at DESC LIMIT 1"
+             ORDER BY issue_date DESC, created_at DESC, id DESC LIMIT 1"
         )
         .bind(user.0.company_id)
         .bind(payload.fixed_asset_id)
@@ -2016,6 +2016,40 @@ pub async fn reverse_equipment_issue(
     .await?;
     if active_deductions > 0 {
         return Err(AppError::Conflict("equipment issue still has active contractor claim deductions".into()));
+    }
+    // Usage deltas are calculated from the previous active meter reading.
+    // Reversing an older reading while a later reading remains active would
+    // leave that later row's persisted delta based on a reading that no longer
+    // belongs to the active history. Require later readings to be reversed first.
+    if issue.usage_reading.is_some() && issue.usage_kind != "NONE" {
+        let later_active_reading: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS (
+                SELECT 1
+                FROM inventory.equipment_issue later
+                WHERE later.company_id = $1
+                  AND later.fixed_asset_id = $2
+                  AND later.usage_kind = $3
+                  AND later.usage_reading IS NOT NULL
+                  AND later.reversed_at IS NULL
+                  AND (later.issue_date, later.created_at, later.id)
+                      > ($4, $5, $6)
+            )
+            "#,
+        )
+        .bind(user.0.company_id)
+        .bind(issue.fixed_asset_id)
+        .bind(&issue.usage_kind)
+        .bind(issue.issue_date)
+        .bind(issue.created_at)
+        .bind(issue.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if later_active_reading {
+            return Err(AppError::Conflict(
+                "reverse later active equipment usage readings for this asset and meter first".into(),
+            ));
+        }
     }
 
     let original = sqlx::query_as::<_, StockMove>(&format!(
