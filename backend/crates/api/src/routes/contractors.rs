@@ -673,12 +673,11 @@ pub async fn create_advance(
             .bind(journal_id)
             .fetch_optional(&mut *tx)
             .await?;
-            if existing.journal_source_id != Some(existing.id)
-                || !journal_identity.is_some_and(|(source_type, source_id, status)| {
-                    source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
-                        && source_id == existing.journal_source_id
-                        && status == "POSTED"
-                })
+            if !journal_identity.is_some_and(|(source_type, source_id, status)| {
+                source_type.as_deref() == Some("CONTRACTOR_ADVANCE")
+                    && source_id == Some(existing.id)
+                    && status == "POSTED"
+            })
             {
                 return Err(AppError::Conflict(
                     "contractor advance idempotency journal identity is missing or inconsistent; manual reconciliation required".into(),
