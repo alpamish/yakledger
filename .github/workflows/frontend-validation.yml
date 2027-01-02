@@ -87,6 +87,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -167,13 +169,12 @@ jobs:
           tests/lib/attendance-pay.test.ts
 
       - name: Lint all changed TypeScript files
-        if: github.event_name == 'pull_request'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || 'phase-b/postgresql-only-migration' }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          mapfile -t files < <(git diff --name-only "$BASE_SHA"...HEAD -- '*.ts' '*.tsx')
+          git fetch --no-tags origin "$BASE_REF"
+          mapfile -t files < <(git diff --name-only "origin/$BASE_REF"...HEAD -- '*.ts' '*.tsx')
           if ((${#files[@]})); then
             printf 'Linting %s changed TypeScript files\n' "${#files[@]}"
             bunx eslint "${files[@]}"
