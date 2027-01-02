@@ -4912,6 +4912,57 @@ pub async fn reverse_payroll_payment(
         ).await?;
     }
 
+    let salary_payable_account = yl_accounting::accounts::resolve_role(
+        &mut tx, user.0.company_id, AccountRole::SalaryPayable,
+    ).await?;
+    let journal_line_mismatches: i64 = sqlx::query_scalar(
+        r#"
+        WITH expected AS (
+            SELECT $3::uuid AS account_id, a.amount_minor AS debit_minor, 0::bigint AS credit_minor,
+                   pl.project_id, pl.cost_center_id, 'EMPLOYEE'::text AS party_type,
+                   a.employee_id AS party_id
+            FROM payroll.payroll_payment_allocation a
+            JOIN payroll.payroll_line pl
+              ON pl.id = a.payroll_line_id AND pl.company_id = a.company_id
+             AND pl.run_id = a.payroll_run_id AND pl.employee_id = a.employee_id
+            WHERE a.company_id = $1 AND a.payroll_payment_id = $5
+              AND a.payroll_run_id = $6 AND a.status = 'ACTIVE'
+            UNION ALL
+            SELECT $4::uuid AS account_id, 0::bigint AS debit_minor, a.amount_minor AS credit_minor,
+                   pl.project_id, pl.cost_center_id, 'EMPLOYEE'::text AS party_type,
+                   a.employee_id AS party_id
+            FROM payroll.payroll_payment_allocation a
+            JOIN payroll.payroll_line pl
+              ON pl.id = a.payroll_line_id AND pl.company_id = a.company_id
+             AND pl.run_id = a.payroll_run_id AND pl.employee_id = a.employee_id
+            WHERE a.company_id = $1 AND a.payroll_payment_id = $5
+              AND a.payroll_run_id = $6 AND a.status = 'ACTIVE'
+        ),
+        actual AS (
+            SELECT account_id, debit_minor, credit_minor, project_id, cost_center_id,
+                   party_type, party_id
+            FROM accounting.journal_line
+            WHERE company_id = $1 AND journal_id = $2
+        ),
+        missing AS (SELECT * FROM expected EXCEPT ALL SELECT * FROM actual),
+        unexpected AS (SELECT * FROM actual EXCEPT ALL SELECT * FROM expected)
+        SELECT ((SELECT COUNT(*) FROM missing) + (SELECT COUNT(*) FROM unexpected))::bigint
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(journal_id)
+    .bind(salary_payable_account.id)
+    .bind(payment.cash_account_id)
+    .bind(payment.id)
+    .bind(run.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if journal_line_mismatches > 0 {
+        return Err(AppError::Conflict(
+            "payroll payment journal lines do not reconcile to each employee allocation, funding account, project, cost center, and party; manual reconciliation required".into(),
+        ));
+    }
+
     let reversal = yl_accounting::posting::reverse(
         &mut tx,
         user.0.company_id,
