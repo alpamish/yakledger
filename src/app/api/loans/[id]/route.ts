@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
-import { LoanAccessError, findScopedLoan } from "@/lib/loan-access";
+import { LoanAccessError, LoanPermissionError, findScopedLoan } from "@/lib/loan-access";
+import { hasActivePermission } from "@/lib/permissions";
 
 const updateLoanSchema = z.object({
   autoDeduct: z.boolean().optional(),
@@ -45,6 +46,10 @@ export async function PATCH(
     }
 
     const updated = await db.$transaction(async (tx) => {
+      if (!(await hasActivePermission(tx, user, "cashAdvance:edit"))) {
+        throw new LoanPermissionError();
+      }
+
       // Serialize with payroll approval, repayments, and loan approval using
       // the same per-employee lock, then re-resolve scope under the lock.
       const locked = await tx.$executeRaw`
@@ -76,6 +81,9 @@ export async function PATCH(
 
     return NextResponse.json({ success: true, data: updated, message: "Loan updated" });
   } catch (error) {
+    if (error instanceof LoanPermissionError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 403 });
+    }
     if (error instanceof LoanAccessError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 404 });
     }
