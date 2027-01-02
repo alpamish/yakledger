@@ -554,6 +554,18 @@ describe("PostgreSQL financial reconciliation", () => {
       },
     });
 
+    const loanActor = await db.user.findUniqueOrThrow({
+      where: { id: adminId },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        avatar: true,
+        status: true,
+        authVersion: true,
+      },
+    });
     const loan = await loanService.create(
       {
         employeeId: employee.id,
@@ -561,7 +573,7 @@ describe("PostgreSQL financial reconciliation", () => {
         monthlyInstallmentMinor: toMinor(1000),
         issueDate: new Date("2026-05-01"),
       },
-      { id: adminId, role: "ADMIN" }
+      loanActor
     );
 
     const { payroll } = await generatePayroll({
