@@ -1215,9 +1215,8 @@ pub async fn reverse_asset_acquisition(
         ));
     }
     let equipment_issue_history: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM inventory.equipment_issue WHERE company_id = $1 AND fixed_asset_id = $2",
+        "SELECT COUNT(*)::bigint FROM inventory.equipment_issue WHERE fixed_asset_id = $1",
     )
-    .bind(user.0.company_id)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
