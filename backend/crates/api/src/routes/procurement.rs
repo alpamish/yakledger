@@ -1302,7 +1302,7 @@ pub async fn reverse_goods_receipt(
             "goods receipt purchase order changed while reversal was starting".to_string(),
         ));
     }
-    if grn.status != "POSTED" {
+    if grn.status != "POSTED" || grn.reversal_journal_id.is_some() || grn.reversed_at.is_some() || grn.reversal_reason.is_some() {
         return Err(AppError::Conflict(format!(
             "goods receipt {} is {} and cannot be reversed",
             grn.grn_no, grn.status
@@ -1636,7 +1636,7 @@ pub async fn reverse_goods_receipt(
          SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
              reversal_reason = $4, version = version + 1 \
          WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
-           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL \
          RETURNING {GRN_COLUMNS}"
     ))
     .bind(user.0.company_id)
@@ -2099,7 +2099,7 @@ pub async fn reverse_supplier_invoice(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("supplier invoice {id}")))?;
-    if invoice.status != "POSTED" {
+    if invoice.status != "POSTED" || invoice.reversal_journal_id.is_some() || invoice.reversed_at.is_some() || invoice.reversal_reason.is_some() {
         return Err(AppError::Conflict(format!(
             "supplier invoice {} is {} and cannot be reversed",
             invoice.invoice_no, invoice.status
@@ -2208,7 +2208,7 @@ pub async fn reverse_supplier_invoice(
          SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
              reversal_reason = $4, version = version + 1 \
          WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
-           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL \
          RETURNING {INVOICE_COLUMNS}"
     ))
     .bind(user.0.company_id)
