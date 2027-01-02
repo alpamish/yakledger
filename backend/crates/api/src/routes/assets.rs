@@ -795,7 +795,7 @@ pub async fn reverse_depreciation_run(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("depreciation run {id}")))?;
-    if run.status != "POSTED" {
+    if run.status != "POSTED" || run.reversal_journal_id.is_some() || run.reversed_at.is_some() || run.reversal_reason.is_some() {
         return Err(AppError::Conflict(format!(
             "depreciation run {} is {} and cannot be reversed",
             run.run_no, run.status
@@ -935,7 +935,7 @@ pub async fn reverse_depreciation_run(
          SET status = 'REVERSED', reversal_journal_id = $3, reversed_at = now(), \
              reversal_reason = $4, version = version + 1 \
          WHERE company_id = $1 AND id = $2 AND status = 'POSTED' \
-           AND reversal_journal_id IS NULL AND reversed_at IS NULL \
+           AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL \
          RETURNING {RUN_COLUMNS}"
     ))
     .bind(user.0.company_id)
@@ -1199,6 +1199,9 @@ pub async fn reverse_asset_acquisition(
     )
     .await?;
 
+    if asset.acquisition_reversal_journal_id.is_some() || asset.acquisition_reversed_at.is_some() || asset.acquisition_reversal_reason.is_some() {
+        return Err(AppError::Conflict("asset acquisition already has reversal identity".into()));
+    }
     if asset.status != "ACTIVE" || asset.accumulated_depreciation_minor != 0 {
         return Err(AppError::Conflict(
             "only an active asset with zero accumulated depreciation can have its acquisition reversed".into(),
@@ -1285,7 +1288,7 @@ pub async fn reverse_asset_acquisition(
              acquisition_reversed_at = now(), acquisition_reversal_reason = $4,
              updated_at = now(), version = version + 1
          WHERE company_id = $1 AND id = $2 AND status = 'ACTIVE'
-           AND acquisition_reversal_journal_id IS NULL AND acquisition_reversed_at IS NULL
+           AND acquisition_reversal_journal_id IS NULL AND acquisition_reversed_at IS NULL AND acquisition_reversal_reason IS NULL
          RETURNING {ASSET_COLUMNS}"
     ))
     .bind(user.0.company_id)
@@ -1356,7 +1359,7 @@ pub async fn reverse_asset_disposal(
         return Err(AppError::Conflict("only disposed assets can have their disposal reversed".into()));
     }
     let already_reversed: bool = sqlx::query_scalar(
-        "SELECT disposal_reversal_journal_id IS NOT NULL FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
+        "SELECT disposal_reversal_journal_id IS NOT NULL OR disposal_reversed_at IS NOT NULL OR disposal_reversal_reason IS NOT NULL FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
     )
     .bind(user.0.company_id)
     .bind(id)
@@ -1402,7 +1405,7 @@ pub async fn reverse_asset_disposal(
              disposal_reversal_journal_id = $3, disposal_reversed_at = now(),
              disposal_reversal_reason = $4, updated_at = now(), version = version + 1
          WHERE company_id = $1 AND id = $2 AND status = 'DISPOSED'
-           AND disposal_reversal_journal_id IS NULL AND disposal_reversed_at IS NULL
+           AND disposal_reversal_journal_id IS NULL AND disposal_reversed_at IS NULL AND disposal_reversal_reason IS NULL
          RETURNING {ASSET_COLUMNS}"
     ))
     .bind(user.0.company_id)
