@@ -986,7 +986,7 @@ pub async fn reverse_advance(
             "only an open contractor advance with no recovered amount can be reversed; reverse its claims first".into(),
         ));
     }
-    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() {
+    if advance.reversal_journal_id.is_some() || advance.reversed_at.is_some() || advance.reversal_reason.is_some() {
         return Err(AppError::Conflict("contractor advance already has reversal identity".into()));
     }
 
@@ -1151,7 +1151,7 @@ pub async fn reverse_advance(
         SET status = 'REVERSED', reversal_journal_id = $3,
             reversed_at = now(), reversal_reason = $4, version = version + 1
         WHERE company_id = $1 AND id = $2 AND status = 'OPEN'
-          AND recovered_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL
+          AND recovered_minor = 0 AND reversal_journal_id IS NULL AND reversed_at IS NULL AND reversal_reason IS NULL
         RETURNING *
         "#,
     )
