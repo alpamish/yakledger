@@ -1119,6 +1119,69 @@ pub async fn release_retention(
     if claim.status != "POSTED" {
         return Err(AppError::Conflict("claim must be posted before retention release".into()));
     }
+
+    // Reconcile the retention subledger before extending it. The denormalized
+    // claim counter alone is not sufficient: a missing, duplicated, or altered
+    // release row/journal must fail closed rather than permit another release.
+    #[derive(sqlx::FromRow)]
+    struct RetentionReleaseIntegrity {
+        id: Uuid,
+        amount_minor: i64,
+        journal_id: Uuid,
+    }
+    let releases = sqlx::query_as::<_, RetentionReleaseIntegrity>(
+        r#"
+        SELECT id, amount_minor, journal_id
+        FROM contractors.retention_release
+        WHERE company_id = $1 AND claim_id = $2
+        ORDER BY id
+        FOR UPDATE
+        "#,
+    )
+    .bind(user.0.company_id)
+    .bind(claim.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut released_total = 0_i64;
+    for release in releases {
+        if release.amount_minor <= 0 {
+            return Err(AppError::Conflict(
+                "retention release history contains a non-positive amount; manual reconciliation required".into(),
+            ));
+        }
+        released_total = released_total.checked_add(release.amount_minor).ok_or_else(|| {
+            AppError::Conflict("retention release history total overflow; manual reconciliation required".into())
+        })?;
+        let identity = sqlx::query_as::<_, (Option<String>, Option<Uuid>, String)>(
+            "SELECT source_type, source_id, status FROM accounting.journal_entry WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.0.company_id)
+        .bind(release.journal_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if !identity.is_some_and(|(source_type, source_id, status)| {
+            source_type.as_deref() == Some("RETENTION_RELEASE")
+                && source_id == Some(release.id)
+                && status == "POSTED"
+        }) {
+            return Err(AppError::Conflict(
+                "retention release journal identity is missing or inconsistent; manual reconciliation required".into(),
+            ));
+        }
+        yl_accounting::posting::verify_source_journal_amount(
+            &mut tx,
+            user.0.company_id,
+            release.journal_id,
+            release.amount_minor,
+        )
+        .await?;
+    }
+    if released_total != claim.retention_released_minor {
+        return Err(AppError::Conflict(
+            "claim retention released balance does not reconcile to its release documents; manual reconciliation required".into(),
+        ));
+    }
+
     let held = claim
         .retention_minor
         .checked_sub(claim.retention_released_minor)
