@@ -16,7 +16,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { round2 } from "@/lib/money";
 import { APPROVED as FRAMEWORK_APPROVED, buildAccessScope, withScope } from "@/lib/access-control";
-import type { AuthUser } from "@/lib/permissions";
+import { checkUserPermission, type AuthUser } from "@/lib/permissions";
 import { resolveActiveActor, type ActorInput } from "@/lib/access-actor";
 import { generateBusinessNumber, CLAIM_NUMBER } from "@/lib/business-number";
 import { allowsManualClaimLines } from "@/lib/contract-types";
@@ -75,19 +75,27 @@ export class ClaimError extends Error {
 
 async function resolveClaimActor(
   tx: Prisma.TransactionClient,
-  actor: ActorInput
+  actor: ActorInput,
+  requiredPermission?: string
 ): Promise<AuthUser> {
   const user = await resolveActiveActor(tx, actor);
   if (!user) throw new ClaimError("Actor is not authorized", 403);
+  if (
+    requiredPermission &&
+    !(await checkUserPermission(user.id, user.role, requiredPermission, tx))
+  ) {
+    throw new ClaimError("Required claim permission is no longer active", 403);
+  }
   return user;
 }
 
 async function lockScopedClaim(
   tx: Prisma.TransactionClient,
   claimId: string,
-  actorInput: ActorInput
+  actorInput: ActorInput,
+  requiredPermission?: string
 ) {
-  const user = await resolveClaimActor(tx, actorInput);
+  const user = await resolveClaimActor(tx, actorInput, requiredPermission);
   const contractorScope = await buildAccessScope(user, "contractor", tx);
   const scope = { contractor: contractorScope };
   const ref = await tx.contractorClaim.findFirst({
@@ -140,7 +148,7 @@ export async function createClaimFromTimesheets(input: {
   if (timesheetIds.length === 0) throw new ClaimError("At least one timesheet is required");
 
   return db.$transaction(async (tx) => {
-    const user = await resolveClaimActor(tx, input.userId);
+    const user = await resolveClaimActor(tx, input.userId, "contractors:claims:create");
     const contractorScope = await buildAccessScope(user, "contractor", tx);
     const scope = { contractor: contractorScope };
 
@@ -272,7 +280,7 @@ export async function createManualClaim(input: {
   });
 
   return db.$transaction(async (tx) => {
-    const user = await resolveClaimActor(tx, input.userId);
+    const user = await resolveClaimActor(tx, input.userId, "contractors:claims:create");
     const contractorScope = await buildAccessScope(user, "contractor", tx);
     const scope = { contractor: contractorScope };
 
@@ -391,7 +399,7 @@ export async function updateClaimDraft(
   actor: ActorInput
 ) {
   return db.$transaction(async (tx) => {
-    const { claim, user } = await lockScopedClaim(tx, claimId, actor);
+    const { claim, user } = await lockScopedClaim(tx, claimId, actor, "contractors:claims:edit");
     if (claim.status !== "DRAFT") {
       throw new ClaimError(`A ${claim.status.toLowerCase()} claim cannot be edited`, 409);
     }
@@ -438,7 +446,7 @@ export async function addDeduction(input: {
   if (amount <= 0) throw new ClaimError("Deduction amount must be positive");
 
   return db.$transaction(async (tx) => {
-    const { claim, user } = await lockScopedClaim(tx, claimId, input.userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, input.userId, "contractors:claims:edit");
     if (claim.status !== "DRAFT") {
       throw new ClaimError("Deductions can only be added while the claim is a draft", 409);
     }
@@ -470,7 +478,7 @@ export async function removeDeduction(input: {
 }) {
   const { claimId, deductionId, userId } = input;
   return db.$transaction(async (tx) => {
-    const { claim } = await lockScopedClaim(tx, claimId, userId);
+    const { claim } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:edit");
     if (claim.status !== "DRAFT") {
       throw new ClaimError("Deductions can only be changed while the claim is a draft", 409);
     }
@@ -496,10 +504,11 @@ async function transition(
   from: ClaimStatus[],
   to: ClaimStatus,
   userId: ActorInput,
-  extra?: (tx: Prisma.TransactionClient, claim: { id: string; claimNumber: string }) => Promise<void>
+  extra?: (tx: Prisma.TransactionClient, claim: { id: string; claimNumber: string }) => Promise<void>,
+  requiredPermission = "contractors:claims:edit"
 ) {
   return db.$transaction(async (tx) => {
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, requiredPermission);
     if (!from.includes(claim.status as ClaimStatus)) {
       throw new ClaimError(
         `Cannot move claim from ${claim.status} to ${to}`,
@@ -546,7 +555,7 @@ export const financeReviewClaim = (claimId: string, userId: ActorInput) =>
 
 export const rejectClaim = (claimId: string, userId: ActorInput, note?: string) =>
   db.$transaction(async (tx) => {
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:approve");
     if (!["SUBMITTED", "VERIFIED", "FINANCE_REVIEW"].includes(claim.status)) {
       throw new ClaimError(`Cannot reject a claim in status ${claim.status}`, 409);
     }
@@ -582,7 +591,7 @@ export const voidClaim = (claimId: string, userId: ActorInput) =>
   db.$transaction(async (tx) => {
     // Serialize with approval/payment: a void must not race a post, and two
     // voids must not both release the same schedule periods.
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:edit");
     if (claim.postedAt) {
       throw new ClaimError(
         "A posted claim cannot be voided; reverse it instead",
@@ -619,7 +628,7 @@ export async function approveAndPostClaim(claimId: string, userId: ActorInput, n
   return db.$transaction(async (tx) => {
     // Serialize with every other financial mutation for this contractor: two
     // concurrent approvals must not both pass the postedAt guard below.
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:approve");
     if (!["SUBMITTED", "VERIFIED", "FINANCE_REVIEW", "APPROVED"].includes(claim.status)) {
       throw new ClaimError(`Cannot approve a claim in status ${claim.status}`, 409);
     }
@@ -818,7 +827,7 @@ export async function reverseClaim(claimId: string, userId: ActorInput, reason: 
     // Same contractor lock as approval/payment: revalidate postedAt and
     // paidAmount after acquiring it so a concurrent reversal cannot double-post
     // the compensating ledger entries.
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:reverse");
     if (!claim.postedAt) {
       throw new ClaimError("Only a posted claim can be reversed", 409);
     }
@@ -1099,7 +1108,7 @@ export async function releaseRetention(input: {
   return db.$transaction(async (tx) => {
     // Serialize retention releases per contractor so two concurrent releases
     // cannot both pass the "amount <= remaining" check and over-release.
-    const { claim, user } = await lockScopedClaim(tx, claimId, userId);
+    const { claim, user } = await lockScopedClaim(tx, claimId, userId, "contractors:claims:approve");
     if (!claim.postedAt) {
       throw new ClaimError("Retention can only be released on a posted claim", 409);
     }
