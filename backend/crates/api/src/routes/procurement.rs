@@ -1320,6 +1320,18 @@ pub async fn reverse_goods_receipt(
     ).await?;
 
     if let Some(po_id) = grn.po_id {
+        let foreign_invoice_reservations: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::bigint FROM procurement.supplier_invoice WHERE po_id = $1 AND company_id <> $2",
+        )
+        .bind(po_id)
+        .bind(user.0.company_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if foreign_invoice_reservations > 0 {
+            return Err(AppError::Conflict(
+                "purchase order has cross-company supplier invoice reservations; manual reconciliation required".into(),
+            ));
+        }
         ensure_po_invoice_coverage_after_receipt_reversal(
             &mut tx,
             user.0.company_id,
@@ -1386,6 +1398,19 @@ pub async fn reverse_goods_receipt(
             AppError::Validation("goods receipt source movement count overflow".into())
         })?;
     }
+    let foreign_source_stock_moves: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM inventory.stock_move WHERE source_type = 'GOODS_RECEIPT' AND source_id = $1 AND company_id <> $2",
+    )
+    .bind(grn.id)
+    .bind(user.0.company_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if foreign_source_stock_moves > 0 {
+        return Err(AppError::Conflict(
+            "goods receipt has cross-company stock movement references; manual reconciliation required".into(),
+        ));
+    }
+
     let source_stock_moves = sqlx::query_as::<
         _,
         (Uuid, Uuid, Option<Uuid>, Option<Uuid>, String, Decimal, i64, Option<Uuid>),
