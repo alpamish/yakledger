@@ -67,8 +67,8 @@ export async function POST(
       try {
         const updated =
           action === "approve"
-            ? await approveAndPostClaim(id, user.id, note ?? undefined)
-            : await rejectClaim(id, user.id, note ?? undefined);
+            ? await approveAndPostClaim(id, user, note ?? undefined)
+            : await rejectClaim(id, user, note ?? undefined);
         return NextResponse.json({
           success: true,
           data: updated,
