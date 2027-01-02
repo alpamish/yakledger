@@ -1027,7 +1027,7 @@ pub async fn dispose_asset(
         ));
     }
     let prior_disposal_reversed: bool = sqlx::query_scalar(
-        "SELECT disposal_reversal_journal_id IS NOT NULL FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
+        "SELECT disposal_reversal_journal_id IS NOT NULL OR disposal_reversed_at IS NOT NULL FROM assets.fixed_asset WHERE company_id = $1 AND id = $2",
     )
     .bind(user.0.company_id)
     .bind(id)
@@ -1402,7 +1402,7 @@ pub async fn reverse_asset_disposal(
              disposal_reversal_journal_id = $3, disposal_reversed_at = now(),
              disposal_reversal_reason = $4, updated_at = now(), version = version + 1
          WHERE company_id = $1 AND id = $2 AND status = 'DISPOSED'
-           AND disposal_reversal_journal_id IS NULL
+           AND disposal_reversal_journal_id IS NULL AND disposal_reversed_at IS NULL
          RETURNING {ASSET_COLUMNS}"
     ))
     .bind(user.0.company_id)
