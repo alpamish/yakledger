@@ -1724,7 +1724,7 @@ pub async fn create_supplier_invoice(
         // below must observe any earlier MATCHED invoice before accepting
         // another invoice against the same receipts.
         let po = sqlx::query_as::<_, PurchaseOrder>(&format!(
-            "SELECT {PO_COLUMNS} FROM procurement.purchase_order \\
+            "SELECT {PO_COLUMNS} FROM procurement.purchase_order \
              WHERE company_id = $1 AND id = $2 FOR UPDATE"
         ))
         .bind(user.0.company_id)

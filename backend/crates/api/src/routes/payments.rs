@@ -517,6 +517,44 @@ pub async fn create_payment(
         }
     }
 
+    // Lock allocation targets in a deterministic order before validating them.
+    // The funding wallet is already locked above, so both creation and
+    // reversal acquire locks in the same wallet → sorted source → journal order.
+    // This prevents cross-payment deadlocks when payload allocation order
+    // differs from reversal order.
+    let mut lock_targets: Vec<(String, Uuid)> = payload
+        .allocations
+        .iter()
+        .map(|allocation| {
+            (
+                allocation.target_type.trim().to_ascii_uppercase(),
+                allocation.target_id,
+            )
+        })
+        .collect();
+    lock_targets.sort_unstable();
+    for (target_type, target_id) in lock_targets {
+        let lock_sql = match target_type.as_str() {
+            "EXPENSE" => {
+                "SELECT id FROM expenses.expense WHERE company_id = $1 AND id = $2 FOR UPDATE"
+            }
+            "CLAIM" => {
+                "SELECT id FROM contractors.claim WHERE company_id = $1 AND id = $2 FOR UPDATE"
+            }
+            "INVOICE" => {
+                "SELECT id FROM procurement.supplier_invoice WHERE company_id = $1 AND id = $2 FOR UPDATE"
+            }
+            _ => continue,
+        };
+        // Missing rows are reported by the validation loop below with its
+        // type-specific error message.
+        let _ = sqlx::query_scalar::<_, Uuid>(lock_sql)
+            .bind(user.0.company_id)
+            .bind(target_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    }
+
     // Validate allocation targets and infer dimensions when not supplied.
     // A single payment has one party dimension; all party-bearing allocations
     // must therefore resolve to the same legal counterparty.
@@ -952,6 +990,27 @@ pub async fn reverse_payment(
             "payment {} is {} and cannot be reversed",
             payment.payment_no, payment.status
         )));
+    }
+
+    // Match create_payment's funding-wallet → sorted source → journal lock
+    // order. The reversal later writes a wallet transaction whose FK takes a
+    // key-share lock on the wallet row; acquiring the wallet lock first avoids
+    // a deadlock against a concurrent payment that already holds the wallet
+    // and is waiting for one of these source rows.
+    if let Some(wallet_id) = payment.wallet_id {
+        let locked_wallet = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM wallets.wallet WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.0.company_id)
+        .bind(wallet_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if locked_wallet.is_none() {
+            return Err(AppError::Conflict(format!(
+                "payment {} funding wallet is missing; manual reconciliation required",
+                payment.payment_no
+            )));
+        }
     }
 
     // Lock payable sources before the journal, matching the source→journal

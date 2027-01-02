@@ -378,8 +378,8 @@ pub async fn create_claim(
         sqlx::query(
             r#"
             INSERT INTO contractors.claim_line
-                (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id, equipment_issue_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, NULL)
+                (company_id, claim_id, line_no, account_id, description, amount_minor, cost_center_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             "#,
         )
         .bind(user.0.company_id)
@@ -432,23 +432,54 @@ pub async fn create_claim(
         recoverable_minor: i64,
         project_id: Option<Uuid>,
         cost_center_id: Option<Uuid>,
-        account_id: Uuid,
+        account_id: Option<Uuid>,
+        debit_line_count: i64,
+        stock_journal_id: Option<Uuid>,
+        stock_value_minor: Option<i64>,
+        source_valid: bool,
     }
 
     for issue_id in payload.equipment_issue_ids {
         let issue = sqlx::query_as::<_, EquipmentIssueForClaim>(
             r#"
             SELECT ei.id, ei.contractor_id, ei.issue_date, ei.recoverable_minor,
-                   sm.project_id, sm.cost_center_id, jl.account_id
+                   sm.project_id, sm.cost_center_id,
+                   (SELECT jl.account_id
+                      FROM accounting.journal_line jl
+                     WHERE jl.company_id = sm.company_id
+                       AND jl.journal_id = sm.journal_id
+                       AND jl.debit_minor > 0
+                     ORDER BY jl.line_no
+                     LIMIT 1) AS account_id,
+                   (SELECT COUNT(*)::bigint
+                      FROM accounting.journal_line jl
+                     WHERE jl.company_id = sm.company_id
+                       AND jl.journal_id = sm.journal_id
+                       AND jl.debit_minor > 0) AS debit_line_count,
+                   sm.journal_id AS stock_journal_id,
+                   sm.value_minor AS stock_value_minor,
+                   COALESCE(
+                       ei.settlement_mode = 'CONTRACTOR_DEDUCTION'
+                       AND ei.reversed_at IS NULL
+                       AND sm.movement_type = 'ISSUE'
+                       AND sm.quantity < 0
+                       AND sm.value_minor < 0
+                       AND sm.source_type = 'STOCK_ISSUE'
+                       AND je.source_type = 'STOCK_ISSUE'
+                       AND je.source_id = sm.source_id
+                       AND je.status = 'POSTED'
+                       AND je.posted_at IS NOT NULL,
+                       FALSE
+                   ) AS source_valid
             FROM inventory.equipment_issue ei
             JOIN inventory.stock_move sm
               ON sm.company_id = ei.company_id AND sm.id = ei.stock_move_id
-            JOIN accounting.journal_line jl
-              ON jl.company_id = sm.company_id AND jl.journal_id = sm.journal_id
-             AND jl.debit_minor > 0
+            LEFT JOIN accounting.journal_entry je
+              ON je.company_id = sm.company_id AND je.id = sm.journal_id
             WHERE ei.company_id = $1 AND ei.id = $2
               AND ei.settlement_mode = 'CONTRACTOR_DEDUCTION'
               AND ei.settled_claim_id IS NULL
+              AND ei.reversed_at IS NULL
             FOR UPDATE OF ei
             "#,
         )
@@ -468,6 +499,32 @@ pub async fn create_claim(
                 "equipment issue {issue_id} does not match this claim's contractor, project, or period"
             )));
         }
+        if !issue.source_valid {
+            return Err(AppError::Conflict(format!(
+                "equipment issue {issue_id} does not match an active contractor source and posted STOCK_ISSUE journal; manual reconciliation required"
+            )));
+        }
+        if issue.debit_line_count != 1 {
+            return Err(AppError::Conflict(format!(
+                "equipment issue {issue_id} has no unambiguous stock issue debit account; manual reconciliation required"
+            )));
+        }
+        let account_id = issue.account_id.ok_or_else(|| AppError::Conflict(format!(
+            "equipment issue {issue_id} has no stock issue debit account; manual reconciliation required"
+        )))?;
+        let stock_journal_id = issue.stock_journal_id.ok_or_else(|| AppError::Conflict(format!(
+            "equipment issue {issue_id} stock movement has no journal; manual reconciliation required"
+        )))?;
+        let stock_value_minor = issue.stock_value_minor.ok_or_else(|| AppError::Conflict(format!(
+            "equipment issue {issue_id} stock movement has no value; manual reconciliation required"
+        )))?;
+        yl_accounting::posting::verify_source_journal_amount(
+            &mut tx,
+            user.0.company_id,
+            stock_journal_id,
+            stock_value_minor,
+        )
+        .await?;
         validate_project_dimensions_in_company(
             &mut tx,
             user.0.company_id,
@@ -503,7 +560,7 @@ pub async fn create_claim(
         .bind(user.0.company_id)
         .bind(claim.id)
         .bind(next_deduction_line)
-        .bind(issue.account_id)
+        .bind(account_id)
         .bind(format!("Equipment consumption recovery — issue {}", issue.id))
         .bind(issue.recoverable_minor)
         .bind(issue.cost_center_id)

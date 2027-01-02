@@ -1709,7 +1709,7 @@ pub async fn create_equipment_issue(
     // while checking its posted state so it cannot be reversed concurrently.
     let journal_id = movement.journal_id.expect("validated journal reference");
     let journal = sqlx::query_as::<_, (String, Option<DateTime<Utc>>)>(
-        "SELECT status, posted_at FROM accounting.journal_entry \\
+        "SELECT status, posted_at FROM accounting.journal_entry \
          WHERE company_id = $1 AND id = $2 FOR SHARE",
     )
     .bind(user.0.company_id)
